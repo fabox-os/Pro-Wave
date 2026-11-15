@@ -1,4 +1,5 @@
 # Pro Wave — Logic Pro .logicx Support Spec
+> Reference: the LogicProFormatWriter project documents this format in `PROJECTDATA_FORMAT.md`: <https://github.com/jonkubis/LogicProFormatWriter>. Read it first; this file records what Pro Wave learned from real projects.
 **Crate: `crates/prowave-logicx-import`**
 > Notes for opening Logic Pro `.logicx` projects in Pro Wave, and for saving them.
 
