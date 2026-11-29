@@ -64,9 +64,11 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
             (Family::Eq, "EQ", EQ_BLUE)
         }
-        FxKind::Compressor | FxKind::MultiComp | FxKind::Gate | FxKind::Limiter => {
-            (Family::Dynamics, "Dynamics", DYN_AMBER)
-        }
+        FxKind::Compressor
+        | FxKind::MultiComp
+        | FxKind::Gate
+        | FxKind::Limiter
+        | FxKind::FetComp => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
         FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time", TIME_BLUE),
         FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi => {
@@ -627,7 +629,7 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
             eq_curve(ui, insert.kind, &params, accent)
         }
-        FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
+        FxKind::Compressor | FxKind::Gate | FxKind::Limiter | FxKind::FetComp => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
         FxKind::MultiComp => multicomp(ui, &params, reduction, accent),
@@ -851,6 +853,11 @@ fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
             return text;
         }
     }
+    if kind == FxKind::FetComp {
+        if let Some(text) = hornet_text(info.name, v) {
+            return text;
+        }
+    }
     if kind == FxKind::Decimator && info.name == "Bits" {
         return if v >= 23.5 {
             "24 bit (off)".into()
@@ -892,6 +899,33 @@ fn pult_text(name: &str, v: f32) -> Option<String> {
         "Atten Freq" => Some(hz(atten_freq_hz(v))),
         "Input" | "Output" => None,
         _ => Some(format!("{v:.1}")),
+    }
+}
+
+/// Hornet Compressor's dials by name: Attack and Release show the dial position (1 to 7, 7
+/// the fastest) with the time it gives, Ratio its setting and Stereo Link on or off.
+fn hornet_text(name: &str, v: f32) -> Option<String> {
+    use prowave_engine::hornet::{attack_us, ratio_name, release_ms};
+    match name {
+        "Attack" => {
+            let us = attack_us(v);
+            Some(if us >= 1000.0 {
+                format!("{v:.1} ({:.1} ms)", us / 1000.0)
+            } else {
+                format!("{v:.1} ({us:.0} µs)")
+            })
+        }
+        "Release" => {
+            let ms = release_ms(v);
+            Some(if ms >= 1000.0 {
+                format!("{v:.1} ({:.2} s)", ms / 1000.0)
+            } else {
+                format!("{v:.1} ({ms:.0} ms)")
+            })
+        }
+        "Ratio" => Some(ratio_name(v).to_string()),
+        "Stereo Link" => Some(if v >= 0.5 { "On" } else { "Off" }.to_string()),
+        _ => None,
     }
 }
 
@@ -1392,6 +1426,7 @@ fn transfer_curve(
                         };
                         y + makeup
                     }
+                    FxKind::FetComp => prowave_engine::hornet::static_out_db(x, params),
                     FxKind::Gate => {
                         let threshold = params[0];
                         let range = params[1];
@@ -1409,8 +1444,15 @@ fn transfer_curve(
         g.add(Shape::line(curve, Stroke::new(2.0, accent)));
         // The threshold (dynamics) or ceiling (limiter) that shapes the curve.
         match kind {
-            FxKind::Compressor | FxKind::Gate => {
-                let threshold = params[0].clamp(-span, 0.0);
+            FxKind::Compressor | FxKind::Gate | FxKind::FetComp => {
+                // Hornet's threshold is fixed; Input moves the sound towards it.
+                let threshold = if kind == FxKind::FetComp {
+                    prowave_engine::hornet::THRESHOLD_DB
+                        - params[prowave_engine::hornet::idx::INPUT]
+                } else {
+                    params[0]
+                }
+                .clamp(-span, 0.0);
                 let x = db_x(threshold);
                 g.line_segment(
                     [pos2(x, plot.top()), pos2(x, plot.bottom())],
@@ -2057,6 +2099,50 @@ mod tests {
         // It is saved by name and opens again with the same settings.
         let (doc, _) = crate::project_io::to_doc(&p);
         assert_eq!(doc.tracks[0].fx[0].kind, "Kestrel EQ");
+        let (back, _) =
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+    }
+
+    #[test]
+    fn the_hornet_window_draws_names_its_dials_and_survives_a_save() {
+        use prowave_engine::hornet::idx;
+        let mut p = Project::empty();
+        let mut hornet = Insert::new(FxKind::FetComp);
+        hornet.params[idx::RATIO] = 4.0;
+        hornet.params[idx::INPUT] = 12.0;
+        p.tracks[0].inserts = vec![hornet];
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        s.mixer.fx_window = Some((0, 0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(s.mixer.fx_window, Some((0, 0)));
+        let info = |i: usize| &FxKind::FetComp.params()[i];
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::ATTACK), 7.0),
+            "7.0 (20 µs)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::ATTACK), 1.0),
+            "1.0 (800 µs)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::RELEASE), 1.0),
+            "1.0 (1.10 s)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::RELEASE), 7.0),
+            "7.0 (50 ms)"
+        );
+        assert_eq!(param_text(FxKind::FetComp, info(idx::RATIO), 2.0), "12:1");
+        assert_eq!(param_text(FxKind::FetComp, info(idx::RATIO), 4.0), "All");
+        assert_eq!(param_text(FxKind::FetComp, info(idx::LINK), 0.0), "Off");
+        assert_eq!(crate::plugin_picker::category(FxKind::FetComp), "Dynamics");
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].fx[0].kind, "Hornet Compressor");
         let (back, _) =
             crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
