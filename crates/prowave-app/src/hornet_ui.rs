@@ -333,15 +333,13 @@ fn header(
     x += name_w + gap * 0.5;
     g.circle_filled(pos2(x, cy), 2.6, AMBER);
     x += gap * 0.5;
-    for dx in [0.0, 0.55] {
-        g.text(
-            pos2(x + dx, cy),
-            Align2::LEFT_CENTER,
-            &effect,
-            big.clone(),
-            TEXT,
-        );
-    }
+    g.text(
+        pos2(x, cy),
+        Align2::LEFT_CENTER,
+        &effect,
+        big.clone(),
+        Color32::WHITE,
+    );
     // The close button.
     let close = ui.interact(close_rect(o), id.with("close"), Sense::click());
     let cc = at(o, 985.0, 38.0);
@@ -653,15 +651,13 @@ fn groups(ui: &mut Ui, o: Pos2) {
         );
         let cx = (l + r) * 0.5;
         let cy = (top + bottom) * 0.5 - 1.0;
-        for dx in [0.0, 0.5] {
-            g.text(
-                pos2(cx + dx, cy),
-                Align2::CENTER_CENTER,
-                title,
-                FontId::proportional(10.4),
-                TEXT,
-            );
-        }
+        g.text(
+            pos2(cx, cy),
+            Align2::CENTER_CENTER,
+            title,
+            FontId::proportional(11.2),
+            TEXT,
+        );
     }
 }
 
@@ -728,15 +724,13 @@ fn dial_widget(
         g.circle_filled(c + vec2(-24.0, -22.0), 2.4, AMBER);
     }
     let value_text = crate::fx_ui::param_text(FxKind::FetComp, info, shown);
-    for dx in [0.0, 0.45] {
-        g.text(
-            at(o, dial.x, 624.0) + vec2(dx, 0.0),
-            Align2::CENTER_CENTER,
-            &value_text,
-            FontId::proportional(10.2),
-            if locked { FAINT } else { TEXT },
-        );
-    }
+    g.text(
+        at(o, dial.x, 624.0),
+        Align2::CENTER_CENTER,
+        &value_text,
+        FontId::proportional(10.8),
+        if locked { FAINT } else { TEXT },
+    );
     change
 }
 
