@@ -85,7 +85,7 @@ This is exhaustive. Based on Logic Pro 10.7 / 11.
 **Must clone all, with identical controls for preset compatibility:**
 
 **Dynamics:**
-- Compressor: Models Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET, Vintage Opto. Threshold, Ratio, Knee, Attack, Release, Auto Gain, Sidechain filter, Mix
+- Compressor: Models Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET (done as **Hornet Compressor**), Vintage Opto. Threshold, Ratio, Knee, Attack, Release, Auto Gain, Sidechain filter, Mix. Pedalboard compressor pedals: done as **Vortex Pulse**
 - Limiter, Adaptive Limiter, Multipressor (4-band compressor), Enveloper (transient shaper), Noise Gate, Expander, DeEsser 2, Surround Compressor
 
 **EQ:**
@@ -260,7 +260,8 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
    follow the project tempo), Flex Pitch (YIN, correct to key, MIDI from audio) and Groove Track
    (MIDI followers). Flex markers by mouse (dragged to stretch the sound, added with a
    double-click, removed with another) done 2026-11-11. Not done: per-note Flex Pitch editing,
-   audio followers.
+   audio followers. Polyphonic Flex Time and Flex Pitch moved to the Tideway vocoder on
+   2026-11-29, with Keep Formants.
    ✅ Hardening of that work (2026-10-24): the Flex sounds live in the user's config folder, are
    cleared after 14 days and keyed by the recording's size and date; a project file cannot ask
    for more than 4096 Flex markers or pitch moves; at most 4 Flex sounds are made at once; a file
@@ -420,6 +421,28 @@ limitations at the end of the section). Still open, in the order the work would 
   read by the port (`coefs:` lists and in-memory filters are); the file and sound-card backends,
   zita-convolver (it falls back to `fir_p`, as the original does without it) and the LADSPA
   frontend are not ported: Pro Wave has its own.
+- **Tracks ruler, Tideway, Hornet and Vortex Pulse (not released yet; 2026-11-28 and 29):**
+  - **Ruler (#217):** the Tracks area's ruler follows the zoom: bar numbers thin out when zoomed
+    out; zoomed in the beats get lines and numbers (short, then in full, "5.2"), then the 16th-note
+    divisions ("5.2.3"). A row of numbers shows only when its widest label fits.
+  - **Tideway (#218, #219, #221):** a second time and pitch method in `prowave-stretch`
+    next to WSOLA: **Undertow**, a phase-locked vocoder (streaming, factors changeable while it
+    runs, mid/side stereo), **Vowel Anchor** (formant keeping) and **Tideway** (the streaming
+    wrapper). Flex Time **Polyphonic** and every **Flex Pitch** move use it now (the other modes
+    keep WSOLA, whose attacks are sharper); right-click a region > Flex Pitch > **Keep Formants**
+    (saved with the project). A chord's note level wobbles under 5 % (WSOLA: up to 10 %) and a
+    voice moved up a fourth keeps its formants within 1.3 dB (16.6 dB off without). Ported to
+    Rust from a GPL-2.0-or-later library and compared with it on 14 cases. Not done: Flex Pitch
+    gain, drift and vibrato per note, and a Formant control in the Flex Pitch editor itself.
+  - **Hornet Compressor (#222, #223):** a FET-style peak compressor (Logic: Vintage FET) written
+    from scratch (a licence-free reference could not be ported): Input drives a fixed threshold,
+    Attack and Release 1 to 7, Ratio 4/8/12/20/All, Mix, Stereo Link, with its own faceplate
+    (curve, GR meter, three dial groups). Not done: Auto Gain, a sidechain filter and the other
+    Compressor models (Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage Opto).
+  - **Vortex Pulse (#224):** a compression sustainer pedal (Logic: the Pedalboard's compressor
+    pedals): Level, Tone, Attack, Sustain and a 1986 / Later VCA switch, drawn as the pedal. Ported
+    to Rust from a GPL-2.0-or-later program and compared with it on 14 cases (about -120 dB).
+    It adds about 2.6 % distortion and costs about 120 ns per stereo sample.
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
   used when a plug-in has no editor. Native editors on Windows are still not hosted.
@@ -547,15 +570,15 @@ test of all the features above on Windows and macOS.
 
 ### Phase 3: Flex & Smart Tempo (Weeks 19-24) — Logic's secret sauce
 - [ ] Smart Tempo Editor: detect tempo from audio (✅ one region, steady tempo), edit downbeats, multitrack analysis
-- [ ] Flex Time: Implement 5 modes - Slicing (use `aubio` onset detection), Rhythmic, Monophonic (use `rubberband` or `signalsmith`), Polyphonic (Elastique-like via `rubberband`), Tempophone, Speed
-- [ ] Flex Pitch: Pitch detection (YIN via `aubio` or `pitch-detection` crate), per-note editing, Gain, Drift, Vibrato, Formant
+- [ ] Flex Time: Implement 5 modes - Slicing (use `aubio` onset detection), Rhythmic, Monophonic (use `rubberband` or `signalsmith`), Polyphonic (done 2026-11-29 with the Tideway phase vocoder, not Elastique), Tempophone, Speed
+- [ ] Flex Pitch: Pitch detection (YIN via `aubio` or `pitch-detection` crate), per-note editing, Gain, Drift, Vibrato, Formant (Keep Formants for the whole region done 2026-11-29)
 - [ ] Groove Track: master track that other tracks follow (extract groove, apply)
 - [ ] Audio Track Editor integration
 - **DoD:** Import vocal, Flex Pitch correct to scale, Flex Time quantize to groove
 
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
 - [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
-- [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Pult EQ, Kestrel EQ, Compressor, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
+- [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Pult EQ, Kestrel EQ, Compressor, Hornet Compressor, Vortex Pulse, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
 - [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done): Track vs Region, Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
