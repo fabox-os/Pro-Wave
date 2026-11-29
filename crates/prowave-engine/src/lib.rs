@@ -24,6 +24,7 @@ mod flac;
 mod flex;
 mod fx;
 mod gain_smoothing;
+pub mod hornet;
 pub mod hydrogen;
 pub mod ir_file;
 pub mod kestrel_eq;

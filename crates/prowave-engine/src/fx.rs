@@ -8,6 +8,7 @@
 //! not finite is clamped, so a damaged project cannot make the output blow up.
 use crate::convolver::Convolver;
 use crate::dustbowl::DustState;
+use crate::hornet::HornetState;
 use crate::kestrel_eq::KestrelState;
 use crate::mosaic::MosaicState;
 use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
@@ -47,6 +48,8 @@ pub enum FxKind {
     Decimator,
     /// Dustbowl Lo-Fi: worn tape and dusty vinyl (see [`crate::dustbowl`]).
     LoFi,
+    /// Hornet Compressor: Pro Wave's FET-style peak compressor (see [`crate::hornet`]).
+    FetComp,
 }
 
 /// One parameter of an effect.
@@ -308,6 +311,17 @@ const DUSTBOWL_PARAMS: [ParamInfo; crate::dustbowl::idx::COUNT] = [
     p("Mix", 0.0, 100.0, 100.0, "%"),
     p("Output", -24.0, 12.0, 0.0, "dB"),
 ];
+/// Hornet Compressor's dials (see `hornet.rs`): Attack and Release run 1 to 7 (7 the fastest),
+/// Ratio is a selector (4:1, 8:1, 12:1, 20:1, All) and Stereo Link a switch.
+const HORNET_PARAMS: [ParamInfo; crate::hornet::idx::COUNT] = [
+    p("Input", -24.0, 24.0, 0.0, "dB"),
+    p("Output", -24.0, 24.0, 0.0, "dB"),
+    p("Attack", 1.0, 7.0, 4.0, ""),
+    p("Release", 1.0, 7.0, 4.0, ""),
+    p("Ratio", 0.0, 4.0, 0.0, ""),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Stereo Link", 0.0, 1.0, 1.0, ""),
+];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
     p("Gain", 0.0, 40.0, 12.0, "dB"),
@@ -518,7 +532,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 17] = [
+    pub const ALL: [FxKind; 18] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -536,6 +550,7 @@ impl FxKind {
         FxKind::KestrelEq,
         FxKind::Decimator,
         FxKind::LoFi,
+        FxKind::FetComp,
     ];
 
     /// The name the mixer shows in the slot.
@@ -559,6 +574,7 @@ impl FxKind {
             FxKind::KestrelEq => "Kestrel EQ",
             FxKind::Decimator => "Mosaic Decimator",
             FxKind::LoFi => "Dustbowl Lo-Fi",
+            FxKind::FetComp => "Hornet Compressor",
         }
     }
 
@@ -601,6 +617,7 @@ impl FxKind {
                 FxKind::Decimator
             }
             "dustbowl lo-fi" | "dustbowl" | "lo-fi" | "lofi" | "lo fi" => FxKind::LoFi,
+            "hornet compressor" | "hornet" | "fet compressor" | "vintage fet" => FxKind::FetComp,
             _ => return None,
         })
     }
@@ -626,6 +643,7 @@ impl FxKind {
             FxKind::KestrelEq => &KESTREL_PARAMS,
             FxKind::Decimator => &MOSAIC_PARAMS,
             FxKind::LoFi => &DUSTBOWL_PARAMS,
+            FxKind::FetComp => &HORNET_PARAMS,
         }
     }
 
@@ -1180,6 +1198,7 @@ enum State {
     KestrelEq(Box<KestrelState>),
     Mosaic(Box<MosaicState>),
     Dust(Box<DustState>),
+    Hornet(Box<HornetState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1249,6 +1268,7 @@ impl Fx {
             FxKind::KestrelEq => State::KestrelEq(Box::new(KestrelState::new())),
             FxKind::Decimator => State::Mosaic(Box::new(MosaicState::new())),
             FxKind::LoFi => State::Dust(Box::new(DustState::new(sr))),
+            FxKind::FetComp => State::Hornet(Box::new(HornetState::new(sr))),
         };
         let mut fx = Self {
             kind,
@@ -1436,6 +1456,7 @@ impl Fx {
             State::KestrelEq(s) => s.retune(&pr, sr),
             State::Mosaic(s) => s.retune(&pr, sr),
             State::Dust(s) => s.retune(&pr, sr),
+            State::Hornet(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1514,6 +1535,7 @@ impl Fx {
             State::MultiComp(c) if !self.bypass => c.reduction.iter().fold(0.0, |m, r| m.max(*r)),
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
+            State::Hornet(h) if !self.bypass => h.reduction_db(),
             _ => 0.0,
         }
     }
@@ -1701,6 +1723,7 @@ impl Fx {
             State::KestrelEq(s) => s.process(&pr, l, r),
             State::Mosaic(s) => s.process(l, r),
             State::Dust(s) => s.process(l, r),
+            State::Hornet(s) => s.process(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -1858,6 +1881,7 @@ impl Fx {
             State::KestrelEq(s) => s.reset(),
             State::Mosaic(s) => s.reset(),
             State::Dust(s) => s.reset(),
+            State::Hornet(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
