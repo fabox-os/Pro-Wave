@@ -3691,6 +3691,9 @@ dependencies = [
 [[package]]
 name = "prowave-stretch"
 version = "0.1.0"
+dependencies = [
+ "realfft",
+]
 
 [[package]]
 name = "prowave-vamp"

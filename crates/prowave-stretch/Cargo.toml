@@ -2,5 +2,8 @@
 name = "prowave-stretch"
 version = "0.1.0"
 edition = "2021"
-description = "Pro Wave: WSOLA time stretching and pitch shifting for audio regions"
+description = "Pro Wave: time stretching and pitch shifting for audio regions (WSOLA and the Tide phase-locked vocoder)"
 license = "GPL-3.0-or-later"
+
+[dependencies]
+realfft = "3"

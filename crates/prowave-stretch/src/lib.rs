@@ -7,6 +7,12 @@
 //! previous overlap most smoothly. [`shift_pitch`] stretches by the pitch ratio and resamples
 //! back to the original length.
 //!
+//! **Tideway** is the other method: [`Tideway`] streams audio through the **Undertow** engine
+//! ([`Undertow`], a phase-locked vocoder) with factors that can change while it runs, and its
+//! **Vowel Anchor** can keep the formants of a voice in place; [`tideway_stretch`] does a
+//! whole buffer. It keeps chords and dense mixes cleaner than
+//! WSOLA, which keeps sharper attacks, so it suits polyphonic material and pitch moves.
+//!
 //! Both functions work on interleaved samples for any channel count; stereo and multichannel
 //! files keep their channels in step because the similarity search uses a mono mix and the
 //! chosen offset is applied to every channel. The functions are offline; a streaming wrapper
@@ -28,6 +34,16 @@
 //! the stretch-then-resample pair would ask for an absurd intermediate length.
 
 use std::f64::consts::TAU;
+
+mod real_fft;
+mod ring_block;
+mod tideway;
+mod twister;
+mod undertow;
+mod vowel_anchor;
+
+pub use tideway::{tideway_stretch, Tideway, TidewaySettings, TidewaySource};
+pub use undertow::Undertow;
 
 /// The longest analysis frame, in frames per channel. Short inputs use a smaller window.
 const FRAME: usize = 1024;
