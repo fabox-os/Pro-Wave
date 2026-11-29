@@ -1,10 +1,12 @@
-//! Tideway against the original C++ stretcher it is ported from: every line of `golden/cases.txt` is run through both, and the
-//! results must agree to within rounding. `golden/gen.sh` writes the files.
+//! Tideway against the original C++ stretcher it is ported from: every line of
+//! `golden/cases.txt` is run through both, and the results must agree to within rounding. The
+//! expected results were made by running the original program on the inputs
+//! `golden/make_inputs.py` writes, when the port was made.
 //!
-//! The two use different FFTs (the original's pffft, realfft here), so the samples are not identical:
-//! the error is measured as the RMS of the difference over the RMS of the original. On the
-//! system the files were made on it is under -55 dB (mostly -70 to -105 dB); other systems'
-//! maths libraries add a little more.
+//! The two use different FFTs (the original's pffft, realfft here), so the samples are not
+//! identical: the error is measured as the RMS of the difference over the RMS of the original.
+//! On the system the files were made on it is under -55 dB (mostly -70 to -105 dB); other
+//! systems' maths libraries add a little more.
 
 use prowave_stretch::{tideway_stretch, TidewaySettings};
 use std::path::PathBuf;
