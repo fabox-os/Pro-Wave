@@ -3581,6 +3581,7 @@ dependencies = [
  "assert_no_alloc",
  "cpal",
  "memmap2",
+ "prowave-stretch",
  "rtrb",
  "rustysynth",
  "symphonia",
