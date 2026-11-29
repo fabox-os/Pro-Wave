@@ -8,6 +8,7 @@
 use crate::i18n::{tr, trf};
 use crate::model::HeaderPart;
 use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{
     context_click, context_menu, menu_title, popup_button, stroke, todo_item, BLUE, BTN_BG, TEXT,
@@ -3669,14 +3670,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         );
         gr.rect_filled(band, 2.0, CYCLE);
     }
-    let label_every = [1i64, 2, 4, 8, 16, 32]
-        .into_iter()
-        .find(|n| *n as f32 * v.bar_w >= 34.0)
-        .unwrap_or(64);
-    for bar in &bars {
-        let b = bar.bar0 as i64;
-        let x = x_of(bar.start);
-        let beat = bar.start;
+    // Bar numbers thin out when zoomed out; beats, then divisions, get lines and numbers when
+    // zoomed in (see `ruler_marks`).
+    let measure = |text: &str, size: f32| {
+        gr.layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT)
+            .size()
+            .x
+    };
+    for mark in ruler_marks(&bars, beat_px, &measure) {
+        let x = x_of(mark.beat);
+        if x < ruler.left() - 1.0 || x > ruler.right() + 1.0 {
+            continue;
+        }
+        let beat = mark.beat;
         let in_cycle = p.cycle && beat >= p.cycle_start && beat < p.cycle_end;
         let in_selection = selection.is_some_and(|(s0, s1)| beat >= s0 && beat < s1);
         let col = if in_cycle {
@@ -3686,32 +3692,27 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         } else {
             TEXT
         };
-        if b % label_every == 0 {
-            gr.line_segment(
-                [pos2(x, ruler.top() + 4.0), pos2(x, ruler.bottom())],
-                Stroke::new(1.0, col.gamma_multiply(0.7)),
-            );
+        // (top of the line, line strength, font size, number strength)
+        let (top, line, font, text) = match (mark.level, mark.label.is_some()) {
+            (MarkLevel::Bar, true) => (ruler.top() + 4.0, 0.7, BAR_FONT, 1.0),
+            (MarkLevel::Bar, false) => (ruler.bottom() - 7.0, 0.6, BAR_FONT, 1.0),
+            (MarkLevel::Beat, true) => (ruler.bottom() - 9.0, 0.5, BEAT_FONT, 0.75),
+            (MarkLevel::Beat, false) => (ruler.bottom() - 4.0, 0.45, BEAT_FONT, 0.75),
+            (MarkLevel::Division, true) => (ruler.bottom() - 6.0, 0.4, DIVISION_FONT, 0.55),
+            (MarkLevel::Division, false) => (ruler.bottom() - 2.5, 0.35, DIVISION_FONT, 0.55),
+        };
+        gr.line_segment(
+            [pos2(x, top), pos2(x, ruler.bottom())],
+            Stroke::new(1.0, col.gamma_multiply(line)),
+        );
+        if let Some(label) = mark.label {
             gr.text(
-                pos2(x + 3.0, ruler.top() + 4.0),
+                pos2(x + 3.0, ruler.top() + 4.0 + (BAR_FONT - font) * 0.5),
                 Align2::LEFT_TOP,
-                (b + 1).to_string(),
-                FontId::proportional(11.5),
-                col,
+                label,
+                FontId::proportional(font),
+                col.gamma_multiply(text),
             );
-        } else {
-            gr.line_segment(
-                [pos2(x, ruler.bottom() - 7.0), pos2(x, ruler.bottom())],
-                Stroke::new(1.0, col.gamma_multiply(0.6)),
-            );
-        }
-        if beat_px * bar.unit as f32 >= 10.0 {
-            for k in 1..bar.num {
-                let xb = x_of(bar.start + k as f64 * bar.unit);
-                gr.line_segment(
-                    [pos2(xb, ruler.bottom() - 4.0), pos2(xb, ruler.bottom())],
-                    Stroke::new(1.0, col.gamma_multiply(0.45)),
-                );
-            }
         }
     }
     // Upper half: click toggles cycle, drag sets it (snapped to bars). Lower half: locate.
