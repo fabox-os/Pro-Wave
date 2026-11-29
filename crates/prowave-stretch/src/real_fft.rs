@@ -1,5 +1,5 @@
-//! A real FFT of one size with its buffers made up front, so the Tide Vocoder and the Formant
-//! Keeper allocate nothing while they process. Neither direction is normalised, and the
+//! A real FFT of one size with its buffers made up front, so the Undertow engine and the Vowel
+//! Anchor allocate nothing while they process. Neither direction is normalised, and the
 //! spectrum holds `size / 2 + 1` bins with the DC and Nyquist bins real.
 
 use realfft::num_complex::Complex;

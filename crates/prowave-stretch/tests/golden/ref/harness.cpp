@@ -1,5 +1,5 @@
 // The original stretcher, run on raw 32-bit float input for the golden files (see gen.sh).
-// tide_ref <in.f32> <out.f32> <channels> <rate> <timeRatio> <pitchRatio> <formants 0|1> <outFrames>
+// original_ref <in.f32> <out.f32> <channels> <rate> <timeRatio> <pitchRatio> <formants 0|1> <outFrames>
 #include "StaffPadTimeAndPitch.h"
 #include <cstdio>
 #include <cstdlib>

@@ -1,13 +1,12 @@
-//! The Tide vocoder against the original C++ stretcher it is ported from (Audacity's
-//! `lib-time-and-pitch`): every line of `golden/cases.txt` is run through both, and the
+//! Tideway against the original C++ stretcher it is ported from: every line of `golden/cases.txt` is run through both, and the
 //! results must agree to within rounding. `golden/gen.sh` writes the files.
 //!
-//! The two use different FFTs (pffft there, realfft here), so the samples are not identical:
+//! The two use different FFTs (the original's pffft, realfft here), so the samples are not identical:
 //! the error is measured as the RMS of the difference over the RMS of the original. On the
 //! system the files were made on it is under -55 dB (mostly -70 to -105 dB); other systems'
 //! maths libraries add a little more.
 
-use prowave_stretch::{tide_stretch, TideSettings};
+use prowave_stretch::{tideway_stretch, TidewaySettings};
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -41,13 +40,13 @@ fn matches_the_original() {
             continue;
         }
         let (name, input, ch) = (w[0], w[1], w[2].parse::<usize>().expect("channels"));
-        let settings = TideSettings {
+        let settings = TidewaySettings {
             time_ratio: w[3].parse().expect("time"),
             pitch_ratio: w[4].parse().expect("pitch"),
             keep_formants: w[5] == "1",
         };
         let want = read_f32(name);
-        let got = tide_stretch(&read_f32(input), ch, 44_100, settings);
+        let got = tideway_stretch(&read_f32(input), ch, 44_100, settings);
         assert_eq!(got.len(), want.len(), "{name}: length");
         let diff: f64 = got
             .iter()
@@ -72,6 +71,6 @@ fn matches_the_original() {
 #[test]
 fn passes_through_untouched_at_no_change() {
     let input = read_f32("in_voice_2");
-    let out = tide_stretch(&input, 2, 44_100, TideSettings::default());
+    let out = tideway_stretch(&input, 2, 44_100, TidewaySettings::default());
     assert_eq!(out, input);
 }

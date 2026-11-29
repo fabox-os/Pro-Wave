@@ -1,4 +1,4 @@
-//! Formant Keeper: keeps the spectral envelope of a voice where it was when the Tide Vocoder
+//! Vowel Anchor: keeps the spectral envelope of a voice where it was when the Undertow engine
 //! moves the pitch, so a voice shifted up does not sound smaller (Logic: Flex Pitch's formant
 //! handling, and the Formant control of the pitch shifters).
 //!
@@ -7,8 +7,8 @@
 //! frequency axis by the pitch factor and the spectrum weighted by the ratio of the two, at
 //! most +20 dB. Above the part the resampling fills, the spectrum is left as it is.
 //!
-//! Ported from Audacity's `lib-time-and-pitch` (`FormantShifter`, by Matthieu Hodgkinson),
-//! GPL-2.0-or-later, here under GPL-3.0-or-later.
+//! Derived from Audacity's `lib-time-and-pitch` (GPL-2.0-or-later), ported to Rust and
+//! modified for Pro Wave in November 2026; used here under GPL-3.0-or-later.
 
 use crate::real_fft::{Cpx, RealFft};
 
@@ -18,7 +18,7 @@ pub(crate) const CUTOFF_QUEFRENCY: f64 = 0.002;
 /// 20 dB at most, which is all formants need and keeps noise from being blown up.
 const MAX_WEIGHT: f32 = 100.0;
 
-pub(crate) struct FormantKeeper {
+pub(crate) struct VowelAnchor {
     sample_rate: i32,
     cutoff_quefrency: f64,
     fft: RealFft,
@@ -29,10 +29,10 @@ pub(crate) struct FormantKeeper {
     resampled: Vec<f32>,
 }
 
-impl FormantKeeper {
+impl VowelAnchor {
     pub(crate) fn new(sample_rate: i32, cutoff_quefrency: f64, fft_size: usize) -> Self {
         let bins = fft_size / 2 + 1;
-        FormantKeeper {
+        VowelAnchor {
             sample_rate,
             cutoff_quefrency,
             fft: RealFft::new(fft_size),

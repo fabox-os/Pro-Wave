@@ -7,9 +7,10 @@
 //! previous overlap most smoothly. [`shift_pitch`] stretches by the pitch ratio and resamples
 //! back to the original length.
 //!
-//! The **Tide** vocoder ([`TideStream`], [`TideVocoder`], [`tide_stretch`]) is the other
-//! method: a phase-locked vocoder that streams, takes factors that change while it runs and
-//! can keep the formants of a voice in place. It keeps chords and dense mixes cleaner than
+//! **Tideway** is the other method: [`Tideway`] streams audio through the **Undertow** engine
+//! ([`Undertow`], a phase-locked vocoder) with factors that can change while it runs, and its
+//! **Vowel Anchor** can keep the formants of a voice in place; [`tideway_stretch`] does a
+//! whole buffer. It keeps chords and dense mixes cleaner than
 //! WSOLA, which keeps sharper attacks, so it suits polyphonic material and pitch moves.
 //!
 //! Both functions work on interleaved samples for any channel count; stereo and multichannel
@@ -34,17 +35,15 @@
 
 use std::f64::consts::TAU;
 
-mod formant_keeper;
 mod real_fft;
 mod ring_block;
-mod tide_stream;
-mod tide_vocoder;
+mod tideway;
 mod twister;
+mod undertow;
+mod vowel_anchor;
 
-pub use tide_stream::{
-    frame_size, is_pass_through, tide_stretch, TideSettings, TideSource, TideStream, MAX_CENTS,
-};
-pub use tide_vocoder::TideVocoder;
+pub use tideway::{tideway_stretch, Tideway, TidewaySettings, TidewaySource};
+pub use undertow::Undertow;
 
 /// The longest analysis frame, in frames per channel. Short inputs use a smaller window.
 const FRAME: usize = 1024;

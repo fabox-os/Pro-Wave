@@ -1,4 +1,4 @@
-//! Tide Stream: a [`TideVocoder`] that pulls its input from a source and returns stretched,
+//! Tideway: an [`Undertow`] engine that pulls its input from a source and returns stretched,
 //! pitch-shifted audio aligned with it, as a region or a clip plays (Logic: Flex Time
 //! Polyphonic and Flex Pitch on a region, Varispeed with pitch kept).
 //!
@@ -7,26 +7,23 @@
 //! off when the stream starts, so the first frame out is the first frame in. With no stretch
 //! and no pitch change the source is copied straight through.
 //!
-//! Ported from Audacity's `lib-time-and-pitch` (`StaffPadTimeAndPitch`, by Matthieu
-//! Hodgkinson), GPL-2.0-or-later, here under GPL-3.0-or-later.
+//! Derived from Audacity's `lib-time-and-pitch` (GPL-2.0-or-later), ported to Rust and
+//! modified for Pro Wave in November 2026; used here under GPL-3.0-or-later.
 
-use crate::formant_keeper::{FormantKeeper, CUTOFF_QUEFRENCY};
-use crate::tide_vocoder::TideVocoder;
+use crate::undertow::Undertow;
+use crate::vowel_anchor::{VowelAnchor, CUTOFF_QUEFRENCY};
 
 /// The block size the stream feeds and drains the engine in.
 const MAX_BLOCK: usize = 1024;
-/// The furthest pitch shift: an octave either way, in cents.
-pub const MAX_CENTS: i32 = 1200;
-
-/// Where a [`TideStream`] reads from: fills each channel of `out` with the next `frames`
+/// Where a [`Tideway`] reads from: fills each channel of `out` with the next `frames`
 /// frames (silence past the end).
-pub trait TideSource {
+pub trait TidewaySource {
     fn pull(&mut self, out: &mut [&mut [f32]], frames: usize);
 }
 
-/// How a [`TideStream`] moves the sound.
+/// How a [`Tideway`] moves the sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TideSettings {
+pub struct TidewaySettings {
     /// Output length over input length: 2 plays twice as long.
     pub time_ratio: f64,
     /// Frequency factor: 2 is an octave up.
@@ -35,9 +32,9 @@ pub struct TideSettings {
     pub keep_formants: bool,
 }
 
-impl Default for TideSettings {
+impl Default for TidewaySettings {
     fn default() -> Self {
-        TideSettings {
+        TidewaySettings {
             time_ratio: 1.0,
             pitch_ratio: 1.0,
             keep_formants: false,
@@ -45,38 +42,44 @@ impl Default for TideSettings {
     }
 }
 
-/// Whether `ratio` is close enough to 1 to copy the source straight through.
-pub fn is_pass_through(ratio: f64) -> bool {
-    (ratio - 1.0).abs() < 1e-6
+impl TidewaySettings {
+    /// The furthest [`Tideway::set_cents`] moves the pitch: an octave either way.
+    pub const MAX_CENTS: i32 = 1200;
+
+    /// Whether these settings change nothing, so the source is copied straight through: the
+    /// time ratio within a millionth of 1 and the pitch ratio exactly 1.
+    pub fn passes_through(&self) -> bool {
+        (self.time_ratio - 1.0).abs() < 1e-6 && self.pitch_ratio == 1.0
+    }
+
+    /// The engine's frame size at `sample_rate`: 4096 at 44.1 and 48 kHz (2048 with
+    /// formants kept), doubling per octave of sample rate (kept between 256 and 65536).
+    pub fn frame_size(&self, sample_rate: u32) -> usize {
+        let octaves = (f64::from(sample_rate.max(1)) / 44_100.0).log2().round() as i32;
+        let exponent = (if self.keep_formants { 11 } else { 12 } + octaves).clamp(8, 16);
+        1 << exponent
+    }
 }
 
-/// The engine's frame size at `sample_rate`: 4096 at 44.1 and 48 kHz (2048 with formants),
-/// doubling per octave of sample rate (kept between 256 and 65536).
-pub fn frame_size(sample_rate: u32, keep_formants: bool) -> usize {
-    let octaves = (f64::from(sample_rate.max(1)) / 44_100.0).log2().round() as i32;
-    let exponent = (if keep_formants { 11 } else { 12 } + octaves).clamp(8, 16);
-    1 << exponent
-}
-
-/// A stretching, pitch-shifting stream over a [`TideSource`].
+/// A stretching, pitch-shifting stream over a [`TidewaySource`].
 ///
-/// [`TideStream::render`] allocates nothing and can run on the audio thread. Building the
-/// engine does allocate: [`TideStream::new`], [`TideStream::set_keep_formants`] while it
-/// runs, and the first [`TideStream::set_cents`] of a stream that was passing through.
-pub struct TideStream<S: TideSource> {
+/// [`Tideway::render`] allocates nothing and can run on the audio thread. Building the
+/// engine does allocate: [`Tideway::new`], [`Tideway::set_keep_formants`] while it
+/// runs, and the first [`Tideway::set_cents`] of a stream that was passing through.
+pub struct Tideway<S: TidewaySource> {
     sample_rate: u32,
     channels: usize,
-    settings: TideSettings,
-    engine: Option<TideVocoder>,
+    settings: TidewaySettings,
+    engine: Option<Undertow>,
     source: S,
     buf: Vec<Vec<f32>>,
 }
 
-impl<S: TideSource> TideStream<S> {
+impl<S: TidewaySource> Tideway<S> {
     /// A stream of `channels` channels (1 or 2) at `sample_rate` reading from `source`.
-    pub fn new(sample_rate: u32, channels: usize, source: S, settings: TideSettings) -> Self {
+    pub fn new(sample_rate: u32, channels: usize, source: S, settings: TidewaySettings) -> Self {
         let channels = channels.clamp(1, 2);
-        let mut s = TideStream {
+        let mut s = Tideway {
             sample_rate,
             channels,
             settings,
@@ -84,13 +87,13 @@ impl<S: TideSource> TideStream<S> {
             source,
             buf: vec![vec![0.0; MAX_BLOCK]; channels],
         };
-        if !is_pass_through(settings.time_ratio) || settings.pitch_ratio != 1.0 {
+        if !settings.passes_through() {
             s.start_engine();
         }
         s
     }
 
-    pub fn settings(&self) -> TideSettings {
+    pub fn settings(&self) -> TidewaySettings {
         self.settings
     }
 
@@ -142,7 +145,7 @@ impl<S: TideSource> TideStream<S> {
 
     /// Moves the pitch by `cents` (limited to an octave either way).
     pub fn set_cents(&mut self, cents: i32) {
-        let cents = cents.clamp(-MAX_CENTS, MAX_CENTS);
+        let cents = cents.clamp(-TidewaySettings::MAX_CENTS, TidewaySettings::MAX_CENTS);
         self.settings.pitch_ratio = 2f64.powf(f64::from(cents) / 1200.0);
         // Once running, the engine stays even at no shift, so tweaking it does not glitch.
         match self.engine.as_mut() {
@@ -160,11 +163,10 @@ impl<S: TideSource> TideStream<S> {
     }
 
     fn start_engine(&mut self) {
-        let fft_size = frame_size(self.sample_rate, self.settings.keep_formants);
+        let fft_size = self.settings.frame_size(self.sample_rate);
         let keeper = (self.settings.keep_formants && self.settings.pitch_ratio != 1.0)
-            .then(|| FormantKeeper::new(self.sample_rate as i32, CUTOFF_QUEFRENCY, fft_size));
-        let mut engine =
-            TideVocoder::with_formants(fft_size, true, keeper, self.channels, MAX_BLOCK);
+            .then(|| VowelAnchor::new(self.sample_rate as i32, CUTOFF_QUEFRENCY, fft_size));
+        let mut engine = Undertow::with_formants(fft_size, true, keeper, self.channels, MAX_BLOCK);
         engine.set_factors(self.settings.time_ratio, self.settings.pitch_ratio);
         // Drop the latency, so the output starts with the input.
         let mut to_drop = engine
@@ -193,7 +195,7 @@ impl<S: TideSource> TideStream<S> {
 }
 
 /// Feeds the engine what it needs for its next analysis.
-fn feed_hop<S: TideSource>(engine: &mut TideVocoder, source: &mut S, buf: &mut [Vec<f32>]) {
+fn feed_hop<S: TidewaySource>(engine: &mut Undertow, source: &mut S, buf: &mut [Vec<f32>]) {
     let mut needed = engine.samples_to_next_hop();
     while needed > 0 {
         let n = needed.min(MAX_BLOCK);
@@ -216,7 +218,7 @@ fn feed_hop<S: TideSource>(engine: &mut TideVocoder, source: &mut S, buf: &mut [
 
 /// Needs no input yet has no output: can happen at extreme ratios, and recovers when the
 /// ratios change.
-fn stalled(engine: &TideVocoder) -> bool {
+fn stalled(engine: &Undertow) -> bool {
     engine.samples_to_next_hop() == 0 && engine.available() == 0
 }
 
@@ -227,7 +229,7 @@ struct InterleavedSource<'a> {
     pos: usize,
 }
 
-impl TideSource for InterleavedSource<'_> {
+impl TidewaySource for InterleavedSource<'_> {
     fn pull(&mut self, out: &mut [&mut [f32]], frames: usize) {
         let total = self.samples.len() / self.channels.max(1);
         for (ch, dst) in out.iter_mut().enumerate() {
@@ -247,11 +249,11 @@ impl TideSource for InterleavedSource<'_> {
 
 /// Stretches and pitch-shifts interleaved audio of 1 or 2 channels offline: the result has
 /// `round(frames * time_ratio)` frames and the same channel count.
-pub fn tide_stretch(
+pub fn tideway_stretch(
     input: &[f32],
     channels: usize,
     sample_rate: u32,
-    settings: TideSettings,
+    settings: TidewaySettings,
 ) -> Vec<f32> {
     let channels = channels.clamp(1, 2);
     let frames = input.len() / channels;
@@ -261,7 +263,7 @@ pub fn tide_stretch(
         channels,
         pos: 0,
     };
-    let mut stream = TideStream::new(sample_rate, channels, source, settings);
+    let mut stream = Tideway::new(sample_rate, channels, source, settings);
     let mut planar = vec![vec![0.0f32; out_frames]; channels];
     let mut done = 0;
     while done < out_frames {

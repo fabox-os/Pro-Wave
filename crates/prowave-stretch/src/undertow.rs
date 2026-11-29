@@ -1,4 +1,4 @@
-//! Tide Vocoder: time stretching and pitch shifting by any factors, which may change while it
+//! Undertow: time stretching and pitch shifting by any factors, which may change while it
 //! runs, with a phase-locked vocoder (Logic: the Polyphonic Flex Time mode and Flex Pitch).
 //!
 //! The input is resampled by the pitch factor (6-point Lagrange) into 4× overlapping Hann
@@ -10,17 +10,17 @@
 //! When the pitch goes down, the bins the resampling mirrors in from above Nyquist get random
 //! phases, so a mirrored harmonic series sounds like the noise it would be anyway.
 //!
-//! Push input with [`TideVocoder::feed`] ([`TideVocoder::samples_to_next_hop`] says how much
-//! makes progress) and pull what is ready with [`TideVocoder::retrieve`]. Nothing allocates
-//! after [`TideVocoder::new`].
+//! Push input with [`Undertow::feed`] ([`Undertow::samples_to_next_hop`] says how much
+//! makes progress) and pull what is ready with [`Undertow::retrieve`]. Nothing allocates
+//! after [`Undertow::new`].
 //!
-//! Ported from Audacity's `lib-time-and-pitch` (the StaffPad `TimeAndPitch` engine),
-//! GPL-2.0-or-later, here under GPL-3.0-or-later.
+//! Derived from Audacity's `lib-time-and-pitch` (GPL-2.0-or-later), ported to Rust and
+//! modified for Pro Wave in November 2026; used here under GPL-3.0-or-later.
 
-use crate::formant_keeper::FormantKeeper;
 use crate::real_fft::{Cpx, RealFft};
 use crate::ring_block::RingBlock;
 use crate::twister::Twister;
+use crate::vowel_anchor::VowelAnchor;
 
 /// Analysis frames overlap 4 times.
 const OVERLAP: i32 = 4;
@@ -29,10 +29,10 @@ const TWO_PI: f64 = std::f32::consts::TAU as f64;
 const PI_F32: f32 = std::f32::consts::PI;
 
 /// The pitch-and-time engine for one or two channels.
-pub struct TideVocoder {
+pub struct Undertow {
     fft_size: usize,
     reduce_imaging: bool,
-    formants: Option<FormantKeeper>,
+    formants: Option<VowelAnchor>,
     channels: usize,
     max_block: usize,
     bins: usize,
@@ -74,14 +74,14 @@ pub struct TideVocoder {
     troughs: Vec<usize>,
 }
 
-impl TideVocoder {
+impl Undertow {
     /// An engine with `fft_size`-sample frames (a power of two) for `channels` (1 or 2;
     /// more are treated as 2) channels, fed and drained at most `max_block` frames at a time.
     /// `formants`, when given, keeps the spectral envelope in place when the pitch moves.
     pub(crate) fn with_formants(
         fft_size: usize,
         reduce_imaging: bool,
-        formants: Option<FormantKeeper>,
+        formants: Option<VowelAnchor>,
         channels: usize,
         max_block: usize,
     ) -> Self {
@@ -99,7 +99,7 @@ impl TideVocoder {
             })
             .collect();
         let sq_window = cos_window.iter().map(|w| w * w).collect();
-        let mut v = TideVocoder {
+        let mut v = Undertow {
             fft_size,
             reduce_imaging,
             formants,
@@ -148,7 +148,7 @@ impl TideVocoder {
         v
     }
 
-    /// An engine without formant handling. See [`TideVocoder::with_formants`].
+    /// An engine without formant handling. See [`Undertow::with_formants`].
     pub fn new(fft_size: usize, channels: usize, max_block: usize) -> Self {
         Self::with_formants(fft_size, true, None, channels, max_block)
     }
@@ -167,7 +167,7 @@ impl TideVocoder {
         (self.exact_hop_a.ceil() as i32 - self.analysis_hop_counter + 1).max(0) as usize
     }
 
-    /// Output frames ready for [`TideVocoder::retrieve`].
+    /// Output frames ready for [`Undertow::retrieve`].
     pub fn available(&self) -> usize {
         self.available_out.max(0) as usize
     }
@@ -235,7 +235,7 @@ impl TideVocoder {
         (self.latency() as f32 * (time_stretch * coeff + (1.0 - coeff))) as usize
     }
 
-    /// Feeds `frames` frames of each channel in `input` (at most [`TideVocoder::max_block`]).
+    /// Feeds `frames` frames of each channel in `input` (at most [`Undertow::max_block`]).
     pub fn feed(&mut self, input: &[&[f32]], frames: usize) {
         let frames = frames.min(self.max_block);
         for ch in 0..self.channels {
@@ -285,8 +285,8 @@ impl TideVocoder {
         self.resample_read_pos = read_pos;
     }
 
-    /// Takes `frames` frames of each channel (at most [`TideVocoder::max_block`], and see
-    /// [`TideVocoder::available`]) into `output`.
+    /// Takes `frames` frames of each channel (at most [`Undertow::max_block`], and see
+    /// [`Undertow::available`]) into `output`.
     pub fn retrieve(&mut self, output: &mut [&mut [f32]], frames: usize) {
         let frames = frames.min(self.max_block);
         const CURVE: f32 = 4.0 * 4.0;

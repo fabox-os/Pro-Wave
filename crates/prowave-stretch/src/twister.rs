@@ -1,4 +1,4 @@
-//! The random numbers of the Tide Vocoder: a 32-bit Mersenne Twister with the uniform
+//! The random numbers of the Undertow engine: a 32-bit Mersenne Twister with the uniform
 //! distributions computed the way GNU libstdc++ computes them, so a stream that scrambles
 //! phases makes the same numbers as the C++ it is ported from.
 

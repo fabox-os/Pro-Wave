@@ -1,5 +1,5 @@
-//! A power-of-two ring of samples addressed relative to a moving zero position, as the Tide
-//! Vocoder uses for its input history, its overlap-add output and its window normalisation.
+//! A power-of-two ring of samples addressed relative to a moving zero position, as the Undertow
+//! engine uses for its input history, its overlap-add output and its window normalisation.
 //! Offsets may be negative (the past) or positive (the future); nothing checks for overlap.
 
 pub(crate) struct RingBlock {
