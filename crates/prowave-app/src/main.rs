@@ -63,6 +63,7 @@ mod recent_files;
 mod recorder;
 mod region_edit;
 mod rex_import;
+mod ruler_marks;
 mod sampler_load;
 mod score;
 mod score_export;
