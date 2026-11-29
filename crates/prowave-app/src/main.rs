@@ -27,6 +27,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
 mod i18n;
@@ -1788,6 +1789,12 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     let mut comp = Insert::new(FxKind::Compressor);
     comp.params[0] = -34.0;
     comp.params[1] = 6.0;
+    if kind == "hornet" {
+        // The Hornet Compressor's faceplate, with the Input up and a fast attack.
+        comp = Insert::new(FxKind::FetComp);
+        comp.params[prowave_engine::hornet::idx::INPUT] = 14.0;
+        comp.params[prowave_engine::hornet::idx::ATTACK] = 6.0;
+    }
     p.tracks[grand].inserts = vec![eq2, comp];
     let mut multi = Insert::new(FxKind::MultiEq);
     multi.params[..16].copy_from_slice(&[
@@ -1845,7 +1852,7 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
-        "fx" => app.ui.mixer.fx_window = Some((grand_t, 1)),
+        "fx" | "hornet" => app.ui.mixer.fx_window = Some((grand_t, 1)),
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),

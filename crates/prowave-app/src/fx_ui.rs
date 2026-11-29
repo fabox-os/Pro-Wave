@@ -141,6 +141,28 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, edited, edits, open);
         return;
     }
+    if insert.kind == FxKind::FetComp {
+        // Hornet Compressor has its own faceplate.
+        let name = if master {
+            tr("Stereo Out").to_string()
+        } else {
+            p.tracks[ti].name.clone()
+        };
+        #[allow(deprecated)]
+        let id = egui::Id::new(("hornet_window", ti, slot));
+        let out = crate::hornet_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &name,
+            reduction,
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
     let mut open = true;
     let title = if master {
         format!("{} · {}", tr("Stereo Out"), insert.label())
@@ -839,7 +861,7 @@ fn param_knob(
 }
 
 /// A parameter's value with the units the effect uses (and names for mode switches).
-fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
+pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
     if kind == FxKind::Filter && info.name == "Mode" {
         return ["Low Pass", "High Pass", "Band Pass"][(v.round() as usize).min(2)].to_string();
     }
