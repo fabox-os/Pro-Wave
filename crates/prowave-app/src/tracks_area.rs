@@ -1217,6 +1217,7 @@ enum CtxAction {
     FlexMode(usize, usize, prowave_engine::FlexMode),
     Flex(usize, usize, crate::flex_edit::Command),
     FlexRemove(usize, usize),
+    FlexKeepFormants(usize, usize),
     RepeatRegion,
     LocatorsByRegion,
     DeleteRegion,
@@ -1274,6 +1275,7 @@ fn region_items(
     muted: bool,
     folder: Option<bool>,
     generated: bool,
+    keep_formants: Option<bool>,
     ti: usize,
     ri: usize,
     picked: &mut Option<CtxAction>,
@@ -1412,6 +1414,16 @@ fn region_items(
                 CtxAction::Flex(ti, ri, crate::flex_edit::Command::MidiFromPitch),
                 picked,
             );
+            // Only a region with a Flex edit has pitch moves to keep the formants of.
+            if let Some(keep) = keep_formants {
+                ui.separator();
+                let label = if keep {
+                    tr("Let Formants Follow Pitch")
+                } else {
+                    tr("Keep Formants")
+                };
+                pick(ui, label, "", CtxAction::FlexKeepFormants(ti, ri), picked);
+            }
         });
         pick(
             ui,
@@ -1583,6 +1595,10 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
         }
         CtxAction::Flex(t, r, command) => crate::flex_edit::start(p, s, t, r, command),
         CtxAction::FlexRemove(t, r) => s.flex.remove_later(t, r),
+        CtxAction::FlexKeepFormants(t, r) => {
+            crate::flex_edit::toggle_keep_formants(p, t, r);
+            p.song_rev += 1;
+        }
         CtxAction::RepeatRegion => repeat_selected(p, v),
         CtxAction::LocatorsByRegion => set_locators_by_region(p, v),
         CtxAction::DeleteRegion => delete_selected(p, v),
@@ -3284,6 +3300,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             );
             let folder_open = p.tracks[ti].regions[ri].folder.as_ref().map(|f| f.open);
             let generated = p.tracks[ti].regions[ri].generated.is_some();
+            let keep_formants = p.tracks[ti].regions[ri]
+                .audio
+                .as_ref()
+                .and_then(|a| a.flex.as_ref())
+                .map(|f| f.keep_formants);
             let shown = v.shot_menu == Some((ti, Some(ri)));
             crate::widgets::context_menu_shown(&resp, shown, |ui| {
                 region_items(
@@ -3292,6 +3313,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     muted,
                     folder_open,
                     generated,
+                    keep_formants,
                     ti,
                     ri,
                     &mut picked,

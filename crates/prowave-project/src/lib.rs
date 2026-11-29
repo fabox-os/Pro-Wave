@@ -136,6 +136,9 @@ pub struct FlexDoc {
     pub markers: Vec<[f64; 2]>,
     /// Flex Pitch: [start, end] (seconds from the region's start) and semitones.
     pub pitch: Vec<FlexPitchDoc>,
+    /// Flex Pitch keeps the formants of a voice in place (older files: off, the formants
+    /// move with the pitch).
+    pub keep_formants: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
