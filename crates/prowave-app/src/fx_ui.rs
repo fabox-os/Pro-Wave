@@ -68,7 +68,8 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::MultiComp
         | FxKind::Gate
         | FxKind::Limiter
-        | FxKind::FetComp => (Family::Dynamics, "Dynamics", DYN_AMBER),
+        | FxKind::FetComp
+        | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
         FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time", TIME_BLUE),
         FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi => {
@@ -160,6 +161,15 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             &name,
             reduction,
         );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::VortexPulse {
+        // Vortex Pulse is a pedal: its window is the pedal's face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("vortex_window", ti, slot));
+        let out =
+            crate::vortex_ui::window(ctx, &insert, track, slot, p.position_beats, id, reduction);
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
@@ -660,7 +670,13 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
-        FxKind::Amp | FxKind::Reverb | FxKind::Plugin | FxKind::Decimator | FxKind::LoFi => {}
+        // The pedal has its own window, which does not come through here.
+        FxKind::Amp
+        | FxKind::Reverb
+        | FxKind::Plugin
+        | FxKind::Decimator
+        | FxKind::LoFi
+        | FxKind::VortexPulse => {}
     }
 }
 
@@ -879,6 +895,9 @@ pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
         if let Some(text) = hornet_text(info.name, v) {
             return text;
         }
+    }
+    if kind == FxKind::VortexPulse && info.name == "VCA" {
+        return prowave_engine::vortex_pulse::VCA_NAMES[usize::from(v >= 0.5)].to_string();
     }
     if kind == FxKind::Decimator && info.name == "Bits" {
         return if v >= 23.5 {

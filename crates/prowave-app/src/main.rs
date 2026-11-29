@@ -97,6 +97,7 @@ mod undo;
 mod undo_history;
 mod updater;
 mod vamp;
+mod vortex_ui;
 mod widgets;
 mod window_chrome;
 
@@ -1789,6 +1790,12 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     let mut comp = Insert::new(FxKind::Compressor);
     comp.params[0] = -34.0;
     comp.params[1] = 6.0;
+    if kind == "vortex" {
+        // The Vortex Pulse pedal, with a good deal of Sustain.
+        comp = Insert::new(FxKind::VortexPulse);
+        comp.params[prowave_engine::vortex_pulse::idx::SUSTAIN] = 7.0;
+        comp.params[prowave_engine::vortex_pulse::idx::LEVEL] = 7.0;
+    }
     if kind == "hornet" {
         // The Hornet Compressor's faceplate, with the Input up and a fast attack.
         comp = Insert::new(FxKind::FetComp);
@@ -1852,7 +1859,7 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
-        "fx" | "hornet" => app.ui.mixer.fx_window = Some((grand_t, 1)),
+        "fx" | "hornet" | "vortex" => app.ui.mixer.fx_window = Some((grand_t, 1)),
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),

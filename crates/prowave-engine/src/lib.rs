@@ -44,6 +44,7 @@ mod soundfont;
 mod synth;
 mod tempo_map;
 mod triple;
+pub mod vortex_pulse;
 #[cfg(windows)]
 mod wasapi;
 

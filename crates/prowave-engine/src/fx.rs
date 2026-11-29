@@ -13,6 +13,7 @@ use crate::kestrel_eq::KestrelState;
 use crate::mosaic::MosaicState;
 use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
 use crate::pult_eq::PultState;
+use crate::vortex_pulse::VortexState;
 use std::f32::consts::{PI, TAU};
 
 /// Most parameters one effect has.
@@ -50,6 +51,8 @@ pub enum FxKind {
     LoFi,
     /// Hornet Compressor: Pro Wave's FET-style peak compressor (see [`crate::hornet`]).
     FetComp,
+    /// Vortex Pulse: a compression sustainer pedal (see [`crate::vortex_pulse`]).
+    VortexPulse,
 }
 
 /// One parameter of an effect.
@@ -322,6 +325,15 @@ const HORNET_PARAMS: [ParamInfo; crate::hornet::idx::COUNT] = [
     p("Mix", 0.0, 100.0, 100.0, "%"),
     p("Stereo Link", 0.0, 1.0, 1.0, ""),
 ];
+/// Vortex Pulse's dials (see `vortex_pulse.rs`): four pots from 0 to 10, noon at 5, and the
+/// VCA switch (0 is the 1986 part, 1 the later one).
+const VORTEX_PARAMS: [ParamInfo; crate::vortex_pulse::idx::COUNT] = [
+    p("Level", 0.0, 10.0, 5.0, ""),
+    p("Tone", 0.0, 10.0, 5.0, ""),
+    p("Attack", 0.0, 10.0, 5.0, ""),
+    p("Sustain", 0.0, 10.0, 5.0, ""),
+    p("VCA", 0.0, 1.0, 0.0, ""),
+];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
     p("Gain", 0.0, 40.0, 12.0, "dB"),
@@ -532,7 +544,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 18] = [
+    pub const ALL: [FxKind; 19] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -551,6 +563,7 @@ impl FxKind {
         FxKind::Decimator,
         FxKind::LoFi,
         FxKind::FetComp,
+        FxKind::VortexPulse,
     ];
 
     /// The name the mixer shows in the slot.
@@ -575,6 +588,7 @@ impl FxKind {
             FxKind::Decimator => "Mosaic Decimator",
             FxKind::LoFi => "Dustbowl Lo-Fi",
             FxKind::FetComp => "Hornet Compressor",
+            FxKind::VortexPulse => "Vortex Pulse",
         }
     }
 
@@ -618,6 +632,9 @@ impl FxKind {
             }
             "dustbowl lo-fi" | "dustbowl" | "lo-fi" | "lofi" | "lo fi" => FxKind::LoFi,
             "hornet compressor" | "hornet" | "fet compressor" | "vintage fet" => FxKind::FetComp,
+            "vortex pulse" | "vortex" | "compression sustainer" | "sustainer" => {
+                FxKind::VortexPulse
+            }
             _ => return None,
         })
     }
@@ -644,6 +661,7 @@ impl FxKind {
             FxKind::Decimator => &MOSAIC_PARAMS,
             FxKind::LoFi => &DUSTBOWL_PARAMS,
             FxKind::FetComp => &HORNET_PARAMS,
+            FxKind::VortexPulse => &VORTEX_PARAMS,
         }
     }
 
@@ -1199,6 +1217,7 @@ enum State {
     Mosaic(Box<MosaicState>),
     Dust(Box<DustState>),
     Hornet(Box<HornetState>),
+    Vortex(Box<VortexState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1269,6 +1288,7 @@ impl Fx {
             FxKind::Decimator => State::Mosaic(Box::new(MosaicState::new())),
             FxKind::LoFi => State::Dust(Box::new(DustState::new(sr))),
             FxKind::FetComp => State::Hornet(Box::new(HornetState::new(sr))),
+            FxKind::VortexPulse => State::Vortex(Box::new(VortexState::new(sr))),
         };
         let mut fx = Self {
             kind,
@@ -1457,6 +1477,7 @@ impl Fx {
             State::Mosaic(s) => s.retune(&pr, sr),
             State::Dust(s) => s.retune(&pr, sr),
             State::Hornet(s) => s.retune(&pr, sr),
+            State::Vortex(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1536,6 +1557,7 @@ impl Fx {
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
             State::Hornet(h) if !self.bypass => h.reduction_db(),
+            State::Vortex(v) if !self.bypass => v.reduction_db(),
             _ => 0.0,
         }
     }
@@ -1724,6 +1746,7 @@ impl Fx {
             State::Mosaic(s) => s.process(l, r),
             State::Dust(s) => s.process(l, r),
             State::Hornet(s) => s.process(l, r),
+            State::Vortex(s) => s.process(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -1882,6 +1905,7 @@ impl Fx {
             State::Mosaic(s) => s.reset(),
             State::Dust(s) => s.reset(),
             State::Hornet(s) => s.reset(),
+            State::Vortex(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
