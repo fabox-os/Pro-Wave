@@ -21,8 +21,8 @@
 //! with its own detector. A full-scale signal is one volt, and the output can rise above it
 //! when Level is high.
 //!
-//! Derived from Dataforte's Iron Lung (GPL-2.0-or-later, 2026), ported to Rust and modified for
-//! Pro Wave in November 2026; used here under GPL-3.0-or-later. The sample loop follows the
+//! Derived from a GPL-2.0-or-later program (GPL-2.0-or-later, 2026), ported to Rust and modified
+//! for Pro Wave in November 2026; used here under GPL-3.0-or-later. The sample loop follows the
 //! original's computation step by step, and the tests compare it with the original's output.
 //!
 //! Everything is allocation free, adds no delay and is safe for any parameter value.
