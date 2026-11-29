@@ -7,6 +7,11 @@
 //! previous overlap most smoothly. [`shift_pitch`] stretches by the pitch ratio and resamples
 //! back to the original length.
 //!
+//! The **Tide** vocoder ([`TideStream`], [`TideVocoder`], [`tide_stretch`]) is the other
+//! method: a phase-locked vocoder that streams, takes factors that change while it runs and
+//! can keep the formants of a voice in place. It keeps chords and dense mixes cleaner than
+//! WSOLA, which keeps sharper attacks, so it suits polyphonic material and pitch moves.
+//!
 //! Both functions work on interleaved samples for any channel count; stereo and multichannel
 //! files keep their channels in step because the similarity search uses a mono mix and the
 //! chosen offset is applied to every channel. The functions are offline; a streaming wrapper
@@ -28,6 +33,18 @@
 //! the stretch-then-resample pair would ask for an absurd intermediate length.
 
 use std::f64::consts::TAU;
+
+mod formant_keeper;
+mod real_fft;
+mod ring_block;
+mod tide_stream;
+mod tide_vocoder;
+mod twister;
+
+pub use tide_stream::{
+    frame_size, is_pass_through, tide_stretch, TideSettings, TideSource, TideStream, MAX_CENTS,
+};
+pub use tide_vocoder::TideVocoder;
 
 /// The longest analysis frame, in frames per channel. Short inputs use a smaller window.
 const FRAME: usize = 1024;

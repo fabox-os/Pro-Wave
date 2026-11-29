@@ -1,0 +1,15 @@
+# name            input       channels  time  pitch  formants
+chord_slow        in_chord_1  1         1.5   1      0
+chord_fast        in_chord_2  2         0.7   1      0
+chord_up          in_chord_1  1         1     1.26   0
+chord_down        in_chord_2  2         1     0.8    0
+chord_both        in_chord_1  1         1.2   0.9    0
+chord_formant_up  in_chord_1  1         1     1.33   1
+noise_slow        in_noise_2  2         1.5   1      0
+noise_down        in_noise_2  2         1     0.8    0
+noise_formants    in_noise_2  2         0.8   0.75   1
+voice_up          in_voice_1  1         1     1.26   0
+voice_formant_up  in_voice_1  1         1     1.33   1
+voice_formant_dn  in_voice_2  2         0.8   0.75   1
+voice_both        in_voice_2  2         1.2   0.9    0
+same              in_voice_2  2         1     1      0
