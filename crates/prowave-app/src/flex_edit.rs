@@ -27,6 +27,9 @@ pub struct FlexEdit {
     pub markers: Vec<WarpPoint>,
     /// Flex Pitch: stretches of the result (seconds from the region's start) moved in pitch.
     pub pitch: Vec<PitchShift>,
+    /// Flex Pitch keeps the formants of a voice where they were, so a voice moved up does not
+    /// sound smaller (for voices: on a plain tone a big move down sounds worse with it).
+    pub keep_formants: bool,
     /// The recording the edit starts from (the region's `file` is the result).
     pub original: AudioFile,
     /// The [`FlexEdit::fingerprint`] the region's `file` was made for (0: not made yet).
@@ -39,6 +42,7 @@ impl FlexEdit {
             mode,
             markers: Vec::new(),
             pitch: Vec::new(),
+            keep_formants: false,
             original,
             rendered: 0,
         }
@@ -73,6 +77,7 @@ impl FlexEdit {
             mix(p.end.to_bits());
             mix(u64::from(p.semitones.to_bits()));
         }
+        mix(u64::from(self.keep_formants));
         h.max(1)
     }
 
@@ -212,6 +217,19 @@ pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
     match &mut a.flex {
         Some(f) => f.mode = mode,
         None => a.flex = Some(FlexEdit::new(a.file.clone(), mode)),
+    }
+}
+
+/// Turns Flex Pitch's formant keeping on or off for a region with a Flex edit.
+pub fn toggle_keep_formants(p: &mut Project, t: usize, r: usize) {
+    if let Some(f) = p
+        .tracks
+        .get_mut(t)
+        .and_then(|t| t.regions.get_mut(r))
+        .and_then(|r| r.audio.as_mut())
+        .and_then(|a| a.flex.as_mut())
+    {
+        f.keep_formants = !f.keep_formants;
     }
 }
 
@@ -776,13 +794,8 @@ fn render(edit: &FlexEdit, fingerprint: u64) -> Result<AudioFile, String> {
     let pitched = if edit.pitch.is_empty() {
         timed
     } else {
-        // Pitch moves keep the time; Polyphonic material keeps its longer window.
-        let mode = if edit.mode == FlexMode::Polyphonic {
-            FlexMode::Polyphonic
-        } else {
-            FlexMode::Monophonic
-        };
-        prowave_engine::shift_pitch(&timed, sr, &edit.pitch, mode)
+        // Pitch moves keep the time; every mode moves pitch with Tideway.
+        prowave_engine::shift_pitch_keeping(&timed, sr, &edit.pitch, edit.keep_formants)
     };
     prowave_engine::write_wav(&path, &pitched, sr).map_err(|e| e.to_string())?;
     AudioFile::open(&path).map_err(|e| e.to_string())
