@@ -105,6 +105,7 @@ fn flex_from_doc(d: &prowave_project::FlexDoc, original: AudioFile) -> crate::fl
     crate::flex_edit::FlexEdit {
         markers,
         pitch,
+        keep_formants: d.keep_formants,
         ..crate::flex_edit::FlexEdit::new(original, mode)
     }
 }
@@ -617,6 +618,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                                     semitones: p.semitones,
                                 })
                                 .collect(),
+                            keep_formants: f.keep_formants,
                         }
                     }),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
@@ -2035,6 +2037,7 @@ pub(crate) mod tests {
                 .as_mut()
                 .unwrap();
             f.markers = crate::flex_edit::markers_from([(0.1, 0.15), (0.3, 0.32)]);
+            f.keep_formants = true;
             f.pitch = vec![prowave_engine::PitchShift {
                 start: 0.0,
                 end: 0.2,
@@ -2056,6 +2059,7 @@ pub(crate) mod tests {
         assert_eq!((f.markers[1].src, f.markers[1].dst), (0.3, 0.32));
         assert_eq!(f.pitch.len(), 1);
         assert_eq!(f.pitch[0].semitones, -1.5);
+        assert!(f.keep_formants, "Keep Formants is saved");
         // The recording was saved (not the made file), and the sound is made again.
         assert_eq!(a.file.path, f.original.path);
         assert_eq!(f.rendered, 0);
@@ -2313,6 +2317,7 @@ pub(crate) mod tests {
                     semitones: 1.0,
                 },
             ],
+            keep_formants: false,
         };
         let f = flex_from_doc(&doc, original);
         assert_eq!(f.mode, prowave_engine::FlexMode::default());
