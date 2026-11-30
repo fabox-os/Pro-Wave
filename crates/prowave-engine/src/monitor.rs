@@ -48,6 +48,7 @@ impl InputFeed {
 
     /// Frames waiting in the ring, for tests.
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn waiting_frames(&self) -> usize {
         self.ring.slots() / self.channels
     }
