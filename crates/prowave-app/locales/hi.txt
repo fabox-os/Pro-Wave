@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = बाउंस नहीं हो �
 Plug-in UI: = प्लग-इन UI:
 Sliders = स्लाइडर
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = स्लाइडर पोर्टेबल डिफ़ॉल्ट है। एडिटर प्लग-इन की अपनी विंडो का उपयोग करता है, जहाँ समर्थित है।
+Slipstream = Slipstream
+Monitor in the output's own callback = आउटपुट के अपने कॉलबैक में मॉनिटर करें
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = आउटपुट डिवाइस के इनपुट को उसी Core Audio कॉलबैक में पढ़ता है जिसमें बाहर जाने वाली ध्वनि होती है, इसलिए मॉनिटरिंग में ड्रिफ़्ट नहीं होता। सिस्टम के डिफ़ॉल्ट आउटपुट का उपयोग करता है। शुरू न हो पाए तो सामान्य आउटपुट इस्तेमाल होता है।

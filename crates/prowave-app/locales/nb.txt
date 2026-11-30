@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = kan ikke bounce: ingen lydutgang
 Plug-in UI: = Plug-in-grensesnitt:
 Sliders = Skyvere
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Skyvere er den portable standarden. Editor bruker plug-inens eget vindu der det støttes.
+Slipstream = Slipstream
+Monitor in the output's own callback = Monitorer i utgangens egen callback
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Leser inngangen til utgangsenheten i samme Core Audio-callback som lyden som går ut, slik at monitoreringen ikke driver. Bruker systemets standardutgang. Hvis den ikke kan starte, brukes den vanlige utgangen.

@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = tidak dapat bounce: tidak ada output a
 Plug-in UI: = UI plug-in:
 Sliders = Slider
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Slider adalah default portabel. Editor menggunakan jendela sendiri dari plug-in jika didukung.
+Slipstream = Slipstream
+Monitor in the output's own callback = Pantau di callback milik output
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Membaca input perangkat output dalam callback Core Audio yang sama dengan suara keluar, sehingga pemantauan tidak mengalami drift. Memakai output default sistem. Jika tidak bisa dimulai, output biasa dipakai.

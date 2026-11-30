@@ -214,6 +214,21 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             });
             ui.end_row();
 
+            if cfg!(target_os = "macos") {
+                row_label(ui, tr("Slipstream"));
+                let mut on = prefs.slipstream;
+                if ui
+                    .checkbox(&mut on, tr("Monitor in the output's own callback"))
+                    .on_hover_text(tr(
+                        "Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used.",
+                    ))
+                    .changed()
+                {
+                    request = Some(prefs.with_slipstream(on));
+                }
+                ui.end_row();
+            }
+
             row_label(ui, tr("Resulting Latency"));
             match info.as_ref().and_then(|i| i.latency_ms()) {
                 Some(ms) => ui.label(trf("Output {} ms", &[&format!("{ms:.1}")])),
@@ -361,6 +376,7 @@ mod tests {
         s.audio_prefs = AudioPrefs {
             device: Some("desk".into()),
             buffer: Some(128),
+            slipstream: false,
         };
         s.audio_devices = vec![
             OutputDevice {

@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = 无法导出：没有音频输出
 Plug-in UI: = 插件界面：
 Sliders = 滑块
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = 推子是便携式默认设置。编辑器在受支持时使用插件自身的窗口。
+Slipstream = Slipstream
+Monitor in the output's own callback = 在输出自己的回调中监听
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = 在与输出声音相同的 Core Audio 回调中读取输出设备的输入，因此监听不会漂移。使用系统默认输出。如果无法启动，则使用常规输出。

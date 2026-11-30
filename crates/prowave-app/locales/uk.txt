@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = неможливо зробити бо
 Plug-in UI: = Інтерфейс плагіна:
 Sliders = Повзунки
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Повзунки є портативним типовим налаштуванням. Редактор використовує власне вікно плагіна, де це підтримується.
+Slipstream = Slipstream
+Monitor in the output's own callback = Моніторинг у власному колбеку виходу
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Зчитує вхід пристрою виводу в тому самому колбеку Core Audio, що й вихідний звук, тож моніторинг не дрейфує. Використовує типовий вихід системи. Якщо його не вдається запустити, використовується звичайний вихід.

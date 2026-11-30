@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = Bounce nicht möglich: keine Audioausg
 Plug-in UI: = Plug-in-Oberfläche:
 Sliders = Regler
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Regler ist die portable Standardeinstellung. Editor verwendet das eigene Fenster des Plug-ins, sofern unterstützt.
+Slipstream = Slipstream
+Monitor in the output's own callback = Im eigenen Callback des Ausgangs abhören
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Liest den Eingang des Ausgabegeräts im selben Core-Audio-Callback wie den ausgehenden Ton, sodass das Monitoring ohne Drift läuft. Verwendet den Standardausgang des Systems. Lässt er sich nicht starten, wird der übliche Ausgang verwendet.

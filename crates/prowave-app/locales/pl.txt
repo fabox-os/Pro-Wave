@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = nie można zrobić bounce: brak wyjśc
 Plug-in UI: = Interfejs wtyczki:
 Sliders = Suwaki
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Suwaki są przenośnym domyślnym ustawieniem. Edytor używa własnego okna wtyczki, jeśli jest obsługiwane.
+Slipstream = Slipstream
+Monitor in the output's own callback = Monitoruj we własnym callbacku wyjścia
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Odczytuje wejście urządzenia wyjściowego w tym samym callbacku Core Audio co dźwięk wychodzący, więc monitorowanie nie dryfuje. Używa domyślnego wyjścia systemu. Jeśli nie da się go uruchomić, używane jest zwykłe wyjście.

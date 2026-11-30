@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = bounce ei onnistu: ei äänilähtöä
 Plug-in UI: = Plug-in-käyttöliittymä:
 Sliders = Liukusäätimet
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = Liukusäätimet on siirrettävä oletus. Editor käyttää laajennuksen omaa ikkunaa, jos se on tuettu.
+Slipstream = Slipstream
+Monitor in the output's own callback = Kuuntele ulostulon omassa callbackissa
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Lukee ulostulolaitteen sisääntulon samassa Core Audio -callbackissa kuin lähtevän äänen, joten monitorointi ei ajelehdi. Käyttää järjestelmän oletusulostuloa. Jos se ei käynnisty, käytetään tavallista ulostuloa.

@@ -948,3 +948,6 @@ cannot bounce: there is no audio output = バウンスできません: オーデ
 Plug-in UI: = プラグイン UI：
 Sliders = スライダー
 Sliders is the portable default. Editor uses the plug-in's own window where supported. = スライダーは移植可能な既定設定です。エディターは、対応している場合、プラグイン自身のウィンドウを使用します。
+Slipstream = Slipstream
+Monitor in the output's own callback = 出力自身のコールバックでモニタリング
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = 出力デバイスの入力を、出力される音と同じCore Audioコールバックで読み取るため、モニタリングにドリフトがありません。システムの既定の出力を使います。開始できない場合は通常の出力を使います。
