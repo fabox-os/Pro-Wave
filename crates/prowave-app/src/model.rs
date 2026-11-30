@@ -12,6 +12,9 @@ pub enum TrackKind {
     Instrument,
     Audio,
     Drummer,
+    /// Aria: a sung line. Its regions hold notes and words; the voice (Cantor) sings them, and
+    /// the sound it makes plays in place of the notes (see `aria_track.rs`).
+    Aria,
     Bus,
     Output,
     /// Auxiliary channel strip: gets its sound from a bus, so it has no regions.
@@ -109,6 +112,8 @@ pub struct Region {
     pub params: RegionParams,
     /// A Pattern or Drummer region: the settings its `notes` are made from.
     pub generated: Option<Generated>,
+    /// A region of an Aria track: the words and the voice that sing its notes.
+    pub aria: Option<crate::aria_voice::AriaPart>,
 }
 
 /// What makes the notes of a Pattern or Drummer region (see `pattern.rs`).
@@ -841,6 +846,7 @@ impl Track {
             TrackKind::Folder => (Color32::from_rgb(0x88, 0x8c, 0x98), None),
             TrackKind::Vca => (Color32::from_rgb(0x9a, 0x6c, 0xd0), None),
             TrackKind::ExternalMidi => (Color32::from_rgb(0xd0, 0x84, 0x3c), None),
+            TrackKind::Aria => (Color32::from_rgb(0xd0, 0x5a, 0x8a), None),
             TrackKind::Bus | TrackKind::Output => (Color32::from_rgb(0x7a, 0x4f, 0xc0), None),
         };
         Self {
@@ -1151,6 +1157,7 @@ impl Project {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1666,6 +1673,7 @@ impl Project {
             TrackKind::Folder => format!("Folder {n}"),
             TrackKind::Vca => format!("VCA {n}"),
             TrackKind::ExternalMidi => format!("External MIDI {n}"),
+            TrackKind::Aria => format!("Aria {n}"),
             TrackKind::Bus => format!("Bus {n}"),
             TrackKind::Output => format!("Output {n}"),
         };
@@ -1821,6 +1829,7 @@ impl Project {
             audio: None,
             params: RegionParams::default(),
             generated: Some(Generated::new(source)),
+            aria: None,
         });
         let ri = track.regions.len() - 1;
         self.regenerate(ti, ri);
@@ -1844,6 +1853,7 @@ impl Project {
             audio: None,
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         self.song_rev += 1;
         Some(track.regions.len() - 1)
@@ -1869,6 +1879,7 @@ impl Project {
             audio: None,
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         let ri = track.regions.len() - 1;
         self.song_rev += 1;
@@ -2778,6 +2789,7 @@ mod tests {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: Some(test_audio()),
                 params: RegionParams::default(),
             });

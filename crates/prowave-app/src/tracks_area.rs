@@ -4320,6 +4320,7 @@ mod flex_marker_tests {
             }),
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         p.tracks.push(track);
         p

@@ -377,6 +377,10 @@ fn mixes(p: &Project) -> Vec<Mix> {
 /// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
 /// velocity limits) applied non-destructively, as Logic does on playback.
 pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
+    // An Aria track's notes are sung (its regions' sound plays); they are not played.
+    if t.kind == TrackKind::Aria {
+        return Vec::new();
+    }
     let (rp, tp) = (r.params, t.params);
     r.notes
         .iter()
@@ -1486,6 +1490,7 @@ mod tests {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1723,6 +1728,7 @@ mod tests {
                 audio: None,
                 params: RegionParams::default(),
                 generated: None,
+                aria: None,
             });
         }
         let c = song_controls(&p);

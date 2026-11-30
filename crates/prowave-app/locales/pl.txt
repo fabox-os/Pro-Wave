@@ -962,6 +962,7 @@ Clear = Wyczyść
 Slipstream = Slipstream
 Monitor in the output's own callback = Monitoruj we własnym callbacku wyjścia
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Odczytuje wejście urządzenia wyjściowego w tym samym callbacku Core Audio co dźwięk wychodzący, więc monitorowanie nie dryfuje. Używa domyślnego wyjścia systemu. Jeśli nie da się go uruchomić, używane jest zwykłe wyjście.
+<<<<<<< HEAD
 The target is longer than 15 minutes = Cel jest dłuższy niż 15 minut
 The target is too short = Cel jest za krótki
 The reference is longer than 15 minutes = Referencja jest dłuższa niż 15 minut
@@ -1001,3 +1002,20 @@ Cannot write {}: {} = Nie można zapisać {}: {}
 Added {} as a new track = Dodano {} jako nową ścieżkę
 Saved {} = Zapisano {}
 Capstone… = Capstone…
+=======
+Aria = Aria
+Select a region of an Aria track to write its words and shape its voice. = Wybierz region ścieżki Aria, aby napisać jego tekst i ukształtować głos.
+la la la = la la la
+Singing… = Śpiewanie…
+No notes yet: draw some in the Piano Roll. = Brak jeszcze nut: narysuj je w Piano Roll.
+Ready = Gotowe
+Aria: cannot make the sound: {} = Aria: nie można utworzyć dźwięku: {}
+{} notes. One word to a note; + sings the word's next syllable, - holds the vowel. = {} nut. Jedno słowo na nutę; + śpiewa następną sylabę słowa, - przedłuża samogłoskę.
+Female = Kobiecy
+Child = Dziecięcy
+Vibrato Depth = Głębokość vibrato
+Vibrato Rate = Szybkość vibrato
+Breathiness = Przydech
+Brightness = Jasność
+Ring = Pierścień
+>>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))

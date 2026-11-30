@@ -962,6 +962,7 @@ Clear = I-clear
 Slipstream = Slipstream
 Monitor in the output's own callback = I-monitor sa sariling callback ng output
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Binabasa ang input ng output device sa parehong Core Audio callback ng lumalabas na tunog, kaya walang drift ang monitoring. Gumagamit ng default na output ng system. Kung hindi ito makapagsimula, ginagamit ang karaniwang output.
+<<<<<<< HEAD
 The target is longer than 15 minutes = Mas mahaba sa 15 minuto ang target
 The target is too short = Masyadong maikli ang target
 The reference is longer than 15 minutes = Mas mahaba sa 15 minuto ang reference
@@ -1001,3 +1002,20 @@ Cannot write {}: {} = Hindi maisulat ang {}: {}
 Added {} as a new track = Naidagdag ang {} bilang bagong track
 Saved {} = Na-save ang {}
 Capstone… = Capstone…
+=======
+Aria = Aria
+Select a region of an Aria track to write its words and shape its voice. = Pumili ng region ng Aria track para isulat ang mga salita nito at hubugin ang boses nito.
+la la la = la la la
+Singing… = Kumakanta…
+No notes yet: draw some in the Piano Roll. = Wala pang nota: gumuhit ng ilan sa Piano Roll.
+Ready = Handa
+Aria: cannot make the sound: {} = Aria: hindi magawa ang tunog: {}
+{} notes. One word to a note; + sings the word's next syllable, - holds the vowel. = {} nota. Isang salita bawat nota; + kinakanta ang susunod na pantig ng salita, - pinapanatili ang patinig.
+Female = Babae
+Child = Bata
+Vibrato Depth = Lalim ng Vibrato
+Vibrato Rate = Bilis ng Vibrato
+Breathiness = Hangin
+Brightness = Liwanag
+Ring = Ring
+>>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))

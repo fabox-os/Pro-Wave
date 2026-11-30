@@ -43,6 +43,8 @@ pub enum TrackKindDoc {
     Vca,
     /// External MIDI: plays its notes on a MIDI port and channel instead of in the app.
     ExternalMidi,
+    /// Aria: a sung line (notes and words, sung by the voice engine).
+    Aria,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -124,6 +126,23 @@ pub struct RegionDoc {
     pub drummer: Option<DrummerDoc>,
     /// Flex Time and Flex Pitch edits of an audio region (`audio` is then the recording).
     pub flex: Option<FlexDoc>,
+    /// A region of an Aria track: the words and the voice that sing its notes.
+    pub aria: Option<AriaDoc>,
+}
+
+/// The words and the voice of a region of an Aria track (the sound is made again from them
+/// when the project opens).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AriaDoc {
+    pub lyrics: String,
+    pub female: f32,
+    pub child: f32,
+    pub vibrato_depth: f32,
+    pub vibrato_rate: f32,
+    pub breathiness: f32,
+    pub brightness: f32,
+    pub ring: f32,
 }
 
 /// The Flex edit of an audio region.

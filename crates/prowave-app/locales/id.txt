@@ -962,6 +962,7 @@ Clear = Hapus
 Slipstream = Slipstream
 Monitor in the output's own callback = Pantau di callback milik output
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Membaca input perangkat output dalam callback Core Audio yang sama dengan suara keluar, sehingga pemantauan tidak mengalami drift. Memakai output default sistem. Jika tidak bisa dimulai, output biasa dipakai.
+<<<<<<< HEAD
 The target is longer than 15 minutes = Target lebih panjang dari 15 menit
 The target is too short = Target terlalu pendek
 The reference is longer than 15 minutes = Referensi lebih panjang dari 15 menit
@@ -1001,3 +1002,20 @@ Cannot write {}: {} = Tidak dapat menulis {}: {}
 Added {} as a new track = {} ditambahkan sebagai trek baru
 Saved {} = {} disimpan
 Capstone… = Capstone…
+=======
+Aria = Aria
+Select a region of an Aria track to write its words and shape its voice. = Pilih region trek Aria untuk menulis liriknya dan membentuk suaranya.
+la la la = la la la
+Singing… = Bernyanyi…
+No notes yet: draw some in the Piano Roll. = Belum ada nada: gambar beberapa di Piano Roll.
+Ready = Siap
+Aria: cannot make the sound: {} = Aria: tidak dapat membuat suara: {}
+{} notes. One word to a note; + sings the word's next syllable, - holds the vowel. = {} nada. Satu kata per nada; + menyanyikan suku kata berikutnya, - menahan vokal.
+Female = Wanita
+Child = Anak
+Vibrato Depth = Kedalaman Vibrato
+Vibrato Rate = Kecepatan Vibrato
+Breathiness = Desah
+Brightness = Kecerahan
+Ring = Ring
+>>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))
