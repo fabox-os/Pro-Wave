@@ -34,6 +34,7 @@ mod i18n;
 mod import;
 mod inspector;
 mod ir_files;
+mod lantern;
 mod library;
 mod logicx;
 mod logicx_import;
@@ -248,6 +249,8 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
+    /// Window > Lantern: the MIDI ports and what goes through them.
+    pub lantern: lantern::Lantern,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
@@ -342,6 +345,7 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
+            lantern: lantern::Lantern::default(),
             show_drum_machine: None,
             drum_pad: 0,
             drum_held: None,
@@ -1463,6 +1467,7 @@ impl eframe::App for App {
             .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
+        lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
@@ -1860,6 +1865,10 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.bottom = Bottom::Mixer;
     match kind {
         "fx" | "hornet" | "vortex" => app.ui.mixer.fx_window = Some((grand_t, 1)),
+        "lantern" => {
+            app.ui.lantern.open = true;
+            lantern::demo();
+        }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),

@@ -94,10 +94,12 @@ impl ClockIn {
             return;
         };
         let tx = self.tx.clone();
+        let seen_as = name.to_string();
         match input.connect(
             &port,
             "prowave-clock-in",
             move |at_us, msg, _| {
+                crate::lantern::record(crate::lantern::Dir::In, &seen_as, msg);
                 if msg.is_empty() || msg.len() > 3 {
                     return;
                 }

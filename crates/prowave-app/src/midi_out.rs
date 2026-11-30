@@ -142,8 +142,19 @@ impl Sink for Port {
 /// Opens the sink of a port by name (`None` if it is not there).
 pub type Opener = Box<dyn FnMut(&str) -> Option<Box<dyn Sink>> + Send>;
 
+/// A message asked for by hand (Lantern's test note), waiting for its time.
+struct Manual {
+    port: String,
+    bytes: Vec<u8>,
+    due: Instant,
+}
+
+/// The most hand-made messages waiting at once; more are dropped.
+const MAX_MANUAL: usize = 512;
+
 /// The sending thread and the routes it follows.
 pub struct MidiOut {
+    manual: Arc<Mutex<Vec<Manual>>>,
     routes: Arc<Mutex<Vec<Route>>>,
     mtc_port: Arc<Mutex<Option<String>>>,
     clock_port: Arc<Mutex<Option<String>>>,
@@ -177,7 +188,9 @@ impl MidiOut {
         let clock_port = Arc::new(Mutex::new(None));
         let panic = Arc::new(AtomicU32::new(0));
         let stop = Arc::new(AtomicBool::new(false));
+        let manual = Arc::new(Mutex::new(Vec::new()));
         let ports = Ports {
+            manual: manual.clone(),
             routes: routes.clone(),
             mtc: mtc_port.clone(),
             clock: clock_port.clone(),
@@ -188,6 +201,7 @@ impl MidiOut {
             .spawn(move || Sender::new(queues, ports, pa, s, open).run())
             .ok();
         Self {
+            manual,
             routes,
             mtc_port,
             clock_port,
@@ -229,6 +243,38 @@ impl MidiOut {
     pub fn panic(&self) {
         self.panic.fetch_add(1, Ordering::AcqRel);
     }
+
+    /// Sends `bytes` to `port` after `delay` (a message by hand, not from a track).
+    pub fn send_later(&self, port: &str, bytes: &[u8], delay: Duration) {
+        if let Ok(mut queue) = self.manual.lock() {
+            if queue.len() < MAX_MANUAL {
+                queue.push(Manual {
+                    port: port.to_string(),
+                    bytes: bytes.to_vec(),
+                    due: Instant::now() + delay,
+                });
+            }
+        }
+    }
+
+    /// A test note on `channel` (1-16) of `port`: middle C, a quarter of a second.
+    pub fn test_note(&self, port: &str, channel: u8) {
+        self.send_later(port, &message(true, channel, 60, 100), Duration::ZERO);
+        self.send_later(
+            port,
+            &message(false, channel, 60, 0),
+            Duration::from_millis(250),
+        );
+    }
+
+    /// All Sound Off and All Notes Off on all 16 channels of `port`.
+    pub fn all_notes_off(&self, port: &str) {
+        for channel in 1..=16 {
+            for bytes in panic_messages(channel) {
+                self.send_later(port, &bytes, Duration::ZERO);
+            }
+        }
+    }
 }
 
 impl Drop for MidiOut {
@@ -242,6 +288,7 @@ impl Drop for MidiOut {
 
 /// What the app tells the sender, shared with it: the routes and the three ports.
 struct Ports {
+    manual: Arc<Mutex<Vec<Manual>>>,
     routes: Arc<Mutex<Vec<Route>>>,
     mtc: Arc<Mutex<Option<String>>>,
     clock: Arc<Mutex<Option<String>>>,
@@ -306,6 +353,7 @@ impl Sender {
             while let Ok(m) = self.clock_queue.pop() {
                 self.send_clock(m);
             }
+            self.send_manual();
             std::thread::sleep(POLL);
         }
         self.release_all();
@@ -468,12 +516,34 @@ impl Sender {
         }
     }
 
+    /// Sends the messages asked for by hand whose time has come.
+    fn send_manual(&mut self) {
+        let now = Instant::now();
+        let due: Vec<Manual> = match self.ports.manual.lock() {
+            Ok(mut queue) if queue.iter().any(|m| m.due <= now) => {
+                let (due, wait) = std::mem::take(&mut *queue)
+                    .into_iter()
+                    .partition(|m| m.due <= now);
+                *queue = wait;
+                due
+            }
+            _ => return,
+        };
+        for m in due {
+            self.write(&m.port, &m.bytes);
+        }
+    }
+
     /// Sends `bytes` to `port`, opening it when needed. Returns whether it went out.
     fn write(&mut self, port: &str, bytes: &[u8]) -> bool {
-        match self.connection(port) {
+        let sent = match self.connection(port) {
             Some(sink) => sink.send(bytes),
             None => false,
+        };
+        if sent {
+            crate::lantern::record(crate::lantern::Dir::Out, port, bytes);
         }
+        sent
     }
 
     /// The open connection to `port`, opening it when needed (and again every few seconds
@@ -571,6 +641,7 @@ mod tests {
                 clock: clock_rx,
             },
             Ports {
+                manual: Arc::new(Mutex::new(Vec::new())),
                 routes: shared.clone(),
                 mtc: Arc::new(Mutex::new(None)),
                 clock: Arc::new(Mutex::new(None)),
@@ -580,6 +651,108 @@ mod tests {
             open,
         );
         (sender, tx, log, shared, panic)
+    }
+
+    /// The producers of a running sender's queues: the sender stops reading when they drop.
+    type Producers = (
+        rtrb::Producer<MidiOutEvent>,
+        rtrb::Producer<MtcMessage>,
+        rtrb::Producer<ClockMessage>,
+    );
+
+    /// A sender running as a thread, whose ports are recorders into `log`.
+    fn running(log: &Log) -> (MidiOut, Producers) {
+        let (nt, nr) = rtrb::RingBuffer::new(8);
+        let (mt, mr) = rtrb::RingBuffer::new(8);
+        let (ct, cr) = rtrb::RingBuffer::new(8);
+        let l = log.clone();
+        let open: Opener = Box::new(move |name: &str| {
+            Some(Box::new(Rec {
+                port: name.to_string(),
+                log: l.clone(),
+            }) as Box<dyn Sink>)
+        });
+        let out = MidiOut::start_with(
+            Queues {
+                notes: nr,
+                mtc: mr,
+                clock: cr,
+            },
+            open,
+        );
+        (out, (nt, mt, ct))
+    }
+
+    /// Waits (up to 3 s) until the log holds `count` messages, and returns them.
+    fn wait_for(log: &Log, count: usize) -> Vec<(String, Vec<u8>)> {
+        let until = Instant::now() + Duration::from_secs(3);
+        while log.lock().map(|l| l.len()).unwrap_or(0) < count && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        log.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_test_note_goes_out_now_and_ends_a_quarter_second_later() {
+        let log: Log = Arc::new(StdMutex::new(Vec::new()));
+        let (out, _producers) = running(&log);
+        let began = Instant::now();
+        out.test_note("Lantern test synth", 3);
+        let sent = wait_for(&log, 2);
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(
+            sent[0],
+            ("Lantern test synth".to_string(), vec![0x92, 60, 100])
+        );
+        assert_eq!(
+            sent[1],
+            ("Lantern test synth".to_string(), vec![0x82, 60, 0])
+        );
+        // Middle C is on at once and off a quarter of a second after.
+        assert!(
+            began.elapsed() >= Duration::from_millis(240),
+            "{:?}",
+            began.elapsed()
+        );
+        // What went out is in Lantern's list, in words.
+        let seen = crate::lantern::recent();
+        assert!(seen.iter().any(|e| e.port == "Lantern test synth"
+            && crate::lantern::describe(&e.bytes, e.len) == "Note On C3 velocity 100, channel 3"));
+    }
+
+    #[test]
+    fn all_notes_off_goes_to_every_channel_of_the_port() {
+        let log: Log = Arc::new(StdMutex::new(Vec::new()));
+        let (out, _producers) = running(&log);
+        out.all_notes_off("Lantern all off");
+        let sent = wait_for(&log, 32);
+        assert_eq!(sent.len(), 32);
+        for channel in 0..16u8 {
+            for number in [120u8, 123] {
+                assert!(
+                    sent.iter()
+                        .any(|(p, b)| p == "Lantern all off" && b == &[0xb0 | channel, number, 0]),
+                    "channel {} controller {number}",
+                    channel + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_hand_made_queue_is_bounded() {
+        let log: Log = Arc::new(StdMutex::new(Vec::new()));
+        let (out, _producers) = running(&log);
+        for _ in 0..MAX_MANUAL + 100 {
+            out.send_later("Lantern far away", &[0x90, 60, 1], Duration::from_secs(600));
+        }
+        let waiting = out.manual.lock().map(|q| q.len()).unwrap_or(0);
+        assert_eq!(waiting, MAX_MANUAL);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            log.lock().map(|l| l.is_empty()).unwrap_or(false),
+            "none is due yet"
+        );
     }
 
     fn ev(track: u16, on: bool, pitch: u8) -> MidiOutEvent {
@@ -856,6 +1029,7 @@ mod tests {
                 clock: clock_rx,
             },
             Ports {
+                manual: Arc::new(Mutex::new(Vec::new())),
                 routes,
                 mtc: Arc::new(Mutex::new(None)),
                 clock: Arc::new(Mutex::new(Some(name.clone()))),
@@ -967,6 +1141,7 @@ mod tests {
                 clock: clock_rx,
             },
             Ports {
+                manual: Arc::new(Mutex::new(Vec::new())),
                 routes: Arc::new(Mutex::new(vec![route("Synth", 1)])),
                 mtc: Arc::new(Mutex::new(None)),
                 clock: Arc::new(Mutex::new(Some("Clock Box".into()))),
