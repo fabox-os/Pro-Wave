@@ -156,15 +156,6 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
     let o = rect.min;
     let frame = span(o, 47.0, 50.0, 1953.0, 1038.0);
     let round = CornerRadius::same(12);
-    // The glow round the window.
-    for (grow, a) in [(10.0, 10), (6.0, 18), (3.0, 30)] {
-        g.rect_stroke(
-            frame.expand(grow),
-            CornerRadius::same(12 + grow as u8),
-            Stroke::new(2.0, Color32::from_rgba_unmultiplied(0x3d, 0x8b, 0xff, a)),
-            StrokeKind::Outside,
-        );
-    }
     gradient(
         g,
         frame,
