@@ -164,6 +164,69 @@ fn the_mixer_effect_tunes_and_reports_its_delay() {
     assert!(silent.iter().all(|s| s.abs() < 1e-6));
 }
 
+/// Output Gain scales the corrected sound, and the window's reading says what pitch was heard
+/// and what note was aimed at.
+#[test]
+fn output_gain_scales_the_sound_and_the_pitch_is_read() {
+    use crate::fx::{Fx, FxKind};
+    let x = voice(&vec![hz_of(57.0 + 0.2); RATE as usize], RATE as f32);
+    let run = |gain_db: f32| {
+        let mut params = FxKind::Plumbline.defaults();
+        params[1] = key_scale::SCALE_CHROMATIC as f32;
+        params[3] = 0.0;
+        params[15] = gain_db;
+        let mut fx = Fx::new(FxKind::Plumbline, params, false, RATE as f32);
+        let y: Vec<f32> = x.iter().map(|v| fx.process(*v, *v).0).collect();
+        (y, fx)
+    };
+    let (flat, fx) = run(0.0);
+    let (quiet, _) = run(-6.0);
+    let tail = |y: &[f32]| {
+        let t = &y[RATE as usize / 2..];
+        (t.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / t.len() as f64).sqrt()
+    };
+    let ratio = tail(&quiet) / tail(&flat);
+    assert!((ratio - 0.501).abs() < 0.02, "-6 dB is half: {ratio}");
+    // 220 Hz sung 20 cents sharp: heard 57.2, aimed at 57, made 57.
+    let Some([heard, made, aimed]) = fx.pitch_reading() else {
+        panic!("a pitch corrector reads");
+    };
+    assert!((heard - 57.2).abs() < 0.1, "{heard}");
+    assert_eq!(aimed, 57.0);
+    assert!((made - 57.0).abs() < 0.1, "{made}");
+    // A bypassed one, and any other effect, read nothing.
+    let mut off = Fx::new(
+        FxKind::Plumbline,
+        FxKind::Plumbline.defaults(),
+        true,
+        RATE as f32,
+    );
+    off.process(0.0, 0.0);
+    assert!(off.pitch_reading().is_none());
+    assert!(
+        Fx::new(FxKind::Delay, FxKind::Delay.defaults(), false, RATE as f32)
+            .pitch_reading()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_preset_is_applied_to_the_mixers_settings_and_found_again() {
+    let mut v = crate::fx::FxKind::Plumbline.defaults();
+    v[0] = 10.0;
+    assert!(preset_of_mixer(&v).is_none(), "the defaults are no preset");
+    for p in &PRESETS {
+        apply_preset_mixer(p, &mut v);
+        assert_eq!(
+            preset_of_mixer(&v).map(|q| q.name),
+            Some(p.name),
+            "{}",
+            p.name
+        );
+        assert_eq!(v[0], 10.0, "the key is kept");
+    }
+}
+
 #[test]
 fn hard_tune_flattens_vibrato() {
     // A3 with a 5.5 Hz vibrato of +-40 cents (wider would cross into the next note).

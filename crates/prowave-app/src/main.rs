@@ -60,6 +60,7 @@ mod plugin_manager;
 mod plugin_picker;
 mod plugin_ui_prefs;
 mod plugins;
+mod plumbline_ui;
 mod project_io;
 mod project_settings;
 mod recent_files;
@@ -1404,6 +1405,7 @@ impl eframe::App for App {
                 tracks: sync.track_meters(self.project.tracks.len()),
                 reduction: sync.gain_reduction(self.project.tracks.len()),
                 fx_input: sync.fx_inputs(self.project.tracks.len()),
+                pitch: sync.pitches(self.project.tracks.len()),
                 master_reduction: sync.master_fx_meters().0,
                 master_fx_input: sync.master_fx_meters().1,
                 master: sync.master_peaks(),
@@ -1830,6 +1832,13 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
         comp.params[prowave_engine::vortex_pulse::idx::SUSTAIN] = 7.0;
         comp.params[prowave_engine::vortex_pulse::idx::LEVEL] = 7.0;
     }
+    if kind == "plumbline" {
+        // Plumbline in A minor, retuning in 35 ms.
+        comp = Insert::new(FxKind::Plumbline);
+        comp.params[0] = 10.0;
+        comp.params[1] = 2.0;
+        comp.params[3] = 35.0;
+    }
     if kind == "hornet" {
         // The Hornet Compressor's faceplate, with the Input up and a fast attack.
         comp = Insert::new(FxKind::FetComp);
@@ -1893,7 +1902,7 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
-        "fx" | "hornet" | "vortex" => app.ui.mixer.fx_window = Some((grand_t, 1)),
+        "fx" | "hornet" | "vortex" | "plumbline" => app.ui.mixer.fx_window = Some((grand_t, 1)),
         "lantern" => {
             app.ui.lantern.open = true;
             lantern::demo();

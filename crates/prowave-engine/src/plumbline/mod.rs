@@ -182,7 +182,9 @@ pub const VOICE: usize = 14;
 pub const AMOUNT: usize = 15;
 pub const MIX: usize = 16;
 pub const OVERRIDE: usize = 17;
-pub const COUNT: usize = 18;
+/// The level after the correction, in dB.
+pub const OUTPUT_GAIN: usize = 18;
+pub const COUNT: usize = 19;
 
 /// Target choices.
 pub const TARGET_SCALE: i32 = 0;
@@ -224,6 +226,7 @@ pub static PARAMS: [Param; COUNT] = [
     knob("Amount", 0, 100, 100, "%"),
     knob("Mix", 0, 100, 100, "%"),
     knob("Pitch Override", 0, 12700, 0, "note"),
+    knob("Output Gain", -24, 12, 0, "dB"),
 ];
 
 /// The presets: the parameters each sets (the key, scale, target and override are kept).
@@ -328,6 +331,7 @@ pub fn value_text(k: usize, v: i32) -> String {
         TRANSPOSE => format!("{v:+} st"),
         VOICE => VOICE_NAMES[v.clamp(0, 3) as usize].into(),
         OVERRIDE => override_text(v),
+        OUTPUT_GAIN => format!("{v:+} dB"),
         _ => v.to_string(),
     }
 }
@@ -474,6 +478,8 @@ pub struct Plumbline {
     held: f32,
     last_target: f32,
     correction: f32,
+    /// The output gain now (linear), moving to the one the parameter asks for.
+    out_gain: f32,
     vibrato_phase: f32,
     // The transport: the beat when the block began, beats per sample, playing, and how far
     // into the block the effect is.
@@ -529,6 +535,7 @@ impl Plumbline {
             held: 0.0,
             last_target: f32::NAN,
             correction: 0.0,
+            out_gain: 1.0,
             vibrato_phase: 0.0,
             beat: 0.0,
             beats_per_sample: 0.0,
@@ -552,6 +559,13 @@ impl Plumbline {
     /// How often the pitch logic runs, in samples.
     pub fn hop(&self) -> usize {
         self.hop
+    }
+
+    /// What the effect last heard and made: the pitch heard, the pitch made and the note aimed
+    /// at (MIDI notes with a fraction; NaN while the sound is not voiced).
+    pub fn reading(&self) -> [f32; 3] {
+        let (a, b, c) = self.meter.read();
+        [a, b, c]
     }
 
     /// The meters' readings.
@@ -718,6 +732,9 @@ impl Plumbline {
     fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
         self.take_targets();
         let mix = self.v[MIX] as f32 / 100.0;
+        let want_gain = 10f32.powf(self.v[OUTPUT_GAIN] as f32 / 20.0);
+        // About 5 ms to the new gain, so turning the knob does not click.
+        let glide = 1.0 - (-1.0 / (0.005 * self.rate_f)).exp();
         for i in 0..l.len().min(r.len()) {
             let (x, y) = (l[i], r[i]);
             self.tracker.push(0.5 * (x + y));
@@ -728,8 +745,9 @@ impl Plumbline {
             }
             let (wl, wr) = self.psola.process(x, y);
             let (dl, dr) = self.psola.dry();
-            l[i] = mix * wl + (1.0 - mix) * dl;
-            r[i] = mix * wr + (1.0 - mix) * dr;
+            self.out_gain += (want_gain - self.out_gain) * glide;
+            l[i] = (mix * wl + (1.0 - mix) * dl) * self.out_gain;
+            r[i] = (mix * wr + (1.0 - mix) * dr) * self.out_gain;
         }
         self.block_pos += l.len();
     }
@@ -764,7 +782,7 @@ impl Plumbline {
 
 /// How many of the parameters the mixer's effect has: all but the target, the MIDI track and
 /// the pitch override, which need the app's remote.
-pub const MIXER_PARAMS: usize = 15;
+pub const MIXER_PARAMS: usize = 16;
 
 /// Which of [`PARAMS`] each of the mixer's parameters is, in the mixer's order.
 const MIXER_MAP: [usize; MIXER_PARAMS] = [
@@ -783,6 +801,7 @@ const MIXER_MAP: [usize; MIXER_PARAMS] = [
     VOICE,
     AMOUNT,
     MIX,
+    OUTPUT_GAIN,
 ];
 
 /// A copy has the same settings and none of the sound heard so far (an effect in a copied
@@ -801,6 +820,30 @@ impl std::fmt::Debug for Plumbline {
             .field("values", &self.v)
             .finish()
     }
+}
+
+/// The mixer's parameters with the preset `preset` applied (the key and scale are kept).
+pub fn apply_preset_mixer(preset: &Preset, values: &mut [f32]) {
+    for (k, x) in preset.values {
+        if let Some(i) = MIXER_MAP.iter().position(|m| m == k) {
+            if let Some(v) = values.get_mut(i) {
+                *v = *x;
+            }
+        }
+    }
+}
+
+/// The name of the preset the mixer's `values` are (every setting the preset names), or `None`.
+pub fn preset_of_mixer(values: &[f32]) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| {
+        p.values.iter().all(|(k, x)| {
+            MIXER_MAP
+                .iter()
+                .position(|m| m == k)
+                .and_then(|i| values.get(i))
+                .is_some_and(|v| (*v - *x).abs() < 0.5)
+        })
+    })
 }
 
 /// The text of the mixer's parameter `index` at `value` ("A", "Minor", "-3.0 st"...).
