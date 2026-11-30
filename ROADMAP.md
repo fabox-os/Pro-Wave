@@ -475,7 +475,7 @@ limitations at the end of the section). Still open, in the order the work would 
     the Singer track and its controls in the app (the engine needs a phrase renderer on a
     background thread, a lyric lane and a cache of sung phrases), and a faster or lower-memory
     path if the full voice proves heavy for many tracks.
-  - **Drum Shelf (not released yet; 2026-11-30):** Window > Drum Shelf: a folder of drum samples
+  - **Onyx Drum Vault (not released yet; 2026-11-30):** Window > Onyx Drum Vault: a folder of drum samples
     sorted by kind from the names (`prowave-app::shelf_sort`, `shelf_kit`, `shelf_ui`) and loaded
     onto the Drum Machine's sixteen pads in the General MIDI layout. Not done: audition from the
     list, kits with a definition file (SFZ, Hydrogen, DrumGizmo), a remembered library of folders

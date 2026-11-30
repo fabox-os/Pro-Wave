@@ -1,4 +1,4 @@
-//! The Drum Shelf (Window > Drum Shelf): a folder of drum samples, sorted by what each one is
+//! The Onyx Drum Vault (Window > Onyx Drum Vault; the Drum Shelf in the code): a folder of drum samples, sorted by what each one is
 //! (kick, snare, hats, toms...), and a button that puts the kit on the sixteen pads of the
 //! Drum Machine of the selected track.
 //!
@@ -44,6 +44,8 @@ pub struct Shelf {
     pick: bool,
     /// What the last load did.
     note: Option<String>,
+    /// The length of each sample listed, once read (`None`: it could not be).
+    lengths: std::collections::HashMap<PathBuf, Option<f64>>,
 }
 
 impl Shelf {
@@ -62,6 +64,7 @@ impl Shelf {
             self.listing = Listing::default();
             self.filter = None;
             self.note = None;
+            self.lengths.clear();
             self.reading = Some(Reading { rx, stop });
         }
     }
@@ -151,7 +154,166 @@ fn target(p: &Project) -> Option<usize> {
     matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer).then_some(p.selected_track)
 }
 
-/// Window > Drum Shelf.
+const INK: Color32 = Color32::from_rgb(0x08, 0x0c, 0x13);
+const PANEL: Color32 = Color32::from_rgb(0x0c, 0x12, 0x1b);
+const CHIP: Color32 = Color32::from_rgb(0x10, 0x18, 0x23);
+const LINE: Color32 = Color32::from_rgb(0x24, 0x33, 0x44);
+const CYAN: Color32 = Color32::from_rgb(0x2c, 0xc4, 0xe0);
+const CYAN_DIM: Color32 = Color32::from_rgb(0x1f, 0x7f, 0x95);
+const WHITE: Color32 = Color32::from_rgb(0xf2, 0xf6, 0xfa);
+const SOFT: Color32 = Color32::from_rgb(0xb4, 0xc0, 0xcd);
+const FAINT: Color32 = Color32::from_rgb(0x5d, 0x6a, 0x78);
+
+/// A rounded button: filled cyan while it is on, a dark pill with an edge otherwise.
+fn pill(ui: &mut egui::Ui, text: &str, on: bool, size: f32) -> egui::Response {
+    let font = egui::FontId::proportional(size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), WHITE);
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + egui::vec2(26.0, 14.0), egui::Sense::click());
+    let fill = if on {
+        CYAN
+    } else if response.hovered() {
+        Color32::from_rgb(0x17, 0x22, 0x30)
+    } else {
+        CHIP
+    };
+    let g = ui.painter();
+    g.rect_filled(rect, 12.0, fill);
+    g.rect_stroke(
+        rect,
+        12.0,
+        egui::Stroke::new(1.0, if on { CYAN } else { LINE }),
+        egui::StrokeKind::Inside,
+    );
+    g.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        font,
+        WHITE,
+    );
+    response
+}
+
+/// A small picture for a kind of sample, drawn in `c`.
+fn kind_icon(g: &egui::Painter, centre: egui::Pos2, kind: SoundKind) {
+    use egui::{pos2, vec2, Shape, Stroke};
+    let s = Stroke::new(1.6, CYAN);
+    match kind {
+        SoundKind::Kick
+        | SoundKind::Snare
+        | SoundKind::Rim
+        | SoundKind::TomLow
+        | SoundKind::TomMid
+        | SoundKind::TomHigh => {
+            g.circle_stroke(centre, 9.0, s);
+            g.circle_stroke(centre, 5.0, s);
+            g.circle_filled(centre, 1.8, CYAN);
+        }
+        SoundKind::Bass808 => {
+            g.rect_stroke(
+                egui::Rect::from_center_size(centre, vec2(19.0, 19.0)),
+                3.0,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            g.circle_stroke(centre, 5.5, s);
+            g.circle_filled(centre, 1.8, CYAN);
+        }
+        SoundKind::Clap | SoundKind::Perc | SoundKind::Shaker | SoundKind::Loop => {
+            for (i, h) in [4.0f32, 9.0, 14.0, 8.0, 12.0, 5.0].into_iter().enumerate() {
+                let x = centre.x - 10.0 + i as f32 * 4.0;
+                g.line_segment(
+                    [pos2(x, centre.y - h / 2.0), pos2(x, centre.y + h / 2.0)],
+                    Stroke::new(1.8, CYAN),
+                );
+            }
+        }
+        SoundKind::Crash => {
+            g.add(Shape::line(
+                (0..=16)
+                    .map(|k| {
+                        let a = std::f32::consts::PI * (1.0 + k as f32 / 16.0);
+                        pos2(centre.x + 10.0 * a.cos(), centre.y + 2.0 + 8.0 * a.sin())
+                    })
+                    .collect(),
+                s,
+            ));
+            g.line_segment(
+                [
+                    pos2(centre.x, centre.y - 6.0),
+                    pos2(centre.x, centre.y + 9.0),
+                ],
+                s,
+            );
+        }
+        SoundKind::Ride | SoundKind::Fx | SoundKind::Other | SoundKind::SoundFont => {
+            let r = 9.0;
+            let star = vec![
+                pos2(centre.x, centre.y - r),
+                pos2(centre.x + 2.5, centre.y - 2.5),
+                pos2(centre.x + r, centre.y),
+                pos2(centre.x + 2.5, centre.y + 2.5),
+                pos2(centre.x, centre.y + r),
+                pos2(centre.x - 2.5, centre.y + 2.5),
+                pos2(centre.x - r, centre.y),
+                pos2(centre.x - 2.5, centre.y - 2.5),
+            ];
+            g.add(Shape::closed_line(star, s));
+        }
+        SoundKind::ClosedHat | SoundKind::OpenHat => {
+            let open = kind == SoundKind::OpenHat;
+            g.add(Shape::line(
+                (0..=12)
+                    .map(|k| {
+                        let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
+                        let h = if open { 9.0 } else { 5.0 };
+                        pos2(centre.x + 8.0 * a.cos(), centre.y + 4.0 + h * a.sin())
+                    })
+                    .collect(),
+                s,
+            ));
+            g.line_segment(
+                [
+                    pos2(centre.x - 11.0, centre.y + 4.0),
+                    pos2(centre.x + 11.0, centre.y + 4.0),
+                ],
+                s,
+            );
+        }
+    }
+}
+
+/// The hexagon of the title bar.
+fn logo(g: &egui::Painter, centre: egui::Pos2, r: f32) {
+    use egui::{pos2, Shape, Stroke};
+    let hex = |k: f32| -> Vec<egui::Pos2> {
+        (0..6)
+            .map(|i| {
+                let a = (i as f32 * 60.0 - 90.0).to_radians();
+                pos2(centre.x + r * k * a.cos(), centre.y + r * k * a.sin())
+            })
+            .collect()
+    };
+    for (w, a) in [(7.0, 20), (4.0, 50)] {
+        g.add(Shape::closed_line(
+            hex(1.0),
+            Stroke::new(w, Color32::from_rgba_unmultiplied(0x2c, 0xc4, 0xe0, a)),
+        ));
+    }
+    g.add(Shape::closed_line(hex(1.0), Stroke::new(2.0, CYAN)));
+    g.add(Shape::closed_line(hex(0.55), Stroke::new(1.4, CYAN_DIM)));
+}
+
+/// "1:05" for 65 seconds.
+fn clock(seconds: f64) -> String {
+    let n = seconds.round().max(0.0) as u64;
+    format!("{}:{:02}", n / 60, n % 60)
+}
+
+/// Window > Onyx Drum Vault.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.shelf.open {
         return;
@@ -170,135 +332,303 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
     let mut open = true;
     let mut load = false;
-    egui::Window::new(tr("Drum Shelf"))
-        .open(&mut open)
-        .default_size([560.0, 520.0])
+    let frame = egui::Frame::NONE
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.2, CYAN_DIM))
+        .corner_radius(egui::CornerRadius::same(14));
+    egui::Window::new("onyx_drum_vault")
+        .id(egui::Id::unique("onyx_drum_vault"))
+        .title_bar(false)
+        .frame(frame)
+        .default_size([832.0, 656.0])
+        .min_width(560.0)
         .show(ctx, |ui| {
-            let shelf = &mut s.shelf;
-            ui.horizontal(|ui| {
-                if ui.button(tr("Open Folder…")).clicked() {
-                    shelf.pick = true;
-                }
-                match &shelf.folder {
-                    Some(f) => ui.label(RichText::new(f.to_string_lossy()).weak()),
-                    None => ui.label(RichText::new(tr("Choose a folder of drum samples.")).weak()),
-                };
-            });
-            if shelf.reading.is_some() {
-                ui.label(tr("Reading the folder…"));
-                return;
-            }
-            let Some(root) = shelf.folder.clone() else {
-                return;
-            };
-            let total = shelf.listing.samples.len();
-            ui.label(trf("{} samples", &[&total]));
-            // The kinds, as buttons that filter the list.
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(shelf.filter.is_none(), tr("All"))
-                    .clicked()
-                {
-                    shelf.filter = None;
-                }
-                for (kind, n) in counts(&shelf.listing.samples) {
-                    let on = shelf.filter == Some(kind);
-                    if ui
-                        .selectable_label(on, format!("{} {n}", kind.tag()))
-                        .clicked()
-                    {
-                        shelf.filter = if on { None } else { Some(kind) };
-                    }
-                }
-            });
-            ui.separator();
-            ui.label(RichText::new(tr("Pads")).strong());
-            let fill = pads(&shelf.listing.samples);
-            egui::Grid::new("shelf_pads")
-                .num_columns(4)
-                .spacing([10.0, 4.0])
-                .show(ui, |ui| {
-                    for (pad, sample) in fill.iter().enumerate() {
-                        let key = crate::drum_machine_ui::key_name(key_of(pad));
-                        let text = match sample.map(|i| &shelf.listing.samples[i]) {
-                            Some(sm) => sm
-                                .path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                            None => "—".to_string(),
-                        };
-                        let kind = crate::shelf_sort::PAD_KINDS[pad].tag();
-                        ui.label(
-                            RichText::new(format!("{key} {kind}: {}", crop(&text, 18)))
-                                .monospace()
-                                .size(10.0)
-                                .color(if sample.is_some() {
-                                    Color32::LIGHT_GRAY
-                                } else {
-                                    Color32::DARK_GRAY
-                                }),
-                        );
-                        if pad % 4 == 3 {
-                            ui.end_row();
-                        }
-                    }
-                });
-            ui.horizontal(|ui| {
-                let can = target(p).is_some() && fill.iter().any(Option::is_some);
-                if ui
-                    .add_enabled(can, egui::Button::new(tr("Load Kit onto Drum Machine")))
-                    .clicked()
-                {
-                    load = true;
-                }
-                if target(p).is_none() {
-                    ui.label(RichText::new(tr("Select an instrument track first.")).weak());
-                }
-            });
-            if let Some(n) = &shelf.note {
-                ui.label(n);
-            }
-            if shelf.listing.cut {
-                ui.label(trf(
-                    "Only the first {} samples are listed.",
-                    &[&crate::shelf_kit::MAX_SAMPLES],
-                ));
-            }
-            ui.separator();
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show_rows(
-                    ui,
-                    16.0,
-                    shelf
-                        .listing
-                        .samples
-                        .iter()
-                        .filter(|sm| shelf.filter.is_none_or(|k| sm.kind == k))
-                        .count(),
-                    |ui, range| {
-                        let rows: Vec<_> = shelf
-                            .listing
-                            .samples
-                            .iter()
-                            .filter(|sm| shelf.filter.is_none_or(|k| sm.kind == k))
-                            .skip(range.start)
-                            .take(range.len())
-                            .collect();
-                        for sm in rows {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(sm.kind.tag())
-                                        .monospace()
-                                        .size(9.5)
-                                        .color(Color32::GRAY),
-                                );
-                                ui.label(sm.shown(&root));
-                            });
-                        }
-                    },
+            // The title bar.
+            let (bar, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
+            let g = ui.painter().clone();
+            g.rect_filled(
+                bar,
+                egui::CornerRadius {
+                    nw: 14,
+                    ne: 14,
+                    sw: 0,
+                    se: 0,
+                },
+                INK,
+            );
+            g.line_segment(
+                [bar.left_bottom(), bar.right_bottom()],
+                egui::Stroke::new(1.0, LINE),
+            );
+            let title = tr("Onyx Drum Vault").to_uppercase();
+            let font = egui::FontId::proportional(21.0);
+            let width: f32 = title.chars().count() as f32 * 15.5;
+            let x0 = bar.center().x - width / 2.0 + 18.0;
+            logo(&g, egui::pos2(x0 - 30.0, bar.center().y), 13.0);
+            for (k, c) in title.chars().enumerate() {
+                g.text(
+                    egui::pos2(x0 + k as f32 * 15.5 + 7.0, bar.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    c,
+                    font.clone(),
+                    Color32::from_rgb(0xe8, 0xee, 0xf5),
                 );
+            }
+            let close = egui::Rect::from_center_size(
+                egui::pos2(bar.right() - 26.0, bar.center().y),
+                egui::vec2(26.0, 26.0),
+            );
+            let cr = ui.interact(
+                close,
+                ui.make_persistent_id("shelf_close"),
+                egui::Sense::click(),
+            );
+            let tint = if cr.hovered() { WHITE } else { SOFT };
+            let c = close.center();
+            for (a, b) in [((-7.0, -7.0), (7.0, 7.0)), ((-7.0, 7.0), (7.0, -7.0))] {
+                g.line_segment(
+                    [c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)],
+                    egui::Stroke::new(2.2, tint),
+                );
+            }
+            if cr.clicked() {
+                open = false;
+            }
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    let shelf = &mut s.shelf;
+                    ui.horizontal(|ui| {
+                        if pill(ui, tr("Open Folder…"), false, 15.0).clicked() {
+                            shelf.pick = true;
+                        }
+                        match &shelf.folder {
+                            Some(f) => {
+                                pill(ui, &f.to_string_lossy(), false, 14.0);
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(tr("Choose a folder of drum samples."))
+                                        .color(FAINT),
+                                );
+                            }
+                        }
+                    });
+                    if shelf.reading.is_some() {
+                        ui.label(RichText::new(tr("Reading the folder…")).color(SOFT));
+                        return;
+                    }
+                    let Some(root) = shelf.folder.clone() else {
+                        return;
+                    };
+                    let total = shelf.listing.samples.len();
+                    ui.horizontal(|ui| {
+                        // "17 SAMPLES": the number large, the word small.
+                        let text = trf("{} samples", &[&total]);
+                        let (number, word) = text
+                            .split_once(' ')
+                            .map_or((text.as_str(), ""), |(a, b)| (a, b));
+                        ui.label(RichText::new(number).color(CYAN).size(22.0));
+                        ui.label(RichText::new(word.to_uppercase()).color(CYAN).size(14.0));
+                        ui.label(RichText::new("●").color(CYAN).size(8.0));
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if pill(ui, tr("All"), shelf.filter.is_none(), 15.0).clicked() {
+                            shelf.filter = None;
+                        }
+                        for (kind, n) in counts(&shelf.listing.samples) {
+                            let on = shelf.filter == Some(kind);
+                            if pill(ui, &format!("{} {n}", kind.tag()), on, 15.0).clicked() {
+                                shelf.filter = if on { None } else { Some(kind) };
+                            }
+                        }
+                    });
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!("▦  {}", tr("Pads").to_uppercase()))
+                            .color(CYAN)
+                            .size(15.0)
+                            .strong(),
+                    );
+                    let fill = pads(&shelf.listing.samples);
+                    let cell_w = (ui.available_width() - 3.0 * 8.0) / 4.0;
+                    egui::Grid::new("shelf_pads")
+                        .num_columns(4)
+                        .spacing([8.0, 8.0])
+                        .min_col_width(cell_w)
+                        .show(ui, |ui| {
+                            for (pad, sample) in fill.iter().enumerate() {
+                                let key = crate::drum_machine_ui::key_name(key_of(pad));
+                                let name = match sample.map(|i| &shelf.listing.samples[i]) {
+                                    Some(sm) => sm
+                                        .path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_default(),
+                                    None => "—".to_string(),
+                                };
+                                let kind = crate::shelf_sort::PAD_KINDS[pad].tag();
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(cell_w, 34.0),
+                                    egui::Sense::hover(),
+                                );
+                                let g = ui.painter();
+                                g.rect_filled(rect, 8.0, CHIP);
+                                g.rect_stroke(
+                                    rect,
+                                    8.0,
+                                    egui::Stroke::new(1.0, LINE),
+                                    egui::StrokeKind::Inside,
+                                );
+                                g.text(
+                                    egui::pos2(rect.left() + 10.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    format!("{key} {kind}: {}", crop(&name, 16)),
+                                    egui::FontId::monospace(13.0),
+                                    if sample.is_some() { WHITE } else { FAINT },
+                                );
+                                if pad % 4 == 3 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    let can = target(p).is_some() && fill.iter().any(Option::is_some);
+                    ui.add_space(4.0);
+                    ui.vertical_centered(|ui| {
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(300.0, 40.0), egui::Sense::click());
+                        let g = ui.painter();
+                        let (left, right) = if can {
+                            (
+                                Color32::from_rgb(0x2c, 0xc4, 0xd8),
+                                Color32::from_rgb(0x3b, 0x6c, 0xdb),
+                            )
+                        } else {
+                            (
+                                Color32::from_rgb(0x24, 0x30, 0x3c),
+                                Color32::from_rgb(0x24, 0x30, 0x3c),
+                            )
+                        };
+                        let mut mesh = egui::Mesh::default();
+                        mesh.colored_vertex(rect.left_top(), left);
+                        mesh.colored_vertex(rect.right_top(), right);
+                        mesh.colored_vertex(rect.right_bottom(), right);
+                        mesh.colored_vertex(rect.left_bottom(), left);
+                        mesh.add_triangle(0, 1, 2);
+                        mesh.add_triangle(0, 2, 3);
+                        // The pill is the mesh cut by rounded corners drawn over it.
+                        g.add(egui::Shape::mesh(mesh));
+                        g.rect_stroke(
+                            rect.expand(6.0),
+                            26.0,
+                            egui::Stroke::new(6.0, PANEL),
+                            egui::StrokeKind::Inside,
+                        );
+                        g.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("✦  {}", tr("Load Kit onto Drum Machine")),
+                            egui::FontId::proportional(16.0),
+                            if can { WHITE } else { FAINT },
+                        );
+                        if can && response.clicked() {
+                            load = true;
+                        }
+                        if target(p).is_none() {
+                            ui.label(
+                                RichText::new(tr("Select an instrument track first.")).color(FAINT),
+                            );
+                        }
+                    });
+                    if let Some(n) = &shelf.note {
+                        ui.label(RichText::new(n).color(SOFT));
+                    }
+                    if shelf.listing.cut {
+                        ui.label(
+                            RichText::new(trf(
+                                "Only the first {} samples are listed.",
+                                &[&crate::shelf_kit::MAX_SAMPLES],
+                            ))
+                            .color(FAINT),
+                        );
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("▤  {}", tr("Sample Library").to_uppercase()))
+                            .color(WHITE)
+                            .size(17.0)
+                            .strong(),
+                    );
+                    let shown: Vec<usize> = (0..total)
+                        .filter(|i| {
+                            shelf
+                                .filter
+                                .is_none_or(|k| shelf.listing.samples[*i].kind == k)
+                        })
+                        .collect();
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 38.0, shown.len(), |ui, range| {
+                            for &i in &shown[range] {
+                                let sm = shelf.listing.samples[i].clone();
+                                let seconds =
+                                    *shelf.lengths.entry(sm.path.clone()).or_insert_with(|| {
+                                        prowave_engine::AudioFile::open(&sm.path)
+                                            .ok()
+                                            .map(|f| f.duration_secs())
+                                    });
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 34.0),
+                                    egui::Sense::hover(),
+                                );
+                                let g = ui.painter();
+                                g.rect_filled(rect, 7.0, CHIP);
+                                g.rect_stroke(
+                                    rect,
+                                    7.0,
+                                    egui::Stroke::new(1.0, LINE),
+                                    egui::StrokeKind::Inside,
+                                );
+                                kind_icon(
+                                    g,
+                                    egui::pos2(rect.left() + 24.0, rect.center().y),
+                                    sm.kind,
+                                );
+                                let tag = g.text(
+                                    egui::pos2(rect.left() + 46.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    sm.kind.tag(),
+                                    egui::FontId::proportional(15.0),
+                                    SOFT,
+                                );
+                                let dot = g.text(
+                                    egui::pos2(tag.right() + 9.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    "•",
+                                    egui::FontId::proportional(15.0),
+                                    CYAN,
+                                );
+                                g.text(
+                                    egui::pos2(dot.right() + 9.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    sm.shown(&root),
+                                    egui::FontId::proportional(15.0),
+                                    WHITE,
+                                );
+                                if let Some(t) = seconds {
+                                    g.text(
+                                        egui::pos2(rect.right() - 14.0, rect.center().y),
+                                        egui::Align2::RIGHT_CENTER,
+                                        clock(t),
+                                        egui::FontId::proportional(13.0),
+                                        FAINT,
+                                    );
+                                }
+                            }
+                        });
+                });
         });
     if s.shelf.pick {
         s.shelf.pick = false;
