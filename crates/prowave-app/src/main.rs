@@ -1650,12 +1650,12 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
     }
 }
 
-/// Starts the engine as the choice says: on Slipstream when asked for (macOS, default output),
-/// falling back to the usual way if that cannot start.
+/// Starts the engine as the choice says: on Slipstream when asked for (macOS, Windows and Linux,
+/// default output), falling back to the usual way if that cannot start.
 fn start_engine(
     prefs: &audio_prefs::AudioPrefs,
 ) -> Result<prowave_engine::Engine, prowave_engine::EngineError> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if prefs.slipstream && prefs.device.is_none() {
         match prowave_engine::Engine::start_slipstream(prefs.buffer) {
             Ok(engine) => return Ok(engine),

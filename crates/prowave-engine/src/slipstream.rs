@@ -24,6 +24,9 @@ const RING_SECONDS: f32 = 0.1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Format {
     pub rate: u32,
+    /// The rate the input arrives at: the output's own where the device gives both on one clock,
+    /// another where the two sides of the device run at different rates (the feed converts).
+    pub in_rate: u32,
     /// Channels of the first output stream, interleaved.
     pub out_channels: usize,
     /// Channels of the first input stream, interleaved; 0 when the device has no input.
@@ -47,9 +50,9 @@ impl Bridge {
     /// A bridge, and the feed the engine monitors through (`None` without an input).
     pub(crate) fn new(renderer: Renderer, format: &Format) -> (Self, Option<Box<InputFeed>>) {
         let (input, feed) = if format.in_channels > 0 {
-            let slots = (format.rate as f32 * RING_SECONDS) as usize * format.in_channels;
+            let slots = (format.in_rate as f32 * RING_SECONDS) as usize * format.in_channels;
             let (tx, rx) = RingBuffer::<f32>::new(slots.max(format.in_channels * 64));
-            let feed = InputFeed::new(rx, format.in_channels, format.rate);
+            let feed = InputFeed::new(rx, format.in_channels, format.in_rate);
             (Some(tx), Some(Box::new(feed)))
         } else {
             (None, None)
@@ -90,6 +93,10 @@ impl Bridge {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use crate::slipstream_alsa::{probe, Stream};
+#[cfg(windows)]
+pub(crate) use crate::slipstream_wasapi::{start, Stream};
 #[cfg(target_os = "macos")]
 pub(crate) use device::{probe, Stream};
 
@@ -290,6 +297,7 @@ mod device {
             device,
             Format {
                 rate: rate_hz as u32,
+                in_rate: rate_hz as u32,
                 out_channels,
                 in_channels,
                 buffer,
@@ -449,6 +457,7 @@ mod tests {
     fn format(in_channels: usize) -> Format {
         Format {
             rate: 48_000,
+            in_rate: 48_000,
             out_channels: 2,
             in_channels,
             buffer: 64,

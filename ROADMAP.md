@@ -455,28 +455,7 @@ limitations at the end of the section). Still open, in the order the work would 
     and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
     mastering the selected region or the whole project directly, Logic's own Mastering
     Assistant analysis (no reference), and re-running the original program's comparison test.
-  - **Plumbline (not released yet; 2026-11-30):** live pitch correction for a voice, an Audio FX
-    in the Pitch category (`prowave-engine::plumbline`; Logic: Pitch Correction): key and scale,
-    Retune Speed, Humanize, Flex-Tune, vibrato, formant and throat, transpose. Not done: the
-    MIDI-track target, the Pitch Override lane and the meters (the engine has them; the app has
-    to feed them), and the note-by-note Pitch Editor for recorded audio (needs a vocoder that
-    separates pitch, formants and breath; the pure-Rust options are not chosen yet).
-  - **Cantor and Aria (not released yet; 2026-11-30):** a physical-modelling singing voice
-    (`prowave-cantor`, vendored under the MIT licence: notes and lyrics in, samples out; English,
-    Korean, Russian and Mandarin front ends, three bodies, beatbox and animal voices) and the
-    Aria track that sings with it (`prowave-app::aria_track`, `aria_voice`): notes plus one line of
-    words, the sound made in the background and played as audio. Not done: a lyric lane in the
-    Piano Roll, preview while drawing, a faster or lower-memory voice if many tracks prove heavy,
-    and the beatbox and animal voices (the engine has them; Aria sings people only).
-  - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
-    Audio callback for the default output and its input, so monitoring has no clock drift
-    (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
-    only, first stream interleaved float only. Not tried on real hardware yet.
-  - **Lantern (not released yet; 2026-11-30):** a MIDI monitor, Window > Lantern: every MIDI port
-    with its clock or MTC badge and the tracks sending to it, the tempo and steadiness of the MIDI
-    Clock sent and received, a pausable log of the messages in words (Logic note names, C3 = 60),
-    and Send Test Note and All Notes Off (`prowave-app::lantern`). Not done: sending arbitrary
-    messages, saving the log, and a try with real hardware.
+
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
   used when a plug-in has no editor. Native editors on Windows are still not hosted.

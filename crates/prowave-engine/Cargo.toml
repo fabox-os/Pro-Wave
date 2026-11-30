@@ -32,6 +32,10 @@ tempfile = "3.27.0"
 # falls back to normal priority with a logged warning if the system refuses).
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
+# Slipstream on Linux: one ALSA thread plays and records (the same alsa and priority crates
+# cpal already uses).
+alsa = "0.11"
+audio_thread_priority = "0.35"
 
 # Windows: our own WASAPI stream (IAudioClient3) for the smallest shared-mode period.
 [target.'cfg(windows)'.dependencies.windows]
