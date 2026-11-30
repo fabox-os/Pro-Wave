@@ -11,6 +11,7 @@ mod audio_rec;
 mod automation;
 mod bench;
 mod bounce;
+mod capstone_ui;
 mod clock_follow;
 mod clock_in;
 mod count_in;
@@ -251,6 +252,7 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
+    pub capstone: capstone_ui::Capstone,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
@@ -346,6 +348,7 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
+            capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
             drum_pad: 0,
             drum_held: None,
@@ -1478,6 +1481,7 @@ impl eframe::App for App {
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
+        capstone_ui::frame(&mut s.capstone, p, &ctx);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);

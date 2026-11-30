@@ -449,6 +449,12 @@ limitations at the end of the section). Still open, in the order the work would 
     LV2, the recording state, and a try on a real Audio Unit on a Mac. Further macOS work that
     is worth doing, not started: a resizable and full-screen plug-in window, and hosting AU and VST3 instruments (the host takes effects
     only).
+  - **Capstone (not released yet; 2026-11-30):** Mix > Capstone…, mastering from a reference
+    track: loudness, frequency balance, peak level and stereo width follow the reference
+    (`prowave-engine::capstone`, `prowave-app::capstone_ui`), with the Ridgeline limiter, LUFS
+    and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
+    mastering the selected region or the whole project directly, Logic's own Mastering
+    Assistant analysis (no reference), and re-running the original program's comparison test.
   - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
     Audio callback for the default output and its input, so monitoring has no clock drift
     (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
