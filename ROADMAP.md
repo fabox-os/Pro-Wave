@@ -455,12 +455,6 @@ limitations at the end of the section). Still open, in the order the work would 
     and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
     mastering the selected region or the whole project directly, Logic's own Mastering
     Assistant analysis (no reference), and re-running the original program's comparison test.
-  - **Slipstream (not released yet; 2026-11-30):** opt-in in Settings > Audio on macOS, Windows
-    and Linux: the default output and input in one audio thread (`prowave-engine::slipstream`,
-    with a Core Audio, an ALSA and a WASAPI backend). Monitoring only (recording is unchanged),
-    default output only; the macOS backend takes a first stream of interleaved float only. Linux
-    tried on a real card; macOS and Windows not tried on real hardware yet. Not done: JACK, a
-    chosen device, and the same thread for recording.
 
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still

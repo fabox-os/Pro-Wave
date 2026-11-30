@@ -59,6 +59,7 @@ pub fn category(kind: FxKind) -> &'static str {
         FxKind::Chorus | FxKind::Phaser => "Modulation",
         FxKind::Reverb => "Reverb",
         FxKind::Plugin => "Specialized",
+        FxKind::Plumbline => "Pitch",
     }
 }
 

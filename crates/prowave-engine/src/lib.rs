@@ -36,6 +36,7 @@ pub mod mosaic;
 mod mtc;
 mod output;
 pub mod plugin;
+pub mod plumbline;
 pub mod pult_eq;
 mod routing;
 pub mod sample_file;

@@ -12,6 +12,7 @@ use crate::hornet::HornetState;
 use crate::kestrel_eq::KestrelState;
 use crate::mosaic::MosaicState;
 use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
+use crate::plumbline::Plumbline;
 use crate::pult_eq::PultState;
 use crate::vortex_pulse::VortexState;
 use std::f32::consts::{PI, TAU};
@@ -53,6 +54,8 @@ pub enum FxKind {
     FetComp,
     /// Vortex Pulse: a compression sustainer pedal (see [`crate::vortex_pulse`]).
     VortexPulse,
+    /// Plumbline: live pitch correction for a voice (see [`crate::plumbline`]).
+    Plumbline,
 }
 
 /// One parameter of an effect.
@@ -334,6 +337,31 @@ const VORTEX_PARAMS: [ParamInfo; crate::vortex_pulse::idx::COUNT] = [
     p("Sustain", 0.0, 10.0, 5.0, ""),
     p("VCA", 0.0, 1.0, 0.0, ""),
 ];
+/// Plumbline's parameters (see `plumbline/mod.rs`; `PLUMBLINE_MAP` says which of its own they
+/// are). Key and Scale start at the first named choice: the project's own key is the app's.
+const PLUMBLINE_PARAMS: [ParamInfo; crate::plumbline::MIXER_PARAMS] = [
+    p("Key", 1.0, 12.0, 1.0, ""),
+    p("Scale", 1.0, 8.0, 1.0, ""),
+    p(
+        "Custom Notes",
+        0.0,
+        4095.0,
+        crate::plumbline::C_MAJOR as f32,
+        "",
+    ),
+    p("Retune Speed", 0.0, 400.0, 20.0, "ms"),
+    p("Humanize", 0.0, 100.0, 0.0, "%"),
+    p("Flex-Tune", 0.0, 200.0, 0.0, "cents"),
+    p("Vibrato", 0.0, 200.0, 100.0, "%"),
+    p("Add Vibrato", 0.0, 100.0, 0.0, "cents"),
+    p("Vibrato Rate", 30.0, 80.0, 55.0, "Hz"),
+    p("Formant", -1200.0, 1200.0, 0.0, "st"),
+    p("Throat", 50.0, 200.0, 100.0, "%"),
+    p("Transpose", -24.0, 24.0, 0.0, "st"),
+    p("Voice", 0.0, 3.0, 1.0, ""),
+    p("Amount", 0.0, 100.0, 100.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
     p("Gain", 0.0, 40.0, 12.0, "dB"),
@@ -544,7 +572,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 19] = [
+    pub const ALL: [FxKind; 20] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -564,6 +592,7 @@ impl FxKind {
         FxKind::LoFi,
         FxKind::FetComp,
         FxKind::VortexPulse,
+        FxKind::Plumbline,
     ];
 
     /// The name the mixer shows in the slot.
@@ -589,6 +618,7 @@ impl FxKind {
             FxKind::LoFi => "Dustbowl Lo-Fi",
             FxKind::FetComp => "Hornet Compressor",
             FxKind::VortexPulse => "Vortex Pulse",
+            FxKind::Plumbline => "Plumbline",
         }
     }
 
@@ -599,6 +629,7 @@ impl FxKind {
             FxKind::Limiter => limiter_len(sample_rate.clamp(8_000.0, 384_000.0)) - 1,
             FxKind::Amp => AMP_LATENCY,
             FxKind::Plugin => PLUGIN_BLOCK,
+            FxKind::Plumbline => crate::plumbline::latency_for(sample_rate),
             FxKind::Reverb => crate::convolver::BLOCK,
             _ => 0,
         }
@@ -635,6 +666,7 @@ impl FxKind {
             "vortex pulse" | "vortex" | "compression sustainer" | "sustainer" => {
                 FxKind::VortexPulse
             }
+            "plumbline" | "pitch correction" | "pitch corrector" | "tuner" => FxKind::Plumbline,
             _ => return None,
         })
     }
@@ -662,6 +694,7 @@ impl FxKind {
             FxKind::LoFi => &DUSTBOWL_PARAMS,
             FxKind::FetComp => &HORNET_PARAMS,
             FxKind::VortexPulse => &VORTEX_PARAMS,
+            FxKind::Plumbline => &PLUMBLINE_PARAMS,
         }
     }
 
@@ -1218,6 +1251,7 @@ enum State {
     Dust(Box<DustState>),
     Hornet(Box<HornetState>),
     Vortex(Box<VortexState>),
+    Plumb(Box<Plumbline>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1289,6 +1323,7 @@ impl Fx {
             FxKind::LoFi => State::Dust(Box::new(DustState::new(sr))),
             FxKind::FetComp => State::Hornet(Box::new(HornetState::new(sr))),
             FxKind::VortexPulse => State::Vortex(Box::new(VortexState::new(sr))),
+            FxKind::Plumbline => State::Plumb(Box::new(Plumbline::new(sr as u32, &[]))),
         };
         let mut fx = Self {
             kind,
@@ -1486,6 +1521,7 @@ impl Fx {
             State::Dust(s) => s.retune(&pr, sr),
             State::Hornet(s) => s.retune(&pr, sr),
             State::Vortex(s) => s.retune(&pr, sr),
+            State::Plumb(s) => s.retune_mixer(&pr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1755,6 +1791,7 @@ impl Fx {
             State::Dust(s) => s.process(l, r),
             State::Hornet(s) => s.process(l, r),
             State::Vortex(s) => s.process(l, r),
+            State::Plumb(s) => s.process_frame(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -1914,6 +1951,7 @@ impl Fx {
             State::Dust(s) => s.reset(),
             State::Hornet(s) => s.reset(),
             State::Vortex(s) => s.reset(),
+            State::Plumb(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
