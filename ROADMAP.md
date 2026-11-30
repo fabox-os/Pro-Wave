@@ -461,6 +461,12 @@ limitations at the end of the section). Still open, in the order the work would 
     MIDI-track target, the Pitch Override lane and the meters (the engine has them; the app has
     to feed them), and the note-by-note Pitch Editor for recorded audio (needs a vocoder that
     separates pitch, formants and breath; the pure-Rust options are not chosen yet).
+  - **Cantor (not released yet; 2026-11-30):** a physical-modelling singing voice as a library
+    (`prowave-cantor`, vendored under the MIT licence): notes and lyrics in, samples out, English,
+    Korean, Russian and Mandarin front ends, three bodies, beatbox and animal voices. Not done:
+    the Singer track and its controls in the app (the engine needs a phrase renderer on a
+    background thread, a lyric lane and a cache of sung phrases), and a faster or lower-memory
+    path if the full voice proves heavy for many tracks.
   - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
     Audio callback for the default output and its input, so monitoring has no clock drift
     (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
