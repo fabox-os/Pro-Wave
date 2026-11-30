@@ -41,6 +41,7 @@ winit = { version = "0.30.13", default-features = false, features = [
 ] }
 egui = "0.37"
 human-panic = "2.0.8"
+prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
 prowave-garageband-import = { version = "0.1.0", path = "../prowave-garageband-import" }
 prowave-guitarpro = { version = "0.1.0", path = "../prowave-guitarpro" }

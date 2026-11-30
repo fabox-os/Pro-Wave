@@ -14,6 +14,7 @@ pub enum Choice {
     Pattern,
     PatternExternalMidi,
     Drummer,
+    Aria,
     AudioMic,
     AudioGuitar,
 }
@@ -24,6 +25,7 @@ impl Choice {
             Self::SoftwareInstrument | Self::Pattern => TrackKind::Instrument,
             Self::ExternalMidi | Self::PatternExternalMidi => TrackKind::ExternalMidi,
             Self::Drummer => TrackKind::Drummer,
+            Self::Aria => TrackKind::Aria,
             Self::AudioMic | Self::AudioGuitar => TrackKind::Audio,
         }
     }
@@ -33,6 +35,7 @@ impl Choice {
             Self::SoftwareInstrument | Self::Pattern => "Software Instrument",
             Self::ExternalMidi | Self::PatternExternalMidi => "External MIDI",
             Self::Drummer => "Drummer",
+            Self::Aria => "Aria (singing voice)",
             Self::AudioMic => "Mic or Line",
             Self::AudioGuitar => "Guitar or Bass",
         }
@@ -71,16 +74,17 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .default_width(660.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0))
         .show(ctx, |ui| {
-            let families: [(&str, &[Choice]); 4] = [
+            let families: [(&str, &[Choice]); 5] = [
                 ("MIDI", &[Choice::SoftwareInstrument, Choice::ExternalMidi]),
                 ("Pattern", &[Choice::Pattern, Choice::PatternExternalMidi]),
                 ("Session Player", &[Choice::Drummer]),
+                ("Voice", &[Choice::Aria]),
                 ("Audio", &[Choice::AudioMic, Choice::AudioGuitar]),
             ];
             ui.horizontal_top(|ui| {
                 for (family, choices) in families {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_width(150.0);
+                        ui.set_width(125.0);
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(family).strong().size(15.0));
                             ui.add_space(4.0);
@@ -146,6 +150,7 @@ mod tests {
         assert_eq!(Choice::ExternalMidi.kind(), TrackKind::ExternalMidi);
         assert_eq!(Choice::PatternExternalMidi.kind(), TrackKind::ExternalMidi);
         assert_eq!(Choice::Drummer.kind(), TrackKind::Drummer);
+        assert_eq!(Choice::Aria.kind(), TrackKind::Aria);
         assert_eq!(Choice::AudioMic.kind(), TrackKind::Audio);
         assert_eq!(Choice::AudioGuitar.kind(), TrackKind::Audio);
     }

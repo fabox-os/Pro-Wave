@@ -3529,6 +3529,7 @@ dependencies = [
  "image",
  "midir",
  "muda",
+ "prowave-cantor",
  "prowave-engine",
  "prowave-exs",
  "prowave-garageband-import",

@@ -6,6 +6,8 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod apple_loops;
+mod aria_track;
+mod aria_voice;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
@@ -184,6 +186,7 @@ pub struct UiState {
     pub score_heard: Option<(u8, f64)>,
     /// Flex Time and Flex Pitch work running in the background.
     pub flex: flex_edit::FlexState,
+    pub aria: aria_track::AriaState,
     /// The audio Groove Track's hits being read.
     pub groove: groove::GrooveState,
     /// File > Import > MIDI File… or Export > Selection as MIDI File…, run after the menus.
@@ -315,6 +318,7 @@ impl UiState {
             score: score::ScoreView::default(),
             score_heard: None,
             flex: flex_edit::FlexState::default(),
+            aria: aria_track::AriaState::default(),
             groove: groove::GrooveState::default(),
             midi_cmd: None,
             export_xml_cmd: false,
@@ -900,6 +904,7 @@ impl App {
             controls: Vec::new(),
             folder: None,
             generated: None,
+            aria: None,
             audio: Some(audio),
             params: crate::model::RegionParams::default(),
         });
@@ -1010,6 +1015,7 @@ mod file_name_tests {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: None,
                 params: RegionParams::default(),
             });
@@ -1307,6 +1313,7 @@ impl eframe::App for App {
         tracks_area::poll_normalize(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::poll(&ctx, &mut self.project, &mut self.ui);
         flex_edit::poll(&ctx, &mut self.project, &mut self.ui);
+        aria_track::poll(&ctx, &mut self.project, &mut self.ui);
         groove::poll(&ctx, &mut self.project, &mut self.ui);
         if let Some(probe) = self.bench.as_mut() {
             if probe.frame(&ctx) {
@@ -1484,6 +1491,7 @@ impl eframe::App for App {
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         capstone_ui::frame(&mut s.capstone, p, &ctx);
+        aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);

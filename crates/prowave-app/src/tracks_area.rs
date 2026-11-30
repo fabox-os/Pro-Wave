@@ -2202,9 +2202,12 @@ fn draw_region(
         body.lerp_to_gamma(Color32::WHITE, if selected { 0.75 } else { 0.6 })
     };
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
+    // A sung region (Aria) shows its notes, not the waveform of the voice made from them.
+    let sung = track.kind == TrackKind::Aria;
     if let Some((a, peaks)) = region
         .audio
         .as_ref()
+        .filter(|_| !sung)
         .and_then(|a| Some((a, a.peaks.get()?)))
     {
         let gain = 10f32.powf(region.params.gain_db / 20.0);
@@ -2219,7 +2222,7 @@ fn draw_region(
             region.params.reverse,
             ink,
         );
-    } else if region.audio.is_some() {
+    } else if region.audio.is_some() && !sung {
         g.line_segment(
             [
                 pos2(inner.left(), inner.center().y),
@@ -4320,6 +4323,7 @@ mod flex_marker_tests {
             }),
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         p.tracks.push(track);
         p

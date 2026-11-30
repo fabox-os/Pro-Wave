@@ -2175,7 +2175,7 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
 fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
     match kind {
         TrackKind::Audio => filters[0],
-        TrackKind::Instrument | TrackKind::Drummer => filters[1],
+        TrackKind::Instrument | TrackKind::Drummer | TrackKind::Aria => filters[1],
         TrackKind::Aux => filters[2],
         TrackKind::Bus => filters[3],
         TrackKind::Output => filters[5],
