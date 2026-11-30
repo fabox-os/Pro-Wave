@@ -1774,7 +1774,7 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 /// `mixeq` the Channel EQ's, `mixspace` the Space Designer's and `mixauto` the Automation editor;
 /// `mixplugin` puts a hosted plug-in on a strip and opens its window, `mixplugins` opens the
 /// Plugin Manager.
-fn shot_mixer_scene(app: &mut App, kind: &str) {
+fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     use model::{AutoMode, AutoTarget, Insert, SendSlot, TrackKind};
     use prowave_engine::FxKind;
     let p = &mut app.project;
@@ -1902,7 +1902,14 @@ fn shot_mixer_scene(app: &mut App, kind: &str) {
     app.ui.show_mixer = true;
     app.ui.bottom = Bottom::Mixer;
     match kind {
-        "fx" | "hornet" | "vortex" | "plumbline" => app.ui.mixer.fx_window = Some((grand_t, 1)),
+        "fx" | "hornet" | "vortex" | "plumbline" => {
+            app.ui.mixer.fx_window = Some((grand_t, 1));
+            if kind == "plumbline" {
+                #[allow(deprecated)]
+                let id = egui::Id::new(("plumbline_window", grand_t, 1usize));
+                plumbline_ui::seed_history(ctx, id);
+            }
+        }
         "lantern" => {
             app.ui.lantern.open = true;
             lantern::demo();
@@ -2286,7 +2293,7 @@ fn main() -> eframe::Result {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if let Some(kind) = scene.strip_prefix("mix") {
-                    shot_mixer_scene(&mut app, kind);
+                    shot_mixer_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if scene == "pattern" || scene == "drummer" {
                     let pr = &mut app.project;

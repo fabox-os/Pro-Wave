@@ -24,7 +24,6 @@ use prowave_engine::plumbline::{
     apply_preset_mixer, key_scale, preset_of_mixer, yin_tracker::VOICES, PRESETS,
 };
 use prowave_engine::{FxKind, ParamInfo};
-use std::collections::VecDeque;
 
 /// Points per design unit: the window is 896 points wide.
 const S: f32 = 0.5;
@@ -44,6 +43,15 @@ const SOFT: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb2);
 const FAINT: Color32 = Color32::from_rgb(0x5c, 0x64, 0x72);
 const YELLOW: Color32 = Color32::from_rgb(0xf5, 0xd0, 0x5e);
 
+/// How far from the aimed-at note the graph reaches, in semitones, up and down (a voice that
+/// is further off than half a semitone is aimed at another note).
+const SPAN_SEMITONES: f32 = 0.8;
+/// The bars behind the curves, and how many readings each curve point is averaged over on
+/// each side.
+const BARS: usize = 48;
+const SMOOTH: usize = 4;
+const GOLD_WAVE: Color32 = Color32::from_rgb(0xd4, 0xaf, 0x37);
+const CYAN_WAVE: Color32 = Color32::from_rgb(0x00, 0xe5, 0xff);
 /// How many readings the graph keeps (about four seconds of frames).
 const HISTORY: usize = 240;
 
@@ -215,16 +223,71 @@ fn tracked(
     }
 }
 
-/// The history of readings of one window, kept between frames.
-fn history(ctx: &egui::Context, id: egui::Id, reading: [f32; 3]) -> VecDeque<[f32; 3]> {
-    let key = id.with("history");
-    let mut h: VecDeque<[f32; 3]> = ctx.data_mut(|d| d.get_temp(key).unwrap_or_default());
-    h.push_back(reading);
-    while h.len() > HISTORY {
-        h.pop_front();
+/// The readings of one window, kept between frames: a ring that the newest reading overwrites
+/// the oldest of, so the graph is swept from left to right like an oscilloscope's.
+#[derive(Clone)]
+struct Ring {
+    slots: Vec<[f32; 3]>,
+    head: usize,
+}
+
+impl Ring {
+    fn new() -> Self {
+        Self {
+            slots: vec![[f32::NAN; 3]; HISTORY],
+            head: 0,
+        }
     }
-    ctx.data_mut(|d| d.insert_temp(key, h.clone()));
-    h
+
+    fn push(&mut self, reading: [f32; 3]) {
+        self.slots[self.head] = reading;
+        self.head = (self.head + 1) % HISTORY;
+    }
+
+    /// The slot of the newest reading.
+    fn newest(&self) -> usize {
+        (self.head + HISTORY - 1) % HISTORY
+    }
+}
+
+fn history(ctx: &egui::Context, id: egui::Id, reading: [f32; 3]) -> Ring {
+    let key = id.with("history");
+    let mut ring: Ring = ctx.data_mut(|d| d.get_temp(key).unwrap_or_else(Ring::new));
+    ring.push(reading);
+    ctx.data_mut(|d| d.insert_temp(key, ring.clone()));
+    ring
+}
+
+/// For pictures (`PROWAVE_SHOT_SCENE=mixplumbline`): fills the graph's history with what the real
+/// effect reads while it corrects four seconds of a made-up voice (a tone near A2 that drifts
+/// a little sharp and flat), one reading a frame at 60 frames a second.
+pub(crate) fn seed_history(ctx: &egui::Context, id: egui::Id) {
+    use prowave_engine::plumbline::Plumbline;
+    let rate = 48_000u32;
+    let mut values = FxKind::Plumbline.defaults();
+    values[1] = key_scale::SCALE_CHROMATIC as f32;
+    values[3] = 35.0;
+    let mut fx = Plumbline::new(rate, &[]);
+    fx.retune_mixer(&values);
+    let block = (rate / 60) as usize;
+    let mut phase = 0.0f64;
+    let mut ring = Ring::new();
+    for frame in 0..HISTORY {
+        let t = frame as f64 / 60.0;
+        // Pitch in semitones from A2: a slow drift of up to 0.25 and a wobble of 0.12.
+        let semis = 0.25 * (t * 1.7).sin() + 0.12 * (t * std::f64::consts::TAU * 1.1).sin();
+        let mut l = vec![0.0f32; block];
+        for x in &mut l {
+            phase += 220.0 * 2f64.powf(semis / 12.0) / f64::from(rate);
+            let a = phase * std::f64::consts::TAU;
+            *x = (0.4 * a.sin() + 0.2 * (2.0 * a).sin() + 0.1 * (3.0 * a).sin()) as f32;
+        }
+        let mut out_l = vec![0.0f32; block];
+        let mut out_r = vec![0.0f32; block];
+        fx.process((&l, &l), (&mut out_l, &mut out_r));
+        ring.push(fx.reading());
+    }
+    ctx.data_mut(|d| d.insert_temp(id.with("history"), ring));
 }
 
 /// Draws the window.
@@ -763,7 +826,7 @@ fn paint_knob(g: &egui::Painter, c: Pos2, norm: f32, look: Look, lit: bool, lock
 }
 
 /// The middle graph: what is heard and what is made, with the correction behind.
-fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &VecDeque<[f32; 3]>) {
+fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &Ring) {
     let g = ui.painter();
     let outer = span(o, 462.0, 142.0, 1323.0, 626.0);
     g.rect_filled(outer, CornerRadius::same(8), PANEL);
@@ -784,9 +847,8 @@ fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &VecDeque<[f32; 3]>) {
         2.6,
     );
     // The aimed-at note and how far the singing is from it.
-    let latest = hist
-        .iter()
-        .rev()
+    let latest = (0..HISTORY)
+        .map(|k| hist.slots[(hist.newest() + HISTORY - k) % HISTORY])
         .find(|r| r[0].is_finite() && r[2].is_finite());
     let (target, dev) = match latest {
         Some(r) => {
@@ -797,7 +859,7 @@ fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &VecDeque<[f32; 3]>) {
                     key_scale::note_name(note),
                     key_scale::midi_to_hz(r[2], 440.0)
                 ),
-                format!("{:+.0} Cents", (r[0] - r[2]) * 100.0),
+                format!("{:+.0} Cents", ((r[0] - r[2]) * 100.0).round() + 0.0),
             )
         }
         None => ("—".into(), "—".into()),
@@ -805,16 +867,6 @@ fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &VecDeque<[f32; 3]>) {
 
     let well = span(o, 487.0, 210.0, 1299.0, 560.0);
     g.rect_filled(well, CornerRadius::same(4), WELL);
-    // A pane of glass: a lighter wedge from the top left corner.
-    g.add(Shape::convex_polygon(
-        vec![
-            well.left_top(),
-            pos2(well.left() + well.width() * 0.46, well.top()),
-            pos2(well.left(), well.top() + well.height() * 0.85),
-        ],
-        Color32::from_white_alpha(9),
-        Stroke::NONE,
-    ));
     g.rect_stroke(
         well,
         CornerRadius::same(4),
@@ -825,80 +877,128 @@ fn graph(ui: &Ui, o: Pos2, edited: &Insert, hist: &VecDeque<[f32; 3]>) {
         let v = VOICES[(edited.params[12].round() as usize).min(VOICES.len() - 1)];
         (v.1, v.2)
     };
-    let (lo, hi) = (
-        key_scale::hz_to_midi(lo_hz, 440.0),
-        key_scale::hz_to_midi(hi_hz, 440.0),
-    );
     let inner = well.shrink2(vec2(4.0, 6.0));
-    let x_of = |k: usize| inner.left() + inner.width() * k as f32 / (HISTORY - 1) as f32;
-    let y_of = |p: f32| inner.bottom() - inner.height() * ((p - lo) / (hi - lo)).clamp(0.0, 1.0);
-    // The semitone lines of the notes the scale allows.
-    let mask = key_scale::mask(
-        edited.params[0].round() as i32,
-        edited.params[1].round() as i32,
-        edited.params[2].round().clamp(0.0, 4095.0) as u16,
-        0,
-        false,
-    );
-    for n in (lo.ceil() as i32)..=(hi.floor() as i32) {
-        if mask & (1 << n.rem_euclid(12)) != 0 {
-            let y = y_of(n as f32);
-            g.line_segment(
-                [pos2(inner.left(), y), pos2(inner.right(), y)],
-                Stroke::new(0.6, Color32::from_rgb(0x12, 0x2a, 0x30)),
-            );
-        }
-    }
-    // Behind: how much the correction moved the pitch, a column per reading.
-    let offset = HISTORY - hist.len();
+    let slot_x = |k: usize| inner.left() + inner.width() * (k as f32 + 0.5) / HISTORY as f32;
+    // A pitch is drawn as its distance from the note aimed at (up is sharp), so the corrected
+    // pitch lies along the middle line and the singing moves about it.
+    let mid = inner.center().y;
+    let y_of =
+        |dev: f32| mid - (dev / SPAN_SEMITONES).clamp(-1.0, 1.0) * (inner.height() / 2.0 - 2.0);
+    // Behind: how far the correction moved the pitch, in bars across the width.
+    let per_bar = HISTORY / BARS;
+    let moved: Vec<f32> = hist
+        .slots
+        .iter()
+        .map(|r| {
+            if r[0].is_finite() && r[1].is_finite() {
+                (r[1] - r[0]).abs()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let bar_w = inner.width() / BARS as f32;
     let mut bars = Mesh::default();
-    for (k, r) in hist.iter().enumerate() {
-        if !(r[0].is_finite() && r[1].is_finite()) {
-            continue;
-        }
-        let moved = ((r[1] - r[0]).abs() / 2.0).clamp(0.0, 1.0);
-        let x = x_of(k + offset);
-        let w = inner.width() / HISTORY as f32 * 0.8;
-        let top = inner.bottom() - inner.height() * moved;
-        bars.add_colored_rect(
-            Rect::from_min_max(pos2(x - w / 2.0, top), pos2(x + w / 2.0, inner.bottom())),
-            Color32::from_rgb(0x0b, 0x4a, 0x55).gamma_multiply(0.55 + 0.45 * moved),
+    for b in 0..BARS {
+        let mean = moved[b * per_bar..(b + 1) * per_bar].iter().sum::<f32>() / per_bar as f32;
+        // The neighbours lend a little, so the bars rise and fall in hills.
+        let side = |i: isize| {
+            let i = i.clamp(0, BARS as isize - 1) as usize;
+            moved[i * per_bar..(i + 1) * per_bar].iter().sum::<f32>() / per_bar as f32
+        };
+        let level = (0.25 * side(b as isize - 1) + 0.5 * mean + 0.25 * side(b as isize + 1)) / 0.6;
+        let height = inner.height() * 0.7 * level.clamp(0.0, 1.0);
+        let (x0, x1) = (
+            inner.left() + bar_w * b as f32,
+            inner.left() + bar_w * (b as f32 + 1.0) - 1.0,
         );
+        let (top, bottom) = (inner.bottom() - height, inner.bottom());
+        let (cold, warm) = (
+            Color32::from_rgba_unmultiplied(14, 20, 30, 50),
+            Color32::from_rgba_unmultiplied(0, 229, 255, 38),
+        );
+        let base = bars.vertices.len() as u32;
+        bars.colored_vertex(pos2(x0, top), warm);
+        bars.colored_vertex(pos2(x1, top), warm);
+        bars.colored_vertex(pos2(x1, bottom), cold);
+        bars.colored_vertex(pos2(x0, bottom), cold);
+        bars.add_triangle(base, base + 1, base + 2);
+        bars.add_triangle(base, base + 2, base + 3);
     }
     g.add(Shape::mesh(bars));
-    // The curves, broken where the sound is not voiced.
-    let line = |col: usize, colour: Color32| {
+    // The middle line, the note aimed at.
+    g.line_segment(
+        [pos2(inner.left(), mid), pos2(inner.right(), mid)],
+        Stroke::new(0.8, Color32::from_white_alpha(28)),
+    );
+    // The curves: the readings in the order they came (from the oldest, which the newest one
+    // is about to overwrite), smoothed over a few neighbours of the same note, and broken where
+    // the sound is not voiced, the note changes or the sweep turns round.
+    let order = |n: usize| (hist.head + n) % HISTORY;
+    let deviation = |n: usize, col: usize| {
+        let r = hist.slots[order(n)];
+        (r[col].is_finite() && r[2].is_finite()).then(|| (r[col] - r[2], r[2]))
+    };
+    let smooth = |n: usize, col: usize| -> Option<f32> {
+        let (_, note) = deviation(n, col)?;
+        let (mut sum, mut count) = (0.0f32, 0.0f32);
+        for m in n.saturating_sub(SMOOTH)..=(n + SMOOTH).min(HISTORY - 1) {
+            if let Some((d, t)) = deviation(m, col) {
+                if (t - note).abs() < 0.01 {
+                    sum += d;
+                    count += 1.0;
+                }
+            }
+        }
+        Some(sum / count)
+    };
+    let curve = |col: usize, colour: Color32, width: f32, glow: bool| {
         let mut run: Vec<Pos2> = Vec::new();
+        let mut note = f32::NAN;
         let flush = |run: &mut Vec<Pos2>| {
             if run.len() > 1 {
-                g.add(Shape::line(
-                    run.clone(),
-                    Stroke::new(4.5, colour.gamma_multiply(0.18)),
-                ));
-                g.add(Shape::line(run.clone(), Stroke::new(1.8, colour)));
+                if glow {
+                    g.add(Shape::line(
+                        run.clone(),
+                        Stroke::new(width * 3.2, colour.gamma_multiply(0.16)),
+                    ));
+                    g.add(Shape::line(
+                        run.clone(),
+                        Stroke::new(width * 1.9, colour.gamma_multiply(0.28)),
+                    ));
+                }
+                g.add(Shape::line(run.clone(), Stroke::new(width, colour)));
             }
             run.clear();
         };
-        for (k, r) in hist.iter().enumerate() {
-            if r[col].is_finite() {
-                run.push(pos2(x_of(k + offset), y_of(r[col])));
-            } else {
-                flush(&mut run);
+        for n in 0..HISTORY {
+            match (smooth(n, col), deviation(n, col)) {
+                (Some(d), Some((_, t))) => {
+                    if !note.is_nan() && (t - note).abs() >= 0.01 {
+                        flush(&mut run);
+                    }
+                    note = t;
+                    run.push(pos2(slot_x(order(n)), y_of(d)));
+                }
+                _ => {
+                    flush(&mut run);
+                    note = f32::NAN;
+                }
             }
         }
         flush(&mut run);
     };
-    line(0, YELLOW);
-    line(1, CYAN);
-    if let Some((k, r)) = hist
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, r)| r[1].is_finite())
-    {
-        let p = pos2(x_of(k + offset), y_of(r[1]));
-        g.circle_filled(p, 6.0, Color32::from_white_alpha(40));
-        g.circle_filled(p, 3.4, Color32::WHITE);
+    curve(0, GOLD_WAVE, 2.2, false);
+    curve(1, CYAN_WAVE, 2.6, true);
+    // The node: the newest reading, on the corrected pitch.
+    let newest = hist.newest();
+    let r = hist.slots[newest];
+    if r[1].is_finite() && r[2].is_finite() {
+        let n = HISTORY - 1;
+        let d = smooth(n, 1).unwrap_or(r[1] - r[2]);
+        let p = pos2(slot_x(newest), y_of(d));
+        g.circle_filled(p, 7.0, Color32::from_white_alpha(34));
+        g.circle_filled(p, 3.6, Color32::WHITE);
     }
     // The note aimed at and how far the singing is from it: a readout in the graph's corner.
     let y = at(o, 0.0, 236.0).y;
