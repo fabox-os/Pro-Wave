@@ -297,6 +297,7 @@ const WINDOW: &[&str] = &[
     "Show Musical Typing",
     "Plugin Manager",
     "Lantern",
+    "Aria",
     "Video",
     "-",
     "Bring All to Front",

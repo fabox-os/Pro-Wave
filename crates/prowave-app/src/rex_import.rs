@@ -96,6 +96,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
             audio: Some(audio),
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         made += 1;
     }
@@ -117,6 +118,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
             audio: Some(audio),
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         made = 1;
     }

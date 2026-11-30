@@ -377,6 +377,10 @@ fn mixes(p: &Project) -> Vec<Mix> {
 /// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
 /// velocity limits) applied non-destructively, as Logic does on playback.
 pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
+    // An Aria track's notes are sung (its regions' sound plays); they are not played.
+    if t.kind == TrackKind::Aria {
+        return Vec::new();
+    }
     let (rp, tp) = (r.params, t.params);
     r.notes
         .iter()
@@ -1435,6 +1439,12 @@ impl EngineSync {
         (0..n).map(|i| state.fx_input(i)).collect()
     }
 
+    /// What each of the first `n` tracks' pitch correctors last heard, made and aimed at.
+    pub fn pitches(&mut self, n: usize) -> Vec<[f32; 3]> {
+        let state = self.engine.state();
+        (0..n).map(|i| state.pitch(i)).collect()
+    }
+
     /// Gain reduction in dB and Space Designer input level (linear) of the master bus's effects.
     pub fn master_fx_meters(&mut self) -> (f32, f32) {
         let state = self.engine.state();
@@ -1486,6 +1496,7 @@ mod tests {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1723,6 +1734,7 @@ mod tests {
                 audio: None,
                 params: RegionParams::default(),
                 generated: None,
+                aria: None,
             });
         }
         let c = song_controls(&p);

@@ -427,6 +427,7 @@ impl AudioRecorder {
                         controls: Vec::new(),
                         folder: None,
                         generated: None,
+                        aria: None,
                         audio: None,
                         params: RegionParams::default(),
                     });
@@ -666,6 +667,7 @@ mod tests {
             controls: Vec::new(),
             folder: None,
             generated: None,
+            aria: None,
             audio: None,
             params: RegionParams::default(),
         });
@@ -696,6 +698,7 @@ mod tests {
             controls: Vec::new(),
             folder: None,
             generated: None,
+            aria: None,
             audio: None,
             params: RegionParams::default(),
         });

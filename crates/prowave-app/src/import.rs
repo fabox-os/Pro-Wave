@@ -81,6 +81,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
             controls: Vec::new(),
             folder: None,
             generated: None,
+            aria: None,
             audio: Some(audio_region(file, ctx)),
             params: RegionParams::default(),
         }],

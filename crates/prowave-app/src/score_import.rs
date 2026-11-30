@@ -344,6 +344,7 @@ fn commit(
             audio: None,
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         made += 1;
     }

@@ -3549,6 +3549,7 @@ dependencies = [
  "image",
  "midir",
  "muda",
+ "prowave-cantor",
  "prowave-engine",
  "prowave-exs",
  "prowave-garageband-import",
@@ -3577,6 +3578,15 @@ dependencies = [
  "winit",
  "winresource",
  "zip",
+]
+
+[[package]]
+name = "prowave-cantor"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

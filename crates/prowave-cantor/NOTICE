@@ -1,0 +1,20 @@
+Cantor (vendored)
+
+Cantor is a physical-modelling voice engine: every sound comes from a simulated airway (lungs,
+vocal folds, tongue, lips, nose), not from recordings. The source in src/ is code from an
+MIT-licensed project, kept as written, apart from these changes: the crate's name and the first
+line of its documentation, and a crate-level `#![allow(clippy::all)]` in src/lib.rs so
+Pro Wave's lint settings do not apply to code it did not write. The manifest is rewritten to
+stand alone. The upstream tests, golden fixtures, examples, command-line tool and browser crate
+are not here; tests/ holds Pro Wave's own.
+
+Licence: MIT. LICENSE is the licence text of that project, unchanged, and it must stay with
+this code.
+
+data/ holds two files, unchanged, each with its own licence:
+- cmudict.txt.gz: the CMU Pronouncing Dictionary, under the BSD-style licence in
+  data/CMUDICT-LICENSE.txt (Copyright (C) 1993-2015 Carnegie Mellon University). English
+  letter-to-sound uses it to sing lyrics.
+- mandarin.txt.gz: Mandarin readings (characters and phrases to pinyin), under the MIT licences
+  in data/MANDARIN-PINYIN-LICENSE.txt. The Mandarin front end uses it to sing lyrics written in
+  Chinese characters.

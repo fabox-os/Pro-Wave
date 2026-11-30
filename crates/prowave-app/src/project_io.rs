@@ -36,6 +36,7 @@ fn kind_to_doc(k: TrackKind) -> TrackKindDoc {
         TrackKind::Folder => TrackKindDoc::Folder,
         TrackKind::Vca => TrackKindDoc::Vca,
         TrackKind::ExternalMidi => TrackKindDoc::ExternalMidi,
+        TrackKind::Aria => TrackKindDoc::Aria,
     }
 }
 
@@ -50,6 +51,7 @@ fn kind_from_doc(k: TrackKindDoc) -> TrackKind {
         TrackKindDoc::Folder => TrackKind::Folder,
         TrackKindDoc::Vca => TrackKind::Vca,
         TrackKindDoc::ExternalMidi => TrackKind::ExternalMidi,
+        TrackKindDoc::Aria => TrackKind::Aria,
     }
 }
 
@@ -591,7 +593,9 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     }),
                     // A Flex edit is saved as the recording plus the edit, never the sound
                     // made from it.
-                    audio: r.audio.as_ref().map(|a| {
+                    // An Aria region's sound is made from its notes and words, so only those
+                    // are saved.
+                    audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
                         let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
                         by_source
                             .entry(file.path.clone())
@@ -621,6 +625,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                             keep_formants: f.keep_formants,
                         }
                     }),
+                    aria: r.aria.as_ref().map(aria_to_doc),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
                     audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
                     mute: r.params.mute,
@@ -778,6 +783,42 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
     })
 }
 
+fn aria_to_doc(a: &crate::aria_voice::AriaPart) -> prowave_project::AriaDoc {
+    prowave_project::AriaDoc {
+        lyrics: a.lyrics.clone(),
+        female: a.voice.female,
+        child: a.voice.child,
+        vibrato_depth: a.voice.vibrato_depth,
+        vibrato_rate: a.voice.vibrato_rate,
+        breathiness: a.voice.breathiness,
+        brightness: a.voice.brightness,
+        ring: a.voice.ring,
+    }
+}
+
+/// An Aria region from its file: the words cut to a sane length, the voice put into range, and
+/// its sound not made yet (it is made when the project opens).
+fn aria_from_doc(d: &prowave_project::AriaDoc) -> crate::aria_voice::AriaPart {
+    crate::aria_voice::AriaPart {
+        lyrics: d
+            .lyrics
+            .chars()
+            .take(crate::aria_voice::MAX_LYRIC_CHARS)
+            .collect(),
+        voice: crate::aria_voice::AriaVoice {
+            female: d.female,
+            child: d.child,
+            vibrato_depth: d.vibrato_depth,
+            vibrato_rate: d.vibrato_rate,
+            breathiness: d.breathiness,
+            brightness: d.brightness,
+            ring: d.ring,
+        }
+        .clamped(),
+        rendered: 0,
+    }
+}
+
 pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Project, Vec<String>) {
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
@@ -841,6 +882,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                     .collect(),
                 folder: None,
                 generated: generated_from_doc(r),
+                aria: r.aria.as_ref().map(aria_from_doc),
                 audio,
                 params: RegionParams {
                     mute: r.mute,
@@ -1689,6 +1731,67 @@ pub(crate) mod tests {
         let (doc, _) = to_doc(&p);
         let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
         assert_eq!(q.tracks[0].inserts, vec![tune]);
+    }
+
+    #[test]
+    fn an_aria_regions_words_and_voice_are_saved_and_its_sound_is_made_again() {
+        use crate::aria_voice::{AriaPart, AriaVoice};
+        use crate::model::{Note, Region, RegionParams};
+        let mut p = Project::empty();
+        let ti = p.add_track(TrackKind::Aria);
+        p.tracks[ti].regions.push(Region {
+            name: "Verse".into(),
+            start_bar: 2.0,
+            len_bars: 2.0,
+            notes: vec![Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 90,
+            }],
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+            aria: Some(AriaPart {
+                lyrics: "hello + world".into(),
+                voice: AriaVoice {
+                    female: 40.0,
+                    ring: 70.0,
+                    ..AriaVoice::default()
+                },
+                // The sound was made; it is not saved, and made again.
+                rendered: 77,
+            }),
+        });
+        let (doc, _) = to_doc(&p);
+        assert_eq!(doc.tracks[ti].kind, prowave_project::TrackKindDoc::Aria);
+        assert_eq!(
+            doc.tracks[ti].regions[0].audio, None,
+            "the sound is not saved"
+        );
+        let (q, warnings) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(q.tracks[ti].kind, TrackKind::Aria);
+        let r = &q.tracks[ti].regions[0];
+        let a = r.aria.as_ref().expect("the words and voice come back");
+        assert_eq!(a.lyrics, "hello + world");
+        assert_eq!((a.voice.female, a.voice.ring), (40.0, 70.0));
+        assert_eq!(a.rendered, 0, "not made yet");
+        assert!(r.audio.is_none());
+        assert_eq!(r.notes.len(), 1);
+        // A file with wild numbers and a huge text is tamed.
+        let mut doc = doc;
+        let d = doc.tracks[ti].regions[0].aria.as_mut().unwrap();
+        d.female = f32::NAN;
+        d.vibrato_rate = 1.0e9;
+        d.lyrics = "la ".repeat(100_000);
+        let (w, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let a = w.tracks[ti].regions[0].aria.as_ref().unwrap();
+        assert_eq!(a.voice.female, 0.0);
+        assert_eq!(a.voice.vibrato_rate, 9.0);
+        assert_eq!(a.lyrics.chars().count(), crate::aria_voice::MAX_LYRIC_CHARS);
     }
 
     #[test]
