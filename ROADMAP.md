@@ -447,13 +447,17 @@ limitations at the end of the section). Still open, in the order the work would 
     plug-ins get the tempo, beat, time signature, bar, cycle and play state with every block
     (`prowave-plugin-host::SongPosition`; the engine works it out from the tempo map). Not done:
     LV2, the recording state, and a try on a real Audio Unit on a Mac. Further macOS work that
-    is worth doing, not started: a resizable and
-    full-screen plug-in window, and hosting AU and VST3 instruments (the host takes effects
+    is worth doing, not started: a resizable and full-screen plug-in window, and hosting AU and VST3 instruments (the host takes effects
     only).
   - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
     Audio callback for the default output and its input, so monitoring has no clock drift
     (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
     only, first stream interleaved float only. Not tried on real hardware yet.
+  - **Lantern (not released yet; 2026-11-30):** a MIDI monitor, Window > Lantern: every MIDI port
+    with its clock or MTC badge and the tracks sending to it, the tempo and steadiness of the MIDI
+    Clock sent and received, a pausable log of the messages in words (Logic note names, C3 = 60),
+    and Send Test Note and All Notes Off (`prowave-app::lantern`). Not done: sending arbitrary
+    messages, saving the log, and a try with real hardware.
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
   used when a plug-in has no editor. Native editors on Windows are still not hosted.
