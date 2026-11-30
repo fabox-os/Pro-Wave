@@ -15,6 +15,7 @@ mod bench;
 mod bounce;
 mod capstone_ui;
 mod channel_eq_ui;
+mod chorus_ui;
 mod clock_follow;
 mod clock_in;
 mod count_in;
@@ -1932,6 +1933,7 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
+        "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
         "delay" => {
             let echo = app
