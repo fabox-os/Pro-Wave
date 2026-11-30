@@ -3560,6 +3560,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-cantor"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "prowave-dsp-kit"
 version = "0.1.0"
 dependencies = [
