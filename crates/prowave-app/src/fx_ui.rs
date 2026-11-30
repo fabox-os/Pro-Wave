@@ -193,6 +193,28 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
+    if insert.kind == FxKind::Delay {
+        // The Tape Delay has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("tape_delay_window", ti, slot));
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let out = crate::tape_delay_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &title,
+            &insert.label(),
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
     if insert.kind == FxKind::ChannelEq {
         // The Channel EQ has its own face.
         #[allow(deprecated)]
