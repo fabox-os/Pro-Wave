@@ -76,6 +76,9 @@ mod score;
 mod score_export;
 mod score_import;
 mod scripter;
+mod shelf_kit;
+mod shelf_sort;
+mod shelf_ui;
 mod side_panes;
 mod signature_track;
 mod smart_tempo;
@@ -257,6 +260,7 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
+    pub shelf: shelf_ui::Shelf,
     pub capstone: capstone_ui::Capstone,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
@@ -354,6 +358,7 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
+            shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
             drum_pad: 0,
@@ -1491,6 +1496,7 @@ impl eframe::App for App {
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
+        shelf_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
@@ -2297,6 +2303,9 @@ fn main() -> eframe::Result {
                             on: true,
                         },
                     ];
+                }
+                if scene == "shelf" {
+                    shelf_ui::demo(&mut app.ui.shelf);
                 }
                 if let Some(kind) = scene.strip_prefix("flex") {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
