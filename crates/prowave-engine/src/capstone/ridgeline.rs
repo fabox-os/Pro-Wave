@@ -1,5 +1,5 @@
 //! (Capstone; the licence notice is in `mod.rs`.)
-//! The original's brickwall limiter, "Ridgeline" (`matchering/limiter/hyrax.py`), and the SciPy
+//! The original's brickwall limiter, "Ridgeline", and the SciPy
 //! pieces it is made of: `maximum_filter1d`, `lfilter`, `filtfilt` and a first-order
 //! `butter`. It works on the whole song at once (look-ahead and a zero-phase attack), so it is
 //! offline only.
@@ -37,7 +37,7 @@ impl Default for LimiterConfig {
     }
 }
 
-/// `matchering.utils.ms_to_samples`.
+/// Milliseconds as samples, as the original computes them.
 fn ms_to_samples(ms: f64, rate: u32) -> usize {
     (f64::from(rate) * ms * 1e-3) as usize
 }
