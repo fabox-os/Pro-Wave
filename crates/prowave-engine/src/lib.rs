@@ -11,6 +11,7 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod analysis;
+pub mod capstone;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod clock;
