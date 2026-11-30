@@ -156,30 +156,28 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
     let o = rect.min;
     let frame = span(o, 47.0, 50.0, 1953.0, 1038.0);
     let round = CornerRadius::same(12);
-    gradient(
-        g,
-        frame,
-        Color32::from_rgb(0x0b, 0x14, 0x24),
-        Color32::from_rgb(0x06, 0x0b, 0x16),
-    );
+    // Rounded fills only: a gradient is a square, and its corners would show outside the
+    // rounded edge. The bar's gradient starts below the corners.
+    g.rect_filled(frame, round, Color32::from_rgb(0x09, 0x11, 0x1f));
+    let bar = span(o, 47.0, 50.0, 1953.0, 115.0);
     g.rect_filled(
-        span(o, 47.0, 50.0, 1953.0, 115.0),
+        bar,
         CornerRadius {
             nw: 12,
             ne: 12,
             sw: 0,
             se: 0,
         },
-        Color32::from_rgb(0x2a, 0x37, 0x48),
+        Color32::from_rgb(44, 57, 75),
     );
     gradient(
         g,
-        span(o, 47.0, 50.0, 1953.0, 115.0),
-        Color32::from_rgb(0x36, 0x44, 0x58),
-        Color32::from_rgb(0x1c, 0x27, 0x36),
+        span(o, 47.0, 74.0, 1953.0, 115.0),
+        Color32::from_rgb(44, 57, 75),
+        Color32::from_rgb(28, 39, 54),
     );
     g.line_segment(
-        [at(o, 47.0, 115.0), at(o, 1953.0, 115.0)],
+        [at(o, 50.0, 115.0), at(o, 1950.0, 115.0)],
         Stroke::new(1.6, Color32::from_rgb(0x5a, 0x80, 0xb8)),
     );
     g.text(
@@ -208,7 +206,7 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
 }
 
 fn button(g: &egui::Painter, r: Rect, top: Color32, bottom: Color32, edge: Color32) {
-    gradient(g, r, top, bottom);
+    g.rect_filled(r, CornerRadius::same(7), top.lerp_to_gamma(bottom, 0.5));
     g.rect_stroke(
         r,
         CornerRadius::same(7),
@@ -311,11 +309,10 @@ fn header(ui: &mut Ui, o: Pos2, id: egui::Id, edited: &mut Insert, name: &str) -
 fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS]) {
     let g = ui.painter();
     let panel = span(o, 85.0, 272.0, 1706.0, 702.0);
-    gradient(
-        g,
+    g.rect_filled(
         panel,
-        Color32::from_rgb(0x0a, 0x14, 0x26),
-        Color32::from_rgb(0x07, 0x0f, 0x1c),
+        CornerRadius::same(9),
+        Color32::from_rgb(0x08, 0x11, 0x20),
     );
     g.rect_stroke(
         panel,
