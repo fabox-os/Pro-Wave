@@ -455,15 +455,13 @@ limitations at the end of the section). Still open, in the order the work would 
     and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
     mastering the selected region or the whole project directly, Logic's own Mastering
     Assistant analysis (no reference), and re-running the original program's comparison test.
-  - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
-    Audio callback for the default output and its input, so monitoring has no clock drift
-    (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
-    only, first stream interleaved float only. Not tried on real hardware yet.
-  - **Lantern (not released yet; 2026-11-30):** a MIDI monitor, Window > Lantern: every MIDI port
-    with its clock or MTC badge and the tracks sending to it, the tempo and steadiness of the MIDI
-    Clock sent and received, a pausable log of the messages in words (Logic note names, C3 = 60),
-    and Send Test Note and All Notes Off (`prowave-app::lantern`). Not done: sending arbitrary
-    messages, saving the log, and a try with real hardware.
+  - **Slipstream (not released yet; 2026-11-30):** opt-in in Settings > Audio on macOS, Windows
+    and Linux: the default output and input in one audio thread (`prowave-engine::slipstream`,
+    with a Core Audio, an ALSA and a WASAPI backend). Monitoring only (recording is unchanged),
+    default output only; the macOS backend takes a first stream of interleaved float only. Linux
+    tried on a real card; macOS and Windows not tried on real hardware yet. Not done: JACK, a
+    chosen device, and the same thread for recording.
+
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
   used when a plug-in has no editor. Native editors on Windows are still not hosted.

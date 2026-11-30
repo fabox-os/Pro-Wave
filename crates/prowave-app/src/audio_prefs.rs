@@ -15,8 +15,8 @@ pub struct AudioPrefs {
     pub device: Option<String>,
     /// The I/O buffer size in frames.
     pub buffer: Option<u32>,
-    /// macOS: monitor through Slipstream (one Core Audio callback for the default output and
-    /// its input). Off unless asked for.
+    /// Monitor through Slipstream (one audio thread for the default output and its input; macOS,
+    /// Windows and Linux). Off unless asked for.
     pub slipstream: bool,
 }
 

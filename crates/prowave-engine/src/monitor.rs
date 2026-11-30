@@ -46,6 +46,12 @@ impl InputFeed {
         }
     }
 
+    /// Frames waiting in the ring, for tests.
+    #[cfg(test)]
+    pub(crate) fn waiting_frames(&self) -> usize {
+        self.ring.slots() / self.channels
+    }
+
     /// Sets the output's sample rate.
     pub(crate) fn set_output_rate(&mut self, rate: f32) {
         self.step = f64::from(self.rate) / f64::from(rate.max(1.0));

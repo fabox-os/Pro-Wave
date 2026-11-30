@@ -214,13 +214,13 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             });
             ui.end_row();
 
-            if cfg!(target_os = "macos") {
+            if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
                 row_label(ui, tr("Slipstream"));
                 let mut on = prefs.slipstream;
                 if ui
                     .checkbox(&mut on, tr("Monitor in the output's own callback"))
                     .on_hover_text(tr(
-                        "Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used.",
+                        "Reads the input in the same audio thread as the sound going out, so monitoring has no extra stream to wait for and, on one device, no drift. Uses the system's default output and input. If it cannot start, the usual output is used.",
                     ))
                     .changed()
                 {
