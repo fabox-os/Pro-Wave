@@ -23,7 +23,7 @@ use std::ffi::{CString, OsString};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -57,6 +57,8 @@ struct Shared {
     changes: [[AtomicU32; 2]; MAX_CHANGES],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.
     audio: [[AtomicU32; MAX_BLOCK]; 2],
+    /// Where the song is at the block's first frame ([`crate::SongPosition::to_words`]).
+    position: [AtomicU64; crate::song_position::WORDS],
 }
 
 /// The shared memory, mapped. `owner` made it and takes its name away at the end.
@@ -292,6 +294,8 @@ struct AudioSide {
     /// Offline rendering: wait for every answer (see [`OFFLINE_WAIT`]) instead of passing late
     /// blocks dry.
     offline: bool,
+    /// Where the song is at the next block's first frame.
+    position: crate::SongPosition,
 }
 
 /// A plug-in running in its own process, seen from Pro Wave.
@@ -433,6 +437,7 @@ impl Remote {
                 pending: 0,
                 changes: [(0, 0.0); MAX_CHANGES],
                 offline: false,
+                position: crate::SongPosition::default(),
             }),
         }))
     }
@@ -655,6 +660,9 @@ impl RemoteProcessor {
             shared.audio[0][i].store(l.to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(r.to_bits(), Ordering::Relaxed);
         }
+        for (slot, word) in shared.position.iter().zip(audio.position.to_words()) {
+            slot.store(word, Ordering::Relaxed);
+        }
         shared.frames.store(frames as u32, Ordering::Relaxed);
         let asked = asked.wrapping_add(1);
         shared.asked.store(asked, Ordering::Release);
@@ -700,6 +708,10 @@ impl RemoteProcessor {
     /// Offline rendering on or off: see [`AudioSide::offline`].
     pub(crate) fn set_offline(&mut self, offline: bool) {
         self.audio().offline = offline;
+    }
+
+    pub(crate) fn set_position(&mut self, pos: &crate::SongPosition) {
+        self.audio().position = pos.sanitized();
     }
 
     pub(crate) fn set_param_norm(&mut self, index: usize, norm: f32) {
@@ -780,6 +792,11 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
                 f32::from_bits(slot[1].load(Ordering::Relaxed)),
             );
         }
+        let mut words = [0u64; crate::song_position::WORDS];
+        for (word, slot) in words.iter_mut().zip(&shared.position) {
+            *word = slot.load(Ordering::Relaxed);
+        }
+        processor.set_position(&crate::SongPosition::from_words(words));
         let frames = (shared.frames.load(Ordering::Relaxed) as usize).min(block);
         for i in 0..frames {
             left[i] = f32::from_bits(shared.audio[0][i].load(Ordering::Relaxed));

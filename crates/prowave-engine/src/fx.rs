@@ -1370,6 +1370,14 @@ impl Fx {
         }
     }
 
+    /// Tells a hosted plug-in where the song is at the first frame of the next buffer (see
+    /// [`BlockEffect::set_position`]); any other effect ignores it.
+    pub fn set_clock(&mut self, clock: &crate::plugin::HostPosition, rate: f32) {
+        if let State::Plugin(s) = &mut self.state {
+            s.set_clock(clock, rate);
+        }
+    }
+
     /// Whether this is a [`FxKind::Plugin`] effect with its plug-in loaded.
     pub fn has_plugin(&self) -> bool {
         matches!(&self.state, State::Plugin(s) if s.has_plugin())
@@ -1936,6 +1944,14 @@ impl Chain {
     pub fn new(mut fx: Vec<Fx>) -> Self {
         fx.truncate(MAX_INSERTS);
         Self { fx }
+    }
+
+    /// Tells every hosted plug-in in the chain where the song is at the first frame of the next
+    /// buffer, at sample rate `rate`.
+    pub fn set_clock(&mut self, clock: &crate::plugin::HostPosition, rate: f32) {
+        for fx in self.fx.iter_mut() {
+            fx.set_clock(clock, rate);
+        }
     }
 
     /// Offline rendering on or off for every hosted plug-in in the chain.

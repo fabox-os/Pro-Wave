@@ -443,6 +443,13 @@ limitations at the end of the section). Still open, in the order the work would 
     pedals): Level, Tone, Attack, Sustain and a 1986 / Later VCA switch, drawn as the pedal. Ported
     to Rust from a GPL-2.0-or-later program and compared with it on 14 cases (about -120 dB).
     It adds about 2.6 % distortion and costs about 120 ns per stereo sample.
+  - **Song position for hosted plug-ins (not released yet; 2026-11-30):** CLAP, VST3 and Audio Unit
+    plug-ins get the tempo, beat, time signature, bar, cycle and play state with every block
+    (`prowave-plugin-host::SongPosition`; the engine works it out from the tempo map). Not done:
+    LV2, the recording state, and a try on a real Audio Unit on a Mac. Further macOS work that
+    another fork showed to be worth doing, not started: Core Audio duplex I/O (one callback for
+    input and output, for lower monitoring latency), a resizable/full-screen plug-in window,
+    and hosting AU and VST3 instruments (the host takes effects only).
 - **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
   Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
   used when a plug-in has no editor. Native editors on Windows are still not hosted.

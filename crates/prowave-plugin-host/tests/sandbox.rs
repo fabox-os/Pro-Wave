@@ -2,7 +2,7 @@
 //! crashes or hangs while playing costs its slot, not the host.
 #![cfg(unix)]
 
-use prowave_plugin_host::{load_sandboxed, scan_file, Format, Instance};
+use prowave_plugin_host::{load_sandboxed, scan_file, Format, Instance, SongPosition};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ fn a_plug_in_in_its_own_process_answers_like_one_in_ours() {
     let Some(instance) = fixture() else {
         return;
     };
-    assert_eq!(instance.params().len(), 3);
+    assert_eq!(instance.params().len(), 4);
     assert_eq!(instance.params()[0].name, "Gain");
     assert_eq!(instance.param(0), 0.5);
     assert_eq!(instance.param_text(0), "loud");
@@ -145,4 +145,39 @@ fn a_plug_in_that_hangs_costs_one_late_block() {
     }
     assert!(!instance.crashed(), "it is stuck, not gone");
     // Dropping the instance ends the stuck process.
+}
+
+#[test]
+fn the_song_position_crosses_the_process_boundary() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    // "Probe" makes the plug-in write the transport it was given into its output.
+    instance.set_param(3, 1.0);
+    let mut processor = instance.processor();
+    let position = SongPosition {
+        playing: true,
+        recording: false,
+        beat: 12.5,
+        seconds: 6.25,
+        tempo: 120.0,
+        sig_num: 3,
+        sig_den: 4,
+        bar_start: 12.0,
+        bar_number: 4,
+        cycle: Some((8.0, 16.0)),
+    };
+    processor.set_position(&position);
+    eventually("the plug-in is told where the song is", || {
+        let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
+        processor.process(&mut l, &mut r);
+        // tempo, beats, seconds, signature, bar, bar start, loop.
+        l[0] == 120.0
+            && l[1] == 12.5
+            && l[2] == 6.25
+            && (l[3], l[4]) == (3.0, 4.0)
+            && (l[5], l[6]) == (4.0, 12.0)
+            && (l[8], l[9]) == (8.0, 16.0)
+            && (l[7] as u32 & 16) != 0
+    });
 }

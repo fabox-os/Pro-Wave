@@ -164,6 +164,21 @@ impl BlockEffect for Hosted {
         self.0.process(out_l, out_r);
     }
 
+    fn set_position(&mut self, pos: &prowave_engine::HostPosition) {
+        self.0.set_position(&host::SongPosition {
+            playing: pos.playing,
+            recording: pos.recording,
+            beat: pos.beat,
+            seconds: pos.seconds,
+            tempo: pos.tempo,
+            sig_num: pos.sig_num,
+            sig_den: pos.sig_den,
+            bar_start: pos.bar_start,
+            bar_number: pos.bar_number,
+            cycle: pos.cycle,
+        });
+    }
+
     fn latency_samples(&self) -> usize {
         self.0.latency_samples()
     }

@@ -127,6 +127,80 @@ struct Process {
     out_events: *const OutputEvents,
 }
 
+/// `clap_event_transport`: where the song is (clap/events.h).
+#[repr(C)]
+struct TransportEvent {
+    header: EventHeader,
+    flags: u32,
+    song_pos_beats: i64,
+    song_pos_seconds: i64,
+    tempo: f64,
+    tempo_inc: f64,
+    loop_start_beats: i64,
+    loop_end_beats: i64,
+    loop_start_seconds: i64,
+    loop_end_seconds: i64,
+    bar_start: i64,
+    bar_number: i32,
+    tsig_num: u16,
+    tsig_denom: u16,
+}
+
+/// `CLAP_EVENT_TRANSPORT`.
+const EVENT_TRANSPORT: u16 = 9;
+const TRANSPORT_HAS_TEMPO: u32 = 1;
+const TRANSPORT_HAS_BEATS_TIMELINE: u32 = 1 << 1;
+const TRANSPORT_HAS_SECONDS_TIMELINE: u32 = 1 << 2;
+const TRANSPORT_HAS_TIME_SIGNATURE: u32 = 1 << 3;
+const TRANSPORT_IS_PLAYING: u32 = 1 << 4;
+const TRANSPORT_IS_RECORDING: u32 = 1 << 5;
+const TRANSPORT_IS_LOOP_ACTIVE: u32 = 1 << 6;
+/// `CLAP_BEATTIME_FACTOR` and `CLAP_SECTIME_FACTOR`: beats and seconds are 31-bit fixed point.
+const FIXED_POINT: f64 = 2_147_483_648.0;
+
+impl TransportEvent {
+    /// The song position as a CLAP transport event for the first frame of a block.
+    fn from_position(pos: &crate::SongPosition) -> Self {
+        let fixed = |x: f64| (x * FIXED_POINT) as i64;
+        let (loop_a, loop_b) = pos.cycle.unwrap_or((0.0, 0.0));
+        let mut flags = TRANSPORT_HAS_TEMPO
+            | TRANSPORT_HAS_BEATS_TIMELINE
+            | TRANSPORT_HAS_SECONDS_TIMELINE
+            | TRANSPORT_HAS_TIME_SIGNATURE;
+        if pos.playing {
+            flags |= TRANSPORT_IS_PLAYING;
+        }
+        if pos.recording {
+            flags |= TRANSPORT_IS_RECORDING;
+        }
+        if pos.cycle.is_some() {
+            flags |= TRANSPORT_IS_LOOP_ACTIVE;
+        }
+        TransportEvent {
+            header: EventHeader {
+                size: std::mem::size_of::<TransportEvent>() as u32,
+                time: 0,
+                space: CORE_EVENT_SPACE,
+                kind: EVENT_TRANSPORT,
+                flags: 0,
+            },
+            flags,
+            song_pos_beats: fixed(pos.beat),
+            song_pos_seconds: fixed(pos.seconds),
+            tempo: pos.tempo,
+            tempo_inc: 0.0,
+            loop_start_beats: fixed(loop_a),
+            loop_end_beats: fixed(loop_b),
+            loop_start_seconds: fixed(pos.seconds_of(loop_a)),
+            loop_end_seconds: fixed(pos.seconds_of(loop_b)),
+            bar_start: fixed(pos.bar_start),
+            bar_number: pos.bar_number,
+            tsig_num: pos.sig_num as u16,
+            tsig_denom: pos.sig_den as u16,
+        }
+    }
+}
+
 #[repr(C)]
 struct InputEvents {
     ctx: *mut c_void,
@@ -981,7 +1055,13 @@ impl Backend for ClapBackend {
         Some((width, height))
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);
@@ -1012,6 +1092,8 @@ impl Backend for ClapBackend {
         }
         audio.input[0][..frames].copy_from_slice(&left[..frames]);
         audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        // The song position goes to the plug-in as the block's transport (at its first frame).
+        let transport = TransportEvent::from_position(pos);
         let in_events = InputEvents {
             ctx: std::ptr::from_mut(audio).cast(),
             size: events_size,
@@ -1024,7 +1106,7 @@ impl Backend for ClapBackend {
         let process = Process {
             steady_time: -1,
             frames: frames as u32,
-            transport: std::ptr::null(),
+            transport: std::ptr::from_ref(&transport).cast(),
             inputs: audio.in_buffers.as_ptr(),
             outputs: audio.out_buffers.as_mut_ptr(),
             input_count: audio.in_buffers.len() as u32,
