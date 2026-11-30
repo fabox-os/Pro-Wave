@@ -962,7 +962,6 @@ Clear = Limpar
 Slipstream = Slipstream
 Monitor in the output's own callback = Monitorizar no callback próprio da saída
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Lê a entrada do dispositivo de saída no mesmo callback do Core Audio do som que sai, pelo que a monitorização não tem deriva. Usa a saída predefinida do sistema. Se não conseguir arrancar, é usada a saída habitual.
-<<<<<<< HEAD
 The target is longer than 15 minutes = O alvo tem mais de 15 minutos
 The target is too short = O alvo é muito curto
 The reference is longer than 15 minutes = A referência tem mais de 15 minutos
@@ -1002,7 +1001,6 @@ Cannot write {}: {} = Não é possível gravar {}: {}
 Added {} as a new track = {} adicionado como nova faixa
 Saved {} = {} guardado
 Capstone… = Capstone…
-=======
 Aria = Aria
 Select a region of an Aria track to write its words and shape its voice. = Escolha uma região de uma pista Aria para escrever a letra e moldar a voz.
 la la la = la la la
@@ -1018,4 +1016,3 @@ Vibrato Rate = Velocidade do vibrato
 Breathiness = Sopro
 Brightness = Brilho
 Ring = Anel
->>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))

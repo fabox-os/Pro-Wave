@@ -962,7 +962,6 @@ Clear = 消去
 Slipstream = Slipstream
 Monitor in the output's own callback = 出力自身のコールバックでモニタリング
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = 出力デバイスの入力を、出力される音と同じCore Audioコールバックで読み取るため、モニタリングにドリフトがありません。システムの既定の出力を使います。開始できない場合は通常の出力を使います。
-<<<<<<< HEAD
 The target is longer than 15 minutes = ターゲットが15分より長いです
 The target is too short = ターゲットが短すぎます
 The reference is longer than 15 minutes = リファレンスが15分より長いです
@@ -1002,7 +1001,6 @@ Cannot write {}: {} = {}を書き込めません: {}
 Added {} as a new track = {}を新規トラックとして追加しました
 Saved {} = {}を保存しました
 Capstone… = Capstone…
-=======
 Aria = Aria
 Select a region of an Aria track to write its words and shape its voice. = Ariaトラックのリージョンを選ぶと、歌詞を書いて声を整えられます。
 la la la = la la la
@@ -1018,4 +1016,3 @@ Vibrato Rate = ビブラートの速さ
 Breathiness = 息成分
 Brightness = 明るさ
 Ring = リング
->>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))

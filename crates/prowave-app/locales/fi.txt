@@ -962,7 +962,6 @@ Clear = Tyhjennä
 Slipstream = Slipstream
 Monitor in the output's own callback = Kuuntele ulostulon omassa callbackissa
 Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Lukee ulostulolaitteen sisääntulon samassa Core Audio -callbackissa kuin lähtevän äänen, joten monitorointi ei ajelehdi. Käyttää järjestelmän oletusulostuloa. Jos se ei käynnisty, käytetään tavallista ulostuloa.
-<<<<<<< HEAD
 The target is longer than 15 minutes = Kohde on yli 15 minuuttia pitkä
 The target is too short = Kohde on liian lyhyt
 The reference is longer than 15 minutes = Referenssi on yli 15 minuuttia pitkä
@@ -1002,7 +1001,6 @@ Cannot write {}: {} = Tiedostoa {} ei voi kirjoittaa: {}
 Added {} as a new track = {} lisättiin uutena raitana
 Saved {} = {} tallennettu
 Capstone… = Capstone…
-=======
 Aria = Aria
 Select a region of an Aria track to write its words and shape its voice. = Valitse Aria-raidan alue kirjoittaaksesi sen sanat ja muotoillaksesi sen äänen.
 la la la = la la la
@@ -1018,4 +1016,3 @@ Vibrato Rate = Vibraton nopeus
 Breathiness = Huokoisuus
 Brightness = Kirkkaus
 Ring = Rengas
->>>>>>> e535dff (Aria: a singing-voice track, sung by Cantor (WIP, before rebase))
