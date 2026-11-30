@@ -90,6 +90,7 @@ mod step_editor;
 mod sync_menu;
 mod sysex;
 mod takes;
+mod tape_delay_ui;
 mod tempo_track;
 mod theme;
 mod tooltips;
@@ -1932,6 +1933,15 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
+        "delay" => {
+            let echo = app
+                .project
+                .tracks
+                .iter()
+                .position(|t| t.name == "Echo")
+                .unwrap_or(0);
+            app.ui.mixer.fx_window = Some((echo, 0));
+        }
         "master" => {
             // The Mastering Glue preset on the Stereo Out strip.
             let mut glue = Insert::new(FxKind::Reverb);
