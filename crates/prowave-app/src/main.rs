@@ -14,6 +14,7 @@ mod automation;
 mod bench;
 mod bounce;
 mod capstone_ui;
+mod channel_eq_ui;
 mod clock_follow;
 mod clock_in;
 mod count_in;
