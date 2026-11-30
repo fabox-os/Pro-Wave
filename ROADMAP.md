@@ -455,6 +455,12 @@ limitations at the end of the section). Still open, in the order the work would 
     and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
     mastering the selected region or the whole project directly, Logic's own Mastering
     Assistant analysis (no reference), and re-running the original program's comparison test.
+  - **Plumbline (not released yet; 2026-11-30):** live pitch correction for a voice, an Audio FX
+    in the Pitch category (`prowave-engine::plumbline`; Logic: Pitch Correction): key and scale,
+    Retune Speed, Humanize, Flex-Tune, vibrato, formant and throat, transpose. Not done: the
+    MIDI-track target, the Pitch Override lane and the meters (the engine has them; the app has
+    to feed them), and the note-by-note Pitch Editor for recorded audio (needs a vocoder that
+    separates pitch, formants and breath; the pure-Rust options are not chosen yet).
   - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
     Audio callback for the default output and its input, so monitoring has no clock drift
     (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output

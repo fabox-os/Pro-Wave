@@ -1678,6 +1678,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_plumbline_is_saved_with_its_settings() {
+        use crate::model::Insert;
+        let mut tune = Insert::new(prowave_engine::FxKind::Plumbline);
+        tune.params[0] = 10.0; // A
+        tune.params[1] = 2.0; // minor
+        tune.params[3] = 0.0; // retune at once
+        let mut p = Project::empty();
+        p.tracks[0].inserts = vec![tune];
+        let (doc, _) = to_doc(&p);
+        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(q.tracks[0].inserts, vec![tune]);
+    }
+
+    #[test]
     fn a_ladspa_effect_is_saved_with_its_plugin_and_a_plugin_less_one_is_dropped() {
         use crate::model::Insert;
         let id = crate::plugins::intern(&crate::plugins::PluginRef {
