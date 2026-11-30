@@ -28,7 +28,7 @@ const TEXT: Color32 = Color32::from_rgb(0xec, 0xec, 0xee);
 const SOFT: Color32 = Color32::from_rgb(0xb4, 0xb4, 0xb8);
 const FAINT: Color32 = Color32::from_rgb(0x74, 0x74, 0x7a);
 const POINTER: Color32 = Color32::from_rgb(0x3a, 0x9c, 0xff);
-const EDGE: Color32 = Color32::from_rgb(0x5a, 0x58, 0x56);
+const EDGE: Color32 = Color32::from_rgb(0x72, 0x6e, 0x6a);
 
 /// The knobs: the parameter, its label and its centre.
 const KNOBS: [(usize, &str, f32); 5] = [
@@ -167,13 +167,13 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
             sw: 0,
             se: 0,
         },
-        Color32::from_rgb(0x2c, 0x2a, 0x28),
+        Color32::from_rgb(0x34, 0x32, 0x30),
     );
     gradient(
         g,
         span(o, 28.0, 52.0, 1266.0, 88.0),
-        Color32::from_rgb(0x2c, 0x2a, 0x28),
-        Color32::from_rgb(0x1a, 0x19, 0x18),
+        Color32::from_rgb(0x34, 0x32, 0x30),
+        Color32::from_rgb(0x12, 0x12, 0x12),
     );
     g.line_segment(
         [at(o, 31.0, 88.0), at(o, 1263.0, 88.0)],
@@ -191,16 +191,16 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
     g.rect_filled(
         band,
         CornerRadius::ZERO,
-        Color32::from_rgb(0x16, 0x16, 0x17),
+        Color32::from_rgb(0x12, 0x12, 0x13),
     );
     let weave = g.with_clip_rect(band);
     let mut x = 31.0 - 40.0;
     while x < 1263.0 {
         weave.line_segment(
             [at(o, x, 196.0), at(o, x + 34.0, 162.0)],
-            Stroke::new(1.0, Color32::from_rgb(0x2a, 0x2a, 0x2c)),
+            Stroke::new(1.4, Color32::from_rgb(0x4c, 0x4a, 0x48)),
         );
-        x += 5.0;
+        x += 4.0;
     }
     for y in [160.0, 197.0] {
         g.line_segment(
@@ -208,7 +208,7 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
             Stroke::new(1.0, Color32::from_rgb(0x3a, 0x38, 0x36)),
         );
     }
-    g.rect_stroke(frame, round, Stroke::new(2.2, EDGE), StrokeKind::Inside);
+    g.rect_stroke(frame, round, Stroke::new(3.2, EDGE), StrokeKind::Inside);
 }
 
 fn button(g: &egui::Painter, r: Rect, fill: Color32, edge: Color32) {
@@ -317,8 +317,21 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     g.rect_filled(
         panel,
         CornerRadius::same(10),
-        Color32::from_rgb(0x0e, 0x0e, 0x10),
+        Color32::from_rgb(0x15, 0x15, 0x17),
     );
+    // Two soft beams of light from the top, as the design has.
+    for (x0, x1, shift) in [(90.0, 330.0, -20.0), (1010.0, 1225.0, 20.0)] {
+        g.add(Shape::convex_polygon(
+            vec![
+                at(o, x0, 200.0),
+                at(o, x1, 200.0),
+                at(o, x1 + shift, 500.0),
+                at(o, x0 + shift, 500.0),
+            ],
+            Color32::from_white_alpha(7),
+            Stroke::NONE,
+        ));
+    }
     g.rect_stroke(
         panel,
         CornerRadius::same(10),
@@ -326,7 +339,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
         StrokeKind::Inside,
     );
     let plot = span(o, PLOT.0, PLOT.1, PLOT.2, PLOT.3);
-    let grid = Color32::from_rgb(0x2a, 0x2a, 0x2c);
+    let grid = Color32::from_rgb(0x3a, 0x34, 0x2a);
     for k in 0..=4 {
         let t = k as f32 / 4.0;
         let x = plot.left() + plot.width() * t;
@@ -343,7 +356,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     // Unity, faint.
     g.line_segment(
         [plot.left_bottom(), plot.right_top()],
-        Stroke::new(1.0, Color32::from_rgb(0x5a, 0x50, 0x40)),
+        Stroke::new(1.0, Color32::from_rgb(0x74, 0x64, 0x48)),
     );
     let db_x = |x: f32| plot.left() + ((x.clamp(-SPAN_DB, 0.0) + SPAN_DB) / SPAN_DB) * plot.width();
     let db_y =
@@ -429,7 +442,7 @@ fn knob_widget(
     locked: bool,
     automated: bool,
 ) -> Option<(f32, bool)> {
-    let hit = Rect::from_center_size(c, vec2(64.0, 64.0));
+    let hit = Rect::from_center_size(c, vec2(90.0, 90.0));
     let response = ui.interact(hit, id, Sense::click_and_drag());
     let mut change = None;
     if !locked {
@@ -461,7 +474,7 @@ fn knob_widget(
     let shown = change.map_or(value, |(v, _)| v);
     let g = ui.painter();
     g.text(
-        c + vec2(0.0, -41.0),
+        c + vec2(0.0, -53.0),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(15.0),
@@ -476,13 +489,13 @@ fn knob_widget(
     );
     if automated {
         g.circle_filled(
-            c + vec2(-31.0, -28.0),
+            c + vec2(-44.0, -40.0),
             2.6,
             Color32::from_rgb(0xf5, 0xd0, 0x5e),
         );
     }
     g.text(
-        c + vec2(0.0, 41.0),
+        c + vec2(0.0, 54.0),
         Align2::CENTER_CENTER,
         crate::fx_ui::param_text(FxKind::Compressor, info, shown).replace(" :1", " : 1"),
         FontId::monospace(17.0),
@@ -491,21 +504,22 @@ fn knob_widget(
     change
 }
 
-/// A graphite knob with a blue pointer, inside a gold ring that fills as it turns up.
+/// A graphite knob with a chrome bezel and a blue pointer, inside a gold ring that fills as it
+/// turns up, with a small mark at each end of its sweep.
 fn paint_knob(g: &egui::Painter, c: Pos2, norm: f32, lit: bool, locked: bool) {
     let dim = |col: Color32| if locked { col.gamma_multiply(0.5) } else { col };
-    let r_face = 25.0;
-    let r_ring = 31.0;
+    let r_face = 36.0;
+    let r_ring = 43.0;
     g.circle_filled(
-        c + vec2(0.0, 3.0),
-        r_ring + 4.0,
+        c + vec2(0.0, 4.0),
+        r_ring + 5.0,
         Color32::from_black_alpha(150),
     );
     let from = -225f32.to_radians();
     let sweep = 270f32.to_radians();
     let to = from + sweep * norm.clamp(0.0, 1.0);
     let arc = |a: f32, b: f32, w: f32, col: Color32| {
-        let n = 48;
+        let n = 64;
         let pts: Vec<Pos2> = (0..=n)
             .map(|k| {
                 let t = a + (b - a) * k as f32 / n as f32;
@@ -520,51 +534,70 @@ fn paint_knob(g: &egui::Painter, c: Pos2, norm: f32, lit: bool, locked: bool) {
         2.0,
         dim(Color32::from_rgb(0x2a, 0x26, 0x20)),
     );
-    if norm > 0.002 {
-        arc(from, to, 6.0, dim(GOLD).gamma_multiply(0.18));
-        arc(from, to, 3.2, dim(Color32::from_rgb(0xd8, 0xa0, 0x40)));
+    for a in [from, from + sweep] {
+        let d = vec2(a.cos(), a.sin());
+        g.line_segment(
+            [c + d * (r_ring + 9.0), c + d * (r_ring + 15.0)],
+            Stroke::new(1.4, dim(Color32::from_rgb(0xc8, 0xc4, 0xbc))),
+        );
     }
-    // The face: dark metal, a little lighter at the top left, finely brushed.
-    g.circle_filled(c, r_face + 2.5, Color32::from_rgb(0x08, 0x08, 0x09));
+    if norm > 0.002 {
+        arc(from, to, 9.0, dim(GOLD).gamma_multiply(0.18));
+        arc(from, to, 4.2, dim(Color32::from_rgb(0xd8, 0xa0, 0x40)));
+    }
+    // The face: a dark rim, a chrome bezel lit from the top left, dark metal finely brushed.
+    g.circle_filled(c, r_face + 3.5, Color32::from_rgb(0x08, 0x08, 0x09));
+    for k in 0..10 {
+        let t = k as f32 / 9.0;
+        let col = Color32::from_rgb(0x58, 0x56, 0x54)
+            .lerp_to_gamma(Color32::from_rgb(0xc0, 0xbe, 0xb8), 1.0 - t);
+        g.circle_stroke(
+            c + vec2(-0.6, -0.8) * (1.0 - t),
+            r_face + 1.0 - t * 1.6,
+            Stroke::new(1.0, dim(col)),
+        );
+    }
     let steps = 14;
     for k in 0..steps {
         let t = k as f32 / (steps - 1) as f32;
-        let col = Color32::from_rgb(0x1c, 0x1c, 0x1e)
-            .lerp_to_gamma(Color32::from_rgb(0x6c, 0x6c, 0x70), t);
+        let col = Color32::from_rgb(0x1a, 0x1a, 0x1c)
+            .lerp_to_gamma(Color32::from_rgb(0x4e, 0x4e, 0x52), t);
         g.circle_filled(
-            c + vec2(-1.0, -1.5) * t * 6.0,
-            r_face * (1.0 - t * 0.7),
+            c + vec2(-1.0, -1.5) * t * 7.0,
+            (r_face - 3.0) * (1.0 - t * 0.7),
             dim(col),
         );
     }
-    for k in 0..40 {
-        let a = k as f32 * std::f32::consts::TAU / 40.0;
+    for k in 0..48 {
+        let a = k as f32 * std::f32::consts::TAU / 48.0;
         g.line_segment(
             [
-                c + vec2(a.cos(), a.sin()) * 3.0,
-                c + vec2(a.cos(), a.sin()) * (r_face - 2.0),
+                c + vec2(a.cos(), a.sin()) * 4.0,
+                c + vec2(a.cos(), a.sin()) * (r_face - 5.0),
             ],
-            Stroke::new(0.5, Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 14)),
+            Stroke::new(0.6, Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 18)),
         );
     }
-    g.circle_stroke(
-        c,
-        r_face,
-        Stroke::new(
-            1.3,
-            if lit {
-                Color32::from_rgb(0x9a, 0x98, 0x94)
-            } else {
-                Color32::from_rgb(0x50, 0x4e, 0x4c)
-            },
-        ),
-    );
+    if lit {
+        g.circle_stroke(
+            c,
+            r_face + 1.5,
+            Stroke::new(1.0, Color32::from_rgb(0xd8, 0xd6, 0xd0)),
+        );
+    }
     // The blue pointer, glowing.
-    let tip = c + vec2(to.cos(), to.sin()) * (r_face - 3.0);
-    let base = c + vec2(to.cos(), to.sin()) * 4.0;
+    let d = vec2(to.cos(), to.sin());
+    let (base, tip) = (c + d * 2.0, c + d * (r_face - 4.0));
     g.line_segment(
         [base, tip],
-        Stroke::new(6.0, dim(POINTER).gamma_multiply(0.25)),
+        Stroke::new(10.0, dim(POINTER).gamma_multiply(0.18)),
     );
-    g.line_segment([base, tip], Stroke::new(3.0, dim(POINTER)));
+    g.line_segment(
+        [base, tip],
+        Stroke::new(6.0, dim(POINTER).gamma_multiply(0.4)),
+    );
+    g.line_segment(
+        [base, tip],
+        Stroke::new(3.4, dim(Color32::from_rgb(0x5a, 0xb4, 0xff))),
+    );
 }
