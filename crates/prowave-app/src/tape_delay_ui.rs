@@ -165,11 +165,6 @@ fn paint_body(ui: &Ui, rect: Rect, title: &str) {
             StrokeKind::Outside,
         );
     }
-    g.rect_filled(
-        rect,
-        CornerRadius::ZERO,
-        Color32::from_rgb(0x08, 0x0e, 0x16),
-    );
     gradient(
         g,
         frame,
