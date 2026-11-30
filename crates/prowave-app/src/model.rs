@@ -34,7 +34,7 @@ impl TrackKind {
     pub fn has_regions(self) -> bool {
         matches!(
             self,
-            Self::Instrument | Self::Audio | Self::Drummer | Self::ExternalMidi
+            Self::Instrument | Self::Audio | Self::Drummer | Self::ExternalMidi | Self::Aria
         )
     }
 }

@@ -1734,6 +1734,67 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_aria_regions_words_and_voice_are_saved_and_its_sound_is_made_again() {
+        use crate::aria_voice::{AriaPart, AriaVoice};
+        use crate::model::{Note, Region, RegionParams};
+        let mut p = Project::empty();
+        let ti = p.add_track(TrackKind::Aria);
+        p.tracks[ti].regions.push(Region {
+            name: "Verse".into(),
+            start_bar: 2.0,
+            len_bars: 2.0,
+            notes: vec![Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 90,
+            }],
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+            aria: Some(AriaPart {
+                lyrics: "hello + world".into(),
+                voice: AriaVoice {
+                    female: 40.0,
+                    ring: 70.0,
+                    ..AriaVoice::default()
+                },
+                // The sound was made; it is not saved, and made again.
+                rendered: 77,
+            }),
+        });
+        let (doc, _) = to_doc(&p);
+        assert_eq!(doc.tracks[ti].kind, prowave_project::TrackKindDoc::Aria);
+        assert_eq!(
+            doc.tracks[ti].regions[0].audio, None,
+            "the sound is not saved"
+        );
+        let (q, warnings) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(q.tracks[ti].kind, TrackKind::Aria);
+        let r = &q.tracks[ti].regions[0];
+        let a = r.aria.as_ref().expect("the words and voice come back");
+        assert_eq!(a.lyrics, "hello + world");
+        assert_eq!((a.voice.female, a.voice.ring), (40.0, 70.0));
+        assert_eq!(a.rendered, 0, "not made yet");
+        assert!(r.audio.is_none());
+        assert_eq!(r.notes.len(), 1);
+        // A file with wild numbers and a huge text is tamed.
+        let mut doc = doc;
+        let d = doc.tracks[ti].regions[0].aria.as_mut().unwrap();
+        d.female = f32::NAN;
+        d.vibrato_rate = 1.0e9;
+        d.lyrics = "la ".repeat(100_000);
+        let (w, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let a = w.tracks[ti].regions[0].aria.as_ref().unwrap();
+        assert_eq!(a.voice.female, 0.0);
+        assert_eq!(a.voice.vibrato_rate, 9.0);
+        assert_eq!(a.lyrics.chars().count(), crate::aria_voice::MAX_LYRIC_CHARS);
+    }
+
+    #[test]
     fn a_ladspa_effect_is_saved_with_its_plugin_and_a_plugin_less_one_is_dropped() {
         use crate::model::Insert;
         let id = crate::plugins::intern(&crate::plugins::PluginRef {
