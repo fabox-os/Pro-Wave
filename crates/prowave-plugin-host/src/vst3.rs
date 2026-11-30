@@ -193,7 +193,7 @@ struct BusBuffers {
     buffers: *mut *mut f32,
 }
 
-/// `ProcessContext`: the transport. Only the rate and a tempo are given.
+/// `ProcessContext`: the transport, filled in for every block from the song position.
 #[repr(C)]
 struct Context {
     state: u32,
@@ -212,6 +212,61 @@ struct Context {
     smpte_subframes: i32,
     frame_rate: [u32; 2],
     samples_to_clock: i32,
+}
+
+/// `ProcessContext::StatesAndFlags` (pluginterfaces/vst/ivstprocesscontext.h).
+const CONTEXT_PLAYING: u32 = 1 << 1;
+const CONTEXT_CYCLE_ACTIVE: u32 = 1 << 2;
+const CONTEXT_RECORDING: u32 = 1 << 3;
+const CONTEXT_PROJECT_TIME_MUSIC_VALID: u32 = 1 << 9;
+const CONTEXT_TEMPO_VALID: u32 = 1 << 10;
+const CONTEXT_BAR_POSITION_VALID: u32 = 1 << 11;
+const CONTEXT_CYCLE_VALID: u32 = 1 << 12;
+const CONTEXT_TIME_SIG_VALID: u32 = 1 << 13;
+const CONTEXT_CLOCK_VALID: u32 = 1 << 15;
+const CONTEXT_CONT_TIME_VALID: u32 = 1 << 17;
+
+impl Context {
+    /// Puts the song position of a block into the context: the transport, the musical position
+    /// and bar, the cycle, the tempo and signature, and the frames to the next MIDI clock (24
+    /// to a quarter note). The sample rate and the running sample count stay as they are.
+    fn set_position(&mut self, pos: &crate::SongPosition) {
+        let mut state = CONTEXT_PROJECT_TIME_MUSIC_VALID
+            | CONTEXT_TEMPO_VALID
+            | CONTEXT_BAR_POSITION_VALID
+            | CONTEXT_TIME_SIG_VALID
+            | CONTEXT_CLOCK_VALID
+            | CONTEXT_CONT_TIME_VALID;
+        if pos.playing {
+            state |= CONTEXT_PLAYING;
+        }
+        if pos.recording {
+            state |= CONTEXT_RECORDING;
+        }
+        if let Some((start, end)) = pos.cycle {
+            state |= CONTEXT_CYCLE_ACTIVE | CONTEXT_CYCLE_VALID;
+            self.cycle_start = start;
+            self.cycle_end = end;
+        } else {
+            self.cycle_start = 0.0;
+            self.cycle_end = 0.0;
+        }
+        self.state = state;
+        self.project_samples = pos.frames(self.rate);
+        self.project_music = pos.beat;
+        self.bar_music = pos.bar_start;
+        self.tempo = pos.tempo;
+        self.numerator = pos.sig_num as i32;
+        self.denominator = pos.sig_den as i32;
+        // Frames to the next MIDI clock: the clocks left in this one, at this tempo.
+        let clocks = pos.beat * 24.0;
+        let left = if clocks.fract() == 0.0 {
+            0.0
+        } else {
+            1.0 - clocks.fract()
+        };
+        self.samples_to_clock = (left / 24.0 * 60.0 / pos.tempo * self.rate).round() as i32;
+    }
 }
 
 #[repr(C)]
@@ -2349,7 +2404,13 @@ impl Backend for Vst3Backend {
         ok
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);
@@ -2375,6 +2436,7 @@ impl Backend for Vst3Backend {
         audio.in_changes.count = count as i32;
         audio.input[0][..frames].copy_from_slice(&left[..frames]);
         audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        audio.context.set_position(pos);
         let mut data = ProcessData {
             mode: 0,
             sample_size: 0,
@@ -2523,5 +2585,97 @@ impl Drop for Vst3Backend {
             (comp.terminate)(self.component);
             release(self.component);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    /// The layout of `ProcessContext` in the VST3 SDK (pluginterfaces/vst/ivstprocesscontext.h)
+    /// on a 64-bit system: the plug-in reads these offsets.
+    #[test]
+    fn the_process_context_has_the_sdks_layout() {
+        assert_eq!(offset_of!(Context, state), 0);
+        assert_eq!(offset_of!(Context, rate), 8);
+        assert_eq!(offset_of!(Context, project_samples), 16);
+        assert_eq!(offset_of!(Context, system_time), 24);
+        assert_eq!(offset_of!(Context, continuous_samples), 32);
+        assert_eq!(offset_of!(Context, project_music), 40);
+        assert_eq!(offset_of!(Context, bar_music), 48);
+        assert_eq!(offset_of!(Context, cycle_start), 56);
+        assert_eq!(offset_of!(Context, cycle_end), 64);
+        assert_eq!(offset_of!(Context, tempo), 72);
+        assert_eq!(offset_of!(Context, numerator), 80);
+        assert_eq!(offset_of!(Context, denominator), 84);
+        assert_eq!(offset_of!(Context, samples_to_clock), 104);
+        assert_eq!(size_of::<Context>(), 112);
+    }
+
+    fn context() -> Context {
+        // SAFETY: `Context` is plain numbers; all zeros is a valid value.
+        let mut c: Context = unsafe { std::mem::zeroed() };
+        c.rate = 48_000.0;
+        c
+    }
+
+    #[test]
+    fn the_context_follows_the_song_position() {
+        let mut c = context();
+        c.set_position(&crate::SongPosition {
+            playing: true,
+            recording: true,
+            beat: 37.25,
+            seconds: 18.625,
+            tempo: 120.0,
+            sig_num: 7,
+            sig_den: 8,
+            bar_start: 35.0,
+            bar_number: 10,
+            cycle: Some((32.0, 48.0)),
+        });
+        let on = |flag: u32| c.state & flag != 0;
+        assert!(on(CONTEXT_PLAYING) && on(CONTEXT_RECORDING) && on(CONTEXT_CYCLE_ACTIVE));
+        assert!(
+            on(CONTEXT_TEMPO_VALID) && on(CONTEXT_TIME_SIG_VALID) && on(CONTEXT_BAR_POSITION_VALID)
+        );
+        assert!(
+            on(CONTEXT_PROJECT_TIME_MUSIC_VALID)
+                && on(CONTEXT_CYCLE_VALID)
+                && on(CONTEXT_CLOCK_VALID)
+        );
+        assert_eq!(
+            (c.project_music, c.bar_music, c.tempo),
+            (37.25, 35.0, 120.0)
+        );
+        assert_eq!((c.numerator, c.denominator), (7, 8));
+        assert_eq!((c.cycle_start, c.cycle_end), (32.0, 48.0));
+        assert_eq!(c.project_samples, 894_000);
+        assert_eq!(c.rate, 48_000.0, "the rate is not touched");
+
+        // Stopped and not looping: the flags go, the cycle is cleared.
+        c.set_position(&crate::SongPosition::default());
+        assert_eq!(
+            c.state & (CONTEXT_PLAYING | CONTEXT_RECORDING | CONTEXT_CYCLE_ACTIVE),
+            0
+        );
+        assert_eq!(c.state & CONTEXT_CYCLE_VALID, 0);
+        assert_eq!((c.cycle_start, c.cycle_end), (0.0, 0.0));
+    }
+
+    #[test]
+    fn frames_to_the_next_midi_clock() {
+        let mut c = context();
+        let at = |beat: f64| crate::SongPosition {
+            beat,
+            ..crate::SongPosition::default()
+        };
+        // On a clock (24 to the quarter note): none left.
+        c.set_position(&at(1.5));
+        assert_eq!(c.samples_to_clock, 0);
+        // 0.24 of a clock in: 0.76 of a clock left, which at 120 BPM is 760 frames.
+        c.set_position(&at(1.51));
+        assert_eq!(c.samples_to_clock, 760);
     }
 }

@@ -1060,6 +1060,33 @@ impl EngineCore {
         }
     }
 
+    /// Tells every hosted plug-in where the song is at the first frame of this buffer: the
+    /// beat, the tempo, the time signature and bar, the cycle and whether it plays. The plug-in
+    /// slots carry it forward to the start of their own blocks.
+    fn tell_plugins_the_song_position(&mut self) {
+        let beat = self.beat.max(0.0);
+        let at = self.tempo_map.position(beat);
+        let clock = crate::plugin::HostPosition {
+            playing: self.playing,
+            recording: false,
+            beat,
+            seconds: self.tempo_map.seconds_at(beat),
+            tempo: f64::from(self.tempo_map.tempo_at(beat)),
+            sig_num: u32::from(at.num),
+            sig_den: u32::from(at.den),
+            bar_start: self.tempo_map.beat_of_bar(at.bar),
+            bar_number: at.bar as i32,
+            cycle: self.cycle,
+        };
+        let rate = self.sr;
+        if let Some(chain) = self.master_chain.as_mut() {
+            chain.set_clock(&clock, rate);
+        }
+        for chain in self.chains.iter_mut().flatten() {
+            chain.set_clock(&clock, rate);
+        }
+    }
+
     /// The UI's half of the state this core publishes after every block. There is one;
     /// it is `None` once taken.
     pub fn take_state_reader(&mut self) -> Option<StateReader> {
@@ -2123,6 +2150,7 @@ impl EngineCore {
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
         self.drain_commands();
+        self.tell_plugins_the_song_position();
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -4299,6 +4327,81 @@ mod tests {
             .is_ok());
         render(&mut e, 0.05);
         assert_eq!(s.read().gain_reduction(0), 0.0);
+    }
+
+    /// A hosted plug-in that writes down where the song was before each of its blocks.
+    struct SongWatcher {
+        told: Arc<std::sync::Mutex<Vec<crate::plugin::HostPosition>>>,
+    }
+
+    impl crate::plugin::BlockEffect for SongWatcher {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+        fn set_position(&mut self, pos: &crate::plugin::HostPosition) {
+            if let Ok(mut told) = self.told.lock() {
+                told.push(*pos);
+            }
+        }
+        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            out_l.copy_from_slice(in_l);
+            out_r.copy_from_slice(in_r);
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_hosted_plugin_is_told_the_tempo_map_s_tempo_bar_and_whether_it_plays() {
+        use crate::fx::{Fx, FxKind};
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let run = |play: bool| {
+            told.lock().map(|mut t| t.clear()).ok();
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx
+                .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetTempoMap(Box::new(TempoMap::constant(
+                    90.0,
+                    (3, 4)
+                ))))
+                .is_ok());
+            assert!(tx.push(Command::SetPosition { beat: 4.5 }).is_ok());
+            let mut fx = Fx::new(FxKind::Plugin, FxKind::Plugin.defaults(), false, 48_000.0);
+            fx.set_plugin(Box::new(SongWatcher { told: told.clone() }));
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 0,
+                    chain: Box::new(Chain::new(vec![fx])),
+                })
+                .is_ok());
+            if play {
+                assert!(tx.push(Command::Play).is_ok());
+            }
+            render(&mut e, 0.2);
+            told.lock().map(|t| t.clone()).unwrap_or_default()
+        };
+        let playing = run(true);
+        assert!(playing.len() > 20, "{} blocks", playing.len());
+        let first = playing[0];
+        assert!(first.playing && !first.recording);
+        // 4.5 beats at 90 BPM is 3 seconds; in 3/4 beat 4.5 is in bar 1, which starts at beat 3.
+        assert_eq!((first.tempo, first.sig_num, first.sig_den), (90.0, 3, 4));
+        assert!((first.beat - 4.5).abs() < 0.02, "{}", first.beat);
+        assert!((first.seconds - 3.0).abs() < 0.02, "{}", first.seconds);
+        assert_eq!((first.bar_start, first.bar_number), (3.0, 1));
+        // The song moves on: 0.2 s at 90 BPM is 0.3 beats.
+        let last = playing[playing.len() - 1];
+        assert!(
+            last.beat > first.beat + 0.2 && last.beat < 4.5 + 0.35,
+            "{}",
+            last.beat
+        );
+        assert!(playing.windows(2).all(|w| w[1].beat >= w[0].beat));
+        // Stopped, it stays at the start and says so.
+        let stopped = run(false);
+        assert!(!stopped.is_empty());
+        assert!(stopped
+            .iter()
+            .all(|p| !p.playing && (p.beat - 4.5).abs() < 1e-9));
     }
 
     #[test]

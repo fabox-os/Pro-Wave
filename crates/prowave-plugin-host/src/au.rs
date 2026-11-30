@@ -7,7 +7,7 @@ use crate::{Backend, Error, Format, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 type OsStatus = i32;
 type Component = *mut c_void;
@@ -31,6 +31,7 @@ const PROP_STREAM_FORMAT: u32 = 8;
 const PROP_LATENCY: u32 = 12;
 const PROP_MAX_FRAMES: u32 = 14;
 const PROP_RENDER_CALLBACK: u32 = 23;
+const PROP_HOST_CALLBACKS: u32 = 27;
 const PROP_COCOA_UI: u32 = 31;
 
 const PARAM_CF_NAME_RELEASE: u32 = 1 << 4;
@@ -109,6 +110,196 @@ struct RenderCallback {
         *mut BufferList,
     ) -> OsStatus,
     refcon: *mut c_void,
+}
+
+/// `HostCallbackInfo`: how a unit asks the host for the tempo, the musical position and the
+/// transport (`kAudioUnitProperty_HostCallbacks`). Callbacks a unit may not call are null.
+#[repr(C)]
+struct HostCallbacks {
+    host_data: *mut c_void,
+    beat_and_tempo: Option<unsafe extern "C" fn(*mut c_void, *mut f64, *mut f64) -> OsStatus>,
+    musical_time: Option<
+        unsafe extern "C" fn(*mut c_void, *mut u32, *mut f32, *mut u32, *mut f64) -> OsStatus,
+    >,
+    transport: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut u8,
+            *mut u8,
+            *mut f64,
+            *mut u8,
+            *mut f64,
+            *mut f64,
+        ) -> OsStatus,
+    >,
+    transport2: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut u8,
+            *mut u8,
+            *mut u8,
+            *mut f64,
+            *mut u8,
+            *mut f64,
+            *mut f64,
+        ) -> OsStatus,
+    >,
+}
+
+/// What the host callbacks answer from: the song position of the block being rendered, the
+/// sample rate, and the transport state the unit was last told (to say when it changed). Boxed
+/// by its owner: the unit holds its address.
+struct HostState {
+    position: crate::song_position::SharedPosition,
+    rate: f64,
+    /// The playing and recording flags as last reported, plus one when it has been asked.
+    reported: AtomicU32,
+}
+
+/// Writes `value` through `out` when it is not null.
+unsafe fn put<T>(out: *mut T, value: T) {
+    if !out.is_null() {
+        // SAFETY: the caller gives a pointer the unit passed to a callback, valid for a `T`.
+        unsafe { out.write(value) };
+    }
+}
+
+unsafe fn host_state<'a>(data: *mut c_void) -> Option<&'a HostState> {
+    // SAFETY: `data` is the `HostState` the backend boxed and set as the user data; it lives as
+    // long as the unit.
+    unsafe { data.cast::<HostState>().as_ref() }
+}
+
+unsafe extern "C" fn host_beat_and_tempo(
+    data: *mut c_void,
+    beat: *mut f64,
+    tempo: *mut f64,
+) -> OsStatus {
+    // SAFETY: see `host_state` and `put`.
+    unsafe {
+        let Some(host) = host_state(data) else {
+            return -50;
+        };
+        let pos = host.position.read();
+        put(beat, pos.beat);
+        put(tempo, pos.tempo);
+    }
+    0
+}
+
+unsafe extern "C" fn host_musical_time(
+    data: *mut c_void,
+    to_next_beat: *mut u32,
+    numerator: *mut f32,
+    denominator: *mut u32,
+    downbeat: *mut f64,
+) -> OsStatus {
+    // SAFETY: see `host_state` and `put`.
+    unsafe {
+        let Some(host) = host_state(data) else {
+            return -50;
+        };
+        let pos = host.position.read();
+        // Frames to the next beat of the time signature (a quarter note in 4/4, an eighth in
+        // 6/8): the beats left in this one, at this tempo.
+        let unit = 4.0 / f64::from(pos.sig_den);
+        let into = (pos.beat - pos.bar_start) / unit;
+        let left = if into.fract() == 0.0 {
+            0.0
+        } else {
+            1.0 - into.fract()
+        };
+        put(
+            to_next_beat,
+            (left * unit * 60.0 / pos.tempo * host.rate).round() as u32,
+        );
+        put(numerator, pos.sig_num as f32);
+        put(denominator, pos.sig_den);
+        put(downbeat, pos.bar_start);
+    }
+    0
+}
+
+/// The transport, for both versions of the callback (`recording` is only in the second).
+#[allow(clippy::too_many_arguments)]
+unsafe fn host_transport_state(
+    data: *mut c_void,
+    playing: *mut u8,
+    recording: *mut u8,
+    changed: *mut u8,
+    sample: *mut f64,
+    cycling: *mut u8,
+    cycle_start: *mut f64,
+    cycle_end: *mut f64,
+) -> OsStatus {
+    // SAFETY: see `host_state` and `put`.
+    unsafe {
+        let Some(host) = host_state(data) else {
+            return -50;
+        };
+        let pos = host.position.read();
+        let now = u32::from(pos.playing) | (u32::from(pos.recording) << 1) | 4;
+        let before = host.reported.swap(now, Ordering::Relaxed);
+        put(playing, u8::from(pos.playing));
+        put(recording, u8::from(pos.recording));
+        // Changed since the unit last asked (the first time it asks, it is told no).
+        put(changed, u8::from(before & 4 != 0 && before != now));
+        put(sample, pos.frames(host.rate) as f64);
+        let (start, end) = pos.cycle.unwrap_or((0.0, 0.0));
+        put(cycling, u8::from(pos.cycle.is_some()));
+        put(cycle_start, start);
+        put(cycle_end, end);
+    }
+    0
+}
+
+unsafe extern "C" fn host_transport(
+    data: *mut c_void,
+    playing: *mut u8,
+    changed: *mut u8,
+    sample: *mut f64,
+    cycling: *mut u8,
+    cycle_start: *mut f64,
+    cycle_end: *mut f64,
+) -> OsStatus {
+    // SAFETY: the arguments are the unit's; see `host_transport_state`.
+    unsafe {
+        host_transport_state(
+            data,
+            playing,
+            std::ptr::null_mut(),
+            changed,
+            sample,
+            cycling,
+            cycle_start,
+            cycle_end,
+        )
+    }
+}
+
+unsafe extern "C" fn host_transport2(
+    data: *mut c_void,
+    playing: *mut u8,
+    recording: *mut u8,
+    changed: *mut u8,
+    sample: *mut f64,
+    cycling: *mut u8,
+    cycle_start: *mut f64,
+    cycle_end: *mut f64,
+) -> OsStatus {
+    // SAFETY: the arguments are the unit's; see `host_transport_state`.
+    unsafe {
+        host_transport_state(
+            data,
+            playing,
+            recording,
+            changed,
+            sample,
+            cycling,
+            cycle_start,
+            cycle_end,
+        )
+    }
 }
 
 #[repr(C)]
@@ -323,6 +514,8 @@ pub(crate) struct AuBackend {
     names: Vec<ParamInfo>,
     rate: f64,
     audio: Box<UnsafeCell<Audio>>,
+    /// What the unit's host callbacks answer from (see [`HostState`]).
+    host: Box<HostState>,
     /// The unit's own view once made (null before), and its size when last looked at.
     view: AtomicPtr<c_void>,
     view_size: AtomicU64,
@@ -434,6 +627,26 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     ) {
         return Err(fail("take an input"));
     }
+    // The tempo, position and transport the unit may ask the host for. Units that do not ask
+    // (most effects) ignore this; a refusal is not an error either.
+    let host = Box::new(HostState {
+        position: crate::song_position::SharedPosition::new(),
+        rate,
+        reported: AtomicU32::new(0),
+    });
+    let callbacks = HostCallbacks {
+        host_data: std::ptr::from_ref::<HostState>(&host).cast_mut().cast(),
+        beat_and_tempo: Some(host_beat_and_tempo),
+        musical_time: Some(host_musical_time),
+        transport: Some(host_transport),
+        transport2: Some(host_transport2),
+    };
+    set(
+        PROP_HOST_CALLBACKS,
+        SCOPE_GLOBAL,
+        std::ptr::from_ref(&callbacks).cast(),
+        std::mem::size_of::<HostCallbacks>(),
+    );
     // SAFETY: `unit` is a valid, configured unit.
     if unsafe { AudioUnitInitialize(unit) } != 0 {
         return Err(fail("start"));
@@ -524,6 +737,7 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
         names,
         rate,
         audio,
+        host,
         view: AtomicPtr::new(std::ptr::null_mut()),
         view_size: AtomicU64::new(0),
     })
@@ -647,7 +861,15 @@ impl Backend for AuBackend {
         }
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) {
+        // What a unit's host callbacks say during this block.
+        self.host.position.write(pos);
         for (index, norm) in changes {
             if let Some(param) = self.params.get(*index as usize) {
                 let value = param.min + (param.max - param.min) * norm;
@@ -830,5 +1052,138 @@ impl Drop for AuBackend {
             AudioUnitUninitialize(self.unit);
             AudioComponentInstanceDispose(self.unit);
         }
+    }
+}
+
+#[cfg(test)]
+mod host_callback_tests {
+    use super::*;
+
+    fn host(pos: &crate::SongPosition) -> Box<HostState> {
+        let host = Box::new(HostState {
+            position: crate::song_position::SharedPosition::new(),
+            rate: 48_000.0,
+            reported: AtomicU32::new(0),
+        });
+        host.position.write(pos);
+        host
+    }
+
+    fn data(host: &HostState) -> *mut c_void {
+        std::ptr::from_ref(host).cast_mut().cast()
+    }
+
+    fn song() -> crate::SongPosition {
+        crate::SongPosition {
+            playing: true,
+            recording: false,
+            beat: 37.25,
+            seconds: 18.625,
+            tempo: 120.0,
+            sig_num: 7,
+            sig_den: 8,
+            bar_start: 35.0,
+            bar_number: 10,
+            cycle: Some((32.0, 48.0)),
+        }
+    }
+
+    #[test]
+    fn a_unit_asks_for_the_beat_and_the_tempo() {
+        let host = host(&song());
+        let (mut beat, mut tempo) = (0.0f64, 0.0f64);
+        // SAFETY: valid user data and writable outputs.
+        let status = unsafe { host_beat_and_tempo(data(&host), &mut beat, &mut tempo) };
+        assert_eq!((status, beat, tempo), (0, 37.25, 120.0));
+        // A unit may ask for only one of them.
+        // SAFETY: as above; a null output is skipped.
+        let status = unsafe { host_beat_and_tempo(data(&host), std::ptr::null_mut(), &mut tempo) };
+        assert_eq!(status, 0);
+        // Without user data there is nothing to answer from.
+        // SAFETY: a null user data is refused.
+        assert_ne!(
+            unsafe { host_beat_and_tempo(std::ptr::null_mut(), &mut beat, &mut tempo) },
+            0
+        );
+    }
+
+    #[test]
+    fn a_unit_asks_for_the_bar_and_the_next_beat() {
+        let host = host(&song());
+        let (mut to_next, mut num, mut den, mut downbeat) = (0u32, 0.0f32, 0u32, 0.0f64);
+        // SAFETY: valid user data and writable outputs.
+        let status = unsafe {
+            host_musical_time(data(&host), &mut to_next, &mut num, &mut den, &mut downbeat)
+        };
+        assert_eq!((status, num, den, downbeat), (0, 7.0, 8, 35.0));
+        // 4.5 eighth-note beats into the bar: half an eighth (a quarter of a quarter note)
+        // is left, which is 0.125 s at 120 BPM: 6000 frames at 48 kHz.
+        assert_eq!(to_next, 6000);
+    }
+
+    #[test]
+    fn a_unit_asks_for_the_transport() {
+        let host = host(&song());
+        let (mut playing, mut recording, mut changed, mut cycling) = (0u8, 9u8, 9u8, 0u8);
+        let (mut sample, mut start, mut end) = (0.0f64, 0.0f64, 0.0f64);
+        // SAFETY: valid user data and writable outputs.
+        let status = unsafe {
+            host_transport2(
+                data(&host),
+                &mut playing,
+                &mut recording,
+                &mut changed,
+                &mut sample,
+                &mut cycling,
+                &mut start,
+                &mut end,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!((playing, recording, cycling), (1, 0, 1));
+        assert_eq!((sample, start, end), (894_000.0, 32.0, 48.0));
+        // The first time it asks, it is told nothing changed; asking again changes nothing.
+        assert_eq!(changed, 0);
+        // SAFETY: as above, the older callback without `recording`.
+        unsafe {
+            host_transport(
+                data(&host),
+                &mut playing,
+                &mut changed,
+                &mut sample,
+                &mut cycling,
+                &mut start,
+                &mut end,
+            )
+        };
+        assert_eq!(changed, 0);
+        // The song stops: the unit is told the transport changed, once.
+        host.position.write(&crate::SongPosition::default());
+        // SAFETY: as above.
+        unsafe {
+            host_transport(
+                data(&host),
+                &mut playing,
+                &mut changed,
+                &mut sample,
+                &mut cycling,
+                &mut start,
+                &mut end,
+            )
+        };
+        assert_eq!((playing, changed, cycling), (0, 1, 0));
+        // SAFETY: as above.
+        unsafe {
+            host_transport(
+                data(&host),
+                &mut playing,
+                &mut changed,
+                &mut sample,
+                &mut cycling,
+                &mut start,
+                &mut end,
+            )
+        };
+        assert_eq!(changed, 0);
     }
 }

@@ -500,7 +500,14 @@ impl Backend for Lv2Backend {
         false
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        _pos: &crate::SongPosition,
+    ) {
+        // Not done: the song position (LV2 gives it through a `time:Position` atom port).
         let frames = left.len().min(right.len()).min(self.block);
         if frames == 0 {
             return;
