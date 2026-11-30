@@ -17,6 +17,7 @@ mod capstone_ui;
 mod channel_eq_ui;
 mod clock_follow;
 mod clock_in;
+mod compressor_ui;
 mod count_in;
 mod drum_kit;
 mod drum_machine_ui;
