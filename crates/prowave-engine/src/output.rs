@@ -249,6 +249,13 @@ enum Output {
     /// Windows: our own WASAPI stream with the smallest period the audio engine allows.
     #[cfg(windows)]
     Wasapi(#[allow(dead_code)] crate::wasapi::LowLatencyStream),
+    /// macOS: Slipstream, one Core Audio callback for the default output and its input. Holds
+    /// the monitoring feed until the app takes it.
+    #[cfg(target_os = "macos")]
+    Slipstream(
+        #[allow(dead_code)] crate::slipstream::Stream,
+        Option<Box<crate::monitor::InputFeed>>,
+    ),
     /// No device: the engine is driven by [`Engine::render_offline`].
     Offline,
 }
@@ -284,7 +291,12 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    fn new(core: EngineCore, shared: Arc<Shared>, channels: usize, sample_rate: u32) -> Self {
+    pub(crate) fn new(
+        core: EngineCore,
+        shared: Arc<Shared>,
+        channels: usize,
+        sample_rate: u32,
+    ) -> Self {
         Self {
             core,
             shared,
@@ -329,6 +341,68 @@ impl Renderer {
 }
 
 impl Engine {
+    /// macOS: starts Slipstream on the system's default output (see `slipstream.rs`): the
+    /// output and the same device's input in one callback, so monitoring has no drift. An
+    /// error means the caller should start the usual way.
+    #[cfg(target_os = "macos")]
+    pub fn start_slipstream(buffer_frames: Option<u32>) -> Result<Self, EngineError> {
+        let (device, format) =
+            crate::slipstream::probe(buffer_frames).map_err(EngineError::Backend)?;
+        let (tx, rx) = RingBuffer::<Command>::new(1024);
+        let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
+        let shared = Arc::new(Shared::new());
+        let mut core = EngineCore::new(format.rate, rx, gtx, shared.clone());
+        let readers = core.take_readers();
+        let state = readers
+            .state
+            .ok_or_else(|| EngineError::Backend("no state reader".into()))?;
+        let renderer = Renderer::new(core, shared.clone(), format.out_channels, format.rate);
+        let (bridge, feed) = crate::slipstream::Bridge::new(renderer, &format);
+        let stream = crate::slipstream::Stream::start(device, bridge, &format)
+            .map_err(EngineError::Backend)?;
+        Ok(Self {
+            commands: CommandQueue {
+                tx,
+                garbage: grx,
+                credits: GARBAGE_CAPACITY,
+            },
+            shared,
+            state,
+            midi_out: readers.midi,
+            mtc_out: readers.mtc,
+            clock_out: readers.clock,
+            sample_rate: format.rate,
+            device_name: "Slipstream (system default output)".into(),
+            device_id: None,
+            buffer_frames: Some(format.buffer),
+            _output: Output::Slipstream(stream, feed),
+            disk: DiskThread::spawn(),
+            offline: None,
+        })
+    }
+
+    /// Whether this engine runs on Slipstream, which monitors the input of its own device.
+    pub fn is_slipstream(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            matches!(self._output, Output::Slipstream(..))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// Slipstream's monitoring feed, once; send it with `Command::SetInput`. `None` on any
+    /// other engine, when the device has no input, or when it was taken.
+    pub fn take_slipstream_feed(&mut self) -> Option<Box<crate::monitor::InputFeed>> {
+        #[cfg(target_os = "macos")]
+        if let Output::Slipstream(_, feed) = &mut self._output {
+            return feed.take();
+        }
+        None
+    }
+
     /// Starts on the default output device with the device's default buffer size.
     pub fn start() -> Result<Self, EngineError> {
         Self::start_with(None)

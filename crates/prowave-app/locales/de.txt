@@ -959,3 +959,6 @@ All Notes Off = Alle Noten aus
 Resume = Fortsetzen
 Pause = Pause
 Clear = Leeren
+Slipstream = Slipstream
+Monitor in the output's own callback = Im eigenen Callback des Ausgangs abhören
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Liest den Eingang des Ausgabegeräts im selben Core-Audio-Callback wie den ausgehenden Ton, sodass das Monitoring ohne Drift läuft. Verwendet den Standardausgang des Systems. Lässt er sich nicht starten, wird der übliche Ausgang verwendet.

@@ -436,7 +436,7 @@ impl App {
             );
             return;
         }
-        let engine = match prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer) {
+        let engine = match start_engine(&prefs) {
             Ok(engine) => engine,
             Err(e) => {
                 tracing::warn!("audio output change refused: {e}");
@@ -1234,9 +1234,19 @@ impl App {
             audio_rec::Outcome::Failed(message) => s.status = Some(message),
             audio_rec::Outcome::Nothing => {}
         }
-        if let (Some(feed), Some(sync)) = (s.audio_rec.take_feed(), self.sync.as_mut()) {
-            sync.engine
-                .send(prowave_engine::Command::SetInput(Some(feed)));
+        // On Slipstream the engine monitors the device's own input, so the recorder's feed (on
+        // another clock) is dropped instead of replacing it.
+        let recorder_feed = s.audio_rec.take_feed();
+        if let Some(sync) = self.sync.as_mut() {
+            let feed = match sync.engine.take_slipstream_feed() {
+                Some(feed) => Some(feed),
+                None if sync.engine.is_slipstream() => None,
+                None => recorder_feed,
+            };
+            if let Some(feed) = feed {
+                sync.engine
+                    .send(prowave_engine::Command::SetInput(Some(feed)));
+            }
         }
         if s.audio_rec.active() {
             ctx.request_repaint();
@@ -1626,12 +1636,27 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
     }
 }
 
+/// Starts the engine as the choice says: on Slipstream when asked for (macOS, default output),
+/// falling back to the usual way if that cannot start.
+fn start_engine(
+    prefs: &audio_prefs::AudioPrefs,
+) -> Result<prowave_engine::Engine, prowave_engine::EngineError> {
+    #[cfg(target_os = "macos")]
+    if prefs.slipstream && prefs.device.is_none() {
+        match prowave_engine::Engine::start_slipstream(prefs.buffer) {
+            Ok(engine) => return Ok(engine),
+            Err(e) => tracing::warn!("Slipstream could not start ({e}); using the usual output"),
+        }
+    }
+    prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer)
+}
+
 /// Opens the output the saved choice asks for. A saved device that is gone, or will not start,
 /// gives the system's default output instead; the flag tells the caller that happened.
 fn open_output(
     prefs: &audio_prefs::AudioPrefs,
 ) -> Result<(prowave_engine::Engine, bool), prowave_engine::EngineError> {
-    match prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer) {
+    match start_engine(prefs) {
         Ok(engine) => Ok((engine, false)),
         Err(e) if prefs.device.is_some() => {
             tracing::warn!("saved audio output failed ({e}); using the system default");

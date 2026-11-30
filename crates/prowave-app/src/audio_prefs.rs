@@ -15,6 +15,9 @@ pub struct AudioPrefs {
     pub device: Option<String>,
     /// The I/O buffer size in frames.
     pub buffer: Option<u32>,
+    /// macOS: monitor through Slipstream (one Core Audio callback for the default output and
+    /// its input). Off unless asked for.
+    pub slipstream: bool,
 }
 
 impl AudioPrefs {
@@ -48,6 +51,8 @@ impl AudioPrefs {
                 if !id.is_empty() {
                     prefs.device = Some(id.to_string());
                 }
+            } else if line.trim() == "slipstream=1" {
+                prefs.slipstream = true;
             } else if let Some(n) = line.strip_prefix("buffer=") {
                 if let Ok(n) = n.trim().parse::<u32>() {
                     prefs.buffer = Some(n.clamp(MIN_BUFFER, MAX_BUFFER));
@@ -70,6 +75,9 @@ impl AudioPrefs {
         if let Some(n) = self.buffer {
             text.push_str(&format!("buffer={n}\n"));
         }
+        if self.slipstream {
+            text.push_str("slipstream=1\n");
+        }
         text
     }
 
@@ -80,7 +88,11 @@ impl AudioPrefs {
         let buffer = self
             .buffer
             .filter(|n| prowave_engine::buffer_choices(range).contains(n));
-        Self { device, buffer }
+        Self {
+            device,
+            buffer,
+            slipstream: self.slipstream,
+        }
     }
 
     /// The same output with another buffer size (`None`: the device's default).
@@ -88,6 +100,15 @@ impl AudioPrefs {
         Self {
             device: self.device.clone(),
             buffer,
+            slipstream: self.slipstream,
+        }
+    }
+
+    /// The same output with Slipstream on or off.
+    pub fn with_slipstream(&self, slipstream: bool) -> Self {
+        Self {
+            slipstream,
+            ..self.clone()
         }
     }
 }
@@ -106,7 +127,18 @@ mod tests {
         AudioPrefs {
             device: device.map(str::to_string),
             buffer,
+            slipstream: false,
         }
+    }
+
+    #[test]
+    fn slipstream_is_off_unless_saved() {
+        assert!(!AudioPrefs::parse("device=x\n").slipstream);
+        let on = AudioPrefs::default().with_slipstream(true);
+        assert_eq!(on.to_text(), "slipstream=1\n");
+        assert!(AudioPrefs::parse(&on.to_text()).slipstream);
+        assert!(on.with_buffer(Some(64)).slipstream);
+        assert!(!on.with_slipstream(false).slipstream);
     }
 
     #[test]

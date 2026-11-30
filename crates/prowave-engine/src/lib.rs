@@ -40,6 +40,8 @@ mod routing;
 pub mod sample_file;
 pub mod sampler;
 mod sf2;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod slipstream;
 mod soundfont;
 mod synth;
 mod tempo_map;

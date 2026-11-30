@@ -959,3 +959,6 @@ All Notes Off = Patayin ang lahat ng note
 Resume = Ituloy
 Pause = I-pause
 Clear = I-clear
+Slipstream = Slipstream
+Monitor in the output's own callback = I-monitor sa sariling callback ng output
+Reads the output device's input in the same Core Audio callback as the sound going out, so monitoring has no drift. Uses the system's default output. If it cannot start, the usual output is used. = Binabasa ang input ng output device sa parehong Core Audio callback ng lumalabas na tunog, kaya walang drift ang monitoring. Gumagamit ng default na output ng system. Kung hindi ito makapagsimula, ginagamit ang karaniwang output.
