@@ -361,6 +361,7 @@ const PLUMBLINE_PARAMS: [ParamInfo; crate::plumbline::MIXER_PARAMS] = [
     p("Voice", 0.0, 3.0, 1.0, ""),
     p("Amount", 0.0, 100.0, 100.0, "%"),
     p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output Gain", -24.0, 12.0, 0.0, "dB"),
 ];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
@@ -1606,6 +1607,16 @@ impl Fx {
         }
     }
 
+    /// What a pitch corrector last heard and made, for its window: the pitch heard, the pitch
+    /// made and the note aimed at (MIDI notes with a fraction; NaN while not voiced). `None` for
+    /// any other effect, or while it is bypassed.
+    pub fn pitch_reading(&self) -> Option<[f32; 3]> {
+        match &self.state {
+            State::Plumb(p) if !self.bypass => Some(p.reading()),
+            _ => None,
+        }
+    }
+
     /// One stereo sample through the effect.
     #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
@@ -2010,6 +2021,14 @@ impl Chain {
     /// The largest gain reduction of the compressors in the chain, in dB.
     pub fn reduction_db(&self) -> f32 {
         self.fx.iter().map(Fx::reduction_db).fold(0.0, f32::max)
+    }
+
+    /// The first pitch corrector's reading (see [`Fx::pitch_reading`]), NaN when there is none.
+    pub fn pitch_reading(&self) -> [f32; 3] {
+        self.fx
+            .iter()
+            .find_map(Fx::pitch_reading)
+            .unwrap_or([f32::NAN; 3])
     }
 
     /// The loudest Space Designer input level in the chain (linear).

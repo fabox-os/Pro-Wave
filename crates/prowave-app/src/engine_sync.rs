@@ -1435,6 +1435,12 @@ impl EngineSync {
         (0..n).map(|i| state.fx_input(i)).collect()
     }
 
+    /// What each of the first `n` tracks' pitch correctors last heard, made and aimed at.
+    pub fn pitches(&mut self, n: usize) -> Vec<[f32; 3]> {
+        let state = self.engine.state();
+        (0..n).map(|i| state.pitch(i)).collect()
+    }
+
     /// Gain reduction in dB and Space Designer input level (linear) of the master bus's effects.
     pub fn master_fx_meters(&mut self) -> (f32, f32) {
         let state = self.engine.state();

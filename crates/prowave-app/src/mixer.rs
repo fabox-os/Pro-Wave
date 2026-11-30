@@ -161,6 +161,8 @@ pub struct Meters {
     pub reduction: Vec<f32>,
     /// Level going into each track's Space Designer (linear).
     pub fx_input: Vec<f32>,
+    /// What each track's pitch corrector last heard, made and aimed at (MIDI notes; NaN: none).
+    pub pitch: Vec<[f32; 3]>,
     /// Gain reduction in dB and Space Designer input level of the Stereo Out strip's effects.
     pub master_reduction: f32,
     pub master_fx_input: f32,
@@ -2577,6 +2579,7 @@ mod tests {
         let meters = Meters {
             tracks: vec![(0.5, 0.4), (0.0, 0.0)],
             reduction: vec![6.0, 0.0],
+            pitch: Vec::new(),
             fx_input: vec![],
             master_reduction: 0.0,
             master_fx_input: 0.0,

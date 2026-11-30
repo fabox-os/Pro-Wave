@@ -176,6 +176,23 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
+    if insert.kind == FxKind::Plumbline {
+        // Plumbline has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("plumbline_window", ti, slot));
+        let live = crate::plumbline_ui::Live {
+            pitch: meters
+                .pitch
+                .get(ti)
+                .copied()
+                .filter(|_| !master)
+                .unwrap_or([f32::NAN; 3]),
+        };
+        let out =
+            crate::plumbline_ui::window(ctx, &insert, track, slot, p.position_beats, id, &live);
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
     let mut open = true;
     let title = if master {
         format!("{} · {}", tr("Stereo Out"), insert.label())
