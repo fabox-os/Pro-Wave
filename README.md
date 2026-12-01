@@ -176,6 +176,11 @@ not a Rust tier-1 target; a report from a build there is welcome.
 | [`GARAGEBAND-FORMAT-SPEC.md`](GARAGEBAND-FORMAT-SPEC.md) | Notes for reading GarageBand `.band` projects (plan for issue #35) |
 | [`SECURITY.md`](SECURITY.md) | Reporting security problems |
 
+## Pro Wave derived forks
+
+Projects that grew out of Pro Wave and are developed on their own are listed in
+[`DERIVED-FORKS.md`](DERIVED-FORKS.md).
+
 ## License
 
 Copyright (C) 2026 the ProWave contributors.

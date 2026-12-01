@@ -20,8 +20,11 @@ mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
+mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
+mod ebbtide;
+mod eddy;
 mod engine_sync;
 mod event_list;
 mod file_browser;
@@ -80,6 +83,7 @@ mod score;
 mod score_export;
 mod score_import;
 mod scripter;
+mod semaphore;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
@@ -88,9 +92,11 @@ mod signature_track;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
+mod spotlight;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod swell;
 mod sync_menu;
 mod sysex;
 mod takes;
@@ -138,8 +144,13 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
     /// Help > Logic-style Key Commands…: the key list window (Helm).
     pub show_key_commands: bool,
+
+    /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
+    pub control_on: bool,
+
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -273,6 +284,8 @@ pub struct UiState {
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
+    /// The track whose Deepwater window is open.
+    pub show_deepwater: Option<usize>,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -294,7 +307,11 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
             show_key_commands: false,
+
+            control_on: semaphore::wanted_at_start(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -370,6 +387,7 @@ impl UiState {
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
+            show_deepwater: None,
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -410,6 +428,8 @@ struct App {
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
+    /// The control interface for other programs (Semaphore).
+    semaphore: semaphore::Semaphore,
     /// Recovery copies of unsaved changes, and the question asked when the window closes.
     tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
@@ -1445,6 +1465,7 @@ impl eframe::App for App {
             .show_levels(&self.project, &mut meters.tracks);
         let p = &mut self.project;
         let s = &mut self.ui;
+        self.semaphore.tick(&ctx, p, s, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
@@ -1647,6 +1668,7 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
@@ -1948,6 +1970,21 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
+            };
+            let mut insert = Insert::new(kind);
+            if kind == FxKind::FreqShift {
+                insert.params[prowave_engine::riptide::idx::SHIFT] = 140.0;
+                insert.params[prowave_engine::riptide::idx::FEEDBACK] = 35.0;
+            }
+            app.project.tracks[grand_t].inserts[1] = insert;
+            app.ui.mixer.fx_window = Some((grand_t, 1));
+        }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),
@@ -2188,6 +2225,7 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
+                semaphore: semaphore::Semaphore::default(),
                 tidemark: if measuring {
                     tidemark::Tidemark::off()
                 } else {

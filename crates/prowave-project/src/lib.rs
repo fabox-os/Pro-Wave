@@ -120,6 +120,8 @@ pub struct RegionDoc {
     /// Crossfade with the audio region it overlaps (Drag: X-Fade): this region fades in over
     /// the overlap while the earlier one fades out.
     pub crossfade: bool,
+    /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
+    pub loop_beats: f32,
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
@@ -310,6 +312,8 @@ pub struct TrackDoc {
     pub epiano: Option<Vec<f32>>,
     /// The Drum Machine the track plays (none: not a Drum Machine).
     pub drums: Option<DrumsDoc>,
+    /// The Deepwater sub bass the track plays (none: not Deepwater).
+    pub deepwater: Option<DeepwaterDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
@@ -381,6 +385,15 @@ pub struct SamplerDoc {
     pub root_key: u8,
     pub looped: bool,
     /// The dials (Level, Attack, Release).
+    pub params: Vec<f32>,
+}
+
+/// A track's Deepwater in a project file: the one-shot it plays (empty: the synthesized voice)
+/// and its dials in the order of `prowave_engine::deepwater::DEEPWATER_PARAMS`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct DeepwaterDoc {
+    pub sample: String,
     pub params: Vec<f32>,
 }
 
@@ -523,6 +536,7 @@ impl Default for TrackDoc {
             sampler: None,
             epiano: None,
             drums: None,
+            deepwater: None,
             icon: None,
             input: 0,
             input_stereo: false,

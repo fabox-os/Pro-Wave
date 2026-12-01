@@ -101,6 +101,8 @@ impl DragMode {
 const PENCIL_TOOL: usize = 1;
 /// Where the Fade tool is in [`TOOLS`].
 const FADE_TOOL: usize = 9;
+/// Where the Solo tool (Spotlight) is in [`TOOLS`].
+const SOLO_TOOL: usize = 6;
 /// The shortest region the Pencil draws, in bars (a 16th note of a 4/4 bar).
 const PENCIL_MIN_BARS: f32 = 1.0 / 16.0;
 
@@ -140,6 +142,8 @@ pub enum TrackTool {
     Pencil,
     /// Drag on an audio region to set its fade in (left half) or fade out (right half).
     Fade,
+    /// Hold the button on a region to hear it alone, from where it was pressed (Spotlight).
+    Solo,
 }
 
 pub struct TracksView {
@@ -152,8 +156,14 @@ pub struct TracksView {
     pub snap: Snap,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
+    /// The Solo tool is held down: whether the song was playing before the press (Spotlight).
+    spotlight_was: Option<bool>,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
+    /// A Fade tool drag that reshapes a fade (Control-Shift): Swell.
+    swell_drag: Option<crate::swell::Drag>,
+    /// The regions a Fade tool drag sets (Ebbtide): the one dragged, or every selected one.
+    fade_targets: Vec<(usize, usize)>,
     /// A Pencil drag in progress: the (track, region) it is drawing.
     pencil_drag: Option<(usize, usize)>,
     /// A Flex Time marker being dragged: (track, region, marker, the result's length in
@@ -364,7 +374,10 @@ impl Default for TracksView {
             snap: Snap::Smart,
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
+            spotlight_was: None,
             fade_drag: None,
+            swell_drag: None,
+            fade_targets: Vec::new(),
             pencil_drag: None,
             flex_drag: None,
             catch: true,
@@ -746,6 +759,18 @@ fn draw_fade_tool(g: &Painter, at: Pos2, c: Color32) {
     g.line_segment([at + vec2(-6.0, 5.0), at + vec2(6.0, 5.0)], stroke(c));
     g.line_segment([at + vec2(-6.0, 5.0), at + vec2(-6.0, -5.0)], stroke(c));
     g.line_segment([at + vec2(-6.0, -5.0), at + vec2(6.0, 5.0)], stroke(c));
+}
+
+/// The Pencil tool's icon: a pencil on a diagonal.
+fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {
+    g.circle_stroke(at, 6.5, stroke(c));
+    g.text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        "S",
+        egui::FontId::proportional(9.0),
+        c,
+    );
 }
 
 /// The Pencil tool's icon: a pencil on a diagonal.
@@ -1135,7 +1160,9 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
         let icon_at = pos2(r.left() + 13.0, cy);
-        if i == 0 && v.tool == TrackTool::Fade {
+        if i == 0 && v.tool == TrackTool::Solo {
+            draw_solo_tool(g, icon_at, TEXT);
+        } else if i == 0 && v.tool == TrackTool::Fade {
             draw_fade_tool(g, icon_at, TEXT);
         } else if i == 0 && v.tool == TrackTool::Pencil {
             draw_pencil_tool(g, icon_at, TEXT);
@@ -1160,6 +1187,7 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
                     0 => Some(TrackTool::Pointer),
                     PENCIL_TOOL => Some(TrackTool::Pencil),
                     FADE_TOOL => Some(TrackTool::Fade),
+                    SOLO_TOOL => Some(TrackTool::Solo),
                     _ => None,
                 };
                 match tool {
@@ -3129,6 +3157,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             moved = true;
         }
     }
+    // The Solo tool lets go: the song is heard whole again.
+    if let Some(was) = v.spotlight_was {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            v.spotlight_was = None;
+            crate::spotlight::end(p, was);
+        }
+    }
     for (ti, &(top, row_h)) in rows.iter().enumerate() {
         if row_h <= 0.0 {
             continue;
@@ -3150,6 +3185,36 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+            // Eddy: the loop's repeats, and the handle that drags them out of the region's right
+            // edge (its upper half). The song changes when the drag ends.
+            crate::eddy::draw_repeats(&g, p, (ti, ri), full, &x_of);
+            if crate::eddy::handle(
+                ui,
+                p,
+                (ti, ri),
+                full,
+                lanes,
+                id(("region_loop", ti, ri)),
+                &x_of,
+                &beat_of,
+                &snap_pos,
+            ) {
+                moved = true;
+            }
+            // The Solo tool: pressing on a region plays it alone from there until let go. It
+            // selects and moves nothing.
+            if v.tool == TrackTool::Solo {
+                let pressed = ui.input(|i| i.pointer.primary_pressed());
+                if let (true, true, Some(pt), None) = (
+                    pressed,
+                    resp.hovered(),
+                    ui.input(|i| i.pointer.hover_pos()),
+                    v.spotlight_was,
+                ) {
+                    v.spotlight_was = crate::spotlight::begin(p, (ti, ri), beat_of(pt.x));
+                }
+                continue;
+            }
             // Shift or Command click adds to the selection (or takes the region out of it). A
             // plain click or drag on a region that is selected keeps the whole selection.
             if resp.clicked() && ui.input(|i| i.modifiers.shift || i.modifiers.command) {
@@ -3223,24 +3288,46 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             } else if fade_tool {
                 // The Fade tool: the left half of the region gets a fade in, the right half a
                 // fade out, as long as the pointer is dragged (in 1/16 notes, as the Inspector).
+                let (alt, reshape) =
+                    ui.input(|i| (i.modifiers.alt, i.modifiers.ctrl && i.modifiers.shift));
+                // Option-click removes the fade (or the crossfade) under the pointer.
+                if resp.clicked() && alt {
+                    if let Some(pt) = resp.interact_pointer_pos() {
+                        if crate::ebbtide::remove_at(p, (ti, ri), beat_of(pt.x)) {
+                            moved = true;
+                        }
+                    }
+                }
                 if resp.drag_started() {
                     if let Some(pt) = resp.interact_pointer_pos() {
-                        v.fade_drag = Some(beat_of(pt.x) < start_beat + len_beats / 2.0);
+                        let at = beat_of(pt.x);
+                        let targets = crate::ebbtide::targets(p, &v.selection(), (ti, ri));
+                        if reshape && crate::swell::fade_at(p, (ti, ri), at).is_some() {
+                            // Control-Shift on a fade: its shape follows the pointer up and down.
+                            v.swell_drag = crate::swell::begin(p, targets, (ti, ri), pt.y);
+                        } else if !alt {
+                            v.fade_drag = Some(at < start_beat + len_beats / 2.0);
+                            v.fade_targets = targets;
+                        }
                     }
+                }
+                if let (true, Some(sw), Some(pt)) = (
+                    resp.dragged(),
+                    v.swell_drag.as_ref(),
+                    resp.interact_pointer_pos(),
+                ) {
+                    crate::swell::drag_to(p, sw, pt.y);
                 }
                 if let (true, Some(fade_in), Some(pt)) =
                     (resp.dragged(), v.fade_drag, resp.interact_pointer_pos())
                 {
                     let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                    let params = &mut p.tracks[ti].regions[ri].params;
-                    if fade_in {
-                        params.fade_in = beats;
-                    } else {
-                        params.fade_out = beats;
-                    }
+                    crate::ebbtide::set_fade(p, &v.fade_targets, fade_in, beats);
                 }
                 if resp.drag_stopped() {
                     v.fade_drag = None;
+                    v.swell_drag = None;
+                    v.fade_targets.clear();
                     moved = true;
                 }
             } else {

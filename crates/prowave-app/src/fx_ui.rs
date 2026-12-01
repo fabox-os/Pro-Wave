@@ -71,14 +71,17 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::Gate
         | FxKind::Limiter
         | FxKind::FetComp
+        | FxKind::Transient
         | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time", TIME_BLUE),
-        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi => {
+        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => {
+            (Family::Time, "Time", TIME_BLUE)
+        }
+        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => {
             (Family::Drive, "Drive", DRIVE_RUST)
         }
         FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
-        FxKind::Plumbline => (Family::Pitch, "Pitch", PITCH_GREEN),
+        FxKind::Plumbline | FxKind::FreqShift => (Family::Pitch, "Pitch", PITCH_GREEN),
     }
 }
 
@@ -786,7 +789,11 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         | FxKind::Plugin
         | FxKind::Decimator
         | FxKind::LoFi
-        | FxKind::VortexPulse => {}
+        | FxKind::VortexPulse
+        | FxKind::AutoPan
+        | FxKind::FreqShift
+        | FxKind::SoftClip
+        | FxKind::Transient => {}
     }
 }
 
@@ -1017,6 +1024,13 @@ pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
         {
             return prowave_engine::plumbline::mixer_value_text(i, v);
         }
+    }
+    if kind == FxKind::AutoPan && info.name == "Shape" {
+        let i = (v.round().max(0.0) as usize).min(prowave_engine::tideswing::SHAPES.len() - 1);
+        return tr(prowave_engine::tideswing::SHAPES[i]).to_string();
+    }
+    if kind == FxKind::FreqShift && info.name == "Shift" {
+        return format!("{v:+.0} Hz");
     }
     if kind == FxKind::Decimator && info.name == "Bits" {
         return if v >= 23.5 {

@@ -305,6 +305,7 @@ const WINDOW: &[&str] = &[
 const HELP: &[&str] = &[
     "Quick Help",
     "Logic-style Key Commands…",
+    "Allow Control by Other Programs",
     "-",
     "Language",
     "-",
@@ -364,6 +365,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Project Notes",
     "Show Media Browser",
     "Check for Updates Automatically",
+    "Allow Control by Other Programs",
     "Show Toolbar",
     "Show Track Header",
     "Show Ruler",
@@ -650,6 +652,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Show List Editors"
         | "Check for Updates…"
         | "Check for Updates Automatically"
+        | "Allow Control by Other Programs"
         | "Show Tempo Track"
         | "Show Marker Track"
         | "Show Signature Track"
@@ -691,6 +694,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Project Notes" => s.show_notes,
         "Show Media Browser" => s.browser.open == Some(crate::file_browser::Tab::Files),
         "Check for Updates Automatically" => s.update_auto,
+        "Allow Control by Other Programs" => s.control_on,
         "Show Tempo Track" => s.tracks.show_tempo,
         "Show Marker Track" => s.tracks.show_markers,
         "Show Signature Track" => s.tracks.show_signatures,
@@ -754,7 +758,14 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show Inspector" => s.show_inspector = !s.show_inspector,
         "Show List Editors" => s.show_lists = !s.show_lists,
         "Show Quick Help" | "Quick Help" => s.show_quick_help = !s.show_quick_help,
+
         "Logic-style Key Commands…" => crate::helm::toggle(s),
+
+        "Allow Control by Other Programs" => {
+            s.control_on = !s.control_on;
+            crate::semaphore::remember(s.control_on);
+        }
+
         "Show Toolbar" => s.show_toolbar = !s.show_toolbar,
         "Show Project Notes" => s.show_notes = !s.show_notes,
         "Show Media Browser" => s.browser.toggle(crate::file_browser::Tab::Files),
@@ -1328,7 +1339,11 @@ mod tests {
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
+
                         s.show_key_commands,
+
+                        s.control_on,
+
                         s.capstone.open
                     )
                 ),
