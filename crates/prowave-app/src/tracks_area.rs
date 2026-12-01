@@ -1732,6 +1732,8 @@ pub(crate) fn delete_selected(p: &mut Project, v: &mut TracksView) {
     // Highest index first on each track, so the ones still to go keep their numbers.
     sel.sort_unstable();
     sel.reverse();
+    // In a Shuffle mode the others close up over the places that are left.
+    crate::undertow::close_deleted(p, &sel, v.drag_mode);
     for (t, r) in sel {
         if let Some(track) = p.tracks.get_mut(t) {
             if r < track.regions.len() {
@@ -3288,7 +3290,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                 }
                 if resp.drag_stopped() {
-                    v.group_drag.clear();
+                    // No Overlap and Shuffle L and R: the other regions of the track follow.
+                    let group = std::mem::take(&mut v.group_drag);
+                    crate::undertow::after_drop(p, &group, v.drag_mode);
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other
                     // modes leave them overlapping.

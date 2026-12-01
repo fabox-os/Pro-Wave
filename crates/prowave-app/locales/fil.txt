@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Gusto mo bang i-recover ang proyekto
 If you discard it, the recovery copy and its recordings are deleted. = Kapag itinapon mo ito, buburahin ang recovery copy at ang mga recording nito.
 Discard = Itapon
 Recover = I-recover
+Shuffle Left within Selection = I-shuffle Pakaliwa sa Loob ng Pinili
+Shuffle Right within Selection = I-shuffle Pakanan sa Loob ng Pinili

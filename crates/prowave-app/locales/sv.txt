@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Vill du återskapa projektet ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Om du kastar den raderas återställningskopian och dess inspelningar.
 Discard = Kasta
 Recover = Återskapa
+Shuffle Left within Selection = Skjut åt vänster inom markeringen
+Shuffle Right within Selection = Skjut åt höger inom markeringen

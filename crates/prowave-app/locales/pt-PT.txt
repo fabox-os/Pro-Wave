@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Pretende recuperar o projeto “{}�
 If you discard it, the recovery copy and its recordings are deleted. = Se a descartar, a cópia de recuperação e as respetivas gravações serão apagadas.
 Discard = Descartar
 Recover = Recuperar
+Shuffle Left within Selection = Deslocar para a esquerda dentro da seleção
+Shuffle Right within Selection = Deslocar para a direita dentro da seleção
