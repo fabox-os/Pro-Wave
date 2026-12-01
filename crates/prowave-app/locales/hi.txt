@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = क्या आप प्रोज�
 If you discard it, the recovery copy and its recordings are deleted. = अगर आप इसे छोड़ देते हैं, तो रिकवरी कॉपी और उसकी रिकॉर्डिंग हटा दी जाएँगी।
 Discard = छोड़ें
 Recover = रिकवर करें
+Move Locators Forward by Cycle Length = लोकेटर को साइकल की लंबाई जितना आगे ले जाएँ
+Move Locators Backward by Cycle Length = लोकेटर को साइकल की लंबाई जितना पीछे ले जाएँ

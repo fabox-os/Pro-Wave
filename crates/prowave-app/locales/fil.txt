@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Gusto mo bang i-recover ang proyekto
 If you discard it, the recovery copy and its recordings are deleted. = Kapag itinapon mo ito, buburahin ang recovery copy at ang mga recording nito.
 Discard = Itapon
 Recover = I-recover
+Move Locators Forward by Cycle Length = Ilipat ang mga Locator Pasulong nang Haba ng Cycle
+Move Locators Backward by Cycle Length = Ilipat ang mga Locator Paatras nang Haba ng Cycle

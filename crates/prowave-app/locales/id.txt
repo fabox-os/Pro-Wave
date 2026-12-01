@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Pulihkan proyek “{}” seperti kea
 If you discard it, the recovery copy and its recordings are deleted. = Jika dibuang, salinan pemulihan dan rekamannya akan dihapus.
 Discard = Buang
 Recover = Pulihkan
+Move Locators Forward by Cycle Length = Geser Lokator Maju sepanjang Siklus
+Move Locators Backward by Cycle Length = Geser Lokator Mundur sepanjang Siklus

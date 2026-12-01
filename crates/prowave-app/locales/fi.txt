@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
 Discard = Hylkää
 Recover = Palauta kopiosta
+Move Locators Forward by Cycle Length = Siirrä paikantimia eteenpäin kierron pituuden verran
+Move Locators Backward by Cycle Length = Siirrä paikantimia taaksepäin kierron pituuden verran

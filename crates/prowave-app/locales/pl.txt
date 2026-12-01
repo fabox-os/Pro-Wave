@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Czy odzyskać projekt „{}” w sta
 If you discard it, the recovery copy and its recordings are deleted. = Jeśli ją odrzucisz, kopia odzyskiwania i jej nagrania zostaną usunięte.
 Discard = Odrzuć
 Recover = Odzyskaj
+Move Locators Forward by Cycle Length = Przesuń lokatory do przodu o długość cyklu
+Move Locators Backward by Cycle Length = Przesuń lokatory do tyłu o długość cyklu

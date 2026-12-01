@@ -190,6 +190,8 @@ const NAVIGATE: &[&str] = &[
     "-",
     "Go to Left Locator",
     "Go to Right Locator",
+    "Move Locators Forward by Cycle Length",
+    "Move Locators Backward by Cycle Length",
     "-",
     "Go to Next Marker",
     "Go to Previous Marker",
@@ -545,6 +547,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Paste" => crate::region_edit::can_paste(p, &s.region_clip),
         "Paste Replace" => crate::region_edit::can_paste(p, &s.region_clip),
         "Select All" => p.tracks.iter().any(|t| !t.regions.is_empty()),
+        "Move Locators Forward by Cycle Length" => p.cycle_end > p.cycle_start,
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::can_move_back(p),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
         // Mix > Show Automation: the Automation editor on the selected track.
@@ -885,6 +889,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 .map(|r| p.region_end_beats(r))
                 .fold(0.0, f64::max);
         }
+        "Move Locators Forward by Cycle Length" => crate::whirlpool::move_by_length(p, true),
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::move_by_length(p, false),
         "Go to Left Locator" => p.position_beats = p.cycle_start,
         "Go to Right Locator" => p.position_beats = p.cycle_end,
         "Go to Next Region" => {

@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Vill du återskapa projektet ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Om du kastar den raderas återställningskopian och dess inspelningar.
 Discard = Kasta
 Recover = Återskapa
+Move Locators Forward by Cycle Length = Flytta lokatorer framåt med cykellängden
+Move Locators Backward by Cycle Length = Flytta lokatorer bakåt med cykellängden

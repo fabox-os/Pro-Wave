@@ -183,7 +183,6 @@ pub struct TracksView {
     /// A drag of selected regions in progress: each one's (track, region, start in beats) when it
     /// began, so they all move by the same distance.
     group_drag: Vec<(usize, usize, f64)>,
-    cycle_anchor: Option<f64>,
     /// A swipe on a take row in progress: the comp as it was and where the swipe began.
     swipe: Option<(Vec<crate::model::CompSegment>, f32)>,
     /// Normalize Region Gain scans still running.
@@ -376,7 +375,6 @@ impl Default for TracksView {
             track_extra: Vec::new(),
             grab_beats: 0.0,
             group_drag: Vec::new(),
-            cycle_anchor: None,
             swipe: None,
             normalize_jobs: Vec::new(),
             shot_menu: None,
@@ -3740,31 +3738,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             );
         }
     }
-    // Upper half: click toggles cycle, drag sets it (snapped to bars). Lower half: locate.
+    // Upper half: the cycle area (Whirlpool). Lower half: locate.
     let upper = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.center().y));
     let lower = Rect::from_min_max(pos2(ruler.left(), ruler.center().y), ruler.max);
-    let up = ui.interact(upper, id("ruler_cycle"), Sense::click_and_drag());
-    if up.drag_started() {
-        v.cycle_anchor = up
-            .interact_pointer_pos()
-            .map(|pt| p.sigs().nearest_bar_line(beat_of(pt.x)));
-    }
-    if let (Some(anchor), true, Some(pt)) =
-        (v.cycle_anchor, up.dragged(), up.interact_pointer_pos())
-    {
-        let other = p.sigs().nearest_bar_line(beat_of(pt.x));
-        if (other - anchor).abs() >= p.bar_len_at(anchor.min(other)) - 1e-9 {
-            p.cycle_start = anchor.min(other);
-            p.cycle_end = anchor.max(other);
-            p.cycle = true;
-        }
-    }
-    if up.drag_stopped() {
-        v.cycle_anchor = None;
-    }
-    if up.clicked() {
-        p.cycle = !p.cycle;
-    }
+    crate::whirlpool::interact(ui, p, upper, &x_of, &beat_of, &snap_pos);
     let low = ui.interact(lower, id("ruler_locate"), Sense::click_and_drag());
     if let Some(pt) = low.interact_pointer_pos() {
         if low.clicked() || low.dragged() {
