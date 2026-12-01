@@ -69,6 +69,7 @@ mod project_io;
 mod project_settings;
 mod recent_files;
 mod recorder;
+mod redraw;
 mod region_edit;
 mod rex_import;
 mod ruler_marks;
@@ -1267,7 +1268,7 @@ impl App {
             }
         }
         if s.audio_rec.active() {
-            ctx.request_repaint();
+            redraw::next_frame(ctx);
         } else if s.audio_rec.listening() {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -1412,7 +1413,7 @@ impl eframe::App for App {
             self.project.position_beats = map.advance(self.project.position_beats, dt);
         }
         if self.project.playing {
-            ctx.request_repaint();
+            redraw::next_frame(&ctx);
         }
         let master_peaks = self.sync.as_mut().map(|s| s.master_peaks());
         let mut meters = match self.sync.as_mut() {
@@ -2122,6 +2123,9 @@ fn main() -> eframe::Result {
         "Pro Wave",
         opts,
         Box::new(|cc| {
+            redraw::set_software(cc.wgpu_render_state.as_ref().is_some_and(|rs| {
+                rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu
+            }));
             theme::apply(&cc.egui_ctx);
             // Cmd/Ctrl + = / - / 0 resize the interface through `ui_scale` instead, which
             // also keeps the fit for small windows.

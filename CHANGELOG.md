@@ -47,6 +47,8 @@ A small release: Hydrogen drum kits make sound, and recording no longer ends emp
 
 ### Fixed
 
+✅ **Less CPU while a project plays:** the window used to redraw at the screen's full refresh rate whenever the playhead or a level meter moved, which kept a small CPU (or a machine with no graphics driver, where the interface is drawn by the CPU) busy. It now redraws about 30 times a second while something moves, and about 15 times a second when the interface is drawn by the CPU. Mouse and keyboard input still redraw at once. Measured here playing a 60 second stereo file: 11 % of a core before, 6.5 % after; on software OpenGL the load halves.
+
 ✅ **Hydrogen drum kits play (issue #182):** a kit loaded but made no sound. The SoundFont Pro Wave builds from a kit put each sample's reference before the zone's attenuation, and a SoundFont reader takes a zone whose last setting is not the sample for a global zone, so a kit whose instruments had one layer each (most of them) played nothing. The order is now the standard one. Also: the notes of a kit's instruments are read from Hydrogen's own `midiOutNote` tag (only the older `midi_out_note` was read, so instruments on notes other than 36, 37, 38… were on the wrong key), a kit's name is read when `<drumkit_info>` is the file's root, and a layer's gain is now applied (it was ignored, and would have been ten times too quiet).
 
 ✅ **Musical Typing starts at the kit's pads on a drum track:** a drum kit has its pads from C1, and Musical Typing started at C3, so the keys played above the pads and nothing sounded. The first time a drum kit track (the Drum Machine, a Hydrogen kit or a SoundFont drum kit) is the selected track, the keyboard moves to C1; the octave keys still change it.
