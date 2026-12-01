@@ -61,6 +61,10 @@ pub struct EngineSync {
     samplers: Vec<Option<SamplerUse>>,
     /// Samplers being loaded off the UI thread, by track.
     sampler_jobs: std::collections::HashMap<usize, SamplerJob>,
+    /// The Deepwater each track was last given, by track (`None`: none).
+    deepwaters: Vec<Option<crate::model::DeepwaterUse>>,
+    /// Deepwaters being built off the UI thread, by track.
+    deepwater_jobs: std::collections::HashMap<usize, DeepwaterJob>,
     /// The Electric Piano dials each track was last given (`None`: no Electric Piano), by track.
     pianos: Vec<Option<[f32; prowave_engine::epiano::PARAMS]>>,
     /// Which tracks the engine was told are external, by track.
@@ -112,6 +116,12 @@ const MASTER_KEY: usize = usize::MAX;
 struct DrumJob {
     kit: DrumsUse,
     rx: Option<std::sync::mpsc::Receiver<prowave_engine::drum_machine::DrumMachine>>,
+}
+
+/// A Deepwater being built on a background thread (it reads its one-shot, if it has one).
+struct DeepwaterJob {
+    want: crate::model::DeepwaterUse,
+    rx: Option<std::sync::mpsc::Receiver<prowave_engine::deepwater::Deepwater>>,
 }
 
 /// A Sampler being loaded on a background thread.
@@ -637,6 +647,8 @@ impl EngineSync {
             soundfonts: Vec::new(),
             drum_kits: Vec::new(),
             drum_jobs: std::collections::HashMap::new(),
+            deepwaters: Vec::new(),
+            deepwater_jobs: std::collections::HashMap::new(),
             samplers: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
             pianos: Vec::new(),
@@ -817,6 +829,7 @@ impl EngineSync {
                 if !self.sync_drums(i, drums) {
                     break;
                 }
+                self.forget_deepwater(i);
                 if let Some(slot) = self.pianos.get_mut(i) {
                     *slot = None;
                 }
@@ -824,10 +837,20 @@ impl EngineSync {
             }
             // A Sampler wins over an Electric Piano and a SoundFont: it is loaded in the
             // background and handed over when ready; its dials move while it plays.
+            if let Some(deep) = t.deepwater.as_ref().filter(|_| !external) {
+                if !self.sync_deepwater(i, deep) {
+                    break;
+                }
+                if let Some(slot) = self.pianos.get_mut(i) {
+                    *slot = None;
+                }
+                continue;
+            }
             if let Some(sampler) = t.sampler.as_ref().filter(|_| !external) {
                 if !self.sync_sampler(i, sampler) {
                     break;
                 }
+                self.forget_deepwater(i);
                 if let Some(slot) = self.pianos.get_mut(i) {
                     *slot = None;
                 }
@@ -841,7 +864,10 @@ impl EngineSync {
                 .get_mut(i)
                 .is_some_and(|d| d.take().is_some());
             self.drum_jobs.remove(&i);
-            let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some()) || drums_were;
+            let deep_were = self.forget_deepwater(i);
+            let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some())
+                || drums_were
+                || deep_were;
             self.sampler_jobs.remove(&i);
             let want = if external { None } else { t.soundfont.as_ref() };
             let want_piano = if external {
@@ -1188,6 +1214,101 @@ impl EngineSync {
         true
     }
 
+    /// Drops what is remembered of track `i`'s Deepwater (it was taken away, or another
+    /// instrument took its place). Returns whether the engine had one.
+    fn forget_deepwater(&mut self, i: usize) -> bool {
+        self.deepwater_jobs.remove(&i);
+        self.deepwaters
+            .get_mut(i)
+            .is_some_and(|d| d.take().is_some())
+    }
+
+    /// Keeps track `i`'s Deepwater in step with `want`: moves its dials when only they changed,
+    /// else builds it in the background and swaps it in when it is ready. Returns false when
+    /// the engine's queue was full.
+    fn sync_deepwater(&mut self, i: usize, want: &crate::model::DeepwaterUse) -> bool {
+        if self.deepwaters.len() <= i {
+            self.deepwaters.resize(i + 1, None);
+        }
+        if let Some(sent) = self.deepwaters[i].clone() {
+            if sent.sample == want.sample {
+                self.deepwater_jobs.remove(&i);
+                for (k, (a, b)) in sent.params.iter().zip(&want.params).enumerate() {
+                    if a == b {
+                        continue;
+                    }
+                    let cmd = Command::SetDeepwaterParam {
+                        track: i as u16,
+                        index: k as u16,
+                        value: *b,
+                    };
+                    if !self.send(cmd) {
+                        return false;
+                    }
+                    if let Some(s) = self.deepwaters[i].as_mut() {
+                        s.params[k] = *b;
+                    }
+                }
+                return true;
+            }
+        }
+        if !self.deepwater_jobs.get(&i).is_some_and(|j| j.want == *want) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spec = prowave_engine::deepwater::DeepwaterSpec {
+                sample: want.sample.clone().unwrap_or_default(),
+                root_hz: 0.0,
+                params: prowave_engine::deepwater::params_from(&want.params),
+            };
+            let rate = self.engine.sample_rate();
+            let spawned = std::thread::Builder::new()
+                .name("deepwater-build".into())
+                .spawn(move || {
+                    let (voice, problems) = prowave_engine::deepwater::Deepwater::new(&spec, rate);
+                    for p in problems {
+                        tracing::warn!("Deepwater: {p}");
+                    }
+                    let _ = tx.send(voice);
+                });
+            self.deepwater_jobs.insert(
+                i,
+                DeepwaterJob {
+                    want: want.clone(),
+                    rx: spawned.is_ok().then_some(rx),
+                },
+            );
+        }
+        let Some(job) = self.deepwater_jobs.get_mut(&i) else {
+            return true;
+        };
+        let voice = match job.rx.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+            Some(Ok(voice)) => Some(voice),
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+                self.retry = true;
+                None
+            }
+            _ => None,
+        };
+        if let Some(voice) = voice {
+            let made = job.want.clone();
+            let cmd = Command::SetTrackSoundFont {
+                track: i as u16,
+                player: Some(Box::new(SfPlayer::deepwater(voice))),
+            };
+            // A rejected command drops the built voice with it; the next frame builds it again.
+            if !self.send(cmd) {
+                self.deepwater_jobs.remove(&i);
+                return false;
+            }
+            self.deepwaters[i] = Some(made);
+            if self.soundfonts.len() <= i {
+                self.soundfonts.resize(i + 1, None);
+            }
+            self.soundfonts[i] = None;
+            self.deepwater_jobs.remove(&i);
+        }
+        true
+    }
+
     /// Keeps track `i`'s Sampler in step with `want`: moves its dials when only they changed,
     /// else loads the new instrument in the background and swaps it in when it is ready (the
     /// old instrument plays until then; one that cannot be loaded is logged and the old one
@@ -1514,6 +1635,7 @@ mod tests {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             summing_stack: false,
             midi_channel: 1,

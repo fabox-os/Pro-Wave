@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = 仅列出前 {} 个采样。
 Put {} samples on the pads of {} = 已将 {} 个采样放到 {} 的打击垫上
 {} could not be read = {} 个无法读取
 Sample Library = 采样库
+Edit Deepwater… = 编辑Deepwater…
+Remove Deepwater = 移除Deepwater
+Choose One-Shot… = 选择 One-Shot…

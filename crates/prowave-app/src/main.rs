@@ -19,6 +19,7 @@ mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
+mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
 mod engine_sync;
@@ -268,6 +269,8 @@ pub struct UiState {
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
+    /// The track whose Deepwater window is open.
+    pub show_deepwater: Option<usize>,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -364,6 +367,7 @@ impl UiState {
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
+            show_deepwater: None,
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -1634,6 +1638,7 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
         self.show_save_prompt(&ctx);
         self.show_revert_prompt(&ctx);
         self.track_history(&ctx);

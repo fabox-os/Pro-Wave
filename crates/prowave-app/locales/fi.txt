@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Vain {} ensimmäistä näytettä on list
 Put {} samples on the pads of {} = {} näytettä laitettu raidan {} padeihin
 {} could not be read = {} ei voitu lukea
 Sample Library = Näytekirjasto
+Edit Deepwater… = Muokkaa Deepwateria…
+Remove Deepwater = Poista Deepwater
+Choose One-Shot… = Valitse One-Shot…

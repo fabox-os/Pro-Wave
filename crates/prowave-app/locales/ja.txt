@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = 最初の{}個のサンプルのみ表�
 Put {} samples on the pads of {} = {}個のサンプルを{}のパッドに配置しました
 {} could not be read = {}個を読み込めませんでした
 Sample Library = サンプルライブラリ
+Edit Deepwater… = Deepwaterを編集…
+Remove Deepwater = Deepwaterを削除
+Choose One-Shot… = One-Shotを選択…

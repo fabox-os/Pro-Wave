@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Solo se muestran los primeros {} samples
 Put {} samples on the pads of {} = {} samples puestos en los pads de {}
 {} could not be read = No se pudieron leer {}
 Sample Library = Biblioteca de samples
+Edit Deepwater… = Editar Deepwater…
+Remove Deepwater = Quitar Deepwater
+Choose One-Shot… = Elegir One-Shot…

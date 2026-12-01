@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Hanya {} sampel pertama yang ditampilkan
 Put {} samples on the pads of {} = {} sampel dipasang di pad {}
 {} could not be read = {} tidak dapat dibaca
 Sample Library = Pustaka Sampel
+Edit Deepwater… = Edit Deepwater…
+Remove Deepwater = Hapus Deepwater
+Choose One-Shot… = Pilih One-Shot…

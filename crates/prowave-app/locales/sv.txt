@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Bara de första {} samplingarna visas.
 Put {} samples on the pads of {} = {} samplingar lagda på padsen i {}
 {} could not be read = {} kunde inte läsas
 Sample Library = Samplingsbibliotek
+Edit Deepwater… = Redigera Deepwater…
+Remove Deepwater = Ta bort Deepwater
+Choose One-Shot… = Välj One-Shot…

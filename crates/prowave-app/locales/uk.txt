@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Показано лише перші {} 
 Put {} samples on the pads of {} = {} семплів покладено на педи {}
 {} could not be read = Не вдалося прочитати: {}
 Sample Library = Бібліотека семплів
+Edit Deepwater… = Редагувати Deepwater…
+Remove Deepwater = Прибрати Deepwater
+Choose One-Shot… = Вибрати One-Shot…

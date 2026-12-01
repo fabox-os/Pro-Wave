@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Ang unang {} sample lang ang nakalista.
 Put {} samples on the pads of {} = Nilagay ang {} sample sa mga pad ng {}
 {} could not be read = {} ang hindi nabasa
 Sample Library = Sample Library
+Edit Deepwater… = I-edit ang Deepwater…
+Remove Deepwater = Alisin ang Deepwater
+Choose One-Shot… = Pumili ng One-Shot…

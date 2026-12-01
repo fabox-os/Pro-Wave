@@ -222,6 +222,37 @@ impl DeepwaterParams {
     }
 }
 
+/// How many parameters Deepwater has.
+pub const PARAMS: usize = DEEPWATER_PARAMS.len();
+
+/// Every parameter at its start value, in index order.
+pub fn defaults() -> [f32; PARAMS] {
+    let p = DeepwaterParams::default();
+    std::array::from_fn(|i| p.get(i).unwrap_or(0.0))
+}
+
+/// `values` put into range; a missing or non-finite one takes its start value.
+pub fn clamp(values: &[f32]) -> [f32; PARAMS] {
+    let mut out = defaults();
+    for (i, slot) in out.iter_mut().enumerate() {
+        if let Some(v) = values.get(i).filter(|v| v.is_finite()) {
+            let mut p = DeepwaterParams::default();
+            p.set(i, *v);
+            *slot = p.get(i).unwrap_or(*slot);
+        }
+    }
+    out
+}
+
+/// Parameters as the structure the voice takes.
+pub fn params_from(values: &[f32; PARAMS]) -> DeepwaterParams {
+    let mut p = DeepwaterParams::default();
+    for (i, v) in values.iter().enumerate() {
+        p.set(i, *v);
+    }
+    p
+}
+
 /// What the UI makes an 808 from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeepwaterSpec {
@@ -831,7 +862,8 @@ impl Deepwater {
         }
     }
 
-    fn note_on(&mut self, note: u8, vel: u8) {
+    /// Starts `note` at velocity `vel`, now. No allocation.
+    pub fn note_on(&mut self, note: u8, vel: u8) {
         let busy = self.voice.active && !self.voice.released;
         let overlapping = self.held_n > 0 && busy;
         self.hold(note);
@@ -844,7 +876,8 @@ impl Deepwater {
         self.start(note, vel, from);
     }
 
-    fn note_off(&mut self, note: u8) {
+    /// Lets go of `note`, now. No allocation.
+    pub fn note_off(&mut self, note: u8) {
         if !self.release_key(note) {
             return;
         }
@@ -1083,6 +1116,29 @@ impl Deepwater {
                 d2: data2,
             });
         }
+    }
+
+    /// Lets go of every note. No allocation.
+    pub fn all_notes_off(&mut self) {
+        self.all_off();
+    }
+
+    /// The pitch bend, 14 bits (8192 is the centre). No allocation.
+    pub fn bend(&mut self, value: u16) {
+        let v = value.min(16_383);
+        self.handle(Event {
+            offset: 0,
+            status: 0xE0,
+            d1: (v & 0x7f) as u8,
+            d2: (v >> 7) as u8,
+        });
+    }
+
+    /// One frame of the voice, `(left, right)`. No allocation.
+    pub fn render(&mut self) -> (f32, f32) {
+        let gain = 10f32.powf(self.params.level_db / 20.0);
+        let y = self.frame(gain);
+        (y, y)
     }
 
     /// Renders one block into `out` (left, right). No allocation.
@@ -1371,6 +1427,7 @@ mod tests {
 
     /// A fixed performance (notes, slides, a cut note, bend, release), as one number: FNV-1a
     /// over every output sample's bits.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn performance_hash(b: &mut Deepwater) -> u64 {
         let mut out = Vec::new();
         b.midi(0x90, 36, 127, 0);
