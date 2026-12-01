@@ -1047,3 +1047,4 @@ Peak = Пік
 Correlation = Кореляція
 Reset Peaks = Скинути піки
 Type a command… = Введіть команду…
+Soft Square = М'яка прямокутна

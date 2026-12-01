@@ -440,6 +440,9 @@ pub(crate) mod tests {
         for t in crate::mixer::FILTERS {
             add(t);
         }
+        for t in prowave_engine::tideswing::SHAPES {
+            add(t);
+        }
         for c in crate::library::CATEGORIES {
             add(c.name);
         }

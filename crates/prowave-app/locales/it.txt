@@ -1046,3 +1046,4 @@ Peak = Picco
 Correlation = Correlazione
 Reset Peaks = Azzera i picchi
 Type a command… = Scrivi un comando…
+Soft Square = Quadra morbida

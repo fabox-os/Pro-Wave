@@ -1047,3 +1047,4 @@ Peak = Tugatog
 Correlation = Ugnayan
 Reset Peaks = I-reset ang mga tugatog
 Type a command… = Mag-type ng utos…
+Soft Square = Malambot na parisukat

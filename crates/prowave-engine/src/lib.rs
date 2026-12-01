@@ -39,6 +39,7 @@ mod output;
 pub mod plugin;
 pub mod plumbline;
 pub mod pult_eq;
+pub mod riptide;
 mod routing;
 pub mod sample_file;
 pub mod sampler;
@@ -56,6 +57,7 @@ mod soundfont;
 mod synth;
 mod tempo_map;
 pub mod tidegauge;
+pub mod tideswing;
 mod triple;
 pub mod vortex_pulse;
 #[cfg(windows)]

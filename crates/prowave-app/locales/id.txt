@@ -1047,3 +1047,4 @@ Peak = Puncak
 Correlation = Korelasi
 Reset Peaks = Atur ulang puncak
 Type a command… = Ketik perintah…
+Soft Square = Persegi lembut

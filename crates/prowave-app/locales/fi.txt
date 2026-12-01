@@ -1047,3 +1047,4 @@ Peak = Huippu
 Correlation = Korrelaatio
 Reset Peaks = Nollaa huiput
 Type a command… = Kirjoita komento…
+Soft Square = Pehmeä neliö

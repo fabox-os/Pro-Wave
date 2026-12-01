@@ -1047,3 +1047,4 @@ Peak = Spitze
 Correlation = Korrelation
 Reset Peaks = Spitzen zurücksetzen
 Type a command… = Befehl eingeben …
+Soft Square = Weiches Rechteck

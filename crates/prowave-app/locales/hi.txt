@@ -1047,3 +1047,4 @@ Peak = पीक
 Correlation = सहसंबंध
 Reset Peaks = पीक रीसेट करें
 Type a command… = कमांड लिखें…
+Soft Square = मुलायम वर्ग तरंग

@@ -1974,6 +1974,20 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             chartroom::toggle(&mut app.ui.chartroom);
             app.ui.chartroom.type_for_picture("mix");
         }
+        "tideswing" | "riptide" => {
+            let kind = if kind == "riptide" {
+                FxKind::FreqShift
+            } else {
+                FxKind::AutoPan
+            };
+            let mut insert = Insert::new(kind);
+            if kind == FxKind::FreqShift {
+                insert.params[prowave_engine::riptide::idx::SHIFT] = 140.0;
+                insert.params[prowave_engine::riptide::idx::FEEDBACK] = 35.0;
+            }
+            app.project.tracks[grand_t].inserts[1] = insert;
+            app.ui.mixer.fx_window = Some((grand_t, 1));
+        }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),

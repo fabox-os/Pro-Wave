@@ -1047,3 +1047,4 @@ Peak = Pico
 Correlation = Correlación
 Reset Peaks = Restablecer picos
 Type a command… = Escribe un comando…
+Soft Square = Cuadrada suave

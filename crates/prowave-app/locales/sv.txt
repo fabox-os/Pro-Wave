@@ -1047,3 +1047,4 @@ Peak = Topp
 Correlation = Korrelation
 Reset Peaks = Nollställ toppar
 Type a command… = Skriv ett kommando…
+Soft Square = Mjuk fyrkant

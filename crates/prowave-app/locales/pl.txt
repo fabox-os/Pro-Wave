@@ -1047,3 +1047,4 @@ Peak = Szczyt
 Correlation = Korelacja
 Reset Peaks = Zeruj szczyty
 Type a command… = Wpisz polecenie…
+Soft Square = Miękki prostokąt
