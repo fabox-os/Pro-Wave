@@ -1031,3 +1031,7 @@ Sample Library = Samplingsbibliotek
 Select Similar Regions = Markera liknande regioner
 Select Equal Regions = Markera likadana regioner
 Select Same Colored Regions = Markera regioner med samma färg
+Recover the project "{}" as it was on {}? = Vill du återskapa projektet ”{}” som det var {}?
+If you discard it, the recovery copy and its recordings are deleted. = Om du kastar den raderas återställningskopian och dess inspelningar.
+Discard = Kasta
+Recover = Återskapa

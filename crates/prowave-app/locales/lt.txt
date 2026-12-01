@@ -1031,3 +1031,7 @@ Sample Library = Semplų biblioteka
 Select Similar Regions = Pažymėti panašias sritis
 Select Equal Regions = Pažymėti vienodas sritis
 Select Same Colored Regions = Pažymėti tos pačios spalvos sritis
+Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“ tokį, koks jis buvo {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
+Discard = Atmesti
+Recover = Atkurti

@@ -1031,3 +1031,7 @@ Sample Library = Samplebibliotek
 Select Similar Regions = Marker lignende regioner
 Select Equal Regions = Marker like regioner
 Select Same Colored Regions = Marker regioner med samme farge
+Recover the project "{}" as it was on {}? = Vil du gjenopprette prosjektet «{}» slik det var {}?
+If you discard it, the recovery copy and its recordings are deleted. = Hvis du forkaster den, slettes gjenopprettingskopien og opptakene i den.
+Discard = Forkast
+Recover = Gjenopprett

@@ -1031,3 +1031,7 @@ Sample Library = Biblioteca de samples
 Select Similar Regions = Selecionar as regiões semelhantes
 Select Equal Regions = Selecionar as regiões iguais
 Select Same Colored Regions = Selecionar as regiões da mesma cor
+Recover the project "{}" as it was on {}? = Deseja recuperar o projeto “{}” como estava em {}?
+If you discard it, the recovery copy and its recordings are deleted. = Se você descartá-la, a cópia de recuperação e as gravações dela serão apagadas.
+Discard = Descartar
+Recover = Recuperar

@@ -1031,3 +1031,7 @@ Sample Library = Näytekirjasto
 Select Similar Regions = Valitse samankaltaiset alueet
 Select Equal Regions = Valitse samanlaiset alueet
 Select Same Colored Regions = Valitse samanväriset alueet
+Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}” sellaisena kuin se oli {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
+Discard = Hylkää
+Recover = Palauta kopiosta
