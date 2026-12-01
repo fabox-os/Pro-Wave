@@ -777,6 +777,9 @@ pub struct Track {
     /// The physically modelled Electric Piano the track plays instead of its synth patch or
     /// SoundFont (it wins over a SoundFont).
     pub epiano: Option<EPianoUse>,
+    /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
+    /// SoundFont).
+    pub deepwater: Option<DeepwaterUse>,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
@@ -802,6 +805,23 @@ impl SamplerUse {
         Self {
             source,
             params: prowave_engine::sampler::defaults(),
+        }
+    }
+}
+
+/// Deepwater on a track: the one-shot it plays (none: the synthesized voice) and its dials (see
+/// `prowave_engine::deepwater::DEEPWATER_PARAMS`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepwaterUse {
+    pub sample: Option<String>,
+    pub params: [f32; prowave_engine::deepwater::PARAMS],
+}
+
+impl Default for DeepwaterUse {
+    fn default() -> Self {
+        Self {
+            sample: None,
+            params: prowave_engine::deepwater::defaults(),
         }
     }
 }
@@ -881,6 +901,7 @@ impl Track {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             midi_channel: 1,
@@ -1111,6 +1132,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1180,6 +1202,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             summing_stack: false,
