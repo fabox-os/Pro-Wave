@@ -3179,6 +3179,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+            // Eddy: the loop's repeats, and the handle that drags them out of the region's right
+            // edge (its upper half). The song changes when the drag ends.
+            crate::eddy::draw_repeats(&g, p, (ti, ri), full, &x_of);
+            if crate::eddy::handle(
+                ui,
+                p,
+                (ti, ri),
+                full,
+                lanes,
+                id(("region_loop", ti, ri)),
+                &x_of,
+                &beat_of,
+                &snap_pos,
+            ) {
+                moved = true;
+            }
             // The Solo tool: pressing on a region plays it alone from there until let go. It
             // selects and moves nothing.
             if v.tool == TrackTool::Solo {

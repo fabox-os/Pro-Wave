@@ -420,6 +420,30 @@ fn playing_regions(p: &Project) -> impl Iterator<Item = (u16, &Track, &Region, f
         })
 }
 
+/// The audio of the repeats of looped regions (Eddy): each repeat's engine track, track,
+/// region, start beat and the part of the file it plays (a last repeat that the loop cuts short
+/// plays less of it).
+fn audio_repeats(p: &Project) -> Vec<(u16, &Track, &Region, f64, prowave_engine::FileSpan)> {
+    let map = p.tempo_map();
+    let mut out = Vec::new();
+    for (track, t, r, _) in playing_regions(p) {
+        let Some(a) = r.audio.as_ref() else {
+            continue;
+        };
+        let full = p.region_len_beats(r);
+        for (origin, play) in p.loop_repeats(r) {
+            let mut span = a.span();
+            if play < full - 1e-6 {
+                let secs = map.seconds_at(origin + play) - map.seconds_at(origin);
+                let frames = (secs.max(0.0) * f64::from(a.file.sample_rate)).round() as u64;
+                span.len = Some(span.len.map_or(frames, |l| l.min(frames)));
+            }
+            out.push((track, t, r, origin, span));
+        }
+    }
+    out
+}
+
 /// The controller changes external instruments get: those recorded in the regions of External
 /// MIDI tracks (the sustain pedal among them), at their place on the timeline.
 fn song_controls(p: &Project) -> Vec<ControlEvent> {
@@ -486,7 +510,18 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
                 .iter()
                 .enumerate()
                 .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
-                .flat_map(|(_, r)| region_notes(t, r, p.region_start_beats(r), track))
+                .flat_map(|(_, r)| {
+                    let mut notes = region_notes(t, r, p.region_start_beats(r), track);
+                    // The repeats of a looped region; the last one stops where the loop ends.
+                    for (origin, play) in p.loop_repeats(r) {
+                        notes.extend(
+                            region_notes(t, r, origin, track)
+                                .into_iter()
+                                .filter(|n| n.start_beat < origin + play - 1e-9),
+                        );
+                    }
+                    notes
+                })
                 .collect();
             if let Some(g) = groove
                 .as_ref()
@@ -542,15 +577,33 @@ fn audio_layout(p: &Project) -> AudioLayout {
                     a.len_frames,
                 ))
             })
+            .chain(
+                audio_repeats(p)
+                    .into_iter()
+                    .filter_map(|(track, t, r, origin, span)| {
+                        let a = r.audio.as_ref()?;
+                        let edit = format!("{:?}", clip_edit(p, t, r));
+                        Some((
+                            a.file.path.clone(),
+                            track,
+                            origin.to_bits(),
+                            edit,
+                            span.start,
+                            span.len,
+                        ))
+                    }),
+            )
             .collect(),
     }
 }
 
 fn build_song(engine: &Engine, p: &Project) -> Song {
     // Every clip reads ahead as much as the whole song's prefetch memory allows.
+    let repeats = audio_repeats(p);
     let streamed = playing_regions(p)
         .filter(|(_, _, r, _)| r.audio.is_some())
-        .count();
+        .count()
+        + repeats.len();
     let clips = playing_regions(p)
         .filter_map(|(track, t, r, origin)| {
             let a = r.audio.as_ref()?;
@@ -563,6 +616,17 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
                 a.span(),
             ))
         })
+        .chain(repeats.iter().filter_map(|(track, t, r, origin, span)| {
+            let a = r.audio.as_ref()?;
+            Some(engine.stream_span_in(
+                &a.file,
+                *track,
+                *origin,
+                clip_edit(p, t, r),
+                streamed,
+                *span,
+            ))
+        }))
         .collect();
     let notes = song_notes(p);
     let tracks = track_mixes(p);

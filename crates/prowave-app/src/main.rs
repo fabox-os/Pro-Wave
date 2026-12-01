@@ -22,6 +22,7 @@ mod compressor_ui;
 mod count_in;
 mod drum_kit;
 mod drum_machine_ui;
+mod eddy;
 mod engine_sync;
 mod event_list;
 mod file_browser;
