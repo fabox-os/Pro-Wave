@@ -34,6 +34,9 @@ struct Heard {
     notes: Vec<DetectedNote>,
 }
 
+/// A region and its Flex markers (see [`markers_of`]).
+type Asked = ((usize, usize), Vec<(u64, u64)>);
+
 /// The note editor's state.
 #[derive(Default)]
 pub struct CrestState {
@@ -41,7 +44,7 @@ pub struct CrestState {
     heard: Option<Heard>,
     /// The region and markers the notes were last asked for, so a failed search is not run
     /// again every frame.
-    asked: Option<((usize, usize), Vec<(u64, u64)>)>,
+    asked: Option<Asked>,
     /// A note is being dragged.
     dragging: bool,
     /// The grid's rows (low and high semitone) while a note is dragged: they must not follow
