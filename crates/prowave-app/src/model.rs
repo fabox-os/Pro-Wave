@@ -989,6 +989,9 @@ pub struct Project {
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
     pub markers: Vec<Marker>,
+    /// The region held with the Solo tool: while it is set only that region is heard (not saved,
+    /// not an undo step; see `spotlight.rs`).
+    pub spotlight: Option<(usize, usize)>,
     /// Time signature of the first bar. Later changes are in `sig_changes`.
     pub sig: (u8, u8),
     /// Signature track: signature changes after bar 1, sorted by bar (see
@@ -1277,6 +1280,7 @@ impl Project {
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
+            spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,
             smpte_start: [1, 0, 0, 0],

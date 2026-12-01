@@ -101,6 +101,8 @@ impl DragMode {
 const PENCIL_TOOL: usize = 1;
 /// Where the Fade tool is in [`TOOLS`].
 const FADE_TOOL: usize = 9;
+/// Where the Solo tool (Spotlight) is in [`TOOLS`].
+const SOLO_TOOL: usize = 6;
 /// The shortest region the Pencil draws, in bars (a 16th note of a 4/4 bar).
 const PENCIL_MIN_BARS: f32 = 1.0 / 16.0;
 
@@ -140,6 +142,8 @@ pub enum TrackTool {
     Pencil,
     /// Drag on an audio region to set its fade in (left half) or fade out (right half).
     Fade,
+    /// Hold the button on a region to hear it alone, from where it was pressed (Spotlight).
+    Solo,
 }
 
 pub struct TracksView {
@@ -152,6 +156,8 @@ pub struct TracksView {
     pub snap: Snap,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
+    /// The Solo tool is held down: whether the song was playing before the press (Spotlight).
+    spotlight_was: Option<bool>,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
     /// A Pencil drag in progress: the (track, region) it is drawing.
@@ -364,6 +370,7 @@ impl Default for TracksView {
             snap: Snap::Smart,
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
+            spotlight_was: None,
             fade_drag: None,
             pencil_drag: None,
             flex_drag: None,
@@ -746,6 +753,18 @@ fn draw_fade_tool(g: &Painter, at: Pos2, c: Color32) {
     g.line_segment([at + vec2(-6.0, 5.0), at + vec2(6.0, 5.0)], stroke(c));
     g.line_segment([at + vec2(-6.0, 5.0), at + vec2(-6.0, -5.0)], stroke(c));
     g.line_segment([at + vec2(-6.0, -5.0), at + vec2(6.0, 5.0)], stroke(c));
+}
+
+/// The Pencil tool's icon: a pencil on a diagonal.
+fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {
+    g.circle_stroke(at, 6.5, stroke(c));
+    g.text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        "S",
+        egui::FontId::proportional(9.0),
+        c,
+    );
 }
 
 /// The Pencil tool's icon: a pencil on a diagonal.
@@ -1135,7 +1154,9 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
         let icon_at = pos2(r.left() + 13.0, cy);
-        if i == 0 && v.tool == TrackTool::Fade {
+        if i == 0 && v.tool == TrackTool::Solo {
+            draw_solo_tool(g, icon_at, TEXT);
+        } else if i == 0 && v.tool == TrackTool::Fade {
             draw_fade_tool(g, icon_at, TEXT);
         } else if i == 0 && v.tool == TrackTool::Pencil {
             draw_pencil_tool(g, icon_at, TEXT);
@@ -1160,6 +1181,7 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
                     0 => Some(TrackTool::Pointer),
                     PENCIL_TOOL => Some(TrackTool::Pencil),
                     FADE_TOOL => Some(TrackTool::Fade),
+                    SOLO_TOOL => Some(TrackTool::Solo),
                     _ => None,
                 };
                 match tool {
@@ -3129,6 +3151,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             moved = true;
         }
     }
+    // The Solo tool lets go: the song is heard whole again.
+    if let Some(was) = v.spotlight_was {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            v.spotlight_was = None;
+            crate::spotlight::end(p, was);
+        }
+    }
     for (ti, &(top, row_h)) in rows.iter().enumerate() {
         if row_h <= 0.0 {
             continue;
@@ -3150,6 +3179,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+            // The Solo tool: pressing on a region plays it alone from there until let go. It
+            // selects and moves nothing.
+            if v.tool == TrackTool::Solo {
+                let pressed = ui.input(|i| i.pointer.primary_pressed());
+                if let (true, true, Some(pt), None) = (
+                    pressed,
+                    resp.hovered(),
+                    ui.input(|i| i.pointer.hover_pos()),
+                    v.spotlight_was,
+                ) {
+                    v.spotlight_was = crate::spotlight::begin(p, (ti, ri), beat_of(pt.x));
+                }
+                continue;
+            }
             // Shift or Command click adds to the selection (or takes the region out of it). A
             // plain click or drag on a region that is selected keeps the whole selection.
             if resp.clicked() && ui.input(|i| i.modifiers.shift || i.modifiers.command) {

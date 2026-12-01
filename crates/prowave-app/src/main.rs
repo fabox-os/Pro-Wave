@@ -87,6 +87,7 @@ mod signature_track;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
+mod spotlight;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;

@@ -410,12 +410,13 @@ fn playing_regions(p: &Project) -> impl Iterator<Item = (u16, &Track, &Region, f
     p.tracks
         .iter()
         .enumerate()
-        .filter_map(|(ti, t)| Some((track_index(ti)?, t)))
-        .flat_map(move |(track, t)| {
+        .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
+        .flat_map(move |(ti, track, t)| {
             t.regions
                 .iter()
-                .filter(|r| !r.params.mute)
-                .map(move |r| (track, t, r, p.region_start_beats(r)))
+                .enumerate()
+                .filter(move |(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+                .map(move |(_, r)| (track, t, r, p.region_start_beats(r)))
         })
 }
 
@@ -425,12 +426,17 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
     p.tracks
         .iter()
         .enumerate()
-        .filter_map(|(ti, t)| Some((track_index(ti)?, t)))
-        .filter(|(_, t)| t.kind == TrackKind::ExternalMidi)
-        .flat_map(|(track, t)| {
+        .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
+        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi)
+        .flat_map(|(ti, track, t)| {
             let mut out = Vec::new();
             let (mut from, mut to) = (f64::MAX, 0.0f64);
-            for r in t.regions.iter().filter(|r| !r.params.mute) {
+            for (_, r) in t
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+            {
                 let origin = p.region_start_beats(r);
                 from = from.min(origin);
                 to = to.max(p.region_end_beats(r));
@@ -473,13 +479,14 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
     p.tracks
         .iter()
         .enumerate()
-        .filter_map(|(ti, t)| Some((track_index(ti)?, t)))
-        .flat_map(|(track, t)| {
+        .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
+        .flat_map(|(ti, track, t)| {
             let mut notes: Vec<NoteEvent> = t
                 .regions
                 .iter()
-                .filter(|r| !r.params.mute)
-                .flat_map(|r| region_notes(t, r, p.region_start_beats(r), track))
+                .enumerate()
+                .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+                .flat_map(|(_, r)| region_notes(t, r, p.region_start_beats(r), track))
                 .collect();
             if let Some(g) = groove
                 .as_ref()
