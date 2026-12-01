@@ -642,6 +642,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     fade_curve: curve_name(r.params.fade_curve).into(),
                     reverse: r.params.reverse,
                     crossfade: r.params.crossfade,
+                    loop_beats: r.params.loop_beats,
                     pattern: match r.generated.as_ref().map(|g| &g.source) {
                         Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
                         _ => None,
@@ -909,6 +910,7 @@ pub fn from_doc_by(
                     fade_curve: curve_from_name(&r.fade_curve),
                     reverse: r.reverse,
                     crossfade: r.crossfade,
+                    loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
                 },
             };
             // A take folder's notes are what its comp plays.
@@ -1347,6 +1349,9 @@ fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
 
 /// The Electric Piano a saved track plays: its dials, put into range (missing ones start at
 /// their defaults).
+/// The longest loop a region takes from a project file, in quarter notes (1024 bars of 4/4).
+const MAX_LOOP_BEATS: f32 = 4096.0;
+
 fn epiano_of(t: &TrackDoc) -> Option<crate::model::EPianoUse> {
     let saved = t.epiano.as_ref()?;
     let mut params = prowave_engine::epiano::defaults();

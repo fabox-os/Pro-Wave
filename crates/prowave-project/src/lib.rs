@@ -120,6 +120,8 @@ pub struct RegionDoc {
     /// Crossfade with the audio region it overlaps (Drag: X-Fade): this region fades in over
     /// the overlap while the earlier one fades out.
     pub crossfade: bool,
+    /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
+    pub loop_beats: f32,
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
