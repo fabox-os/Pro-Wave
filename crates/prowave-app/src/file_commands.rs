@@ -25,6 +25,8 @@ pub enum FileCmd {
     OpenRecent,
     /// Starts a new project from a template (Project Chooser).
     NewFrom(Template),
+    /// Closes the window, after the "save changes?" question (see `lifebuoy`).
+    Quit,
 }
 
 impl FileCmd {
@@ -43,7 +45,8 @@ impl FileCmd {
             | FileCmd::SaveCopy
             | FileCmd::Revert
             | FileCmd::OpenRecent
-            | FileCmd::NewFrom(_) => return None,
+            | FileCmd::NewFrom(_)
+            | FileCmd::Quit => return None,
         };
         Some(KeyboardShortcut::new(modifiers, key))
     }
@@ -74,10 +77,15 @@ pub fn pressed(ctx: &egui::Context) -> Option<FileCmd> {
 /// What gets saved, minus state that changes on its own (playhead, selected track), so that
 /// playing or clicking around does not count as an unsaved change.
 pub fn content(p: &Project) -> ProjectDoc {
-    let mut doc = project_io::to_doc(p).0;
+    content_with_media(p).0
+}
+
+/// [`content`] and the audio files the document names.
+pub fn content_with_media(p: &Project) -> (ProjectDoc, Vec<prowave_project::MediaFile>) {
+    let (mut doc, media) = project_io::to_doc(p);
     doc.position_beats = 0.0;
     doc.selected_track = 0;
-    doc
+    (doc, media)
 }
 
 fn dialog() -> FileDialog {
@@ -175,6 +183,10 @@ impl App {
                 }
             }
             FileCmd::Revert => self.revert(ctx),
+            FileCmd::Quit => {
+                self.lifebuoy.quit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     }
 
@@ -382,6 +394,7 @@ impl App {
                 self.ui.recent.add(&path);
                 self.path = Some(path);
                 self.saved = content(&self.project);
+                self.lifebuoy_drop();
                 self.ui.status = None;
                 true
             }
@@ -393,12 +406,13 @@ impl App {
     }
 
     /// Swaps in a whole new project and resets editor state that indexes into the old one.
-    fn replace(&mut self, mut p: Project, path: Option<PathBuf>) {
+    pub(crate) fn replace(&mut self, mut p: Project, path: Option<PathBuf>) {
         // A new song revision makes `EngineSync` rebuild and swap the engine's song.
         p.song_rev = self.project.song_rev.wrapping_add(1);
         self.project = p;
         self.path = path;
         self.saved = content(&self.project);
+        self.lifebuoy_drop();
         self.ui.reset_views();
         // Undo stays within one project.
         self.history.reset(&self.project);
@@ -409,7 +423,7 @@ impl App {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[cfg(target_os = "windows")]
@@ -452,10 +466,11 @@ mod tests {
         assert_eq!(args, ["/home/me/Music"]);
     }
 
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         let project = Project::demo();
         App {
             saved: content(&project),
+            lifebuoy: crate::lifebuoy::Lifebuoy::off(),
             history: crate::undo::History::new(&project),
             project,
             ui: crate::UiState::new(),

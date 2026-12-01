@@ -1028,3 +1028,7 @@ Only the first {} samples are listed. = 最初の{}個のサンプルのみ表�
 Put {} samples on the pads of {} = {}個のサンプルを{}のパッドに配置しました
 {} could not be read = {}個を読み込めませんでした
 Sample Library = サンプルライブラリ
+Recover the project "{}" as it was on {}? = プロジェクト「{}」を{}時点の状態に復元しますか？
+If you discard it, the recovery copy and its recordings are deleted. = 破棄すると、復元用コピーとその録音は削除されます。
+Discard = 破棄
+Recover = 復元

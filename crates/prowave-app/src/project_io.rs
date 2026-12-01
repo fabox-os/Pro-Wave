@@ -820,6 +820,16 @@ fn aria_from_doc(d: &prowave_project::AriaDoc) -> crate::aria_voice::AriaPart {
 }
 
 pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Project, Vec<String>) {
+    from_doc_by(doc, &|zip_path| media_dir.join(zip_path), ctx)
+}
+
+/// [`from_doc`] with `resolve` telling where each of the document's media paths (`media/…`) is on
+/// disk: the recovery copies keep their audio where it is instead of in a folder of its own.
+pub fn from_doc_by(
+    doc: &ProjectDoc,
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+) -> (Project, Vec<String>) {
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
@@ -835,7 +845,7 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
                 }
                 Some(zip_path) => {
                     let file = opened.entry(zip_path.clone()).or_insert_with(|| {
-                        match AudioFile::open(media_dir.join(zip_path)) {
+                        match AudioFile::open(resolve(zip_path)) {
                             Ok(f) => Some(f),
                             Err(e) => {
                                 warnings.push(format!("{}: {e}", zip_path));
@@ -1347,7 +1357,7 @@ fn port_name(name: &Option<String>) -> Option<String> {
 }
 
 /// Root of all extracted project media.
-fn media_root() -> PathBuf {
+pub fn media_root() -> PathBuf {
     std::env::temp_dir().join("prowave-media")
 }
 
@@ -1372,7 +1382,7 @@ fn input_source(channel: u16, stereo: bool) -> InputSource {
 }
 
 /// This process's media folder (`<temp>/prowave-media/<pid>`), removed on exit.
-fn session_media_dir() -> PathBuf {
+pub fn session_media_dir() -> PathBuf {
     media_root().join(std::process::id().to_string())
 }
 
@@ -1398,8 +1408,9 @@ pub fn remove_session_media() {
     }
 }
 
-/// On launch: delete media left by sessions that crashed more than `max_age` ago.
-pub fn remove_stale_media(max_age: std::time::Duration) {
+/// On launch: delete media left by sessions that crashed more than `max_age` ago, except the
+/// folders in `keep` (the audio of recovery copies, see `lifebuoy`).
+pub fn remove_stale_media(max_age: std::time::Duration, keep: &[PathBuf]) {
     let Ok(entries) = std::fs::read_dir(media_root()) else {
         return;
     };
@@ -1410,7 +1421,7 @@ pub fn remove_stale_media(max_age: std::time::Duration) {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age > max_age);
-        if old && e.path() != session_media_dir() {
+        if old && e.path() != session_media_dir() && !keep.contains(&e.path()) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }

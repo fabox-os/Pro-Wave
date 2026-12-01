@@ -1028,3 +1028,7 @@ Only the first {} samples are listed. = Solo se muestran los primeros {} samples
 Put {} samples on the pads of {} = {} samples puestos en los pads de {}
 {} could not be read = No se pudieron leer {}
 Sample Library = Biblioteca de samples
+Recover the project "{}" as it was on {}? = ¿Quieres recuperar el proyecto «{}» tal como estaba el {}?
+If you discard it, the recovery copy and its recordings are deleted. = Si la descartas, se eliminarán la copia de recuperación y sus grabaciones.
+Discard = Descartar
+Recover = Recuperar
