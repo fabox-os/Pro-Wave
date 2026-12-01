@@ -81,6 +81,7 @@ mod score;
 mod score_export;
 mod score_import;
 mod scripter;
+mod semaphore;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
@@ -140,6 +141,8 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+    /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
+    pub control_on: bool,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -296,6 +299,7 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+            control_on: semaphore::wanted_at_start(),
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -412,6 +416,8 @@ struct App {
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
+    /// The control interface for other programs (Semaphore).
+    semaphore: semaphore::Semaphore,
     /// Recovery copies of unsaved changes, and the question asked when the window closes.
     tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
@@ -1445,6 +1451,7 @@ impl eframe::App for App {
             .show_levels(&self.project, &mut meters.tracks);
         let p = &mut self.project;
         let s = &mut self.ui;
+        self.semaphore.tick(&ctx, p, s, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
@@ -2189,6 +2196,7 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
+                semaphore: semaphore::Semaphore::default(),
                 tidemark: if measuring {
                     tidemark::Tidemark::off()
                 } else {

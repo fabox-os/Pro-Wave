@@ -1035,3 +1035,4 @@ Recover the project "{}" as it was on {}? = Projekt „{}“ im Stand vom {} wie
 If you discard it, the recovery copy and its recordings are deleted. = Wenn du sie verwirfst, werden die Wiederherstellungskopie und ihre Aufnahmen gelöscht.
 Discard = Verwerfen
 Recover = Wiederherstellen
+Allow Control by Other Programs = Steuerung durch andere Programme erlauben

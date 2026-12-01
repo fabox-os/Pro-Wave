@@ -1035,3 +1035,4 @@ Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
 Discard = Hylkää
 Recover = Palauta kopiosta
+Allow Control by Other Programs = Salli muiden ohjelmien ohjaus

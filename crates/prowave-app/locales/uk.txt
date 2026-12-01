@@ -1035,3 +1035,4 @@ Recover the project "{}" as it was on {}? = Відновити проєкт «{}
 If you discard it, the recovery copy and its recordings are deleted. = Якщо відхилити, копію для відновлення та її записи буде видалено.
 Discard = Відхилити
 Recover = Відновити
+Allow Control by Other Programs = Дозволити керування іншими програмами

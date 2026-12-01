@@ -1035,3 +1035,4 @@ Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“
 If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
 Discard = Atmesti
 Recover = Atkurti
+Allow Control by Other Programs = Leisti valdyti kitoms programoms
