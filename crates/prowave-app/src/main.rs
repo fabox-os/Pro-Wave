@@ -1958,11 +1958,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
-        "tideswing" | "riptide" => {
-            let kind = if kind == "riptide" {
-                FxKind::FreqShift
-            } else {
-                FxKind::AutoPan
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
             };
             let mut insert = Insert::new(kind);
             if kind == FxKind::FreqShift {
