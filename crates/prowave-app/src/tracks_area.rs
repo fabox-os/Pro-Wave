@@ -154,6 +154,10 @@ pub struct TracksView {
     pub tool: TrackTool,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
+    /// A Fade tool drag that reshapes a fade (Control-Shift): Swell.
+    swell_drag: Option<crate::swell::Drag>,
+    /// The regions a Fade tool drag sets (Ebbtide): the one dragged, or every selected one.
+    fade_targets: Vec<(usize, usize)>,
     /// A Pencil drag in progress: the (track, region) it is drawing.
     pencil_drag: Option<(usize, usize)>,
     /// A Flex Time marker being dragged: (track, region, marker, the result's length in
@@ -365,6 +369,8 @@ impl Default for TracksView {
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
             fade_drag: None,
+            swell_drag: None,
+            fade_targets: Vec::new(),
             pencil_drag: None,
             flex_drag: None,
             catch: true,
@@ -3223,24 +3229,46 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             } else if fade_tool {
                 // The Fade tool: the left half of the region gets a fade in, the right half a
                 // fade out, as long as the pointer is dragged (in 1/16 notes, as the Inspector).
+                let (alt, reshape) =
+                    ui.input(|i| (i.modifiers.alt, i.modifiers.ctrl && i.modifiers.shift));
+                // Option-click removes the fade (or the crossfade) under the pointer.
+                if resp.clicked() && alt {
+                    if let Some(pt) = resp.interact_pointer_pos() {
+                        if crate::ebbtide::remove_at(p, (ti, ri), beat_of(pt.x)) {
+                            moved = true;
+                        }
+                    }
+                }
                 if resp.drag_started() {
                     if let Some(pt) = resp.interact_pointer_pos() {
-                        v.fade_drag = Some(beat_of(pt.x) < start_beat + len_beats / 2.0);
+                        let at = beat_of(pt.x);
+                        let targets = crate::ebbtide::targets(p, &v.selection(), (ti, ri));
+                        if reshape && crate::swell::fade_at(p, (ti, ri), at).is_some() {
+                            // Control-Shift on a fade: its shape follows the pointer up and down.
+                            v.swell_drag = crate::swell::begin(p, targets, (ti, ri), pt.y);
+                        } else if !alt {
+                            v.fade_drag = Some(at < start_beat + len_beats / 2.0);
+                            v.fade_targets = targets;
+                        }
                     }
+                }
+                if let (true, Some(sw), Some(pt)) = (
+                    resp.dragged(),
+                    v.swell_drag.as_ref(),
+                    resp.interact_pointer_pos(),
+                ) {
+                    crate::swell::drag_to(p, sw, pt.y);
                 }
                 if let (true, Some(fade_in), Some(pt)) =
                     (resp.dragged(), v.fade_drag, resp.interact_pointer_pos())
                 {
                     let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                    let params = &mut p.tracks[ti].regions[ri].params;
-                    if fade_in {
-                        params.fade_in = beats;
-                    } else {
-                        params.fade_out = beats;
-                    }
+                    crate::ebbtide::set_fade(p, &v.fade_targets, fade_in, beats);
                 }
                 if resp.drag_stopped() {
                     v.fade_drag = None;
+                    v.swell_drag = None;
+                    v.fade_targets.clear();
                     moved = true;
                 }
             } else {
