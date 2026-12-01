@@ -1032,3 +1032,4 @@ Recover the project "{}" as it was on {}? = Vil du gjenopprette prosjektet Â«{}Â
 If you discard it, the recovery copy and its recordings are deleted. = Hvis du forkaster den, slettes gjenopprettingskopien og opptakene i den.
 Discard = Forkast
 Recover = Gjenopprett
+Allow Control by Other Programs = Tillat styring fra andre programmer

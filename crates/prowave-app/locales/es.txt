@@ -1032,3 +1032,4 @@ Recover the project "{}" as it was on {}? = ¿Quieres recuperar el proyecto «{}
 If you discard it, the recovery copy and its recordings are deleted. = Si la descartas, se eliminarán la copia de recuperación y sus grabaciones.
 Discard = Descartar
 Recover = Recuperar
+Allow Control by Other Programs = Permitir el control por otros programas

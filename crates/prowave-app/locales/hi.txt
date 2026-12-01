@@ -1032,3 +1032,4 @@ Recover the project "{}" as it was on {}? = क्या आप प्रोज�
 If you discard it, the recovery copy and its recordings are deleted. = अगर आप इसे छोड़ देते हैं, तो रिकवरी कॉपी और उसकी रिकॉर्डिंग हटा दी जाएँगी।
 Discard = छोड़ें
 Recover = रिकवर करें
+Allow Control by Other Programs = अन्य प्रोग्रामों द्वारा नियंत्रण की अनुमति दें
