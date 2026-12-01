@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = अगर
 Discard = छोड़ें
 Recover = रिकवर करें
 Allow Control by Other Programs = अन्य प्रोग्रामों द्वारा नियंत्रण की अनुमति दें
+Soft Square = मुलायम वर्ग तरंग

@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Se a desc
 Discard = Descartar
 Recover = Recuperar
 Allow Control by Other Programs = Permitir controlo por outros programas
+Soft Square = Quadrada suave

@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Jei jos a
 Discard = Atmesti
 Recover = Atkurti
 Allow Control by Other Programs = Leisti valdyti kitoms programoms
+Soft Square = Švelni kvadratinė

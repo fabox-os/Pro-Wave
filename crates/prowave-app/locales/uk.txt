@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Якщо 
 Discard = Відхилити
 Recover = Відновити
 Allow Control by Other Programs = Дозволити керування іншими програмами
+Soft Square = М'яка прямокутна

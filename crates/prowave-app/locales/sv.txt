@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Om du kas
 Discard = Kasta
 Recover = Återskapa
 Allow Control by Other Programs = Tillåt styrning från andra program
+Soft Square = Mjuk fyrkant

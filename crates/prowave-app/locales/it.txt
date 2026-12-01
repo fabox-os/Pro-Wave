@@ -1035,3 +1035,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Se lo sca
 Discard = Scarta
 Recover = Recupera
 Allow Control by Other Programs = Consenti il controllo da altri programmi
+Soft Square = Quadra morbida

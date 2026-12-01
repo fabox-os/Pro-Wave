@@ -56,10 +56,10 @@ pub fn category(kind: FxKind) -> &'static str {
         | FxKind::VortexPulse => "Dynamics",
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => "EQ",
         FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser => "Modulation",
+        FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => "Modulation",
         FxKind::Reverb => "Reverb",
         FxKind::Plugin => "Specialized",
-        FxKind::Plumbline => "Pitch",
+        FxKind::Plumbline | FxKind::FreqShift => "Pitch",
     }
 }
 
