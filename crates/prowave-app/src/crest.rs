@@ -7,6 +7,7 @@
 //! sound is made from them in the background like every Flex edit (see `flex_edit.rs`), so
 //! playback plays the made file and nothing new runs on the audio thread; while a note is being
 //! dragged the sound is made once it is let go, not for every position on the way there.
+use crate::flex_edit::{self, FlexEdit};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
@@ -29,67 +30,84 @@ struct Heard {
     region: usize,
     /// The recording they were found in, to check it is still the same region.
     path: PathBuf,
-    /// The Flex markers they were placed with: the times are stale once a marker moves.
-    markers: Vec<(u64, u64)>,
-    notes: Vec<DetectedNote>,
+    /// Detected boundaries are in source time, independent of marker edits.
+    result: Result<Vec<DetectedNote>, String>,
 }
 
-/// A region and its Flex markers (see [`markers_of`]).
-type Asked = ((usize, usize), Vec<(u64, u64)>);
+#[derive(Clone, Copy)]
+struct NoteDrag {
+    id: egui::Id,
+    y: f32,
+    pitch: f32,
+}
+
+impl NoteDrag {
+    fn pitch_at(&self, y: f32) -> f32 {
+        self.pitch + ((self.y - y) / ROW_H).round()
+    }
+}
 
 /// The note editor's state.
 #[derive(Default)]
 pub struct CrestState {
     pub open: bool,
     heard: Option<Heard>,
-    /// The region and markers the notes were last asked for, so a failed search is not run
-    /// again every frame.
-    asked: Option<Asked>,
     /// A note is being dragged.
-    dragging: bool,
-    /// The grid's rows (low and high semitone) while a note is dragged: they must not follow
-    /// the note, or the pointer's semitone would run away from it.
-    bounds: Option<(i32, i32)>,
+    drag: Option<NoteDrag>,
 }
 
 impl CrestState {
-    /// The notes of region `r` of track `t` were found with the markers `markers`.
+    /// Stores the selected region's completed analysis for the Flex Pitch editor.
     pub fn set_notes(
         &mut self,
-        t: usize,
-        r: usize,
+        track: usize,
+        region: usize,
         path: PathBuf,
-        markers: Vec<(u64, u64)>,
-        notes: Vec<DetectedNote>,
+        result: Result<Vec<DetectedNote>, String>,
     ) {
         self.heard = Some(Heard {
-            track: t,
-            region: r,
+            track,
+            region,
             path,
-            markers,
-            notes,
+            result,
         });
     }
 
-    /// Ends a drag: the sound is made again, when Crest was the one holding it.
-    fn end_drag(&mut self, flex: &mut crate::flex_edit::FlexState) {
-        if self.dragging {
-            flex.dragging = false;
-        }
-        self.dragging = false;
-        self.bounds = None;
+    /// Whether Crest is holding a note drag and Flex rendering should wait.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn heard_for(&self, (t, r): (usize, usize), path: &std::path::Path) -> Option<&Heard> {
+        self.heard
+            .as_ref()
+            .filter(|h| (h.track, h.region) == (t, r) && h.path == path)
     }
 }
 
-/// The Flex markers of region `(t, r)` as the notes know them.
-fn markers_of(p: &Project, (t, r): (usize, usize)) -> Vec<(u64, u64)> {
-    let flex = p
-        .tracks
-        .get(t)
-        .and_then(|x| x.regions.get(r))
-        .and_then(|x| x.audio.as_ref())
-        .and_then(|a| a.flex.as_ref());
-    crate::flex_edit::marker_key(flex)
+fn request_notes(p: &Project, s: &mut UiState, (t, r): (usize, usize)) {
+    if let Some(a) = flex_edit::audio_of(p, t, r) {
+        if !a.plays_part()
+            && s.crest
+                .heard_for((t, r), flex_edit::recording_path(a))
+                .is_none()
+        {
+            flex_edit::start(p, s, t, r, flex_edit::Command::FindNotes);
+        }
+    }
+}
+
+/// Maps cached source boundaries into the result time used by Flex Pitch edits.
+fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> Vec<DetectedNote> {
+    let place = |src| edit.map_or(src, |f| f.place_of(src));
+    notes
+        .iter()
+        .map(|n| DetectedNote {
+            start: place(n.start),
+            end: place(n.end),
+            ..*n
+        })
+        .collect()
 }
 
 /// The region the editor works on: the selected region, when it is audio.
@@ -104,12 +122,12 @@ fn target(p: &Project, s: &UiState) -> Option<(usize, usize)> {
 pub fn toggle(p: &Project, s: &mut UiState) {
     if s.crest.open {
         s.crest.open = false;
-        s.crest.end_drag(&mut s.flex);
+        s.crest.drag = None;
         return;
     }
     s.crest.open = true;
-    if let Some((t, r)) = target(p, s) {
-        crate::flex_edit::start(p, s, t, r, crate::flex_edit::Command::FindNotes);
+    if let Some(tgt) = target(p, s) {
+        request_notes(p, s, tgt);
     }
 }
 
@@ -184,112 +202,87 @@ fn note_name(m: i32) -> String {
     )
 }
 
-/// The notes of region `t`, when they were found for its current recording and markers.
-fn heard_for<'a>(state: &'a CrestState, p: &Project, t: (usize, usize)) -> Option<&'a Heard> {
-    let h = state.heard.as_ref()?;
-    if (h.track, h.region) != t {
-        return None;
-    }
-    let a = p.tracks.get(t.0)?.regions.get(t.1)?.audio.as_ref()?;
-    let (path, markers) = match a.flex.as_ref() {
-        Some(f) => (&f.original.path, crate::flex_edit::marker_key(Some(f))),
-        None => (&a.file.path, Vec::new()),
-    };
-    (path == &h.path && markers == h.markers).then_some(h)
-}
-
 /// Once per frame: draws the window while it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.crest.open {
         return;
     }
     let tgt = target(p, s);
-    // Asks for the notes of the region once for its current markers (again when they change).
-    if let Some(t) = tgt {
-        let asked = (t, markers_of(p, t));
-        if heard_for(&s.crest, p, t).is_none() && s.crest.asked.as_ref() != Some(&asked) {
-            crate::flex_edit::start(p, s, t.0, t.1, crate::flex_edit::Command::FindNotes);
-            s.crest.asked = Some(asked);
-        }
+    if let Some(tgt) = tgt {
+        request_notes(p, s, tgt);
     }
-    // While a note is dragged the grid keeps the rows it had when the drag began.
-    let frozen = if s.crest.dragging {
-        s.crest.bounds
-    } else {
-        None
-    };
-    // (changed, dragging, the grid's rows), when the grid was drawn.
-    let mut grid = None;
+    let mut drag = s.crest.drag.take();
+    let was_dragging = drag.is_some();
     let mut open = true;
     egui::Window::new("Crest")
         .id(egui::Id::unique("crest_window"))
         .open(&mut open)
         .default_width(WIDTH + 40.0)
         .show(ctx, |ui| {
-            let Some(tgt) = tgt else {
+            let Some((t, r)) = tgt else {
                 ui.label(tr("Flex: this region has no recorded audio"));
                 return;
             };
-            let notes = match heard_for(&s.crest, p, tgt) {
-                Some(h) => h.notes.clone(),
-                None if s.flex.finding_notes(tgt.0, tgt.1) => {
+            let Some(a) = flex_edit::audio_of(p, t, r) else {
+                return;
+            };
+            if a.plays_part() {
+                ui.label(tr("This region plays only part of its recording, which this command cannot handle yet"));
+                return;
+            }
+            let path = flex_edit::recording_path(a);
+            let notes = match s.crest.heard_for((t, r), path).map(|h| &h.result) {
+                Some(Ok(notes)) => placed_notes(notes, a.flex.as_ref()),
+                Some(Err(e)) => {
+                    ui.label(trf("Flex: {}", &[e]));
+                    return;
+                }
+                None => {
                     ui.label(tr("Flex: analysing…"));
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
                 }
-                None => {
-                    ui.label(tr("no notes with a clear pitch found"));
-                    return;
-                }
             };
-            let pitch: Vec<PitchShift> = p.tracks[tgt.0].regions[tgt.1]
-                .audio
-                .as_ref()
-                .and_then(|a| a.flex.as_ref())
-                .map(|f| f.pitch.clone())
-                .unwrap_or_default();
-            grid = Some(canvas(ui, p, tgt, &notes, &pitch, frozen));
+            let pitch = a.flex.as_ref().map(|f| f.pitch.clone()).unwrap_or_default();
+            let scope = ui.make_persistent_id(((t, r), path));
+            let changed = ui
+                .push_id(scope, |ui| canvas(ui, p, &mut drag, (t, r), &notes, &pitch))
+                .inner;
+            s.crest.drag = drag.take();
+            if changed {
+                p.song_rev += 1;
+            }
         });
-    let (changed, dragging, rows) = grid.unwrap_or((false, false, (0, 0)));
-    if changed {
-        p.song_rev += 1;
-    }
-    if dragging {
-        s.crest.dragging = true;
-        s.crest.bounds = Some(rows);
-        s.flex.dragging = true;
-    } else {
-        s.crest.end_drag(&mut s.flex);
-    }
     if !open {
         s.crest.open = false;
-        s.crest.end_drag(&mut s.flex);
+        s.crest.drag = None;
+    }
+    if was_dragging && !s.crest.dragging() {
+        ctx.request_repaint();
     }
 }
 
-/// The grid and the notes. Returns whether a change was made, whether a note is being dragged,
-/// and the grid's rows (`frozen` when given, so a drag does not move them).
+/// The grid and the notes. Returns whether a change was made.
 fn canvas(
     ui: &mut egui::Ui,
     p: &mut Project,
+    drag: &mut Option<NoteDrag>,
     tgt: (usize, usize),
     notes: &[DetectedNote],
     pitch: &[PitchShift],
-    frozen: Option<(i32, i32)>,
-) -> (bool, bool, (i32, i32)) {
+) -> bool {
+    let previous_drag = drag.take();
     if notes.is_empty() {
         ui.label(tr("no notes with a clear pitch found"));
-        return (false, false, (0, 0));
+        return false;
     }
     let end = notes.iter().map(|n| n.end).fold(0.0, f64::max).max(1.0);
-    let (low, high) = frozen.unwrap_or_else(|| {
-        let (lo, hi) = notes.iter().fold((f32::MAX, f32::MIN), |(lo, hi), n| {
-            let m = pitch_now(pitch, n).min(n.pitch);
-            let x = pitch_now(pitch, n).max(n.pitch);
-            (lo.min(m), hi.max(x))
-        });
-        (lo.floor() as i32 - MARGIN, hi.ceil() as i32 + MARGIN)
+    let (lo, hi) = notes.iter().fold((f32::MAX, f32::MIN), |(lo, hi), n| {
+        let m = pitch_now(pitch, n).min(n.pitch);
+        let x = pitch_now(pitch, n).max(n.pitch);
+        (lo.min(m), hi.max(x))
     });
+    let (low, high) = (lo.floor() as i32 - MARGIN, hi.ceil() as i32 + MARGIN);
     let rows = (high - low + 1) as f32;
     let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, rows * ROW_H), Sense::hover());
     let g = ui.painter_at(rect);
@@ -322,7 +315,6 @@ fn canvas(
     }
     let fifths = crate::score::fifths(p.key);
     let mut changed = false;
-    let mut any_drag = false;
     for (i, n) in notes.iter().enumerate() {
         let now = pitch_now(pitch, n);
         let r = Rect::from_min_max(
@@ -347,7 +339,7 @@ fn canvas(
         }
         let resp = ui.interact(
             r,
-            egui::Id::unique(("crest_note", i)),
+            ui.make_persistent_id(("crest_note", i)),
             Sense::click_and_drag(),
         );
         let shade = 0.5 + 0.5 * n.level.clamp(0.0, 1.0);
@@ -366,15 +358,23 @@ fn canvas(
             },
         );
         if resp.dragged() {
-            any_drag = true;
-            if let Some(pt) = resp.interact_pointer_pos() {
-                // The semitone under the pointer.
-                let m = (low as f32 + (rect.bottom() - pt.y) / ROW_H - 0.5).round();
-                changed |= apply(p, tgt, n, m - n.pitch);
+            let baseline = if resp.drag_started() {
+                ui.input(|input| input.pointer.press_origin())
+                    .map(|pt| NoteDrag {
+                        id: resp.id,
+                        y: pt.y,
+                        pitch: now,
+                    })
+            } else {
+                previous_drag.as_ref().filter(|d| d.id == resp.id).copied()
+            };
+            if let (Some(baseline), Some(pt)) = (baseline, resp.interact_pointer_pos()) {
+                changed |= apply(p, tgt, n, baseline.pitch_at(pt.y) - n.pitch);
+                *drag = Some(baseline);
             }
         }
         if resp.double_clicked() {
-            // The note as it is heard now, so a note already moved is snapped from there.
+            // Snap from the displayed pitch, including any earlier move.
             let to = crate::flex_edit::nearest_in_key(now, fifths);
             changed |= apply(p, tgt, n, to - n.pitch);
         }
@@ -383,7 +383,7 @@ fn canvas(
         }
     }
     ui.label(trf("Notes: {}", &[&notes.len()]));
-    (changed, any_drag, (low, high))
+    changed
 }
 
 #[cfg(test)]
@@ -490,6 +490,91 @@ mod tests {
     }
 
     #[test]
+    fn cached_notes_follow_the_current_marker_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut p, mut s) = rig(dir.path());
+        flex_edit::set_mode(&mut p, 0, 0, FlexMode::Monophonic);
+        let a = p.tracks[0].regions[0].audio.as_mut().unwrap();
+        let path = flex_edit::recording_path(a).to_path_buf();
+        let f = a.flex.as_mut().unwrap();
+        let source = [note(0.5, 1.0, 60.0)];
+        s.crest.set_notes(0, 0, path.clone(), Ok(source.to_vec()));
+        f.markers = flex_edit::markers_from([(1.0, 2.0)]);
+        let notes = || {
+            s.crest
+                .heard_for((0, 0), &path)
+                .unwrap()
+                .result
+                .as_ref()
+                .unwrap()
+        };
+        assert_eq!(placed_notes(notes(), Some(f)), [note(1.0, 2.0, 60.0)]);
+        f.markers[0].dst = 3.0;
+        assert_eq!(placed_notes(notes(), Some(f)), [note(1.5, 3.0, 60.0)]);
+        assert_eq!(placed_notes(notes(), None), source);
+    }
+
+    #[test]
+    fn stationary_pointer_does_not_keep_moving_the_note_after_grid_growth() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut p, _) = rig(dir.path());
+        let n = note(0.2, 0.8, 60.0);
+        let mut drag = None;
+        let mut harness = crate::ui_test::Harness::new(800.0, 480.0);
+        let mut start = egui::Pos2::ZERO;
+        harness.settle(|ui| {
+            start = ui.cursor().min + vec2(WIDTH * 0.5, ROW_H * (MARGIN as f32 + 0.5));
+            canvas(ui, &mut p, &mut drag, (0, 0), &[n], &[]);
+        });
+        let mut frame = |ui: &mut egui::Ui| {
+            let pitch = flex_edit::audio_of(&p, 0, 0)
+                .and_then(|a| a.flex.as_ref())
+                .map(|f| f.pitch.clone())
+                .unwrap_or_default();
+            canvas(ui, &mut p, &mut drag, (0, 0), &[n], &pitch);
+        };
+        let moved = start - vec2(0.0, ROW_H * 5.0);
+        harness.drag(
+            &[start, moved, moved, moved],
+            egui::PointerButton::Primary,
+            &mut frame,
+        );
+        let f = flex_edit::audio_of(&p, 0, 0)
+            .unwrap()
+            .flex
+            .as_ref()
+            .unwrap();
+        assert_eq!(shift_of(&f.pitch, &n), 5.0);
+        assert!(drag.is_none());
+    }
+
+    #[test]
+    fn switching_regions_in_an_open_editor_requests_analysis_and_keeps_failure_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut p, mut s) = rig(dir.path());
+        let mut missing = p.tracks[0].regions[0].clone();
+        let path = dir.path().join("missing.wav");
+        missing.audio.as_mut().unwrap().file.path = path.clone();
+        p.tracks[0].regions.push(missing);
+        s.tracks.select_only(0, 0);
+        toggle(&p, &mut s);
+        assert!(s.flex.busy());
+
+        s.tracks.select_only(0, 1);
+        let mut harness = crate::ui_test::Harness::new(900.0, 480.0);
+        harness.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while s.flex.busy() {
+            flex_edit::poll(&harness.ctx, &mut p, &mut s);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(s.crest.heard_for((0, 1), &path).unwrap().result.is_err());
+        harness.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(!s.flex.busy(), "the failed request was not restarted");
+    }
+
+    #[test]
     fn the_editor_works_on_the_selected_audio_region_only() {
         let dir = tempfile::tempdir().unwrap();
         let (mut p, mut s) = rig(dir.path());
@@ -500,37 +585,8 @@ mod tests {
         let ri = p.add_empty_region(1, 1.0).unwrap();
         s.tracks.select_only(1, ri);
         assert!(!can_open(&p, &s), "a MIDI region has no audio");
-        s.crest.set_notes(
-            0,
-            0,
-            PathBuf::from("x"),
-            Vec::new(),
-            vec![note(0.0, 1.0, 60.0)],
-        );
-        assert!(s.crest.heard.is_some());
-    }
-
-    #[test]
-    fn notes_found_before_a_marker_moved_are_not_shown() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut p, mut s) = rig(dir.path());
-        let file = p.tracks[0].regions[0].audio.as_ref().unwrap().file.clone();
-        let path = file.path.clone();
-        let flex = crate::flex_edit::FlexEdit::new(file, FlexMode::Monophonic);
-        p.tracks[0].regions[0].audio.as_mut().unwrap().flex = Some(flex);
-        let key = markers_of(&p, (0, 0));
         s.crest
-            .set_notes(0, 0, path, key, vec![note(0.0, 1.0, 60.0)]);
-        assert!(heard_for(&s.crest, &p, (0, 0)).is_some());
-        // Moving a Flex marker moves the times of the notes: they must be found again.
-        let f = p.tracks[0].regions[0]
-            .audio
-            .as_mut()
-            .unwrap()
-            .flex
-            .as_mut()
-            .unwrap();
-        assert!(crate::flex_edit::add_marker(&mut f.markers, 0.5, 0.7).is_some());
-        assert!(heard_for(&s.crest, &p, (0, 0)).is_none());
+            .set_notes(0, 0, PathBuf::from("x"), Ok(vec![note(0.0, 1.0, 60.0)]));
+        assert!(s.crest.heard.is_some());
     }
 }

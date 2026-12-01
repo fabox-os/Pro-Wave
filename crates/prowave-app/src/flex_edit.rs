@@ -139,20 +139,8 @@ enum Outcome {
     },
     Pitch(Vec<PitchShift>),
     Notes(Vec<prowave_engine::DetectedNote>),
-    /// The notes of the recording as the note editor shows them, and the Flex markers they were
-    /// placed with (see [`marker_key`]).
-    Heard(Vec<prowave_engine::DetectedNote>, Vec<(u64, u64)>),
-}
-
-/// The Flex markers of `edit` as bit patterns, to tell whether something placed with them is
-/// still current (a marker moved after the analysis makes its times stale).
-pub fn marker_key(edit: Option<&FlexEdit>) -> Vec<(u64, u64)> {
-    edit.map_or_else(Vec::new, |e| {
-        e.markers
-            .iter()
-            .map(|m| (m.src.to_bits(), m.dst.to_bits()))
-            .collect()
-    })
+    /// The notes of the recording as the note editor shows them.
+    Heard(Vec<prowave_engine::DetectedNote>),
 }
 
 struct Task {
@@ -178,7 +166,7 @@ pub struct FlexState {
     removals: Vec<(usize, usize)>,
     /// A Flex marker is being dragged with the pointer: the sound is made once it is let go,
     /// not for every position on the way there.
-    pub dragging: bool,
+    pub marker_dragging: bool,
 }
 
 impl FlexState {
@@ -187,28 +175,24 @@ impl FlexState {
         !self.tasks.is_empty() || !self.renders.is_empty() || !self.removals.is_empty()
     }
 
-    /// Whether the notes of region `r` of track `t` are being found.
-    pub fn finding_notes(&self, t: usize, r: usize) -> bool {
-        self.tasks
-            .iter()
-            .any(|j| (j.track, j.region, j.command) == (t, r, Command::FindNotes))
-    }
-
     /// Removes the Flex edits of region `r` of track `t` on the next [`poll`].
     pub fn remove_later(&mut self, t: usize, r: usize) {
         self.removals.push((t, r));
     }
 }
 
-fn audio_of(p: &Project, t: usize, r: usize) -> Option<&AudioRegion> {
+pub(crate) fn audio_of(p: &Project, t: usize, r: usize) -> Option<&AudioRegion> {
     p.tracks.get(t)?.regions.get(r)?.audio.as_ref()
 }
 
 /// The recording under region `r`: the original of its Flex edit, or its file.
-fn recording_of(a: &AudioRegion) -> AudioFile {
-    a.flex
-        .as_ref()
-        .map_or_else(|| a.file.clone(), |f| f.original.clone())
+fn recording_of(a: &AudioRegion) -> &AudioFile {
+    a.flex.as_ref().map_or(&a.file, |f| &f.original)
+}
+
+/// The source path used to identify the recording across Flex renders.
+pub(crate) fn recording_path(a: &AudioRegion) -> &std::path::Path {
+    &recording_of(a).path
 }
 
 /// The name of a Flex mode, translated.
@@ -283,15 +267,18 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
         s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
         return;
     }
-    if s.flex
-        .tasks
-        .iter()
-        .any(|j| (j.track, j.region, j.command) == (t, r, command))
-    {
+    if s.flex.tasks.iter().any(|j| {
+        (j.track, j.region, j.command) == (t, r, command)
+            && (command != Command::FindNotes || j.path == recording_path(a))
+    }) {
         return;
     }
-    let file = recording_of(a);
-    let edit = a.flex.clone();
+    let file = recording_of(a).clone();
+    let edit = if command == Command::FindNotes {
+        None
+    } else {
+        a.flex.clone()
+    };
     let path = file.path.clone();
     let map = p.tempo_map();
     let origin = p.region_start_beats(&p.tracks[t].regions[r]);
@@ -311,9 +298,18 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
                 command,
                 result,
             });
-            s.status = Some(tr("Flex: analysing…").into());
+            if command != Command::FindNotes {
+                s.status = Some(tr("Flex: analysing…").into());
+            }
         }
-        Err(e) => s.status = Some(format!("cannot start the Flex analysis: {e}")),
+        Err(e) => {
+            let message = format!("cannot start the Flex analysis: {e}");
+            if command == Command::FindNotes {
+                s.crest.set_notes(t, r, path, Err(message));
+            } else {
+                s.status = Some(message);
+            }
+        }
     }
 }
 
@@ -541,6 +537,9 @@ fn work(
             let stereo = file.read_stereo().map_err(|e| e.to_string())?;
             let mono: Vec<f32> = stereo.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect();
             let notes = prowave_engine::detect_notes(&mono, file.sample_rate, &found.onsets);
+            if command == Command::FindNotes {
+                return Ok(Outcome::Heard(notes));
+            }
             if notes.is_empty() {
                 return Err(tr("no notes with a clear pitch found").into());
             }
@@ -555,9 +554,6 @@ fn work(
                 .collect();
             if command == Command::MidiFromPitch {
                 return Ok(Outcome::Notes(notes));
-            }
-            if command == Command::FindNotes {
-                return Ok(Outcome::Heard(notes, marker_key(edit)));
             }
             Ok(Outcome::Pitch(
                 notes
@@ -581,8 +577,8 @@ fn work(
 pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     // A drag that ended without the marker seeing its release (the region was deleted under
     // the pointer, say) must not keep the sound from being made.
-    if s.flex.dragging && !ctx.input(|i| i.pointer.any_down()) {
-        s.flex.dragging = false;
+    if s.flex.marker_dragging && !ctx.input(|i| i.pointer.any_down()) {
+        s.flex.marker_dragging = false;
     }
     for (t, r) in std::mem::take(&mut s.flex.removals) {
         remove(p, t, r, ctx);
@@ -600,17 +596,33 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
         return;
     }
     let mut finished = Vec::new();
-    s.flex.tasks.retain(|job| match job.result.try_recv() {
-        Err(TryRecvError::Empty) => true,
-        Err(TryRecvError::Disconnected) => false,
-        Ok(result) => {
-            finished.push((job.track, job.region, job.path.clone(), job.command, result));
-            false
-        }
+    s.flex.tasks.retain(|job| {
+        let result = match job.result.try_recv() {
+            Err(TryRecvError::Empty) => return true,
+            Err(e @ TryRecvError::Disconnected) if job.command == Command::FindNotes => {
+                Err(e.to_string())
+            }
+            Err(TryRecvError::Disconnected) => return false,
+            Ok(result) => result,
+        };
+        finished.push((job.track, job.region, job.path.clone(), job.command, result));
+        false
     });
-    for (t, r, path, _command, result) in finished {
-        let same = audio_of(p, t, r).is_some_and(|a| recording_of(a).path == path);
+    for (t, r, path, command, result) in finished {
+        let same = audio_of(p, t, r).is_some_and(|a| {
+            recording_path(a) == path && (command != Command::FindNotes || !a.plays_part())
+        });
         if !same {
+            continue;
+        }
+        if command == Command::FindNotes {
+            if s.tracks.selected == Some((t, r)) {
+                match result {
+                    Ok(Outcome::Heard(notes)) => s.crest.set_notes(t, r, path, Ok(notes)),
+                    Err(e) => s.crest.set_notes(t, r, path, Err(e)),
+                    _ => {}
+                }
+            }
             continue;
         }
         let outcome = match result {
@@ -654,10 +666,7 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
                 let made = midi_track_from(p, t, r, &notes);
                 s.status = Some(trf("Flex Pitch: {} notes on a new track", &[&made]));
             }
-            Outcome::Heard(notes, key) => {
-                s.crest.set_notes(t, r, path, key, notes);
-                continue;
-            }
+            Outcome::Heard(_) => continue,
         }
         p.song_rev += 1;
     }
@@ -758,9 +767,8 @@ pub(crate) fn clean_cache(dir: &std::path::Path, days: u64) {
 }
 
 fn start_renders(p: &mut Project, s: &mut UiState) {
-    // A marker being dragged changes the markers every frame; the sound follows the hand
-    // when it stops (`FlexState::dragging`).
-    if s.flex.dragging {
+    // Wait for marker or note edits to settle before rendering the sound.
+    if s.flex.marker_dragging || s.crest.dragging() {
         return;
     }
     static CLEANED: std::sync::Once = std::sync::Once::new();
