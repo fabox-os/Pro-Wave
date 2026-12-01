@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Hvis du f
 Discard = Forkast
 Recover = Gjenopprett
 Allow Control by Other Programs = Tillat styring fra andre programmer
+Soft Square = Myk firkant

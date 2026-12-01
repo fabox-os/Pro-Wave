@@ -14,6 +14,8 @@ use crate::mosaic::MosaicState;
 use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
 use crate::plumbline::Plumbline;
 use crate::pult_eq::PultState;
+use crate::riptide::RiptideState;
+use crate::tideswing::TideswingState;
 use crate::vortex_pulse::VortexState;
 use std::f32::consts::{PI, TAU};
 
@@ -56,6 +58,10 @@ pub enum FxKind {
     VortexPulse,
     /// Plumbline: live pitch correction for a voice (see [`crate::plumbline`]).
     Plumbline,
+    /// Tideswing: a stereo auto-pan (see [`crate::tideswing`]).
+    AutoPan,
+    /// Riptide: a frequency shifter (see [`crate::riptide`]).
+    FreqShift,
 }
 
 /// One parameter of an effect.
@@ -302,6 +308,21 @@ const MOSAIC_PARAMS: [ParamInfo; crate::mosaic::idx::COUNT] = [
     p("Bits", 1.0, 24.0, 24.0, "bit"),
     pl("Rate", 500.0, 48_000.0, 48_000.0, "Hz"),
     p("Dither", 0.0, 100.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Tideswing's dials (see `tideswing.rs`): Shape is a selector (Sine, Triangle, Soft Square).
+const TIDESWING_PARAMS: [ParamInfo; crate::tideswing::idx::COUNT] = [
+    pl("Rate", 0.05, 20.0, 1.0, "Hz"),
+    p("Depth", 0.0, 100.0, 50.0, "%"),
+    p("Shape", 0.0, 2.0, 0.0, ""),
+    p("Offset", -100.0, 100.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+];
+/// Riptide's dials (see `riptide.rs`).
+const RIPTIDE_PARAMS: [ParamInfo; crate::riptide::idx::COUNT] = [
+    p("Shift", -1_000.0, 1_000.0, 0.0, "Hz"),
+    p("Feedback", 0.0, 90.0, 0.0, "%"),
     p("Mix", 0.0, 100.0, 100.0, "%"),
     p("Output", -24.0, 12.0, 0.0, "dB"),
 ];
@@ -573,7 +594,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 20] = [
+    pub const ALL: [FxKind; 22] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -594,6 +615,8 @@ impl FxKind {
         FxKind::FetComp,
         FxKind::VortexPulse,
         FxKind::Plumbline,
+        FxKind::AutoPan,
+        FxKind::FreqShift,
     ];
 
     /// The name the mixer shows in the slot.
@@ -620,6 +643,8 @@ impl FxKind {
             FxKind::FetComp => "Hornet Compressor",
             FxKind::VortexPulse => "Vortex Pulse",
             FxKind::Plumbline => "Plumbline",
+            FxKind::AutoPan => "Tideswing",
+            FxKind::FreqShift => "Riptide",
         }
     }
 
@@ -632,6 +657,7 @@ impl FxKind {
             FxKind::Plugin => PLUGIN_BLOCK,
             FxKind::Plumbline => crate::plumbline::latency_for(sample_rate),
             FxKind::Reverb => crate::convolver::BLOCK,
+            FxKind::FreqShift => crate::riptide::DELAY,
             _ => 0,
         }
     }
@@ -668,6 +694,10 @@ impl FxKind {
                 FxKind::VortexPulse
             }
             "plumbline" | "pitch correction" | "pitch corrector" | "tuner" => FxKind::Plumbline,
+            "tideswing" | "auto-pan" | "auto pan" | "autopan" | "panner" => FxKind::AutoPan,
+            "riptide" | "frequency shifter" | "freq shifter" | "frequency shift" => {
+                FxKind::FreqShift
+            }
             _ => return None,
         })
     }
@@ -696,6 +726,8 @@ impl FxKind {
             FxKind::FetComp => &HORNET_PARAMS,
             FxKind::VortexPulse => &VORTEX_PARAMS,
             FxKind::Plumbline => &PLUMBLINE_PARAMS,
+            FxKind::AutoPan => &TIDESWING_PARAMS,
+            FxKind::FreqShift => &RIPTIDE_PARAMS,
         }
     }
 
@@ -1253,6 +1285,8 @@ enum State {
     Hornet(Box<HornetState>),
     Vortex(Box<VortexState>),
     Plumb(Box<Plumbline>),
+    Tide(Box<TideswingState>),
+    Rip(Box<RiptideState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1325,6 +1359,8 @@ impl Fx {
             FxKind::FetComp => State::Hornet(Box::new(HornetState::new(sr))),
             FxKind::VortexPulse => State::Vortex(Box::new(VortexState::new(sr))),
             FxKind::Plumbline => State::Plumb(Box::new(Plumbline::new(sr as u32, &[]))),
+            FxKind::AutoPan => State::Tide(Box::new(TideswingState::new())),
+            FxKind::FreqShift => State::Rip(Box::new(RiptideState::new())),
         };
         let mut fx = Self {
             kind,
@@ -1523,6 +1559,8 @@ impl Fx {
             State::Hornet(s) => s.retune(&pr, sr),
             State::Vortex(s) => s.retune(&pr, sr),
             State::Plumb(s) => s.retune_mixer(&pr),
+            State::Tide(s) => s.retune(&pr, sr),
+            State::Rip(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1803,6 +1841,8 @@ impl Fx {
             State::Hornet(s) => s.process(l, r),
             State::Vortex(s) => s.process(l, r),
             State::Plumb(s) => s.process_frame(l, r),
+            State::Tide(s) => s.process(l, r),
+            State::Rip(s) => s.process(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -1963,6 +2003,8 @@ impl Fx {
             State::Hornet(s) => s.reset(),
             State::Vortex(s) => s.reset(),
             State::Plumb(s) => s.reset(),
+            State::Tide(s) => s.reset(),
+            State::Rip(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());

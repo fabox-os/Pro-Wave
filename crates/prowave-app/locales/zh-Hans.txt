@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = 如果放
 Discard = 放弃
 Recover = 恢复
 Allow Control by Other Programs = 允许其他程序控制
+Soft Square = 柔和方波

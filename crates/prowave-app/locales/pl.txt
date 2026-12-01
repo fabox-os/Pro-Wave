@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = Jeśli j�
 Discard = Odrzuć
 Recover = Odzyskaj
 Allow Control by Other Programs = Zezwalaj na sterowanie przez inne programy
+Soft Square = Miękki prostokąt

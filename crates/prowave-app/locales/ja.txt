@@ -1036,3 +1036,4 @@ If you discard it, the recovery copy and its recordings are deleted. = 破棄す
 Discard = 破棄
 Recover = 復元
 Allow Control by Other Programs = 他のプログラムからの操作を許可
+Soft Square = ソフトスクエア
