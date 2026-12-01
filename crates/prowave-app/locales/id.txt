@@ -1032,3 +1032,7 @@ Edit Deepwater… = Edit Deepwater…
 Remove Deepwater = Hapus Deepwater
 Choose One-Shot… = Pilih One-Shot…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = Pulihkan proyek “{}” seperti keadaannya pada {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jika dibuang, salinan pemulihan dan rekamannya akan dihapus.
+Discard = Buang
+Recover = Pulihkan

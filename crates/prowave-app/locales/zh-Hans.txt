@@ -1032,3 +1032,7 @@ Edit Deepwater… = 编辑Deepwater…
 Remove Deepwater = 移除Deepwater
 Choose One-Shot… = 选择 One-Shot…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = 要将项目“{}”恢复到 {} 时的状态吗？
+If you discard it, the recovery copy and its recordings are deleted. = 如果放弃，恢复副本及其录音将被删除。
+Discard = 放弃
+Recover = 恢复

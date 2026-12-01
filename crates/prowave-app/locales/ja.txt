@@ -1032,3 +1032,7 @@ Edit Deepwater… = Deepwaterを編集…
 Remove Deepwater = Deepwaterを削除
 Choose One-Shot… = One-Shotを選択…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = プロジェクト「{}」を{}時点の状態に復元しますか？
+If you discard it, the recovery copy and its recordings are deleted. = 破棄すると、復元用コピーとその録音は削除されます。
+Discard = 破棄
+Recover = 復元

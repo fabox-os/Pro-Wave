@@ -1032,3 +1032,7 @@ Edit Deepwater… = Deepwater संपादित करें…
 Remove Deepwater = Deepwater हटाएँ
 Choose One-Shot… = One-Shot चुनें…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = क्या आप प्रोजेक्ट “{}” को {} की स्थिति में रिकवर करना चाहते हैं?
+If you discard it, the recovery copy and its recordings are deleted. = अगर आप इसे छोड़ देते हैं, तो रिकवरी कॉपी और उसकी रिकॉर्डिंग हटा दी जाएँगी।
+Discard = छोड़ें
+Recover = रिकवर करें

@@ -1032,3 +1032,7 @@ Edit Deepwater… = Rediger Deepwater…
 Remove Deepwater = Fjern Deepwater
 Choose One-Shot… = Velg One-Shot…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = Vil du gjenopprette prosjektet «{}» slik det var {}?
+If you discard it, the recovery copy and its recordings are deleted. = Hvis du forkaster den, slettes gjenopprettingskopien og opptakene i den.
+Discard = Forkast
+Recover = Gjenopprett

@@ -1032,3 +1032,7 @@ Edit Deepwater… = Redaguoti „Deepwater“…
 Remove Deepwater = Pašalinti „Deepwater“
 Choose One-Shot… = Pasirinkti One-Shot…
 Ripplegrid = Ripplegrid
+Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“ tokį, koks jis buvo {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
+Discard = Atmesti
+Recover = Atkurti

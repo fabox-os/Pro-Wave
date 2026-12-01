@@ -66,6 +66,7 @@ midir = "0.11.1"
 # Update check and install (src/updater.rs): HTTPS to GitHub, the checksum, the release zip.
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
 sha2 = "0.10"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4", default-features = false }
