@@ -55,6 +55,7 @@ mod slipstream_wasapi;
 mod soundfont;
 mod synth;
 mod tempo_map;
+pub mod tidegauge;
 mod triple;
 pub mod vortex_pulse;
 #[cfg(windows)]

@@ -296,6 +296,8 @@ const WINDOW: &[&str] = &[
     "Show Musical Typing",
     "Plugin Manager",
     "Lantern",
+    "Tidegauge",
+    "Chartroom",
     "Aria",
     "Onyx Drum Vault",
     "Video",
@@ -431,7 +433,7 @@ pub fn bar_fill(light: bool) -> Color32 {
 }
 
 /// Logic's default key commands for the entries this app implements.
-fn shortcut(label: &str) -> Option<KeyboardShortcut> {
+pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
     }
@@ -463,6 +465,12 @@ fn shortcut(label: &str) -> Option<KeyboardShortcut> {
         // Logic's key command for Musical Typing.
         "Show Musical Typing" => {
             return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
+        }
+        "Chartroom" => {
+            return Some(KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Key::P,
+            ))
         }
         _ => return None,
     };
@@ -533,7 +541,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Capstone…" => true,
+        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Capstone…" | "Tidegauge"
+        | "Chartroom" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -734,6 +743,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             }
         }
         "Plugin Manager" => s.show_plugin_manager = true,
+        "Tidegauge" => crate::tidegauge_ui::toggle(&mut s.tidegauge),
+        "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
         // The ports are listed again whenever the window is opened.
         "Capstone…" => crate::capstone_ui::toggle(s),
         "Onyx Drum Vault" => s.shelf.open = !s.shelf.open,
@@ -1163,6 +1174,12 @@ fn menu_style(light: bool) -> impl Fn(&mut egui::Style) + Send + Sync + 'static 
 
 /// Key commands of the View entries above (Y, I, X), unless a text field has focus.
 pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    // The Chartroom opens (and closes) even while a text field has the keyboard.
+    if let Some(k) = shortcut("Chartroom") {
+        if ctx.input_mut(|i| i.consume_shortcut(&k)) {
+            apply("Chartroom", p, s);
+        }
+    }
     if ctx.egui_wants_keyboard_input() {
         return;
     }
@@ -1329,7 +1346,9 @@ mod tests {
                         s.lantern.open,
                         s.shelf.open,
                         s.control_on,
-                        s.capstone.open
+                        s.capstone.open,
+                        s.tidegauge.open,
+                        s.chartroom.open,
                     )
                 ),
                 (
