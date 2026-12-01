@@ -95,6 +95,7 @@ mod takes;
 mod tape_delay_ui;
 mod tempo_track;
 mod theme;
+mod tidemark;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
@@ -404,6 +405,8 @@ struct App {
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
+    /// Recovery copies of unsaved changes, and the question asked when the window closes.
+    tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
@@ -1307,7 +1310,9 @@ impl App {
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, ctx);
         }
+        self.handle_close_request(ctx);
         self.show_save_prompt(ctx);
+        self.show_recover_prompt(ctx);
         window_chrome::resize_edges(ctx);
     }
 }
@@ -1518,6 +1523,7 @@ impl eframe::App for App {
         }
         let unsaved = || file_commands::content(&self.project) != self.saved;
         if self.updater.show(&ctx, &unsaved) == updater::Action::Quit {
+            self.tidemark.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
@@ -1634,7 +1640,10 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        self.handle_close_request(&ctx);
+        self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
+        self.show_recover_prompt(&ctx);
         self.show_revert_prompt(&ctx);
         self.track_history(&ctx);
         window_chrome::resize_edges(&ctx);
@@ -2070,7 +2079,10 @@ fn main() -> eframe::Result {
     ));
     init_logging();
     i18n::init();
-    project_io::remove_stale_media(std::time::Duration::from_secs(7 * 24 * 3600));
+    project_io::remove_stale_media(
+        std::time::Duration::from_secs(7 * 24 * 3600),
+        &tidemark::protected_media_dirs(&tidemark::root()),
+    );
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1600.0, 980.0])
         // Smaller than this the panels have no room left, even scaled down.
@@ -2168,6 +2180,11 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
+                tidemark: if measuring {
+                    tidemark::Tidemark::off()
+                } else {
+                    tidemark::Tidemark::start()
+                },
                 history: undo::History::new(&project),
                 project,
                 ui: UiState {

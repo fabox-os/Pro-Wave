@@ -1028,3 +1028,7 @@ Only the first {} samples are listed. = Išvardyta tik pirmųjų {} semplų.
 Put {} samples on the pads of {} = {} semplų sudėta į {} padus
 {} could not be read = Nepavyko perskaityti: {}
 Sample Library = Semplų biblioteka
+Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“ tokį, koks jis buvo {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
+Discard = Atmesti
+Recover = Atkurti

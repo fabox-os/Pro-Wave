@@ -1028,3 +1028,7 @@ Only the first {} samples are listed. = Wyświetlono tylko pierwsze {} sampli.
 Put {} samples on the pads of {} = Położono {} sampli na padach {}
 {} could not be read = Nie udało się odczytać: {}
 Sample Library = Biblioteka sampli
+Recover the project "{}" as it was on {}? = Czy odzyskać projekt „{}” w stanie z {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jeśli ją odrzucisz, kopia odzyskiwania i jej nagrania zostaną usunięte.
+Discard = Odrzuć
+Recover = Odzyskaj
