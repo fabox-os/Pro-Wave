@@ -1037,3 +1037,4 @@ Discard = 放弃
 Recover = 恢复
 Allow Control by Other Programs = 允许其他程序控制
 Soft Square = 柔和方波
+{} notes = {} 个音符

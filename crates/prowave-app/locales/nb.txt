@@ -1037,3 +1037,4 @@ Discard = Forkast
 Recover = Gjenopprett
 Allow Control by Other Programs = Tillat styring fra andre programmer
 Soft Square = Myk firkant
+{} notes = {} noter

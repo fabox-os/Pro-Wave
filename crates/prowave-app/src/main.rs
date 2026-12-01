@@ -21,6 +21,7 @@ mod clock_in;
 mod compressor_ui;
 mod count_in;
 mod deepwater_ui;
+mod crest;
 mod drum_kit;
 mod drum_machine_ui;
 mod ebbtide;
@@ -145,6 +146,8 @@ pub struct UiState {
     pub show_quick_help: bool,
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
+    /// The note editor for audio (Crest).
+    pub crest: crest::CrestState,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -302,6 +305,7 @@ impl UiState {
             capture_cmd: false,
             show_quick_help: false,
             control_on: semaphore::wanted_at_start(),
+            crest: crest::CrestState::default(),
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -1657,6 +1661,7 @@ impl eframe::App for App {
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        crest::show(&ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);

@@ -1037,3 +1037,4 @@ Discard = Descartar
 Recover = Recuperar
 Allow Control by Other Programs = Permitir controlo por outros programas
 Soft Square = Quadrada suave
+{} notes = {} notas

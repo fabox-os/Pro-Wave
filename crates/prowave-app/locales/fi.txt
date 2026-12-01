@@ -1037,3 +1037,4 @@ Discard = Hylkää
 Recover = Palauta kopiosta
 Allow Control by Other Programs = Salli muiden ohjelmien ohjaus
 Soft Square = Pehmeä neliö
+{} notes = {} nuottia

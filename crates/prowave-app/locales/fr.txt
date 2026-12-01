@@ -1037,3 +1037,4 @@ Discard = Abandonner
 Recover = Récupérer
 Allow Control by Other Programs = Autoriser le contrôle par d’autres programmes
 Soft Square = Carré doux
+{} notes = {} notes

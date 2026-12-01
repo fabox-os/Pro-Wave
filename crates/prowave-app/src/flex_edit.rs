@@ -126,6 +126,8 @@ pub enum Command {
     CorrectPitch,
     /// A new software instrument track with the notes Flex Pitch hears.
     MidiFromPitch,
+    /// The notes Flex Pitch hears, kept for the note editor (Crest) to show.
+    FindNotes,
 }
 
 /// What the background work found.
@@ -137,6 +139,8 @@ enum Outcome {
     },
     Pitch(Vec<PitchShift>),
     Notes(Vec<prowave_engine::DetectedNote>),
+    /// The notes of the recording as the note editor shows them.
+    Heard(Vec<prowave_engine::DetectedNote>),
 }
 
 struct Task {
@@ -514,7 +518,7 @@ fn work(
             let (markers, length) = follow_tempo(&found.beats, file.duration_secs(), map, origin);
             Ok(Outcome::Markers { markers, length })
         }
-        Command::CorrectPitch | Command::MidiFromPitch => {
+        Command::CorrectPitch | Command::MidiFromPitch | Command::FindNotes => {
             let stereo = file.read_stereo().map_err(|e| e.to_string())?;
             let mono: Vec<f32> = stereo.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect();
             let notes = prowave_engine::detect_notes(&mono, file.sample_rate, &found.onsets);
@@ -532,6 +536,9 @@ fn work(
                 .collect();
             if command == Command::MidiFromPitch {
                 return Ok(Outcome::Notes(notes));
+            }
+            if command == Command::FindNotes {
+                return Ok(Outcome::Heard(notes));
             }
             Ok(Outcome::Pitch(
                 notes
@@ -627,6 +634,10 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
             Outcome::Notes(notes) => {
                 let made = midi_track_from(p, t, r, &notes);
                 s.status = Some(trf("Flex Pitch: {} notes on a new track", &[&made]));
+            }
+            Outcome::Heard(notes) => {
+                s.crest.set_notes(t, r, path, notes);
+                continue;
             }
         }
         p.song_rev += 1;

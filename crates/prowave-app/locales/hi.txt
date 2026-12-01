@@ -1037,3 +1037,4 @@ Discard = छोड़ें
 Recover = रिकवर करें
 Allow Control by Other Programs = अन्य प्रोग्रामों द्वारा नियंत्रण की अनुमति दें
 Soft Square = मुलायम वर्ग तरंग
+{} notes = {} नोट्स
