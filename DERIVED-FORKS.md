@@ -1,4 +1,4 @@
-# DERIVED FORKS
+# PRO WAVE DERIVED FORKS
 
 Projects that grew out of Pro Wave and are developed on their own. They are independent: their
 changes are not part of this repository unless they are sent here as a pull request.
