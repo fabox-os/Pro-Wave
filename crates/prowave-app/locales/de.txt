@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Projekt „{}“ im Stand vom {} wie
 If you discard it, the recovery copy and its recordings are deleted. = Wenn du sie verwirfst, werden die Wiederherstellungskopie und ihre Aufnahmen gelöscht.
 Discard = Verwerfen
 Recover = Wiederherstellen
+Colours = Farben
+Color Regions by Track Color = Regionen nach Spurfarbe färben

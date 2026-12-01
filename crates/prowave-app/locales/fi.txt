@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
 Discard = Hylkää
 Recover = Palauta kopiosta
+Colours = Värit
+Color Regions by Track Color = Väritä alueet raidan värillä

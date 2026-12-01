@@ -638,6 +638,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     fade_curve: curve_name(r.params.fade_curve).into(),
                     reverse: r.params.reverse,
                     crossfade: r.params.crossfade,
+                    color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
                     pattern: match r.generated.as_ref().map(|g| &g.source) {
                         Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
                         _ => None,
@@ -905,6 +906,9 @@ pub fn from_doc_by(
                     fade_curve: curve_from_name(&r.fade_curve),
                     reverse: r.reverse,
                     crossfade: r.crossfade,
+                    color: r
+                        .color
+                        .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
                 },
             };
             // A take folder's notes are what its comp plays.

@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = 要将项目“{}”恢复到 {} 时
 If you discard it, the recovery copy and its recordings are deleted. = 如果放弃，恢复副本及其录音将被删除。
 Discard = 放弃
 Recover = 恢复
+Colours = 颜色
+Color Regions by Track Color = 按轨道颜色为片段着色

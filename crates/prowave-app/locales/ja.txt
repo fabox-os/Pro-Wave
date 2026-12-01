@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = プロジェクト「{}」を{}時�
 If you discard it, the recovery copy and its recordings are deleted. = 破棄すると、復元用コピーとその録音は削除されます。
 Discard = 破棄
 Recover = 復元
+Colours = カラー
+Color Regions by Track Color = リージョンをトラックのカラーで着色

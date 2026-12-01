@@ -268,6 +268,7 @@ const VIEW: &[&str] = &[
     "Show Movie",
     "Show Media Browser",
     "-",
+    "Color Regions by Track Color",
     "Show Toolbar",
     "Customize Toolbar…",
     "-",
@@ -545,6 +546,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Paste" => crate::region_edit::can_paste(p, &s.region_clip),
         "Paste Replace" => crate::region_edit::can_paste(p, &s.region_clip),
         "Select All" => p.tracks.iter().any(|t| !t.regions.is_empty()),
+        "Color Regions by Track Color" => crate::tinge::can_reset(p, s),
+        "Show Colors" => true,
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
         // Mix > Show Automation: the Automation editor on the selected track.
@@ -693,7 +696,8 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
             Lang::from_native_name(label) == Some(i18n::current())
         }
         // Always visible in this app.
-        "Show Track Header" | "Show Ruler" | "Show Colors" | "Show Grid" => true,
+        "Show Colors" => s.show_colors,
+        "Show Track Header" | "Show Ruler" | "Show Grid" => true,
         _ => false,
     }
 }
@@ -739,6 +743,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             s.lantern.refresh_ports();
         }
         "Select All" => s.tracks.select_all(p),
+        "Show Colors" => s.show_colors = !s.show_colors,
+        "Color Regions by Track Color" => crate::tinge::color_by_track(p, s),
         "Join" => crate::region_edit::join_selected(p, &mut s.tracks),
         "Show Mixer" | "Mixer" => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
@@ -1321,6 +1327,7 @@ mod tests {
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
+                        s.show_colors,
                         s.capstone.open
                     )
                 ),

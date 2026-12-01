@@ -1032,3 +1032,5 @@ Recover the project "{}" as it was on {}? = Czy odzyskać projekt „{}” w sta
 If you discard it, the recovery copy and its recordings are deleted. = Jeśli ją odrzucisz, kopia odzyskiwania i jej nagrania zostaną usunięte.
 Discard = Odrzuć
 Recover = Odzyskaj
+Colours = Kolory
+Color Regions by Track Color = Koloruj regiony kolorem ścieżki
