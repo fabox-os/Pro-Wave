@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use crate::deepwater::Deepwater;
 use crate::drum_machine::DrumMachine;
 use crate::epiano::EPiano;
 use crate::sampler::Sampler;
@@ -97,6 +98,8 @@ pub struct SfPlayer {
     piano: Option<Box<EPiano>>,
     /// The Drum Machine, when this player is one (`SfPlayer::drum_machine`).
     drums: Option<Box<DrumMachine>>,
+    /// Deepwater, when this player is one (`SfPlayer::deepwater`).
+    deep: Option<Box<Deepwater>>,
     channel: i32,
     sample_rate: i32,
 }
@@ -124,6 +127,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            deep: None,
             channel,
             sample_rate: rate,
         })
@@ -137,6 +141,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: Some(Box::new(drums)),
+            deep: None,
             channel: 0,
             sample_rate: 0,
         }
@@ -158,6 +163,7 @@ impl SfPlayer {
             sampler: Some(Box::new(sampler)),
             piano: None,
             drums: None,
+            deep: None,
             channel: 0,
             sample_rate: 0,
         }
@@ -180,6 +186,7 @@ impl SfPlayer {
             sampler: None,
             piano: Some(Box::new(EPiano::new(rate as f32, params))),
             drums: None,
+            deep: None,
             channel: 0,
             sample_rate: rate,
         }
@@ -190,6 +197,27 @@ impl SfPlayer {
     pub fn set_piano_params(&mut self, params: [f32; crate::epiano::PARAMS]) {
         if let Some(p) = self.piano.as_mut() {
             p.set_params(params);
+        }
+    }
+
+    /// A player that plays [`Deepwater`], the sub bass (built off the audio thread).
+    pub fn deepwater(deep: Deepwater) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            deep: Some(Box::new(deep)),
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    /// Sets parameter `index` of Deepwater while it plays (nothing for any other player).
+    /// Allocation free.
+    pub fn set_deepwater_param(&mut self, index: usize, value: f32) {
+        if let Some(d) = self.deep.as_mut() {
+            d.set_parameter(index, value);
         }
     }
 
@@ -210,6 +238,9 @@ impl SfPlayer {
         if let Some(d) = self.drums.as_mut() {
             d.note_on(pitch, vel);
         }
+        if let Some(d) = self.deep.as_mut() {
+            d.note_on(pitch, vel);
+        }
         if let Some(s) = self.synth.as_mut() {
             s.note_on(self.channel, i32::from(pitch.min(127)), velocity);
         }
@@ -226,6 +257,9 @@ impl SfPlayer {
         if let Some(d) = self.drums.as_mut() {
             d.note_off(pitch);
         }
+        if let Some(d) = self.deep.as_mut() {
+            d.note_off(pitch);
+        }
         if let Some(s) = self.synth.as_mut() {
             s.note_off(self.channel, i32::from(pitch.min(127)));
         }
@@ -235,8 +269,13 @@ impl SfPlayer {
     /// (1 is the modulation wheel, 64 the sustain pedal), [`PITCH_BEND_CONTROL`] is the pitch
     /// bend with a 14-bit `value` (8192 is the centre). Allocation free.
     pub fn control(&mut self, number: u8, value: u16) {
-        // Only a SoundFont player takes controllers; the Sampler, Electric Piano and Drum
-        // Machine ignore them.
+        // Deepwater takes the pitch bend; the Sampler, Electric Piano and Drum Machine ignore
+        // controllers, and only a SoundFont player takes the rest.
+        if number == PITCH_BEND_CONTROL {
+            if let Some(d) = self.deep.as_mut() {
+                d.bend(value);
+            }
+        }
         let Some(synth) = self.synth.as_mut() else {
             return;
         };
@@ -264,6 +303,9 @@ impl SfPlayer {
         if let Some(d) = self.drums.as_mut() {
             d.all_notes_off();
         }
+        if let Some(d) = self.deep.as_mut() {
+            d.all_notes_off();
+        }
         if let Some(s) = self.synth.as_mut() {
             s.note_off_all(false);
         }
@@ -278,6 +320,9 @@ impl SfPlayer {
             return p.render();
         }
         if let Some(d) = self.drums.as_mut() {
+            return d.render();
+        }
+        if let Some(d) = self.deep.as_mut() {
             return d.render();
         }
         let mut left = [0f32; 1];

@@ -17,6 +17,7 @@ mod capture;
 mod clock;
 mod convolver;
 mod core;
+pub mod deepwater;
 mod disk;
 pub mod drum_machine;
 pub mod dustbowl;
