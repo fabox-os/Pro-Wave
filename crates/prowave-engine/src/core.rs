@@ -482,6 +482,13 @@ pub enum Command {
         pad: u8,
         settings: crate::drum_machine::PadSettings,
     },
+    /// Sets parameter `index` of Deepwater on `track` while it plays (no allocation). Ignored
+    /// when the track's instrument is not Deepwater.
+    SetDeepwaterParam {
+        track: u16,
+        index: u16,
+        value: f32,
+    },
     /// Moves the dials of the Sampler on `track` while it plays (no allocation). Ignored when the
     /// track's instrument is not a Sampler.
     SetSamplerParams {
@@ -1801,6 +1808,15 @@ impl EngineCore {
                         player.set_drum_pad(usize::from(pad), settings);
                     }
                 }
+                Command::SetDeepwaterParam {
+                    track,
+                    index,
+                    value,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_deepwater_param(usize::from(index), value);
+                    }
+                }
                 Command::SetSamplerParams { track, params } => {
                     if let Some(Some(player)) = self.sf.get_mut(track as usize) {
                         player.set_sampler_params(params);
@@ -2919,6 +2935,46 @@ mod tests {
             "the note sounds: {first_half_second}"
         );
         assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+    }
+
+    #[test]
+    fn a_deepwater_track_plays_a_low_note_and_takes_new_settings_while_playing() {
+        use crate::deepwater::{Deepwater, DeepwaterSpec, DEEPWATER_LEVEL};
+        let (mut e, mut tx, mut s) = rig();
+        let (voice, problems) = Deepwater::new(&DeepwaterSpec::default(), 48_000);
+        assert!(problems.is_empty());
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(SfPlayer::deepwater(voice))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 36,
+                vel: 127,
+                track: 0
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 24_000 * 2];
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+        let loud: f32 = buf.iter().map(|x| x.abs()).sum();
+        assert!(loud > 5.0, "the bass sounds: {loud}");
+        assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+        // The level drops 40 dB while it rings; a track with no Deepwater ignores the command.
+        for track in [0, 7] {
+            assert!(tx
+                .push(Command::SetDeepwaterParam {
+                    track,
+                    index: DEEPWATER_LEVEL as u16,
+                    value: -46.0,
+                })
+                .is_ok());
+        }
+        e.process(&mut buf);
+        let quiet: f32 = buf.iter().map(|x| x.abs()).sum();
+        assert!(quiet < loud * 0.1, "quieter: {quiet} vs {loud}");
     }
 
     #[test]
