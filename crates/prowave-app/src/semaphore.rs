@@ -65,7 +65,8 @@ struct Call {
     id: Value,
     method: String,
     params: Value,
-    reply: Sender<String>,
+    /// Told, once the reply has been written to the client, whether it got there.
+    reply: Sender<bool>,
 }
 
 /// A client that is connected: where its events go and which ones it asked for.
@@ -184,7 +185,16 @@ impl Server {
                 Ok(result) => json!({"id": call.id, "result": result}).to_string(),
                 Err((code, message)) => error_line(&call.id, code, &message),
             };
-            let _ = call.reply.send(line);
+            // The reply is written here, before any event is, so a client always reads the
+            // answer to its request ahead of the events that follow from it (the connection's
+            // own thread would write it later and could lose the race).
+            let delivered = {
+                let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+                clients
+                    .get_mut(&call.client)
+                    .is_some_and(|c| c.stream.write_all(format!("{line}\n").as_bytes()).is_ok())
+            };
+            let _ = call.reply.send(delivered);
         }
         self.push_events(p, meters);
     }
@@ -342,12 +352,13 @@ fn serve(stream: TcpStream, id: u64, tx: Sender<Call>, clients: Clients, token: 
         );
     }
     while let Ok(Some(line)) = read_line(&mut reader) {
+        // `None`: the window already wrote the reply to the client.
         let answer = match serde_json::from_str::<Value>(&line) {
-            Err(e) => error_line(&Value::Null, -32700, &format!("not JSON: {e}")),
+            Err(e) => Some(error_line(&Value::Null, -32700, &format!("not JSON: {e}"))),
             Ok(v) => {
                 let call_id = v.get("id").cloned().unwrap_or(Value::Null);
                 match v.get("method").and_then(Value::as_str) {
-                    None => error_line(&call_id, -32600, "a request has a method"),
+                    None => Some(error_line(&call_id, -32600, "a request has a method")),
                     Some(method) => {
                         let (reply, answer) = channel();
                         let call = Call {
@@ -364,12 +375,17 @@ fn serve(stream: TcpStream, id: u64, tx: Sender<Call>, clients: Clients, token: 
                         if let Some(ctx) = wake.get() {
                             ctx.request_repaint();
                         }
-                        answer
-                            .recv_timeout(ANSWER_WITHIN)
-                            .unwrap_or_else(|_| error_line(&call_id, -32000, "no answer in time"))
+                        match answer.recv_timeout(ANSWER_WITHIN) {
+                            Ok(true) => None,
+                            Ok(false) => break,
+                            Err(_) => Some(error_line(&call_id, -32000, "no answer in time")),
+                        }
                     }
                 }
             }
+        };
+        let Some(answer) = answer else {
+            continue;
         };
         let mut sink = clients
             .lock()
@@ -928,6 +944,42 @@ mod tests {
             json!({"id": 4, "method": "events.unsubscribe", "params": {"topics": ["transport"]}}),
         );
         assert_eq!(gone["result"]["topics"], json!([]));
+    }
+
+    #[test]
+    fn the_answer_to_a_subscribe_always_comes_before_the_first_event() {
+        // The first event is due the moment a client subscribes. It must never overtake the
+        // answer, however busy the machine is: keep it busy, and ask many times.
+        let stop = Arc::new(AtomicBool::new(false));
+        let busy: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                })
+            })
+            .collect();
+        for round in 0..40 {
+            let mut r = rig();
+            let sub = ask(
+                &mut r,
+                json!({"id": round, "method": "events.subscribe", "params": {"topics": ["transport"]}}),
+            );
+            assert_eq!(sub["id"], round, "round {round}: {sub}");
+            assert_eq!(
+                sub["result"]["topics"],
+                json!(["transport"]),
+                "round {round}"
+            );
+            let first = wait(&mut r);
+            assert_eq!(first["event"], "transport", "round {round}: {first}");
+        }
+        stop.store(true, Ordering::Relaxed);
+        for t in busy {
+            let _ = t.join();
+        }
     }
 
     #[test]
