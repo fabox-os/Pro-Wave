@@ -1037,3 +1037,4 @@ Discard = Atmesti
 Recover = Atkurti
 Allow Control by Other Programs = Leisti valdyti kitoms programoms
 Soft Square = Švelni kvadratinė
+Notes: {} = Natų: {}

@@ -552,6 +552,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Paste" => crate::region_edit::can_paste(p, &s.region_clip),
         "Paste Replace" => crate::region_edit::can_paste(p, &s.region_clip),
         "Select All" => p.tracks.iter().any(|t| !t.regions.is_empty()),
+        "Show Flex Editor" => crate::crest::can_open(p, s),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
         // Mix > Show Automation: the Automation editor on the selected track.
@@ -766,6 +767,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             crate::semaphore::remember(s.control_on);
         }
 
+        "Show Flex Editor" => crate::crest::toggle(p, s),
         "Show Toolbar" => s.show_toolbar = !s.show_toolbar,
         "Show Project Notes" => s.show_notes = !s.show_notes,
         "Show Media Browser" => s.browser.toggle(crate::file_browser::Tab::Files),
@@ -1343,6 +1345,8 @@ mod tests {
                         s.show_key_commands,
 
                         s.control_on,
+
+                        s.crest.open,
 
                         s.capstone.open
                     )
