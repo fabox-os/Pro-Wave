@@ -1037,4 +1037,4 @@ Discard = Відхилити
 Recover = Відновити
 Allow Control by Other Programs = Дозволити керування іншими програмами
 Soft Square = М'яка прямокутна
-{} notes = Нот: {}
+Notes: {} = Нот: {}

@@ -1036,4 +1036,4 @@ Discard = Scarta
 Recover = Recupera
 Allow Control by Other Programs = Consenti il controllo da altri programmi
 Soft Square = Quadra morbida
-{} notes = {} note
+Notes: {} = Note: {}

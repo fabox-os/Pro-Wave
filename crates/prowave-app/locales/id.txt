@@ -1037,4 +1037,4 @@ Discard = Buang
 Recover = Pulihkan
 Allow Control by Other Programs = Izinkan Kontrol oleh Program Lain
 Soft Square = Persegi lembut
-{} notes = {} not
+Notes: {} = Not: {}

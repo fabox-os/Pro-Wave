@@ -139,8 +139,20 @@ enum Outcome {
     },
     Pitch(Vec<PitchShift>),
     Notes(Vec<prowave_engine::DetectedNote>),
-    /// The notes of the recording as the note editor shows them.
-    Heard(Vec<prowave_engine::DetectedNote>),
+    /// The notes of the recording as the note editor shows them, and the Flex markers they were
+    /// placed with (see [`marker_key`]).
+    Heard(Vec<prowave_engine::DetectedNote>, Vec<(u64, u64)>),
+}
+
+/// The Flex markers of `edit` as bit patterns, to tell whether something placed with them is
+/// still current (a marker moved after the analysis makes its times stale).
+pub fn marker_key(edit: Option<&FlexEdit>) -> Vec<(u64, u64)> {
+    edit.map_or_else(Vec::new, |e| {
+        e.markers
+            .iter()
+            .map(|m| (m.src.to_bits(), m.dst.to_bits()))
+            .collect()
+    })
 }
 
 struct Task {
@@ -173,6 +185,13 @@ impl FlexState {
     /// Whether anything is still being worked on.
     pub fn busy(&self) -> bool {
         !self.tasks.is_empty() || !self.renders.is_empty() || !self.removals.is_empty()
+    }
+
+    /// Whether the notes of region `r` of track `t` are being found.
+    pub fn finding_notes(&self, t: usize, r: usize) -> bool {
+        self.tasks
+            .iter()
+            .any(|j| (j.track, j.region, j.command) == (t, r, Command::FindNotes))
     }
 
     /// Removes the Flex edits of region `r` of track `t` on the next [`poll`].
@@ -538,7 +557,7 @@ fn work(
                 return Ok(Outcome::Notes(notes));
             }
             if command == Command::FindNotes {
-                return Ok(Outcome::Heard(notes));
+                return Ok(Outcome::Heard(notes, marker_key(edit)));
             }
             Ok(Outcome::Pitch(
                 notes
@@ -635,8 +654,8 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
                 let made = midi_track_from(p, t, r, &notes);
                 s.status = Some(trf("Flex Pitch: {} notes on a new track", &[&made]));
             }
-            Outcome::Heard(notes) => {
-                s.crest.set_notes(t, r, path, notes);
+            Outcome::Heard(notes, key) => {
+                s.crest.set_notes(t, r, path, key, notes);
                 continue;
             }
         }
@@ -836,7 +855,12 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 let Some(a) = region.audio.as_mut() else {
                     continue;
                 };
-                let Some(mut f) = a.flex.take().filter(|f| f.fingerprint() == fp) else {
+                // Only the region whose edit was rendered takes the sound; an edit changed since
+                // then stays as it is (taking it first would drop its pitch and markers).
+                if !a.flex.as_ref().is_some_and(|f| f.fingerprint() == fp) {
+                    continue;
+                }
+                let Some(mut f) = a.flex.take() else {
                     continue;
                 };
                 f.rendered = fp;

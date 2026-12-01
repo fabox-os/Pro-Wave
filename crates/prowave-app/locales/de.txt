@@ -1037,4 +1037,4 @@ Discard = Verwerfen
 Recover = Wiederherstellen
 Allow Control by Other Programs = Steuerung durch andere Programme erlauben
 Soft Square = Weiches Rechteck
-{} notes = {} Noten
+Notes: {} = Noten: {}

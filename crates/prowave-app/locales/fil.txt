@@ -1037,4 +1037,4 @@ Discard = Itapon
 Recover = I-recover
 Allow Control by Other Programs = Payagan ang Pagkontrol ng Ibang Programa
 Soft Square = Malambot na parisukat
-{} notes = {} nota
+Notes: {} = Nota: {}
