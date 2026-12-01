@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Hanya {} sampel pertama yang ditampilkan
 Put {} samples on the pads of {} = {} sampel dipasang di pad {}
 {} could not be read = {} tidak dapat dibaca
 Sample Library = Pustaka Sampel
+Select Similar Regions = Pilih Region yang Serupa
+Select Equal Regions = Pilih Region yang Sama
+Select Same Colored Regions = Pilih Region dengan Warna yang Sama

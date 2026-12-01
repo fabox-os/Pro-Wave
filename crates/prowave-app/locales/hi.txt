@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = केवल पहले {} सैं�
 Put {} samples on the pads of {} = {} सैंपल {} के पैड पर रखे गए
 {} could not be read = {} पढ़े नहीं जा सके
 Sample Library = सैंपल लाइब्रेरी
+Select Similar Regions = मिलते-जुलते क्षेत्र चुनें
+Select Equal Regions = समान क्षेत्र चुनें
+Select Same Colored Regions = एक ही रंग के क्षेत्र चुनें

@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Išvardyta tik pirmųjų {} semplų.
 Put {} samples on the pads of {} = {} semplų sudėta į {} padus
 {} could not be read = Nepavyko perskaityti: {}
 Sample Library = Semplų biblioteka
+Select Similar Regions = Pažymėti panašias sritis
+Select Equal Regions = Pažymėti vienodas sritis
+Select Same Colored Regions = Pažymėti tos pačios spalvos sritis

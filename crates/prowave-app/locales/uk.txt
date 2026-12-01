@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Показано лише перші {} 
 Put {} samples on the pads of {} = {} семплів покладено на педи {}
 {} could not be read = Не вдалося прочитати: {}
 Sample Library = Бібліотека семплів
+Select Similar Regions = Вибрати подібні регіони
+Select Equal Regions = Вибрати однакові регіони
+Select Same Colored Regions = Вибрати регіони того самого кольору

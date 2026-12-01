@@ -1028,3 +1028,6 @@ Only the first {} samples are listed. = Nur die ersten {} Samples sind aufgelist
 Put {} samples on the pads of {} = {} Samples auf die Pads von {} gelegt
 {} could not be read = {} konnten nicht gelesen werden
 Sample Library = Sample-Bibliothek
+Select Similar Regions = Ähnliche Regionen auswählen
+Select Equal Regions = Gleiche Regionen auswählen
+Select Same Colored Regions = Gleichfarbige Regionen auswählen

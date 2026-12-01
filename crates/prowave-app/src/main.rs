@@ -43,6 +43,7 @@ mod lantern;
 mod library;
 mod logicx;
 mod logicx_import;
+mod lookalike;
 mod marker_track;
 mod menus;
 mod midi_file;
