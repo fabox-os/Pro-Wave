@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = क्या आप प्रोज�
 If you discard it, the recovery copy and its recordings are deleted. = अगर आप इसे छोड़ देते हैं, तो रिकवरी कॉपी और उसकी रिकॉर्डिंग हटा दी जाएँगी।
 Discard = छोड़ें
 Recover = रिकवर करें
+Snap to Grid = ग्रिड पर स्नैप करें
+Snap Regions to Relative Value = रीजन को सापेक्ष मान पर स्नैप करें
+Snap Regions to Absolute Value = रीजन को निरपेक्ष मान पर स्नैप करें

@@ -150,6 +150,8 @@ pub struct TracksView {
     pub scroll_x: f32,
     pub scroll_y: f32,
     pub snap: Snap,
+    /// Snap to Grid, the division and Relative or Absolute Value (Mooring).
+    pub mooring: crate::mooring::Mooring,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
@@ -362,6 +364,7 @@ impl Default for TracksView {
             scroll_y: 0.0,
             lanes_w: 1000.0,
             snap: Snap::Smart,
+            mooring: crate::mooring::Mooring::default(),
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
             fade_drag: None,
@@ -461,15 +464,6 @@ fn row_at(rows: &[(f32, f32)], y: f32) -> Option<usize> {
 
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("tracks_area", key))
-}
-
-/// Whether the snap goes to bar lines (which is not a fixed step once signatures change).
-fn snaps_to_bars(snap: Snap, beat_px: f32, beat_unit: f64) -> bool {
-    match snap {
-        Snap::Bar => true,
-        Snap::Smart => beat_px * (beat_unit as f32) < 12.0,
-        _ => false,
-    }
 }
 
 /// Fade tool steps per quarter note (1/16 notes, as the Inspector's fades).
@@ -1110,6 +1104,35 @@ fn snap_menu(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) -> f32 
                 v.snap = m;
                 ui.close();
             }
+        }
+        ui.separator();
+        ui.checkbox(&mut v.mooring.on, tr("Snap to Grid"));
+        ui.menu_button(tr("Division"), |ui| {
+            for n in crate::mooring::DIVISIONS {
+                let label = crate::mooring::division_label(n);
+                if ui
+                    .selectable_label(v.mooring.division == n, label)
+                    .clicked()
+                {
+                    v.mooring.division = n;
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        if ui
+            .selectable_label(v.mooring.relative, tr("Snap Regions to Relative Value"))
+            .clicked()
+        {
+            v.mooring.relative = true;
+            ui.close();
+        }
+        if ui
+            .selectable_label(!v.mooring.relative, tr("Snap Regions to Absolute Value"))
+            .clicked()
+        {
+            v.mooring.relative = false;
+            ui.close();
         }
     });
     let label = g.text(
@@ -3071,9 +3094,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     });
 
     // ---- regions
-    let step = snap_step(v.snap, beat_px, bpb, p.beat_unit_at(beat_of(lanes.left())));
+    // Command-G (Ctrl-G on Windows and Linux): Snap to Grid on or off.
+    if !ui.ctx().egui_wants_keyboard_input()
+        && ui.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::G,
+            ))
+        })
+    {
+        v.mooring.on = !v.mooring.on;
+    }
+    let unit = p.beat_unit_at(beat_of(lanes.left()));
+    let step = v.mooring.step(v.snap, beat_px, bpb, unit);
     // Snapping to bars follows the signature, so it goes to the nearest bar line.
-    let snap_bars = snaps_to_bars(v.snap, beat_px, p.beat_unit_at(beat_of(lanes.left())));
+    let snap_bars = v.mooring.snaps_to_bars(v.snap, beat_px, unit);
     let sig_owned = p.sigs().to_owned();
     let snap_pos = move |b: f64| -> f64 {
         if snap_bars {
@@ -3265,12 +3300,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 }
                 if resp.dragged() {
                     if let Some(pt) = resp.interact_pointer_pos() {
-                        let nb = snap_pos((beat_of(pt.x) - v.grab_beats).max(0.0));
                         let grabbed = v
                             .group_drag
                             .iter()
                             .find(|g| (g.0, g.1) == (ti, ri))
                             .map_or(start_beat, |g| g.2);
+                        let nb = v.mooring.region_start(
+                            (beat_of(pt.x) - v.grab_beats).max(0.0),
+                            grabbed,
+                            &snap_pos,
+                        );
                         let delta = nb - grabbed;
                         let moves: Vec<(usize, usize, f32)> = v
                             .group_drag

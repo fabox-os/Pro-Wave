@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = Відновити проєкт «{}
 If you discard it, the recovery copy and its recordings are deleted. = Якщо відхилити, копію для відновлення та її записи буде видалено.
 Discard = Відхилити
 Recover = Відновити
+Snap to Grid = Прив’язка до сітки
+Snap Regions to Relative Value = Прив’язувати регіони відносно
+Snap Regions to Absolute Value = Прив’язувати регіони абсолютно

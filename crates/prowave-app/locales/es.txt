@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = ¿Quieres recuperar el proyecto «{}
 If you discard it, the recovery copy and its recordings are deleted. = Si la descartas, se eliminarán la copia de recuperación y sus grabaciones.
 Discard = Descartar
 Recover = Recuperar
+Snap to Grid = Ajustar a la cuadrícula
+Snap Regions to Relative Value = Ajustar regiones a valor relativo
+Snap Regions to Absolute Value = Ajustar regiones a valor absoluto

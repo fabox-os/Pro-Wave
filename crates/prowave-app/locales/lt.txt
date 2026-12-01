@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“
 If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
 Discard = Atmesti
 Recover = Atkurti
+Snap to Grid = Lygiuoti pagal tinklelį
+Snap Regions to Relative Value = Lygiuoti regionus santykine verte
+Snap Regions to Absolute Value = Lygiuoti regionus absoliučia verte

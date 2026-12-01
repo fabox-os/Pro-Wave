@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = Pulihkan proyek “{}” seperti kea
 If you discard it, the recovery copy and its recordings are deleted. = Jika dibuang, salinan pemulihan dan rekamannya akan dihapus.
 Discard = Buang
 Recover = Pulihkan
+Snap to Grid = Tempel ke Kisi
+Snap Regions to Relative Value = Tempel Region ke Nilai Relatif
+Snap Regions to Absolute Value = Tempel Region ke Nilai Absolut

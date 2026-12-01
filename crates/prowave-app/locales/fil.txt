@@ -1032,3 +1032,6 @@ Recover the project "{}" as it was on {}? = Gusto mo bang i-recover ang proyekto
 If you discard it, the recovery copy and its recordings are deleted. = Kapag itinapon mo ito, buburahin ang recovery copy at ang mga recording nito.
 Discard = Itapon
 Recover = I-recover
+Snap to Grid = I-snap sa Grid
+Snap Regions to Relative Value = I-snap ang mga Rehiyon sa Relatibong Halaga
+Snap Regions to Absolute Value = I-snap ang mga Rehiyon sa Absolutong Halaga
