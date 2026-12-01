@@ -37,12 +37,14 @@ mod hosted_plugins;
 mod hydrogen_archive;
 mod i18n;
 mod import;
+mod inkwave;
 mod inspector;
 mod ir_files;
 mod lantern;
 mod library;
 mod logicx;
 mod logicx_import;
+mod lookout_ui;
 mod marker_track;
 mod menus;
 mod midi_file;
@@ -234,6 +236,10 @@ pub struct UiState {
     pub file_cmd: Option<file_commands::FileCmd>,
     /// A New / Open waiting for the answer to the "save changes?" prompt.
     pub ask_save: Option<file_commands::FileCmd>,
+    /// Inkwave: Paint Image to Audio, its dialog and the paintings running.
+    pub inkwave: inkwave::InkwaveState,
+    /// Lookout: the Spectrogram window.
+    pub lookout: lookout_ui::LookoutView,
     /// True while the "revert to the last saved version?" prompt is showing.
     pub ask_revert: bool,
     /// The project picked in File > Open Recent, until `App` has opened it.
@@ -346,6 +352,8 @@ impl UiState {
             audition: Vec::new(),
             file_cmd: None,
             ask_save: None,
+            inkwave: inkwave::InkwaveState::default(),
+            lookout: lookout_ui::LookoutView::default(),
             ask_revert: false,
             recent_pick: None,
             recent: recent_files::Recent::default(),
@@ -1634,6 +1642,8 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        inkwave::show(&ctx, &mut self.project, &mut self.ui);
+        lookout_ui::show(&ctx, &mut self.ui);
         self.show_save_prompt(&ctx);
         self.show_revert_prompt(&ctx);
         self.track_history(&ctx);

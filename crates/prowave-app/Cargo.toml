@@ -56,7 +56,7 @@ prowave-project = { version = "0.1.0", path = "../prowave-project" }
 prowave-sfz = { version = "0.1.0", path = "../prowave-sfz" }
 prowave-exs = { version = "0.1.0", path = "../prowave-exs" }
 prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.17.2"
 rtrb = "0.4.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
