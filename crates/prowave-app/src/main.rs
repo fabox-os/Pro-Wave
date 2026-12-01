@@ -41,7 +41,6 @@ mod inspector;
 mod ir_files;
 mod lantern;
 mod library;
-mod lifebuoy;
 mod logicx;
 mod logicx_import;
 mod marker_track;
@@ -96,6 +95,7 @@ mod takes;
 mod tape_delay_ui;
 mod tempo_track;
 mod theme;
+mod tidemark;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
@@ -406,7 +406,7 @@ struct App {
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
     /// Recovery copies of unsaved changes, and the question asked when the window closes.
-    lifebuoy: lifebuoy::Lifebuoy,
+    tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
@@ -1523,7 +1523,7 @@ impl eframe::App for App {
         }
         let unsaved = || file_commands::content(&self.project) != self.saved;
         if self.updater.show(&ctx, &unsaved) == updater::Action::Quit {
-            self.lifebuoy.quit_confirmed = true;
+            self.tidemark.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
@@ -1641,7 +1641,7 @@ impl eframe::App for App {
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(&ctx);
-        self.lifebuoy_tick(&ctx);
+        self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
         self.show_recover_prompt(&ctx);
         self.show_revert_prompt(&ctx);
@@ -2081,7 +2081,7 @@ fn main() -> eframe::Result {
     i18n::init();
     project_io::remove_stale_media(
         std::time::Duration::from_secs(7 * 24 * 3600),
-        &lifebuoy::protected_media_dirs(&lifebuoy::root()),
+        &tidemark::protected_media_dirs(&tidemark::root()),
     );
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1600.0, 980.0])
@@ -2180,10 +2180,10 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
-                lifebuoy: if measuring {
-                    lifebuoy::Lifebuoy::off()
+                tidemark: if measuring {
+                    tidemark::Tidemark::off()
                 } else {
-                    lifebuoy::Lifebuoy::start()
+                    tidemark::Tidemark::start()
                 },
                 history: undo::History::new(&project),
                 project,

@@ -1409,7 +1409,7 @@ pub fn remove_session_media() {
 }
 
 /// On launch: delete media left by sessions that crashed more than `max_age` ago, except the
-/// folders in `keep` (the audio of recovery copies, see `lifebuoy`).
+/// folders in `keep` (the audio of recovery copies, see `tidemark`).
 pub fn remove_stale_media(max_age: std::time::Duration, keep: &[PathBuf]) {
     let Ok(entries) = std::fs::read_dir(media_root()) else {
         return;

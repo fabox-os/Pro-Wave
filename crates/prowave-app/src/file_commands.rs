@@ -25,7 +25,7 @@ pub enum FileCmd {
     OpenRecent,
     /// Starts a new project from a template (Project Chooser).
     NewFrom(Template),
-    /// Closes the window, after the "save changes?" question (see `lifebuoy`).
+    /// Closes the window, after the "save changes?" question (see `tidemark`).
     Quit,
 }
 
@@ -184,7 +184,7 @@ impl App {
             }
             FileCmd::Revert => self.revert(ctx),
             FileCmd::Quit => {
-                self.lifebuoy.quit_confirmed = true;
+                self.tidemark.quit_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -394,7 +394,7 @@ impl App {
                 self.ui.recent.add(&path);
                 self.path = Some(path);
                 self.saved = content(&self.project);
-                self.lifebuoy_drop();
+                self.tidemark_drop();
                 self.ui.status = None;
                 true
             }
@@ -412,7 +412,7 @@ impl App {
         self.project = p;
         self.path = path;
         self.saved = content(&self.project);
-        self.lifebuoy_drop();
+        self.tidemark_drop();
         self.ui.reset_views();
         // Undo stays within one project.
         self.history.reset(&self.project);
@@ -470,7 +470,7 @@ pub(crate) mod tests {
         let project = Project::demo();
         App {
             saved: content(&project),
-            lifebuoy: crate::lifebuoy::Lifebuoy::off(),
+            tidemark: crate::tidemark::Tidemark::off(),
             history: crate::undo::History::new(&project),
             project,
             ui: crate::UiState::new(),

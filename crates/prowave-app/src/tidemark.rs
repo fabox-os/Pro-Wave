@@ -1,7 +1,7 @@
-//! Lifebuoy: recovery copies of a project with unsaved changes, so a crash or a power cut does
+//! Tidemark: recovery copies of a project with unsaved changes, so a crash or a power cut does
 //! not lose the work.
 //!
-//! Every run has a session folder, `<settings folder>/lifebuoy/<time>-<process>/`:
+//! Every run has a session folder, `<settings folder>/tidemark/<time>-<process>/`:
 //!
 //! ```text
 //! lock          held (with a file lock) while the program runs; the system lets go of it when
@@ -43,14 +43,14 @@ const LOCK: &str = "lock";
 const DOC: &str = "copy.json";
 const META: &str = "about.json";
 
-/// `<settings folder>/lifebuoy` (tests: a folder of their own in the temp folder).
+/// `<settings folder>/tidemark` (tests: a folder of their own in the temp folder).
 pub fn root() -> PathBuf {
     if cfg!(test) {
-        return std::env::temp_dir().join(format!("prowave-lifebuoy-test-{}", std::process::id()));
+        return std::env::temp_dir().join(format!("prowave-tidemark-test-{}", std::process::id()));
     }
     crate::recent_files::config_dir().map_or_else(
-        || std::env::temp_dir().join("prowave-lifebuoy"),
-        |d| d.join("lifebuoy"),
+        || std::env::temp_dir().join("prowave-tidemark"),
+        |d| d.join("tidemark"),
     )
 }
 
@@ -299,7 +299,7 @@ fn time_text(t: SystemTime) -> String {
     )
 }
 
-pub struct Lifebuoy {
+pub struct Tidemark {
     /// Off in runs that measure or draw pictures, which leave the user's folders alone.
     on: bool,
     session: Option<Session>,
@@ -315,7 +315,7 @@ pub struct Lifebuoy {
     finished: bool,
 }
 
-impl Lifebuoy {
+impl Tidemark {
     /// No copies are written and none are offered.
     pub fn off() -> Self {
         Self {
@@ -367,7 +367,7 @@ impl Lifebuoy {
     }
 }
 
-impl Drop for Lifebuoy {
+impl Drop for Tidemark {
     /// A clean end removes the session folder. A crash (a panic unwinding to here, or the
     /// process ending some other way, which never gets here) leaves it for the next start.
     fn drop(&mut self) {
@@ -390,44 +390,44 @@ impl App {
 
     /// Every frame: writes a recovery copy when one is due, and asks to be drawn again when
     /// the next one is.
-    pub fn lifebuoy_tick(&mut self, ctx: &egui::Context) {
-        if !self.lifebuoy.on {
+    pub fn tidemark_tick(&mut self, ctx: &egui::Context) {
+        if !self.tidemark.on {
             return;
         }
         if self
-            .lifebuoy
+            .tidemark
             .writer
             .as_ref()
             .is_some_and(|w| w.is_finished())
         {
-            self.lifebuoy.wait();
+            self.tidemark.wait();
         }
         let now = Instant::now();
-        if now < self.lifebuoy.next {
-            ctx.request_repaint_after(self.lifebuoy.next - now);
+        if now < self.tidemark.next {
+            ctx.request_repaint_after(self.tidemark.next - now);
             return;
         }
         // Not over a copy still being written, not while a take is being recorded (its file
         // is not whole yet), and not before the copies found at start have been answered.
-        let busy = self.lifebuoy.writer.is_some()
+        let busy = self.tidemark.writer.is_some()
             || self.ui.rec.active()
             || self.ui.audio_rec.active()
-            || !self.lifebuoy.offers.is_empty();
+            || !self.tidemark.offers.is_empty();
         let wait = if busy {
             RETRY
         } else {
-            self.lifebuoy_write();
+            self.tidemark_write();
             EVERY
         };
-        self.lifebuoy.next = now + wait;
+        self.tidemark.next = now + wait;
         ctx.request_repaint_after(wait);
     }
 
     /// Starts writing a recovery copy of the project as it is now, when it has unsaved
     /// changes; without any, a copy from before is removed: there is nothing to recover.
-    fn lifebuoy_write(&mut self) {
-        self.lifebuoy.wait();
-        let Some(dir) = self.lifebuoy.dir().map(Path::to_path_buf) else {
+    fn tidemark_write(&mut self) {
+        self.tidemark.wait();
+        let Some(dir) = self.tidemark.dir().map(Path::to_path_buf) else {
             return;
         };
         let (doc, media) = file_commands::content_with_media(&self.project);
@@ -443,35 +443,35 @@ impl App {
                 .map_err(|e| e.to_string())
         };
         match std::thread::Builder::new()
-            .name("lifebuoy-writer".into())
+            .name("tidemark-writer".into())
             .spawn(job)
         {
-            Ok(writer) => self.lifebuoy.writer = Some(writer),
+            Ok(writer) => self.tidemark.writer = Some(writer),
             Err(e) => tracing::warn!("the recovery copy could not be written: {e}"),
         }
     }
 
     /// The project was saved, or another one took its place: its recovery copy goes, and the
     /// two minutes start again.
-    pub fn lifebuoy_drop(&mut self) {
-        if !self.lifebuoy.on {
+    pub fn tidemark_drop(&mut self) {
+        if !self.tidemark.on {
             return;
         }
-        self.lifebuoy.wait();
-        if let Some(dir) = self.lifebuoy.dir() {
+        self.tidemark.wait();
+        if let Some(dir) = self.tidemark.dir() {
             clear_copy(dir);
         }
-        self.lifebuoy.next = Instant::now() + EVERY;
+        self.tidemark.next = Instant::now() + EVERY;
     }
 
     /// The window was asked to close (its close button, Quit): with unsaved changes the close
     /// is held back and the "save changes?" question is asked first.
     pub fn handle_close_request(&mut self, ctx: &egui::Context) {
-        if !self.lifebuoy.on || !ctx.input(|i| i.viewport().close_requested()) {
+        if !self.tidemark.on || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if self.lifebuoy.quit_confirmed || !self.has_unsaved_changes() {
-            self.lifebuoy.finished = true;
+        if self.tidemark.quit_confirmed || !self.has_unsaved_changes() {
+            self.tidemark.finished = true;
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.ui.ask_save = Some(FileCmd::Quit);
@@ -482,11 +482,11 @@ impl App {
     /// The question about a recovery copy found at start. It has no Cancel: Escape or a click
     /// beside it leaves it open.
     pub fn show_recover_prompt(&mut self, ctx: &egui::Context) {
-        let Some(c) = self.lifebuoy.offers.first().cloned() else {
+        let Some(c) = self.tidemark.offers.first().cloned() else {
             return;
         };
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique(("lifebuoy", "recover_prompt"))).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique(("tidemark", "recover_prompt"))).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading("Pro Wave");
             ui.add_space(6.0);
@@ -513,11 +513,11 @@ impl App {
             Some(true) => {
                 self.recover(&c, ctx);
                 // One project at a time: the other copies are offered at the next start.
-                self.lifebuoy.offers.clear();
+                self.tidemark.offers.clear();
             }
             Some(false) => {
                 remove_session(&c.dir, Some(&c.meta));
-                self.lifebuoy.offers.remove(0);
+                self.tidemark.offers.remove(0);
             }
             None => return,
         }
@@ -536,9 +536,9 @@ impl App {
                 if !warnings.is_empty() {
                     self.ui.status = Some(trf("missing media: {}", &[&warnings.join(", ")]));
                 }
-                self.lifebuoy_write();
-                self.lifebuoy.wait();
-                let written = self.lifebuoy.dir().is_some_and(|d| d.join(DOC).is_file());
+                self.tidemark_write();
+                self.tidemark.wait();
+                let written = self.tidemark.dir().is_some_and(|d| d.join(DOC).is_file());
                 if written {
                     // Its folder of audio stays: the new copy names its files.
                     let _ = std::fs::remove_dir_all(&c.dir);
@@ -562,18 +562,18 @@ mod tests {
     /// An app whose recovery copies go to a new session folder in `root`.
     fn app_in(root: &Path) -> App {
         let mut a = app();
-        a.lifebuoy = Lifebuoy::start_in(root);
+        a.tidemark = Tidemark::start_in(root);
         a
     }
 
     fn tick_when_due(a: &mut App, ctx: &egui::Context) {
-        a.lifebuoy.next = Instant::now();
-        a.lifebuoy_tick(ctx);
-        a.lifebuoy.wait();
+        a.tidemark.next = Instant::now();
+        a.tidemark_tick(ctx);
+        a.tidemark.wait();
     }
 
     fn copy_of(a: &App) -> PathBuf {
-        a.lifebuoy.dir().unwrap().join(DOC)
+        a.tidemark.dir().unwrap().join(DOC)
     }
 
     #[test]
@@ -588,8 +588,8 @@ mod tests {
 
         a.project.tempo = 97.0;
         // Not due yet: two minutes have not passed.
-        a.lifebuoy_tick(&ctx);
-        a.lifebuoy.wait();
+        a.tidemark_tick(&ctx);
+        a.tidemark.wait();
         assert!(!copy.exists());
         tick_when_due(&mut a, &ctx);
         assert!(copy.is_file());
@@ -629,7 +629,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut a = app_in(root.path());
         a.project.tempo = 97.0;
-        a.lifebuoy.offers.push(Candidate {
+        a.tidemark.offers.push(Candidate {
             dir: root.path().join("gone"),
             name: "Other".into(),
             original: None,
@@ -638,7 +638,7 @@ mod tests {
         });
         tick_when_due(&mut a, &ctx);
         assert!(!copy_of(&a).exists());
-        assert!(a.lifebuoy.next < Instant::now() + RETRY + Duration::from_secs(1));
+        assert!(a.tidemark.next < Instant::now() + RETRY + Duration::from_secs(1));
     }
 
     #[test]
@@ -651,15 +651,15 @@ mod tests {
         let file = projects.path().join("Song.prowave");
         a.project.tempo = 61.0;
         tick_when_due(&mut a, &ctx);
-        let crashed_dir = a.lifebuoy.dir().unwrap().to_path_buf();
+        let crashed_dir = a.tidemark.dir().unwrap().to_path_buf();
         // The crash: the process ends without a clean exit (`finished` stays false), and
         // the system lets go of the lock.
         drop(a);
         assert!(crashed_dir.join(DOC).is_file(), "the copy is left behind");
 
         let mut b = app_in(root.path());
-        assert_eq!(b.lifebuoy.offers.len(), 1, "the copy is offered");
-        let offer = b.lifebuoy.offers[0].clone();
+        assert_eq!(b.tidemark.offers.len(), 1, "the copy is offered");
+        let offer = b.tidemark.offers[0].clone();
         assert_eq!(offer.name, "Song");
 
         // Drawing the question (nobody clicks) keeps it open.
@@ -667,7 +667,7 @@ mod tests {
             b.show_recover_prompt(ui.ctx())
         });
         out.textures_delta.clear();
-        assert_eq!(b.lifebuoy.offers.len(), 1);
+        assert_eq!(b.tidemark.offers.len(), 1);
 
         b.recover(&offer, &ctx);
         assert_eq!(b.project.tempo, 61.0);
@@ -685,9 +685,9 @@ mod tests {
     #[test]
     fn a_run_that_ends_cleanly_leaves_nothing_and_one_that_does_not_leaves_its_folder() {
         let root = tempfile::tempdir().unwrap();
-        let clean = Lifebuoy::start_in(root.path());
+        let clean = Tidemark::start_in(root.path());
         let clean_dir = clean.dir().unwrap().to_path_buf();
-        let crashed = Lifebuoy::start_in(root.path());
+        let crashed = Tidemark::start_in(root.path());
         let crashed_dir = crashed.dir().unwrap().to_path_buf();
         assert_ne!(clean_dir, crashed_dir);
         // Another run's folder, held by its lock, is not offered or deleted.
@@ -700,7 +700,7 @@ mod tests {
         drop(clean);
         assert!(!clean_dir.exists());
         // The folder with no copy in it that the crash left is cleared at the next start.
-        let next = Lifebuoy::start_in(root.path());
+        let next = Tidemark::start_in(root.path());
         assert!(next.offers.is_empty());
         assert!(!crashed_dir.exists());
     }
