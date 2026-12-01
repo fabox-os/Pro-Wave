@@ -48,6 +48,7 @@ mod sf2;
     not(any(target_os = "macos", target_os = "linux", windows)),
     allow(dead_code)
 )]
+pub mod skimmer;
 mod slipstream;
 #[cfg(target_os = "linux")]
 mod slipstream_alsa;
