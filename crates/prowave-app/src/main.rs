@@ -37,6 +37,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -144,8 +145,13 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
+    /// Help > Logic-style Key Commands…: the key list window (Helm).
+    pub show_key_commands: bool,
+
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
+
     /// The note editor for audio (Crest).
     pub crest: crest::CrestState,
     pub show_toolbar: bool,
@@ -304,8 +310,12 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
+            show_key_commands: false,
+
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -1393,6 +1403,8 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        helm::handle(&ctx, &mut self.project, &mut self.ui);
+        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1963,11 +1975,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
-        "tideswing" | "riptide" => {
-            let kind = if kind == "riptide" {
-                FxKind::FreqShift
-            } else {
-                FxKind::AutoPan
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
             };
             let mut insert = Insert::new(kind);
             if kind == FxKind::FreqShift {
