@@ -475,6 +475,12 @@ limitations at the end of the section). Still open, in the order the work would 
     the Singer track and its controls in the app (the engine needs a phrase renderer on a
     background thread, a lyric lane and a cache of sung phrases), and a faster or lower-memory
     path if the full voice proves heavy for many tracks.
+  - **Effect faces (not released yet; 2026-11-30):** Plumbline, Channel EQ, Tape Delay, Compressor
+    and Chorus have their own windows (`plumbline_ui`, `channel_eq_ui`, `tape_delay_ui`,
+    `compressor_ui`, `chorus_ui`, each drawn on a fixed design grid scaled to the window and
+    chosen by `fx_ui` for its effect). Not done: the same for the other effects (Multi-Band EQ,
+    Linear and the vintage EQs, the other compressors, Phaser, Reverb and the rest), which keep
+    the generic window; a serif title font as in the Compressor's design (the app has one font).
   - **Onyx Drum Vault (not released yet; 2026-11-30):** Window > Onyx Drum Vault: a folder of drum samples
     sorted by kind from the names (`prowave-app::shelf_sort`, `shelf_kit`, `shelf_ui`) and loaded
     onto the Drum Machine's sixteen pads in the General MIDI layout. Not done: audition from the
