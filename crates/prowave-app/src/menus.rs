@@ -431,6 +431,12 @@ pub fn bar_fill(light: bool) -> Color32 {
 }
 
 /// Logic's default key commands for the entries this app implements.
+pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
+    shortcut(label).or_else(|| crate::helm::shortcut_of(label))
+}
+
+/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
+/// has the others).
 fn shortcut(label: &str) -> Option<KeyboardShortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
@@ -634,6 +640,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Record"
         | "Capture Recording"
         | "Quick Help"
+        | "Logic-style Key Commands…"
         | "Show Quick Help"
         | "Show Toolbar"
         | "Show Project Notes"
@@ -751,10 +758,14 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show Inspector" => s.show_inspector = !s.show_inspector,
         "Show List Editors" => s.show_lists = !s.show_lists,
         "Show Quick Help" | "Quick Help" => s.show_quick_help = !s.show_quick_help,
+
+        "Logic-style Key Commands…" => crate::helm::toggle(s),
+
         "Allow Control by Other Programs" => {
             s.control_on = !s.control_on;
             crate::semaphore::remember(s.control_on);
         }
+
         "Show Toolbar" => s.show_toolbar = !s.show_toolbar,
         "Show Project Notes" => s.show_notes = !s.show_notes,
         "Show Media Browser" => s.browser.toggle(crate::file_browser::Tab::Files),
@@ -966,7 +977,7 @@ fn menu_width(ui: &egui::Ui, labels: &[String]) -> f32 {
     let (mut title, mut key) = (0.0f32, 0.0f32);
     for it in labels.iter().filter(|l| *l != "-") {
         title = title.max(width(tr(it)));
-        if let Some(k) = shortcut(it) {
+        if let Some(k) = shortcut_of(it) {
             key = key.max(width(&ui.ctx().format_shortcut(&k)));
         }
         if submenu(it).is_some() || it == "Open Recent" {
@@ -1122,7 +1133,7 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
             }
             continue;
         }
-        let key = shortcut(it).map(|k| ui.ctx().format_shortcut(&k));
+        let key = shortcut_of(it).map(|k| ui.ctx().format_shortcut(&k));
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);
@@ -1328,7 +1339,11 @@ mod tests {
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
+
+                        s.show_key_commands,
+
                         s.control_on,
+
                         s.capstone.open
                     )
                 ),

@@ -36,6 +36,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -143,8 +144,13 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
+    /// Help > Logic-style Key Commands…: the key list window (Helm).
+    pub show_key_commands: bool,
+
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
+
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -301,7 +307,11 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
+            show_key_commands: false,
+
             control_on: semaphore::wanted_at_start(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -1389,6 +1399,8 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        helm::handle(&ctx, &mut self.project, &mut self.ui);
+        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
