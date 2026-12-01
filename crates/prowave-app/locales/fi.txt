@@ -1056,3 +1056,7 @@ Show Spectrogram: this region has no audio = Näytä spektrogrammi: alueella ei 
 Spectrogram: {} = Spektrogrammi: {}
 Spectrogram failed: {} = Spektrogrammi epäonnistui: {}
 Viridis = Viridis
+Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}” sellaisena kuin se oli {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
+Discard = Hylkää
+Recover = Palauta kopiosta

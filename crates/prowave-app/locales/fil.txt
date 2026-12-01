@@ -1056,3 +1056,7 @@ Show Spectrogram: this region has no audio = Ipakita ang Spectrogram: walang aud
 Spectrogram: {} = Spectrogram: {}
 Spectrogram failed: {} = Nabigo ang spectrogram: {}
 Viridis = Viridis
+Recover the project "{}" as it was on {}? = Gusto mo bang i-recover ang proyektong “{}” gaya ng lagay nito noong {}?
+If you discard it, the recovery copy and its recordings are deleted. = Kapag itinapon mo ito, buburahin ang recovery copy at ang mga recording nito.
+Discard = Itapon
+Recover = I-recover

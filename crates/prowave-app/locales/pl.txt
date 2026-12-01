@@ -1056,3 +1056,7 @@ Show Spectrogram: this region has no audio = Pokaż spektrogram: ten region nie 
 Spectrogram: {} = Spektrogram: {}
 Spectrogram failed: {} = Błąd spektrogramu: {}
 Viridis = Viridis
+Recover the project "{}" as it was on {}? = Czy odzyskać projekt „{}” w stanie z {}?
+If you discard it, the recovery copy and its recordings are deleted. = Jeśli ją odrzucisz, kopia odzyskiwania i jej nagrania zostaną usunięte.
+Discard = Odrzuć
+Recover = Odzyskaj

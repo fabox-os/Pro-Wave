@@ -1056,3 +1056,7 @@ Show Spectrogram: this region has no audio = スペクトログラムを表示: 
 Spectrogram: {} = スペクトログラム: {}
 Spectrogram failed: {} = スペクトログラムに失敗しました: {}
 Viridis = Viridis
+Recover the project "{}" as it was on {}? = プロジェクト「{}」を{}時点の状態に復元しますか？
+If you discard it, the recovery copy and its recordings are deleted. = 破棄すると、復元用コピーとその録音は削除されます。
+Discard = 破棄
+Recover = 復元
