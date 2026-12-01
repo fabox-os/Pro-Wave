@@ -73,6 +73,7 @@ mod recorder;
 mod redraw;
 mod region_edit;
 mod rex_import;
+mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
 mod score;
@@ -271,6 +272,8 @@ pub struct UiState {
     pub show_drum_machine: Option<usize>,
     /// The track whose Deepwater window is open.
     pub show_deepwater: Option<usize>,
+    /// Ripplegrid: the step grid over the selected track's Drum Machine.
+    pub ripple: ripplegrid::RippleState,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -368,6 +371,7 @@ impl UiState {
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
             show_deepwater: None,
+            ripple: ripplegrid::RippleState::default(),
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -1639,6 +1643,7 @@ impl eframe::App for App {
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        ripplegrid::show(&ctx, &mut self.project, &mut self.ui);
         self.show_save_prompt(&ctx);
         self.show_revert_prompt(&ctx);
         self.track_history(&ctx);

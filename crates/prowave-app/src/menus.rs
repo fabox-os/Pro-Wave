@@ -299,6 +299,7 @@ const WINDOW: &[&str] = &[
     "Lantern",
     "Aria",
     "Onyx Drum Vault",
+    "Ripplegrid",
     "Video",
     "-",
     "Bring All to Front",
@@ -532,7 +533,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Capstone…" => true,
+        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -734,6 +735,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         // The ports are listed again whenever the window is opened.
         "Capstone…" => crate::capstone_ui::toggle(s),
         "Onyx Drum Vault" => s.shelf.open = !s.shelf.open,
+        "Ripplegrid" => crate::ripplegrid::toggle(s),
         "Lantern" => {
             s.lantern.open = true;
             s.lantern.refresh_ports();
@@ -1321,6 +1323,7 @@ mod tests {
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
+                        s.ripple.open,
                         s.capstone.open
                     )
                 ),
