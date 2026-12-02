@@ -6,6 +6,7 @@ changes are not part of this repository unless they are sent here as a pull requ
 | Project | By | About |
 |---|---|---|
 | [`douri`](https://github.com/triadwoozie/douri) | [@triadwoozie](https://github.com/triadwoozie) | A digital audio workstation built on Rust (GPL-3.0) |
+| [`echoes-pro-studio`](https://github.com/bramble-apps/echoes-pro-studio) | [Bramble Apps](https://github.com/bramble-apps) | Opens Logic Pro and GarageBand projects on Linux, Windows and Mac; alpha (GPL-3.0) |
 
 ## Add yours
 
