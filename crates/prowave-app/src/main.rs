@@ -15,14 +15,18 @@ mod bench;
 mod bounce;
 mod capstone_ui;
 mod channel_eq_ui;
+mod chartroom;
 mod chorus_ui;
 mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
+mod crest;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
+mod ebbtide;
+mod eddy;
 mod engine_sync;
 mod event_list;
 mod file_browser;
@@ -34,6 +38,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -54,6 +59,7 @@ mod midi_in;
 mod midi_out;
 mod mixer;
 mod model;
+mod mooring;
 mod mtc_in;
 mod musical_typing;
 mod native_menu;
@@ -81,24 +87,30 @@ mod score;
 mod score_export;
 mod score_import;
 mod scripter;
+mod semaphore;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
 mod signature_track;
+mod skimmer_ui;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
+mod spotlight;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod swell;
 mod sync_menu;
 mod sysex;
 mod takes;
 mod tape_delay_ui;
 mod tempo_track;
 mod theme;
+mod tidegauge_ui;
 mod tidemark;
+mod tinge;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
@@ -109,11 +121,18 @@ mod transport;
 mod ui_scale;
 #[cfg(test)]
 mod ui_test;
+mod undertow;
 mod undo;
 mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+mod waterline;
+
+mod whirlpool;
+
+mod waymarks;
+
 mod widgets;
 mod window_chrome;
 
@@ -139,6 +158,15 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
+    /// Help > Logic-style Key Commands…: the key list window (Helm).
+    pub show_key_commands: bool,
+
+    /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
+    pub control_on: bool,
+
+    /// The note editor for audio (Crest).
+    pub crest: crest::CrestState,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -267,6 +295,12 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
+    /// Window > Tidegauge: the loudness of the mix.
+    pub tidegauge: tidegauge_ui::Tidegauge,
+    /// Window > Chartroom: find a command and run it.
+    pub chartroom: chartroom::Chartroom,
+    /// Window > Skimmer: cleans up the selected audio region.
+    pub skimmer: skimmer_ui::Skimmer,
     pub shelf: shelf_ui::Shelf,
     pub capstone: capstone_ui::Capstone,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
@@ -276,6 +310,13 @@ pub struct UiState {
     pub show_deepwater: Option<usize>,
     /// Ripplegrid: the step grid over the selected track's Drum Machine.
     pub ripple: ripplegrid::RippleState,
+
+
+    /// View > Show Colors: the colours window (Tinge).
+    pub show_colors: bool,
+    /// The track whose Deepwater window is open.
+    pub show_deepwater: Option<usize>,
+
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -297,6 +338,12 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
+            show_key_commands: false,
+
+            control_on: semaphore::wanted_at_start(),
+            crest: crest::CrestState::default(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -369,11 +416,22 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
+            tidegauge: tidegauge_ui::Tidegauge::default(),
+            chartroom: chartroom::Chartroom::default(),
+
+            skimmer: skimmer_ui::Skimmer::default(),
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
+
             show_deepwater: None,
             ripple: ripplegrid::RippleState::default(),
+
+
+            show_colors: false,
+
+            show_deepwater: None,
+
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -414,6 +472,8 @@ struct App {
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
     saved: prowave_project::ProjectDoc,
+    /// The control interface for other programs (Semaphore).
+    semaphore: semaphore::Semaphore,
     /// Recovery copies of unsaved changes, and the question asked when the window closes.
     tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
@@ -1383,6 +1443,8 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        helm::handle(&ctx, &mut self.project, &mut self.ui);
+        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1447,6 +1509,7 @@ impl eframe::App for App {
             .show_levels(&self.project, &mut meters.tracks);
         let p = &mut self.project;
         let s = &mut self.ui;
+        self.semaphore.tick(&ctx, p, s, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
@@ -1513,7 +1576,10 @@ impl eframe::App for App {
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
+        tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
+        chartroom::show(&ctx, p, s);
         shelf_ui::show(&ctx, p, s);
+        skimmer_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
@@ -1651,6 +1717,12 @@ impl eframe::App for App {
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
         ripplegrid::show(&ctx, &mut self.project, &mut self.ui);
+
+        tinge::show(&ctx, &mut self.project, &mut self.ui);
+
+        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        crest::show(&ctx, &mut self.project, &mut self.ui);
+
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
@@ -1952,6 +2024,36 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
+
+        "tidegauge" => app.ui.tidegauge.open = true,
+        // The Chartroom with "mix" typed.
+        "chartroom" => {
+            chartroom::toggle(&mut app.ui.chartroom);
+            app.ui.chartroom.type_for_picture("mix");
+        }
+
+        "skimmer" => app.ui.skimmer.open = true,
+
+        "tideswing" | "riptide" => {
+            let kind = if kind == "riptide" {
+                FxKind::FreqShift
+            } else {
+                FxKind::AutoPan
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
+            };
+            let mut insert = Insert::new(kind);
+            if kind == FxKind::FreqShift {
+                insert.params[prowave_engine::riptide::idx::SHIFT] = 140.0;
+                insert.params[prowave_engine::riptide::idx::FEEDBACK] = 35.0;
+            }
+            app.project.tracks[grand_t].inserts[1] = insert;
+            app.ui.mixer.fx_window = Some((grand_t, 1));
+        }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),
@@ -2192,6 +2294,7 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
+                semaphore: semaphore::Semaphore::default(),
                 tidemark: if measuring {
                     tidemark::Tidemark::off()
                 } else {
