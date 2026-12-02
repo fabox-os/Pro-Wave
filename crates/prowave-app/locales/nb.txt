@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Vil du gjenopprette prosjektet «{}�
 If you discard it, the recovery copy and its recordings are deleted. = Hvis du forkaster den, slettes gjenopprettingskopien og opptakene i den.
 Discard = Forkast
 Recover = Gjenopprett
+Shuffle Left within Selection = Skyv til venstre innenfor utvalget
+Shuffle Right within Selection = Skyv til høyre innenfor utvalget
 Colours = Farger
 Color Regions by Track Color = Fargelegg regioner etter sporfarge
 Move Locators Forward by Cycle Length = Flytt lokatorer fremover med sykluslengden
@@ -1065,5 +1067,6 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} ryddet: forskyvning {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: kan ikke rydde denne regionen: {}
 Flex-edited regions cannot be cleaned. = Regioner redigert med Flex kan ikke ryddes.
 Notes: {} = Noter: {}
+
 
 

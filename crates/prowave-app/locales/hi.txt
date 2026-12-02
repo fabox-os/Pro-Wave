@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = क्या आप प्रोज�
 If you discard it, the recovery copy and its recordings are deleted. = अगर आप इसे छोड़ देते हैं, तो रिकवरी कॉपी और उसकी रिकॉर्डिंग हटा दी जाएँगी।
 Discard = छोड़ें
 Recover = रिकवर करें
+Shuffle Left within Selection = चयन के भीतर बाईं ओर शफ़ल करें
+Shuffle Right within Selection = चयन के भीतर दाईं ओर शफ़ल करें
 Colours = रंग
 Color Regions by Track Color = क्षेत्रों को ट्रैक के रंग से रंगें
 Move Locators Forward by Cycle Length = लोकेटर को साइकल की लंबाई जितना आगे ले जाएँ
@@ -1065,5 +1067,6 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} साफ़ किया �
 Skimmer: cannot clean this region: {} = Skimmer: यह रीजन साफ़ नहीं किया जा सकता: {}
 Flex-edited regions cannot be cleaned. = Flex से संपादित रीजन साफ़ नहीं किए जा सकते।
 Notes: {} = नोट्स: {}
+
 
 

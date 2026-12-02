@@ -157,6 +157,9 @@ const EDIT: &[&str] = &[
     "Split at Playhead",
     "Join",
     "Bounce and Join",
+    "-",
+    "Shuffle Left within Selection",
+    "Shuffle Right within Selection",
 ];
 const TRACK: &[&str] = &[
     "New",
@@ -578,6 +581,9 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Flex Editor" => crate::crest::can_open(p, s),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
+        "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
+            crate::undertow::can_shuffle(p, &s.tracks)
+        }
         // Mix > Show Automation: the Automation editor on the selected track.
         "Show Automation" => p.tracks.get(p.selected_track).is_some(),
         // Mix > Delete Automation: the lane the editor shows must have points.
@@ -925,6 +931,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Paste" => crate::region_edit::paste_at_playhead(p, &mut s.tracks, &s.region_clip),
         "Paste Replace" => crate::region_edit::paste_replace(p, &mut s.tracks, &s.region_clip),
         "Split at Playhead" => crate::region_edit::split_at_playhead(p, &mut s.tracks),
+        "Shuffle Left within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, false),
+        "Shuffle Right within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, true),
         "Deselect All" => s.tracks.clear_selection(),
         "Go to End" => {
             p.position_beats = p

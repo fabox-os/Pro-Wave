@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = 要将项目“{}”恢复到 {} 时
 If you discard it, the recovery copy and its recordings are deleted. = 如果放弃，恢复副本及其录音将被删除。
 Discard = 放弃
 Recover = 恢复
+Shuffle Left within Selection = 在所选范围内向左紧凑排列
+Shuffle Right within Selection = 在所选范围内向右紧凑排列
 Colours = 颜色
 Color Regions by Track Color = 按轨道颜色为片段着色
 Move Locators Forward by Cycle Length = 将定位符按循环长度向后移动
@@ -1065,5 +1067,6 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = 已清理 {}：偏移 {} / {}�
 Skimmer: cannot clean this region: {} = Skimmer：无法清理此区域：{}
 Flex-edited regions cannot be cleaned. = 使用 Flex 编辑的区域无法清理。
 Notes: {} = 音符：{}
+
 
 

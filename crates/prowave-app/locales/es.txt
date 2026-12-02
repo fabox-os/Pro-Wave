@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = ¿Quieres recuperar el proyecto «{}
 If you discard it, the recovery copy and its recordings are deleted. = Si la descartas, se eliminarán la copia de recuperación y sus grabaciones.
 Discard = Descartar
 Recover = Recuperar
+Shuffle Left within Selection = Desplazar a la izquierda dentro de la selección
+Shuffle Right within Selection = Desplazar a la derecha dentro de la selección
 Colours = Colores
 Color Regions by Track Color = Colorear regiones según el color de la pista
 Move Locators Forward by Cycle Length = Mover localizadores hacia delante la longitud del ciclo
@@ -1065,6 +1067,4 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} limpiada: desfase {} / {}, 
 Skimmer: cannot clean this region: {} = Skimmer: no se puede limpiar esta región: {}
 Flex-edited regions cannot be cleaned. = Las regiones editadas con Flex no se pueden limpiar.
 Notes: {} = Notas: {}
-
-
 
