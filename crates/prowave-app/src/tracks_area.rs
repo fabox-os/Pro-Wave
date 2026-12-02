@@ -101,6 +101,8 @@ impl DragMode {
 const PENCIL_TOOL: usize = 1;
 /// Where the Fade tool is in [`TOOLS`].
 const FADE_TOOL: usize = 9;
+/// Where the Marquee tool (Waterline) is in [`TOOLS`].
+const MARQUEE_TOOL: usize = 12;
 /// Where the Solo tool (Spotlight) is in [`TOOLS`].
 const SOLO_TOOL: usize = 6;
 /// The shortest region the Pencil draws, in bars (a 16th note of a 4/4 bar).
@@ -142,6 +144,10 @@ pub enum TrackTool {
     Pencil,
     /// Drag on an audio region to set its fade in (left half) or fade out (right half).
     Fade,
+
+    /// Drag in the lanes to select a stretch of time on some tracks (Waterline).
+    Marquee,
+
     /// Hold the button on a region to hear it alone, from where it was pressed (Spotlight).
     Solo,
 }
@@ -156,8 +162,13 @@ pub struct TracksView {
     pub snap: Snap,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
+
+    /// The Marquee tool's range of time and tracks (Waterline).
+    pub marquee: crate::waterline::State,
+
     /// The Solo tool is held down: whether the song was playing before the press (Spotlight).
     spotlight_was: Option<bool>,
+
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
     /// A Fade tool drag that reshapes a fade (Control-Shift): Swell.
@@ -373,7 +384,11 @@ impl Default for TracksView {
             snap: Snap::Smart,
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
+
+            marquee: crate::waterline::State::default(),
+
             spotlight_was: None,
+
             fade_drag: None,
             swell_drag: None,
             fade_targets: Vec::new(),
@@ -760,6 +775,19 @@ fn draw_fade_tool(g: &Painter, at: Pos2, c: Color32) {
 }
 
 /// The Pencil tool's icon: a pencil on a diagonal.
+fn draw_marquee_tool(g: &Painter, at: Pos2, c: Color32) {
+    for (a, b) in [
+        (vec2(-6.0, -5.0), vec2(-2.0, -5.0)),
+        (vec2(2.0, -5.0), vec2(6.0, -5.0)),
+        (vec2(-6.0, 5.0), vec2(-2.0, 5.0)),
+        (vec2(2.0, 5.0), vec2(6.0, 5.0)),
+        (vec2(-6.0, -5.0), vec2(-6.0, -1.0)),
+        (vec2(-6.0, 1.0), vec2(-6.0, 5.0)),
+        (vec2(6.0, -5.0), vec2(6.0, -1.0)),
+        (vec2(6.0, 1.0), vec2(6.0, 5.0)),
+    ] {
+        g.line_segment([at + a, at + b], stroke(c));
+    }
 fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {
     g.circle_stroke(at, 6.5, stroke(c));
     g.text(
@@ -1158,6 +1186,8 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
         let icon_at = pos2(r.left() + 13.0, cy);
+        if i == 0 && v.tool == TrackTool::Marquee {
+            draw_marquee_tool(g, icon_at, TEXT);
         if i == 0 && v.tool == TrackTool::Solo {
             draw_solo_tool(g, icon_at, TEXT);
         } else if i == 0 && v.tool == TrackTool::Fade {
@@ -1185,7 +1215,11 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
                     0 => Some(TrackTool::Pointer),
                     PENCIL_TOOL => Some(TrackTool::Pencil),
                     FADE_TOOL => Some(TrackTool::Fade),
+
+                    MARQUEE_TOOL => Some(TrackTool::Marquee),
+
                     SOLO_TOOL => Some(TrackTool::Solo),
+
                     _ => None,
                 };
                 match tool {
@@ -3110,6 +3144,60 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             snap_to(b, step)
         }
     };
+    // Waterline, the Marquee tool: a drag in the lanes selects a stretch of time on some tracks.
+    if v.tool == TrackTool::Marquee {
+        let (pressed, down, shift) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.modifiers.shift,
+            )
+        });
+        let pos = ui.input(|i| i.pointer.interact_pos());
+        let corner = |pt: egui::Pos2| {
+            row_at(&rows, pt.y - lanes.top() + scroll_y).map(|row| (snap_pos(beat_of(pt.x)), row))
+        };
+        if let (true, Some(pt)) = (pressed, pos.filter(|pt| lanes.contains(*pt))) {
+            if let Some(at) = corner(pt) {
+                v.marquee.begin(at, shift);
+            }
+        } else if let (true, Some(pt)) = (down && v.marquee.anchor.is_some(), pos) {
+            if let Some(at) = corner(pt) {
+                v.marquee.drag(at);
+            }
+        }
+        if !down && v.marquee.anchor.is_some() {
+            v.marquee.end();
+        }
+    }
+    // The marquee, drawn over the regions.
+    if let Some(r) = v.marquee.active() {
+        if let (Some(&(top, _)), Some(&(last_top, last_h))) = (
+            rows.get(r.first),
+            rows.get(r.last.min(rows.len().saturating_sub(1))),
+        ) {
+            let box_ = Rect::from_min_max(
+                pos2(x_of(r.start), lanes.top() + top - scroll_y),
+                pos2(x_of(r.end), lanes.top() + last_top + last_h - scroll_y),
+            );
+            let over = Painter::new(
+                ui.ctx().clone(),
+                egui::LayerId::new(egui::Order::Foreground, id("marquee")),
+                lanes,
+            );
+            over.rect_filled(
+                box_,
+                0.0,
+                Color32::from_rgba_unmultiplied(110, 170, 255, 40),
+            );
+            over.rect_stroke(
+                box_,
+                0.0,
+                Stroke::new(1.5, Color32::from_rgb(110, 170, 255)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     let mut moved = false;
     // Pencil tool (Logic: draw a MIDI region): a click on an empty stretch of a MIDI track
     // makes a region one bar long; a drag sets its length, both snapped as the grid is.
@@ -3185,6 +3273,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+
+            // The Marquee tool works on time, not on regions: they are not clicked or dragged.
+            if v.tool == TrackTool::Marquee {
+
             // Eddy: the loop's repeats, and the handle that drags them out of the region's right
             // edge (its upper half). The song changes when the drag ends.
             crate::eddy::draw_repeats(&g, p, (ti, ri), full, &x_of);
@@ -3213,6 +3305,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 ) {
                     v.spotlight_was = crate::spotlight::begin(p, (ti, ri), beat_of(pt.x));
                 }
+
                 continue;
             }
             // Shift or Command click adds to the selection (or takes the region out of it). A

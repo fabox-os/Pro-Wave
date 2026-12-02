@@ -185,10 +185,15 @@ fn cut_frames(p: &Project, region: &Region, a: &AudioRegion, at: f64) -> Option<
 /// Whether the playhead is inside region `r` of track `t`, away from its edges, and the region
 /// can be cut there.
 fn can_split_at(p: &Project, t: usize, r: usize) -> bool {
+    can_split_at_beat(p, t, r, p.position_beats)
+}
+
+/// Whether beat `at` is inside region `r` of track `t`, away from its edges, and the region can
+/// be cut there.
+pub(crate) fn can_split_at_beat(p: &Project, t: usize, r: usize, at: f64) -> bool {
     let Some(region) = p.tracks.get(t).and_then(|tr| tr.regions.get(r)) else {
         return false;
     };
-    let at = p.position_beats;
     editable(region)
         && at > p.region_start_beats(region) + MIN_PIECE
         && at < p.region_end_beats(region) - MIN_PIECE
@@ -208,7 +213,7 @@ pub(crate) fn can_split(p: &Project, v: &TracksView) -> bool {
 /// Cuts region `r` of track `t` in two at beat `at`. The left piece stays at `r`; the right one
 /// (appended to the track) plays on from the cut. Returns the right piece's index, or `None`
 /// when the cut would leave an audio piece with no frames (nothing is changed then).
-fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
+pub(crate) fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Option<usize> {
     let region = p.tracks.get(t)?.regions.get(r)?.clone();
     let local = (at - p.region_start_beats(&region)) as f32;
     let cut_bar = p.beats_to_bar(at) as f32 + 1.0;

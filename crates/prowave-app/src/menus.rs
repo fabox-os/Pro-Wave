@@ -550,7 +550,10 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Undo" => s.can_undo,
         "Redo" => s.can_redo,
         "Delete Undo History" => s.can_undo || s.can_redo,
-        "Delete" | "Deselect All" | "Copy" | "Cut" => s.tracks.selected.is_some(),
+        "Delete" | "Copy" | "Cut" => {
+            s.tracks.selected.is_some() || crate::waterline::has_material(p, &s.tracks)
+        }
+        "Deselect All" => s.tracks.selected.is_some(),
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
@@ -580,6 +583,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Move Locators Backward by Cycle Length" => crate::whirlpool::can_move_back(p),
         "Show Flex Editor" => crate::crest::can_open(p, s),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
+        "Split at Playhead" => {
+            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)
         "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
         "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
             crate::undertow::can_shuffle(p, &s.tracks)
@@ -923,13 +928,25 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Undo History…" => s.show_undo_history = true,
         "Redo" => s.undo_cmd = Some(UndoCmd::Redo),
         "Delete Undo History" => s.undo_cmd = Some(UndoCmd::Clear),
+        "Delete" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::delete(p, &mut s.tracks);
+        }
         "Delete" => crate::tracks_area::delete_selected(p, &mut s.tracks),
+        "Copy" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::copy(p, &s.tracks, &mut s.region_clip);
+        }
         "Copy" => {
             crate::region_edit::copy_selected(p, &s.tracks, &mut s.region_clip);
+        }
+        "Cut" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::cut(p, &mut s.tracks, &mut s.region_clip);
         }
         "Cut" => crate::region_edit::cut_selected(p, &mut s.tracks, &mut s.region_clip),
         "Paste" => crate::region_edit::paste_at_playhead(p, &mut s.tracks, &s.region_clip),
         "Paste Replace" => crate::region_edit::paste_replace(p, &mut s.tracks, &s.region_clip),
+        "Split at Playhead" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::split(p, &mut s.tracks);
+        }
         "Split at Playhead" => crate::region_edit::split_at_playhead(p, &mut s.tracks),
         "Shuffle Left within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, false),
         "Shuffle Right within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, true),

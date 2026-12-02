@@ -125,6 +125,7 @@ mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+mod waterline;
 
 mod whirlpool;
 
