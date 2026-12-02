@@ -443,18 +443,13 @@ pub fn bar_fill(light: bool) -> Color32 {
     look(light).bar
 }
 
-/// Logic's default key commands for the entries this app implements.
-
-pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
-
 pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
     shortcut(label).or_else(|| crate::helm::shortcut_of(label))
 }
 
 /// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
 /// has the others).
-fn shortcut(label: &str) -> Option<KeyboardShortcut> {
-
+pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
     }
@@ -568,10 +563,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
         "Show Musical Typing" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Capstone…" | "Tidegauge"
-        | "Chartroom" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Capstone…" | "Skimmer" => true,
+        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
+        | "Tidegauge" | "Chartroom" | "Skimmer" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -592,7 +585,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => {
             crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)
-        "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
+        }
         "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
             crate::undertow::can_shuffle(p, &s.tracks)
         }
@@ -1414,25 +1407,17 @@ mod tests {
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
-
                         s.ripple.open,
-
                         s.show_colors,
-
                         s.show_key_commands,
-
                         s.control_on,
-
                         s.capstone.open,
-                        s.tidegauge.open,
-                        s.chartroom.open,
-
-                        s.capstone.open,
-                        s.skimmer.open,
-
-                        s.crest.open,
-
-                        s.capstone.open
+                        (
+                            s.tidegauge.open,
+                            s.chartroom.open,
+                            s.skimmer.open,
+                            s.crest.open
+                        )
                     )
                 ),
                 (

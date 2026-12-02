@@ -312,12 +312,8 @@ pub struct UiState {
     /// Ripplegrid: the step grid over the selected track's Drum Machine.
     pub ripple: ripplegrid::RippleState,
 
-
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
-    /// The track whose Deepwater window is open.
-    pub show_deepwater: Option<usize>,
-
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -428,10 +424,7 @@ impl UiState {
             show_deepwater: None,
             ripple: ripplegrid::RippleState::default(),
 
-
             show_colors: false,
-
-            show_deepwater: None,
 
             drum_pad: 0,
             drum_held: None,
@@ -2035,11 +2028,6 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 
         "skimmer" => app.ui.skimmer.open = true,
 
-        "tideswing" | "riptide" => {
-            let kind = if kind == "riptide" {
-                FxKind::FreqShift
-            } else {
-                FxKind::AutoPan
         "tideswing" | "riptide" | "breakwater" | "whitecap" => {
             let kind = match kind {
                 "riptide" => FxKind::FreqShift,

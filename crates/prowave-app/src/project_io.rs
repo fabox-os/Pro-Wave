@@ -920,7 +920,6 @@ pub fn from_doc_by(
                         .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
 
                     loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
-
                 },
             };
             // A take folder's notes are what its comp plays.
