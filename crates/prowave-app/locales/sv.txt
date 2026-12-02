@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Vill du återskapa projektet ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Om du kastar den raderas återställningskopian och dess inspelningar.
 Discard = Kasta
 Recover = Återskapa
+Colours = Färger
+Color Regions by Track Color = Färglägg regioner efter spårfärg
 Move Locators Forward by Cycle Length = Flytta lokatorer framåt med cykellängden
 Move Locators Backward by Cycle Length = Flytta lokatorer bakåt med cykellängden
 Allow Control by Other Programs = Tillåt styrning från andra program
@@ -1063,4 +1065,5 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} upprensad: offset {} / {}, 
 Skimmer: cannot clean this region: {} = Skimmer: kan inte rensa upp den här regionen: {}
 Flex-edited regions cannot be cleaned. = Regioner som redigerats med Flex kan inte rensas upp.
 Notes: {} = Noter: {}
+
 

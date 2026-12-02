@@ -108,6 +108,7 @@ mod tempo_track;
 mod theme;
 mod tidegauge_ui;
 mod tidemark;
+mod tinge;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
@@ -301,8 +302,12 @@ pub struct UiState {
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
+
+    /// View > Show Colors: the colours window (Tinge).
+    pub show_colors: bool,
     /// The track whose Deepwater window is open.
     pub show_deepwater: Option<usize>,
+
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -409,7 +414,11 @@ impl UiState {
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
+
+            show_colors: false,
+
             show_deepwater: None,
+
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -1693,8 +1702,12 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+
+        tinge::show(&ctx, &mut self.project, &mut self.ui);
+
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
         crest::show(&ctx, &mut self.project, &mut self.ui);
+
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);

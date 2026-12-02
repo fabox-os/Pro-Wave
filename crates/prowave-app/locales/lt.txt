@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Ar norite atkurti projektą „{}“
 If you discard it, the recovery copy and its recordings are deleted. = Jei jos atsisakysite, atkūrimo kopija ir jos įrašai bus ištrinti.
 Discard = Atmesti
 Recover = Atkurti
+Colours = Spalvos
+Color Regions by Track Color = Spalvinti regionus takelio spalva
 Move Locators Forward by Cycle Length = Perkelti lokatorius pirmyn per ciklo ilgį
 Move Locators Backward by Cycle Length = Perkelti lokatorius atgal per ciklo ilgį
 Allow Control by Other Programs = Leisti valdyti kitoms programoms
@@ -1063,4 +1065,5 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} išvalyta: poslinkis {} / {
 Skimmer: cannot clean this region: {} = Skimmer: šios srities išvalyti nepavyko: {}
 Flex-edited regions cannot be cleaned. = Flex redaguotų sričių išvalyti negalima.
 Notes: {} = Natų: {}
+
 

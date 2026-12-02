@@ -169,9 +169,15 @@ pub struct RegionParams {
     /// Crossfade with the audio region this one overlaps (Logic: Drag > X-Fade): it fades in
     /// over the overlap while the earlier region fades out, with the region's curve.
     pub crossfade: bool,
+
+    /// The region's own colour (Tinge): it keeps it when its track's colour changes. `None`: the
+    /// track's colour.
+    pub color: Option<Color32>,
+
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
     /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
     pub loop_beats: f32,
+
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the

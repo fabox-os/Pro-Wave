@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Pulihkan proyek “{}” seperti kea
 If you discard it, the recovery copy and its recordings are deleted. = Jika dibuang, salinan pemulihan dan rekamannya akan dihapus.
 Discard = Buang
 Recover = Pulihkan
+Colours = Warna
+Color Regions by Track Color = Warnai Region Sesuai Warna Trek
 Move Locators Forward by Cycle Length = Geser Lokator Maju sepanjang Siklus
 Move Locators Backward by Cycle Length = Geser Lokator Mundur sepanjang Siklus
 Allow Control by Other Programs = Izinkan Kontrol oleh Program Lain
@@ -1063,4 +1065,5 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} dibersihkan: offset {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: region ini tidak dapat dibersihkan: {}
 Flex-edited regions cannot be cleaned. = Region yang diedit dengan Flex tidak dapat dibersihkan.
 Notes: {} = Not: {}
+
 

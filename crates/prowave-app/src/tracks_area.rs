@@ -1936,7 +1936,7 @@ fn draw_take_folder(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        track.color
+        region.params.color.unwrap_or(track.color)
     };
     let fill = if silenced {
         Color32::from_rgb(0x2e, 0x2e, 0x30)
@@ -2138,7 +2138,7 @@ fn draw_region(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        track.color
+        region.params.color.unwrap_or(track.color)
     };
     let body = if recording {
         // The region being recorded is red until the recording stops.
