@@ -153,6 +153,9 @@ const EDIT: &[&str] = &[
     "-",
     "Select All",
     "Deselect All",
+    "Select Similar Regions",
+    "Select Equal Regions",
+    "Select Same Colored Regions",
     "-",
     "Split at Playhead",
     "Join",
@@ -541,6 +544,9 @@ fn show_space_designer(
 /// Whether `label` can be chosen now. Entries that are not implemented yet are greyed out,
 /// so a click never silently does nothing; others are greyed while there is nothing to act on.
 pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
+    if let Some(on) = crate::lookalike::enabled(label, p, s) {
+        return on;
+    }
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
     }
@@ -753,6 +759,9 @@ fn forget_region_selection(s: &mut crate::UiState) {
 
 /// Runs a menu entry (File entries are queued in `UiState::file_cmd` for `App`).
 pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
+    if crate::lookalike::apply(label, p, s) {
+        return;
+    }
     if let Some(lang) = Lang::from_native_name(label) {
         i18n::choose(lang);
         return;
@@ -1497,6 +1506,10 @@ mod tests {
                 "Go to Next Region",
                 "Actual Interface Size",
                 "English (Default)",
+                // Nothing else of the kind may be there to add.
+                "Select Similar Regions",
+                "Select Equal Regions",
+                "Select Same Colored Regions",
             ]
             .contains(&label);
             assert!(
