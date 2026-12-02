@@ -1049,3 +1049,4 @@ Cleaning… = 正在清理…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = 已清理 {}：偏移 {} / {}，爆音 {}，噪声 {}
 Skimmer: cannot clean this region: {} = Skimmer：无法清理此区域：{}
 Flex-edited regions cannot be cleaned. = 使用 Flex 编辑的区域无法清理。
+Notes: {} = 音符：{}

@@ -1049,3 +1049,6 @@ Cleaning… = Räume auf …
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} aufgeräumt: Offset {} / {}, Knackser {}, Rauschen {}
 Skimmer: cannot clean this region: {} = Skimmer: Diese Region lässt sich nicht aufräumen: {}
 Flex-edited regions cannot be cleaned. = Mit Flex bearbeitete Regionen lassen sich nicht aufräumen.
+=======
+Notes: {} = Noten: {}
+

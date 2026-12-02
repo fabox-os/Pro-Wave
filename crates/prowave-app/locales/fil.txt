@@ -1049,3 +1049,4 @@ Cleaning… = Naglilinis…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = Nalinis ang {}: offset {} / {}, mga click {}, ingay {}
 Skimmer: cannot clean this region: {} = Skimmer: hindi malinis ang region na ito: {}
 Flex-edited regions cannot be cleaned. = Hindi malilinis ang mga region na na-edit gamit ang Flex.
+Notes: {} = Nota: {}

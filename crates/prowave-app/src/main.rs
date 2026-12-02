@@ -20,6 +20,7 @@ mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
+mod crest;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
@@ -36,6 +37,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -119,6 +121,7 @@ mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+mod waymarks;
 mod widgets;
 mod window_chrome;
 
@@ -144,8 +147,15 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
+    /// Help > Logic-style Key Commands…: the key list window (Helm).
+    pub show_key_commands: bool,
+
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
+
+    /// The note editor for audio (Crest).
+    pub crest: crest::CrestState,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -304,7 +314,12 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
+            show_key_commands: false,
+
             control_on: semaphore::wanted_at_start(),
+            crest: crest::CrestState::default(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -1393,6 +1408,8 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        helm::handle(&ctx, &mut self.project, &mut self.ui);
+        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1662,6 +1679,7 @@ impl eframe::App for App {
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        crest::show(&ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
@@ -1969,6 +1987,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                 FxKind::FreqShift
             } else {
                 FxKind::AutoPan
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
             };
             let mut insert = Insert::new(kind);
             if kind == FxKind::FreqShift {

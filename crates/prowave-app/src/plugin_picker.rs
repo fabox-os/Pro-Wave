@@ -47,12 +47,13 @@ pub fn category(kind: FxKind) -> &'static str {
     match kind {
         FxKind::Amp => "Amps and Pedals",
         FxKind::Delay => "Delay",
-        FxKind::Overdrive | FxKind::Decimator | FxKind::LoFi => "Distortion",
+        FxKind::Overdrive | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => "Distortion",
         FxKind::Compressor
         | FxKind::MultiComp
         | FxKind::Gate
         | FxKind::Limiter
         | FxKind::FetComp
+        | FxKind::Transient
         | FxKind::VortexPulse => "Dynamics",
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => "EQ",
         FxKind::Filter => "Filter",

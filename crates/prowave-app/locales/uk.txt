@@ -1049,3 +1049,5 @@ Cleaning… = Очищення…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} очищено: зсув {} / {}, клацання {}, шум {}
 Skimmer: cannot clean this region: {} = Skimmer: не вдалося очистити цей регіон: {}
 Flex-edited regions cannot be cleaned. = Регіони, змінені у Flex, не можна очистити.
+Notes: {} = Нот: {}
+

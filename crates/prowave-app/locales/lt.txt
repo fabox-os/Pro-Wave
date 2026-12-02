@@ -1049,3 +1049,4 @@ Cleaning… = Valoma…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} išvalyta: poslinkis {} / {}, spragtelėjimai {}, triukšmas {}
 Skimmer: cannot clean this region: {} = Skimmer: šios srities išvalyti nepavyko: {}
 Flex-edited regions cannot be cleaned. = Flex redaguotų sričių išvalyti negalima.
+Notes: {} = Natų: {}

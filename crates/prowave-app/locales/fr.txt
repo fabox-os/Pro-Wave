@@ -1049,3 +1049,4 @@ Cleaning… = Nettoyage…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} nettoyée : offset {} / {}, clics {}, bruit {}
 Skimmer: cannot clean this region: {} = Skimmer : impossible de nettoyer cette région : {}
 Flex-edited regions cannot be cleaned. = Les régions modifiées avec Flex ne peuvent pas être nettoyées.
+Notes: {} = Notes : {}

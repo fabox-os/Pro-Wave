@@ -1049,3 +1049,4 @@ Cleaning… = Membersihkan…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} dibersihkan: offset {} / {}, klik {}, derau {}
 Skimmer: cannot clean this region: {} = Skimmer: region ini tidak dapat dibersihkan: {}
 Flex-edited regions cannot be cleaned. = Region yang diedit dengan Flex tidak dapat dibersihkan.
+Notes: {} = Not: {}

@@ -1049,3 +1049,4 @@ Cleaning… = Siivotaan…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} siivottu: offset {} / {}, naksahdukset {}, kohina {}
 Skimmer: cannot clean this region: {} = Skimmer: aluetta ei voi siivota: {}
 Flex-edited regions cannot be cleaned. = Flex-muokattuja alueita ei voi siivota.
+Notes: {} = Nuotit: {}

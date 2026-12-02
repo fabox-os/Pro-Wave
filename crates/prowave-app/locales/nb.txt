@@ -1049,3 +1049,4 @@ Cleaning… = Rydder opp…
 Cleaned {}: offset {} / {}, clicks {}, noise {} = {} ryddet: forskyvning {} / {}, klikk {}, støy {}
 Skimmer: cannot clean this region: {} = Skimmer: kan ikke rydde denne regionen: {}
 Flex-edited regions cannot be cleaned. = Regioner redigert med Flex kan ikke ryddes.
+Notes: {} = Noter: {}
