@@ -1035,6 +1035,9 @@ Recover the project "{}" as it was on {}? = Pulihkan proyek “{}” seperti kea
 If you discard it, the recovery copy and its recordings are deleted. = Jika dibuang, salinan pemulihan dan rekamannya akan dihapus.
 Discard = Buang
 Recover = Pulihkan
+Snap to Grid = Tempel ke Kisi
+Snap Regions to Relative Value = Tempel Region ke Nilai Relatif
+Snap Regions to Absolute Value = Tempel Region ke Nilai Absolut
 Shuffle Left within Selection = Geser ke Kiri dalam Pilihan
 Shuffle Right within Selection = Geser ke Kanan dalam Pilihan
 Colours = Warna
@@ -1067,6 +1070,7 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} dibersihkan: offset {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: region ini tidak dapat dibersihkan: {}
 Flex-edited regions cannot be cleaned. = Region yang diedit dengan Flex tidak dapat dibersihkan.
 Notes: {} = Not: {}
+
 
 
 

@@ -1034,6 +1034,9 @@ Recover the project "{}" as it was on {}? = Vuoi recuperare il progetto «{}» c
 If you discard it, the recovery copy and its recordings are deleted. = Se lo scarti, la copia di recupero e le sue registrazioni vengono eliminate.
 Discard = Scarta
 Recover = Recupera
+Snap to Grid = Aggancia alla griglia
+Snap Regions to Relative Value = Aggancia le regioni al valore relativo
+Snap Regions to Absolute Value = Aggancia le regioni al valore assoluto
 Shuffle Left within Selection = Sposta a sinistra nella selezione
 Shuffle Right within Selection = Sposta a destra nella selezione
 Colours = Colori
@@ -1066,5 +1069,6 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} ripulita: offset {} / {}, c
 Skimmer: cannot clean this region: {} = Skimmer: impossibile ripulire questa regione: {}
 Flex-edited regions cannot be cleaned. = Le regioni modificate con Flex non possono essere ripulite.
 Notes: {} = Note: {}
+
 
 

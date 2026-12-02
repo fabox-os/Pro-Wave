@@ -1035,6 +1035,9 @@ Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
 Discard = Hylkää
 Recover = Palauta kopiosta
+Snap to Grid = Kohdista ruudukkoon
+Snap Regions to Relative Value = Kohdista alueet suhteellisesti
+Snap Regions to Absolute Value = Kohdista alueet absoluuttisesti
 Shuffle Left within Selection = Siirrä vasemmalle valinnan sisällä
 Shuffle Right within Selection = Siirrä oikealle valinnan sisällä
 Colours = Värit
@@ -1067,4 +1070,5 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} siivottu: offset {} / {}, n
 Skimmer: cannot clean this region: {} = Skimmer: aluetta ei voi siivota: {}
 Flex-edited regions cannot be cleaned. = Flex-muokattuja alueita ei voi siivota.
 Notes: {} = Nuotit: {}
+
 

@@ -59,6 +59,7 @@ mod midi_in;
 mod midi_out;
 mod mixer;
 mod model;
+mod mooring;
 mod mtc_in;
 mod musical_typing;
 mod native_menu;
