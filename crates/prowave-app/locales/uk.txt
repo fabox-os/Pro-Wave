@@ -1037,4 +1037,17 @@ Discard = Відхилити
 Recover = Відновити
 Allow Control by Other Programs = Дозволити керування іншими програмами
 Soft Square = М'яка прямокутна
+Skimmer = Skimmer
+Select an audio region to clean up. = Виберіть аудіорегіон для очищення.
+Remove DC Offset = Прибрати зсув постійної складової
+Remove Clicks = Прибрати клацання
+Reduce Noise = Зменшити шум
+Reduction = Зниження
+Sensitivity = Чутливість
+Clean Up = Очистити
+Cleaning… = Очищення…
+Cleaned {}: offset {} / {}, clicks {}, noise {} = {} очищено: зсув {} / {}, клацання {}, шум {}
+Skimmer: cannot clean this region: {} = Skimmer: не вдалося очистити цей регіон: {}
+Flex-edited regions cannot be cleaned. = Регіони, змінені у Flex, не можна очистити.
 Notes: {} = Нот: {}
+

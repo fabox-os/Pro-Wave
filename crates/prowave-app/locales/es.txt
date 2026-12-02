@@ -1037,4 +1037,17 @@ Discard = Descartar
 Recover = Recuperar
 Allow Control by Other Programs = Permitir el control por otros programas
 Soft Square = Cuadrada suave
+Skimmer = Skimmer
+Select an audio region to clean up. = Selecciona una región de audio para limpiarla.
+Remove DC Offset = Quitar desfase de CC
+Remove Clicks = Quitar chasquidos
+Reduce Noise = Reducir ruido
+Reduction = Reducción
+Sensitivity = Sensibilidad
+Clean Up = Limpiar
+Cleaning… = Limpiando…
+Cleaned {}: offset {} / {}, clicks {}, noise {} = {} limpiada: desfase {} / {}, chasquidos {}, ruido {}
+Skimmer: cannot clean this region: {} = Skimmer: no se puede limpiar esta región: {}
+Flex-edited regions cannot be cleaned. = Las regiones editadas con Flex no se pueden limpiar.
 Notes: {} = Notas: {}
+

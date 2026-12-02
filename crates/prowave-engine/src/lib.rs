@@ -45,6 +45,7 @@ mod routing;
 pub mod sample_file;
 pub mod sampler;
 mod sf2;
+pub mod skimmer;
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux", windows)),
     allow(dead_code)

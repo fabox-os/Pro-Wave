@@ -90,6 +90,7 @@ mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
 mod signature_track;
+mod skimmer_ui;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
@@ -283,6 +284,8 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
+    /// Window > Skimmer: cleans up the selected audio region.
+    pub skimmer: skimmer_ui::Skimmer,
     pub shelf: shelf_ui::Shelf,
     pub capstone: capstone_ui::Capstone,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
@@ -389,6 +392,7 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
+            skimmer: skimmer_ui::Skimmer::default(),
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
@@ -1538,6 +1542,7 @@ impl eframe::App for App {
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         shelf_ui::show(&ctx, p, s);
+        skimmer_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
@@ -1976,6 +1981,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
+        "skimmer" => app.ui.skimmer.open = true,
+        "tideswing" | "riptide" => {
+            let kind = if kind == "riptide" {
+                FxKind::FreqShift
+            } else {
+                FxKind::AutoPan
         "tideswing" | "riptide" | "breakwater" | "whitecap" => {
             let kind = match kind {
                 "riptide" => FxKind::FreqShift,
