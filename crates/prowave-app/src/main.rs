@@ -80,6 +80,7 @@ mod recorder;
 mod redraw;
 mod region_edit;
 mod rex_import;
+mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
 mod score;
@@ -305,6 +306,11 @@ pub struct UiState {
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
+    /// The track whose Deepwater window is open.
+    pub show_deepwater: Option<usize>,
+    /// Ripplegrid: the step grid over the selected track's Drum Machine.
+    pub ripple: ripplegrid::RippleState,
+
 
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
@@ -417,6 +423,10 @@ impl UiState {
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
+
+            show_deepwater: None,
+            ripple: ripplegrid::RippleState::default(),
+
 
             show_colors: false,
 
@@ -1705,6 +1715,8 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        ripplegrid::show(&ctx, &mut self.project, &mut self.ui);
 
         tinge::show(&ctx, &mut self.project, &mut self.ui);
 

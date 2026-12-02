@@ -1031,6 +1031,7 @@ Sample Library = Biblioteca de samples
 Edit Deepwater… = Editar Deepwater…
 Remove Deepwater = Quitar Deepwater
 Choose One-Shot… = Elegir One-Shot…
+Ripplegrid = Ripplegrid
 Recover the project "{}" as it was on {}? = ¿Quieres recuperar el proyecto «{}» tal como estaba el {}?
 If you discard it, the recovery copy and its recordings are deleted. = Si la descartas, se eliminarán la copia de recuperación y sus grabaciones.
 Discard = Descartar
