@@ -71,12 +71,13 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::Gate
         | FxKind::Limiter
         | FxKind::FetComp
+        | FxKind::Transient
         | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
         FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => {
             (Family::Time, "Time", TIME_BLUE)
         }
-        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi => {
+        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => {
             (Family::Drive, "Drive", DRIVE_RUST)
         }
         FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
@@ -790,7 +791,9 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         | FxKind::LoFi
         | FxKind::VortexPulse
         | FxKind::AutoPan
-        | FxKind::FreqShift => {}
+        | FxKind::FreqShift
+        | FxKind::SoftClip
+        | FxKind::Transient => {}
     }
 }
 

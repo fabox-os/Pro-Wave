@@ -11,6 +11,7 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod analysis;
+pub mod breakwater;
 pub mod capstone;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
@@ -44,6 +45,7 @@ mod routing;
 pub mod sample_file;
 pub mod sampler;
 mod sf2;
+pub mod skimmer;
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux", windows)),
     allow(dead_code)
@@ -62,6 +64,7 @@ mod triple;
 pub mod vortex_pulse;
 #[cfg(windows)]
 mod wasapi;
+pub mod whitecap;
 
 pub use crate::analysis::{tempo_curve, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE};
 #[cfg(not(target_arch = "wasm32"))]

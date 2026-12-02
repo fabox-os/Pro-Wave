@@ -21,6 +21,7 @@ mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
+mod crest;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
@@ -37,6 +38,7 @@ mod graphics;
 mod groove;
 mod group_editor;
 mod groups;
+mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -89,6 +91,7 @@ mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
 mod signature_track;
+mod skimmer_ui;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
@@ -120,6 +123,7 @@ mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+mod waymarks;
 mod widgets;
 mod window_chrome;
 
@@ -145,8 +149,15 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
+
+    /// Help > Logic-style Key Commands…: the key list window (Helm).
+    pub show_key_commands: bool,
+
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
+
+    /// The note editor for audio (Crest).
+    pub crest: crest::CrestState,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -279,6 +290,8 @@ pub struct UiState {
     pub tidegauge: tidegauge_ui::Tidegauge,
     /// Window > Chartroom: find a command and run it.
     pub chartroom: chartroom::Chartroom,
+    /// Window > Skimmer: cleans up the selected audio region.
+    pub skimmer: skimmer_ui::Skimmer,
     pub shelf: shelf_ui::Shelf,
     pub capstone: capstone_ui::Capstone,
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
@@ -307,7 +320,12 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
+
+            show_key_commands: false,
+
             control_on: semaphore::wanted_at_start(),
+            crest: crest::CrestState::default(),
+
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -382,6 +400,8 @@ impl UiState {
             lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
             chartroom: chartroom::Chartroom::default(),
+
+            skimmer: skimmer_ui::Skimmer::default(),
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
@@ -1397,6 +1417,8 @@ impl eframe::App for App {
             self.ui.file_cmd = Some(cmd);
         }
         menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        helm::handle(&ctx, &mut self.project, &mut self.ui);
+        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1531,6 +1553,7 @@ impl eframe::App for App {
         tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
         chartroom::show(&ctx, p, s);
         shelf_ui::show(&ctx, p, s);
+        skimmer_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
@@ -1667,6 +1690,7 @@ impl eframe::App for App {
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
+        crest::show(&ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
         self.show_save_prompt(&ctx);
@@ -1968,17 +1992,27 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
+
         "tidegauge" => app.ui.tidegauge.open = true,
         // The Chartroom with "mix" typed.
         "chartroom" => {
             chartroom::toggle(&mut app.ui.chartroom);
             app.ui.chartroom.type_for_picture("mix");
         }
+
+        "skimmer" => app.ui.skimmer.open = true,
+
         "tideswing" | "riptide" => {
             let kind = if kind == "riptide" {
                 FxKind::FreqShift
             } else {
                 FxKind::AutoPan
+        "tideswing" | "riptide" | "breakwater" | "whitecap" => {
+            let kind = match kind {
+                "riptide" => FxKind::FreqShift,
+                "breakwater" => FxKind::SoftClip,
+                "whitecap" => FxKind::Transient,
+                _ => FxKind::AutoPan,
             };
             let mut insert = Insert::new(kind);
             if kind == FxKind::FreqShift {

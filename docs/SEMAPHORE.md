@@ -108,7 +108,7 @@ After `events.subscribe` the app pushes lines without an `id`:
 | `tracks` | any track's name, colour, level, pan, mute or solo changes | `{"tracks": [ … ]}` |
 | `meters` | the levels change | `{"master": [left, right], "tracks": [[left, right], …]}` (linear, 1.0 is full scale) |
 
-A client gets the current event for a topic right after it subscribes. Events can arrive at any time, even before the answer to the request that subscribed; tell them apart from answers by the `event` key (answers have an `id`). An event is sent only when
+A client gets the current event for a topic right after it subscribes. The answer to a request is always written before any event that follows from it; still, events can arrive at any time between other answers, so tell them apart from answers by the `event` key (answers have an `id`). An event is sent only when
 it differs from the last one, and **at most 20 a second per topic**, so a client that cannot keep
 up cannot be flooded. A client that cannot be written to is dropped.
 
@@ -122,6 +122,28 @@ If the app ends without closing (a crash, or it is killed), `semaphore.json` can
 
 A program that only **talks this protocol** is its own program, outside Pro Wave; it can live in
 any repository under any licence it chooses.
+
+## signalman, a command-line client
+
+`signalman` (the `prowave-signalman` crate in this repository) is a small program that talks the
+protocol above from a terminal or a script: it reads `semaphore.json`, connects, authenticates and
+makes the request. It is an ordinary Semaphore client; everything it does, any other program can do
+the same way.
+
+```
+signalman ping                       signalman state
+signalman play                       signalman stop
+signalman locate --bar 3             signalman locate --beat 8.5
+signalman track 2 --volume -6.5 --pan 0.25 --mute      (a number, or the track's name)
+signalman menu "Go to Beginning"     signalman call track.set '{"track":"Vox","solo":true}'
+signalman watch transport meters     (prints events, one JSON object a line, until stopped)
+```
+
+Answers are printed as JSON (`--compact` for one line). The exit status is 0 when the request was
+done, 1 when Pro Wave refused it (the message is printed to the error output), and 2 for anything else
+(a wrong command line, no `semaphore.json`, nothing listening). `--info FILE` reads another
+`semaphore.json`; `--port` and `--token` together connect without the file. Build it with
+`cargo build --release -p prowave-signalman`.
 
 ## What is not here yet
 

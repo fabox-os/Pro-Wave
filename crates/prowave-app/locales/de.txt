@@ -1048,3 +1048,18 @@ Correlation = Korrelation
 Reset Peaks = Spitzen zurücksetzen
 Type a command… = Befehl eingeben …
 Soft Square = Weiches Rechteck
+Skimmer = Skimmer
+Select an audio region to clean up. = Wähle eine Audioregion zum Aufräumen.
+Remove DC Offset = DC-Offset entfernen
+Remove Clicks = Knackser entfernen
+Reduce Noise = Rauschen reduzieren
+Reduction = Reduktion
+Sensitivity = Empfindlichkeit
+Clean Up = Aufräumen
+Cleaning… = Räume auf …
+Cleaned {}: offset {} / {}, clicks {}, noise {} = {} aufgeräumt: Offset {} / {}, Knackser {}, Rauschen {}
+Skimmer: cannot clean this region: {} = Skimmer: Diese Region lässt sich nicht aufräumen: {}
+Flex-edited regions cannot be cleaned. = Mit Flex bearbeitete Regionen lassen sich nicht aufräumen.
+=======
+Notes: {} = Noten: {}
+
