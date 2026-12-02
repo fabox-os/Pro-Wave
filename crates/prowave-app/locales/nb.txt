@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Vil du gjenopprette prosjektet Â«{}Â
 If you discard it, the recovery copy and its recordings are deleted. = Hvis du forkaster den, slettes gjenopprettingskopien og opptakene i den.
 Discard = Forkast
 Recover = Gjenopprett
+Move Locators Forward by Cycle Length = Flytt lokatorer fremover med sykluslengden
+Move Locators Backward by Cycle Length = Flytt lokatorer bakover med sykluslengden
 Allow Control by Other Programs = Tillat styring fra andre programmer
 Tidegauge = Tidegauge
 Chartroom = Chartroom
@@ -1061,3 +1063,4 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} ryddet: forskyvning {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: kan ikke rydde denne regionen: {}
 Flex-edited regions cannot be cleaned. = Regioner redigert med Flex kan ikke ryddes.
 Notes: {} = Noter: {}
+

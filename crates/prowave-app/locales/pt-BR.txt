@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Deseja recuperar o projeto “{}” 
 If you discard it, the recovery copy and its recordings are deleted. = Se você descartá-la, a cópia de recuperação e as gravações dela serão apagadas.
 Discard = Descartar
 Recover = Recuperar
+Move Locators Forward by Cycle Length = Mover localizadores para a frente pelo comprimento do ciclo
+Move Locators Backward by Cycle Length = Mover localizadores para trás pelo comprimento do ciclo
 Allow Control by Other Programs = Permitir controle por outros programas
 Tidegauge = Tidegauge
 Chartroom = Chartroom
@@ -1061,3 +1063,4 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} limpa: offset {} / {}, cliq
 Skimmer: cannot clean this region: {} = Skimmer: não foi possível limpar esta região: {}
 Flex-edited regions cannot be cleaned. = Regiões editadas com Flex não podem ser limpas.
 Notes: {} = Notas: {}
+

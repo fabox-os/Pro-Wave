@@ -1035,6 +1035,8 @@ Recover the project "{}" as it was on {}? = Haluatko palauttaa projektin ”{}�
 If you discard it, the recovery copy and its recordings are deleted. = Jos hylkäät sen, palautuskopio ja sen äänitykset poistetaan.
 Discard = Hylkää
 Recover = Palauta kopiosta
+Move Locators Forward by Cycle Length = Siirrä paikantimia eteenpäin kierron pituuden verran
+Move Locators Backward by Cycle Length = Siirrä paikantimia taaksepäin kierron pituuden verran
 Allow Control by Other Programs = Salli muiden ohjelmien ohjaus
 Tidegauge = Tidegauge
 Chartroom = Chartroom
@@ -1061,3 +1063,4 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} siivottu: offset {} / {}, n
 Skimmer: cannot clean this region: {} = Skimmer: aluetta ei voi siivota: {}
 Flex-edited regions cannot be cleaned. = Flex-muokattuja alueita ei voi siivota.
 Notes: {} = Nuotit: {}
+

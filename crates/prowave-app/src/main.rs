@@ -123,7 +123,11 @@ mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+
+mod whirlpool;
+
 mod waymarks;
+
 mod widgets;
 mod window_chrome;
 
