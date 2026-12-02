@@ -1059,6 +1059,7 @@ True Peak = Pico verdadeiro
 Peak = Pico
 Correlation = Correlação
 Reset Peaks = Redefinir picos
+K-Scale = Escala K
 Type a command… = Digite um comando…
 Soft Square = Quadrada suave
 Skimmer = Skimmer

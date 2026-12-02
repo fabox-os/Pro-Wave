@@ -1059,6 +1059,7 @@ True Peak = Puncak sebenarnya
 Peak = Puncak
 Correlation = Korelasi
 Reset Peaks = Atur ulang puncak
+K-Scale = Skala K
 Type a command… = Ketik perintah…
 Soft Square = Persegi lembut
 Skimmer = Skimmer

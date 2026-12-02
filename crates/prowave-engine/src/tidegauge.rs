@@ -49,6 +49,9 @@ pub struct Reading {
     pub true_peak: f32,
     /// Phase correlation of the two sides, -1 to +1.
     pub correlation: f32,
+    /// Average level of each side over the last 600 ms, in dB: a full-scale sine reads 0, which
+    /// is where the K-scales (K-12, K-14, K-20) put their own zero 12, 14 or 20 dB lower.
+    pub rms: [f32; 2],
 }
 
 /// One biquad stage (transposed direct form II).
@@ -238,6 +241,9 @@ pub struct Tidegauge {
     /// Running averages of l·l, r·r and l·r, with the weight each new sample gets.
     sums: [f64; 3],
     follow: f64,
+    /// Running mean square of each side over about 600 ms, and the weight a new sample gets.
+    squares: [f64; 2],
+    rms_follow: f64,
     scope: Vec<[f32; 2]>,
     scope_at: usize,
     scope_every: usize,
@@ -265,6 +271,8 @@ impl Tidegauge {
             taps: between_taps(),
             sums: [0.0; 3],
             follow: 1.0 - (-1.0 / (0.3 * rate)).exp(),
+            squares: [0.0; 2],
+            rms_follow: 1.0 - (-1.0 / (0.6 * rate)).exp(),
             scope: vec![[0.0; 2]; SCOPE_POINTS],
             scope_at: 0,
             scope_every: ((rate / 16_000.0) as usize).max(1),
@@ -289,6 +297,9 @@ impl Tidegauge {
         let (l, r) = (sane(l), sane(r));
         self.peak[0] = self.peak[0].max(l.abs());
         self.peak[1] = self.peak[1].max(r.abs());
+        for (square, x) in self.squares.iter_mut().zip([l, r]) {
+            *square += self.rms_follow * (f64::from(x) * f64::from(x) - *square);
+        }
         let top = self.between[0]
             .push(l, &self.taps)
             .max(self.between[1].push(r, &self.taps));
@@ -377,6 +388,14 @@ impl Tidegauge {
             peak: [db(self.peak[0]), db(self.peak[1])],
             true_peak: db(self.true_peak),
             correlation,
+            rms: self.squares.map(|m| {
+                // A full-scale sine has a mean square of 1/2; that is the zero of the scale.
+                if m > 1e-12 {
+                    ((10.0 * (2.0 * m).log10()) as f32).max(FLOOR)
+                } else {
+                    FLOOR
+                }
+            }),
         }
     }
 
@@ -444,6 +463,29 @@ mod tests {
         // -20 dBFS peak in both sides: -20 LUFS.
         let r = g.reading();
         assert!((r.momentary + 20.0).abs() < 0.15, "{r:?}");
+    }
+
+    #[test]
+    fn a_full_scale_sine_reads_zero_on_the_rms_scale_and_square_waves_read_three_more() {
+        let mut g = Tidegauge::new(48_000);
+        let s = sine(&g, 997.0, 1.0);
+        feed(&mut g, 4.0, |i| (s(i), 0.5 * s(i)));
+        let r = g.reading();
+        assert!(
+            r.rms[0].abs() < 0.1 && (r.rms[1] + 6.02).abs() < 0.1,
+            "{r:?}"
+        );
+        let mut g = Tidegauge::new(48_000);
+        feed(&mut g, 4.0, |i| {
+            if i % 100 < 50 {
+                (1.0, -1.0)
+            } else {
+                (-1.0, 1.0)
+            }
+        });
+        assert!((g.reading().rms[0] - 3.01).abs() < 0.1);
+        g.reset();
+        assert_eq!(g.reading().rms, [FLOOR, FLOOR]);
     }
 
     #[test]

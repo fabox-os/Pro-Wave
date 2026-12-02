@@ -1059,6 +1059,7 @@ True Peak = ट्रू पीक
 Peak = पीक
 Correlation = सहसंबंध
 Reset Peaks = पीक रीसेट करें
+K-Scale = K-स्केल
 Type a command… = कमांड लिखें…
 Soft Square = मुलायम वर्ग तरंग
 Skimmer = Skimmer

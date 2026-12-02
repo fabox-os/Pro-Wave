@@ -1059,6 +1059,7 @@ True Peak = Tunay na tugatog
 Peak = Tugatog
 Correlation = Ugnayan
 Reset Peaks = I-reset ang mga tugatog
+K-Scale = K-Scale
 Type a command… = Mag-type ng utos…
 Soft Square = Malambot na parisukat
 Skimmer = Skimmer
