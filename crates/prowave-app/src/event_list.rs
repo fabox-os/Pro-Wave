@@ -11,7 +11,7 @@ use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
 
 pub const WIDTH: f32 = 330.0;
-const ROW_H: f32 = 17.5;
+pub(crate) const ROW_H: f32 = 17.5;
 const TICKS_PER_BEAT: i64 = 960;
 const TICKS_PER_DIVISION: i64 = 240;
 
@@ -30,6 +30,8 @@ pub struct ListView {
     pub scroll: f32,
     /// Logic's Catch Playhead: the list follows the playhead while the song plays.
     pub follow: bool,
+    /// The tab shown: the Event list, or the Marker list (Waymarks).
+    pub markers: bool,
 }
 
 impl Default for ListView {
@@ -37,6 +39,7 @@ impl Default for ListView {
         Self {
             scroll: 0.0,
             follow: true,
+            markers: false,
         }
     }
 }
@@ -160,7 +163,7 @@ fn position_parts(beats: f64, bpb: f64) -> ([i64; 3], i64) {
 }
 
 /// [`position_parts`] for a position in the song: bars have the length of their signature.
-fn position_in(p: &Project, beats: f64) -> ([i64; 3], i64) {
+pub(crate) fn position_in(p: &Project, beats: f64) -> ([i64; 3], i64) {
     let bar0 = p.beats_to_bar(beats).floor();
     let (mut parts, tick) = position_parts(beats - p.bar_to_beats(bar0), p.bar_len(bar0 as u32));
     parts[0] += bar0 as i64;
@@ -168,7 +171,7 @@ fn position_in(p: &Project, beats: f64) -> ([i64; 3], i64) {
 }
 
 /// A length as Logic shows it: bars, beats, divisions and ticks, all counted from zero.
-fn length_parts(len: f64, bpb: f64) -> [i64; 4] {
+pub(crate) fn length_parts(len: f64, bpb: f64) -> [i64; 4] {
     let total = (len * TICKS_PER_BEAT as f64).round().max(0.0) as i64;
     let per_bar = ((bpb * TICKS_PER_BEAT as f64).round() as i64).max(1);
     let rem = total % per_bar;
@@ -303,20 +306,32 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let tab_w = area.width() / tabs.len() as f32;
     for (i, label) in tabs.iter().enumerate() {
         let r = Rect::from_min_size(pos2(area.left() + i as f32 * tab_w, y), vec2(tab_w, 26.0));
-        g.rect_filled(r, 0.0, if i == 0 { TAB_ON } else { TAB_OFF });
+        // The Event and Marker tabs work; the other two are drawn only.
+        let on = (i == 0 && !s.lists.markers) || (i == 1 && s.lists.markers);
+        if i < 2 {
+            let resp = ui.interact(
+                r,
+                egui::Id::unique(("event_list", "tab", i)),
+                Sense::click(),
+            );
+            if resp.clicked() {
+                s.lists.markers = i == 1;
+            }
+        }
+        g.rect_filled(r, 0.0, if on { TAB_ON } else { TAB_OFF });
         g.text(
             r.center(),
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(12.0),
-            if i == 0 {
-                TEXT
-            } else {
-                Color32::from_gray(0xb4)
-            },
+            if on { TEXT } else { Color32::from_gray(0xb4) },
         );
     }
     y += 26.0;
+    if s.lists.markers {
+        crate::waymarks::show(ui, p, area, y);
+        return;
+    }
 
     // Toolbar: back, Edit / Functions / View, Catch Playhead.
     let bar = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 28.0));

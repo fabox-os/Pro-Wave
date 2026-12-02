@@ -1028,9 +1028,46 @@ Only the first {} samples are listed. = Показано лише перші {} 
 Put {} samples on the pads of {} = {} семплів покладено на педи {}
 {} could not be read = Не вдалося прочитати: {}
 Sample Library = Бібліотека семплів
+Edit Deepwater… = Редагувати Deepwater…
+Remove Deepwater = Прибрати Deepwater
+Choose One-Shot… = Вибрати One-Shot…
 Recover the project "{}" as it was on {}? = Відновити проєкт «{}» у стані на {}?
 If you discard it, the recovery copy and its recordings are deleted. = Якщо відхилити, копію для відновлення та її записи буде видалено.
 Discard = Відхилити
 Recover = Відновити
 Shuffle Left within Selection = Зсунути вліво в межах виділення
 Shuffle Right within Selection = Зсунути вправо в межах виділення
+Colours = Кольори
+Color Regions by Track Color = Забарвити регіони кольором доріжки
+Move Locators Forward by Cycle Length = Посунути локатори вперед на довжину циклу
+Move Locators Backward by Cycle Length = Посунути локатори назад на довжину циклу
+Allow Control by Other Programs = Дозволити керування іншими програмами
+Tidegauge = Tidegauge
+Chartroom = Chartroom
+Momentary = Миттєвий
+Short-term = Короткочасний
+Integrated = Інтегрований
+Loudness Range = Діапазон гучності
+True Peak = Справжній пік
+Peak = Пік
+Correlation = Кореляція
+Reset Peaks = Скинути піки
+Type a command… = Введіть команду…
+Soft Square = М'яка прямокутна
+Skimmer = Skimmer
+Select an audio region to clean up. = Виберіть аудіорегіон для очищення.
+Remove DC Offset = Прибрати зсув постійної складової
+Remove Clicks = Прибрати клацання
+Reduce Noise = Зменшити шум
+Reduction = Зниження
+Sensitivity = Чутливість
+Clean Up = Очистити
+Cleaning… = Очищення…
+Cleaned {}: offset {} / {}, clicks {}, noise {} = {} очищено: зсув {} / {}, клацання {}, шум {}
+Skimmer: cannot clean this region: {} = Skimmer: не вдалося очистити цей регіон: {}
+Flex-edited regions cannot be cleaned. = Регіони, змінені у Flex, не можна очистити.
+Notes: {} = Нот: {}
+
+
+
+
