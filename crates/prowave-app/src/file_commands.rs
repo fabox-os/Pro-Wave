@@ -470,6 +470,7 @@ pub(crate) mod tests {
         let project = Project::demo();
         App {
             saved: content(&project),
+            semaphore: crate::semaphore::Semaphore::default(),
             tidemark: crate::tidemark::Tidemark::off(),
             history: crate::undo::History::new(&project),
             project,
