@@ -367,6 +367,9 @@ pub enum Command {
     /// Every finished frame (the master mix, after the master fader) goes into this sink, for
     /// a bounce; a full ring drops the frame and counts it. `None` stops capturing.
     SetCapture(Option<CaptureSink>),
+    /// A second listener to the same master frames, for the Tidegauge window; it never
+    /// disturbs a bounce. `None` stops it.
+    SetTidegaugeTap(Option<CaptureSink>),
     /// The live input, for monitoring. Replaces the one before.
     SetInput(Option<Box<InputFeed>>),
     /// The tracks that hear their input now (the first `count` of `tracks`).
@@ -847,6 +850,7 @@ pub struct EngineCore {
     input: Option<Box<InputFeed>>,
     /// Where the finished master frames go while a bounce is running.
     capture: Option<CaptureSink>,
+    tide_tap: Option<CaptureSink>,
     /// Offline rendering: not in real time, so clips and plug-ins wait for their data (see
     /// [`EngineCore::set_offline`]).
     offline: bool,
@@ -1006,6 +1010,7 @@ impl EngineCore {
             count_step: 1,
             input: None,
             capture: None,
+            tide_tap: None,
             offline: false,
             monitors: [MonitorTrack::default(); MAX_MONITORS],
             monitor_count: 0,
@@ -1712,6 +1717,11 @@ impl EngineCore {
                 }
                 Command::SetCapture(sink) => {
                     if let Some(old) = std::mem::replace(&mut self.capture, sink) {
+                        let _ = self.trash.push(Garbage::Capture(Box::new(old)));
+                    }
+                }
+                Command::SetTidegaugeTap(sink) => {
+                    if let Some(old) = std::mem::replace(&mut self.tide_tap, sink) {
                         let _ = self.trash.push(Garbage::Capture(Box::new(old)));
                     }
                 }
@@ -2443,6 +2453,11 @@ impl EngineCore {
             if let Some(capture) = self.capture.as_mut() {
                 if capture.frames.push([l, r]).is_err() {
                     capture.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            if let Some(tap) = self.tide_tap.as_mut() {
+                if tap.frames.push([l, r]).is_err() {
+                    tap.dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
             // Render events at the current sample position, then advance to the next one.
@@ -4637,6 +4652,37 @@ mod tests {
         }
         assert_eq!(after, 0);
         assert_eq!(dropped.load(Ordering::Relaxed), 0, "nothing was lost");
+    }
+
+    #[test]
+    fn the_tidegauge_tap_hears_the_master_beside_a_bounce() {
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx.push(Command::Play).is_ok());
+        let (frames, mut heard) = rtrb::RingBuffer::<[f32; 2]>::new(4096);
+        let sink = CaptureSink {
+            frames,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        assert!(tx.push(Command::SetTidegaugeTap(Some(sink))).is_ok());
+        let (frames, mut bounced) = rtrb::RingBuffer::<[f32; 2]>::new(4096);
+        let sink = CaptureSink {
+            frames,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        assert!(tx.push(Command::SetCapture(Some(sink))).is_ok());
+        let mut out = vec![0.0; 2 * 256];
+        e.process(&mut out);
+        let (mut a, mut b) = (0, 0);
+        while heard.pop().is_ok() {
+            a += 1;
+        }
+        while bounced.pop().is_ok() {
+            b += 1;
+        }
+        assert_eq!((a, b), (256, 256), "both hear every frame");
+        assert!(tx.push(Command::SetTidegaugeTap(None)).is_ok());
+        e.process(&mut out);
+        assert!(heard.pop().is_err(), "a stopped tap hears no more");
     }
 
     #[test]

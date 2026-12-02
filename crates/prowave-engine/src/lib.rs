@@ -58,6 +58,7 @@ mod slipstream_wasapi;
 mod soundfont;
 mod synth;
 mod tempo_map;
+pub mod tidegauge;
 pub mod tideswing;
 mod triple;
 pub mod vortex_pulse;

@@ -15,6 +15,7 @@ mod bench;
 mod bounce;
 mod capstone_ui;
 mod channel_eq_ui;
+mod chartroom;
 mod chorus_ui;
 mod clock_follow;
 mod clock_in;
@@ -105,6 +106,7 @@ mod takes;
 mod tape_delay_ui;
 mod tempo_track;
 mod theme;
+mod tidegauge_ui;
 mod tidemark;
 mod tooltips;
 mod track_dialogs;
@@ -284,6 +286,10 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
+    /// Window > Tidegauge: the loudness of the mix.
+    pub tidegauge: tidegauge_ui::Tidegauge,
+    /// Window > Chartroom: find a command and run it.
+    pub chartroom: chartroom::Chartroom,
     /// Window > Skimmer: cleans up the selected audio region.
     pub skimmer: skimmer_ui::Skimmer,
     pub shelf: shelf_ui::Shelf,
@@ -392,6 +398,9 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
+            tidegauge: tidegauge_ui::Tidegauge::default(),
+            chartroom: chartroom::Chartroom::default(),
+
             skimmer: skimmer_ui::Skimmer::default(),
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
@@ -1541,6 +1550,8 @@ impl eframe::App for App {
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
+        tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
+        chartroom::show(&ctx, p, s);
         shelf_ui::show(&ctx, p, s);
         skimmer_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
@@ -1981,7 +1992,16 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.lantern.open = true;
             lantern::demo();
         }
+
+        "tidegauge" => app.ui.tidegauge.open = true,
+        // The Chartroom with "mix" typed.
+        "chartroom" => {
+            chartroom::toggle(&mut app.ui.chartroom);
+            app.ui.chartroom.type_for_picture("mix");
+        }
+
         "skimmer" => app.ui.skimmer.open = true,
+
         "tideswing" | "riptide" => {
             let kind = if kind == "riptide" {
                 FxKind::FreqShift
