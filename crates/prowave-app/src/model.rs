@@ -169,9 +169,15 @@ pub struct RegionParams {
     /// Crossfade with the audio region this one overlaps (Logic: Drag > X-Fade): it fades in
     /// over the overlap while the earlier region fades out, with the region's curve.
     pub crossfade: bool,
+
     /// The region's own colour (Tinge): it keeps it when its track's colour changes. `None`: the
     /// track's colour.
     pub color: Option<Color32>,
+
+    /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
+    /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
+    pub loop_beats: f32,
+
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the
@@ -777,6 +783,9 @@ pub struct Track {
     /// The physically modelled Electric Piano the track plays instead of its synth patch or
     /// SoundFont (it wins over a SoundFont).
     pub epiano: Option<EPianoUse>,
+    /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
+    /// SoundFont).
+    pub deepwater: Option<DeepwaterUse>,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
@@ -802,6 +811,23 @@ impl SamplerUse {
         Self {
             source,
             params: prowave_engine::sampler::defaults(),
+        }
+    }
+}
+
+/// Deepwater on a track: the one-shot it plays (none: the synthesized voice) and its dials (see
+/// `prowave_engine::deepwater::DEEPWATER_PARAMS`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepwaterUse {
+    pub sample: Option<String>,
+    pub params: [f32; prowave_engine::deepwater::PARAMS],
+}
+
+impl Default for DeepwaterUse {
+    fn default() -> Self {
+        Self {
+            sample: None,
+            params: prowave_engine::deepwater::defaults(),
         }
     }
 }
@@ -881,6 +907,7 @@ impl Track {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             midi_channel: 1,
@@ -992,6 +1019,9 @@ pub struct Project {
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
     pub markers: Vec<Marker>,
+    /// The region held with the Solo tool: while it is set only that region is heard (not saved,
+    /// not an undo step; see `spotlight.rs`).
+    pub spotlight: Option<(usize, usize)>,
     /// Time signature of the first bar. Later changes are in `sig_changes`.
     pub sig: (u8, u8),
     /// Signature track: signature changes after bar 1, sorted by bar (see
@@ -1108,6 +1138,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1177,6 +1208,7 @@ impl Project {
             soundfont: None,
             sampler: None,
             epiano: None,
+            deepwater: None,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1280,6 +1312,7 @@ impl Project {
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
+            spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,
             smpte_start: [1, 0, 0, 0],
@@ -1583,6 +1616,31 @@ impl Project {
     /// Where a region ends, in quarter notes.
     pub fn region_end_beats(&self, r: &Region) -> f64 {
         self.bar_to_beats(r.start_bar as f64 - 1.0 + r.len_bars as f64)
+    }
+
+    /// Where a region's loop ends, in quarter notes: its own end when it does not loop.
+    pub fn region_loop_end_beats(&self, r: &Region) -> f64 {
+        self.region_end_beats(r) + f64::from(r.params.loop_beats.max(0.0))
+    }
+
+    /// The repeats of a looped region, each as the beat it starts at and how long of it plays in
+    /// quarter notes: whole copies, then a shorter last one when the loop ends part way through
+    /// a copy. Empty when the region does not loop.
+    pub fn loop_repeats(&self, r: &Region) -> Vec<(f64, f64)> {
+        const MOST: usize = 4096;
+        let len = self.region_len_beats(r);
+        let total = f64::from(r.params.loop_beats.max(0.0));
+        let mut out = Vec::new();
+        if len <= 1e-6 || total <= 1e-6 {
+            return out;
+        }
+        let start = self.region_start_beats(r);
+        let mut done = 0.0;
+        while total - done > 1e-6 && out.len() < MOST {
+            out.push((start + len + done, len.min(total - done)));
+            done += len;
+        }
+        out
     }
 
     /// How long a region is, in quarter notes.

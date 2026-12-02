@@ -507,6 +507,10 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             sampler: t.sampler.as_ref().map(sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
             drums: t.drums.as_ref().map(drums_doc),
+            deepwater: t.deepwater.as_ref().map(|d| prowave_project::DeepwaterDoc {
+                sample: d.sample.clone().unwrap_or_default(),
+                params: d.params.to_vec(),
+            }),
             icon: t.icon.map(|k| k.name().to_string()),
             input: match t.input {
                 InputSource::Mono(c) | InputSource::Stereo(c) => c,
@@ -638,7 +642,11 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     fade_curve: curve_name(r.params.fade_curve).into(),
                     reverse: r.params.reverse,
                     crossfade: r.params.crossfade,
+
                     color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
+
+                    loop_beats: r.params.loop_beats,
+
                     pattern: match r.generated.as_ref().map(|g| &g.source) {
                         Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
                         _ => None,
@@ -906,9 +914,13 @@ pub fn from_doc_by(
                     fade_curve: curve_from_name(&r.fade_curve),
                     reverse: r.reverse,
                     crossfade: r.crossfade,
+
                     color: r
                         .color
                         .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
+
+                    loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
+
                 },
             };
             // A take folder's notes are what its comp plays.
@@ -955,6 +967,10 @@ pub fn from_doc_by(
             sampler: sampler_of(t),
             epiano: epiano_of(t),
             drums: drums_of(t),
+            deepwater: t.deepwater.as_ref().map(|d| crate::model::DeepwaterUse {
+                sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
+                params: prowave_engine::deepwater::clamp(&d.params),
+            }),
             icon: t
                 .icon
                 .as_deref()
@@ -1343,6 +1359,9 @@ fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
 
 /// The Electric Piano a saved track plays: its dials, put into range (missing ones start at
 /// their defaults).
+/// The longest loop a region takes from a project file, in quarter notes (1024 bars of 4/4).
+const MAX_LOOP_BEATS: f32 = 4096.0;
+
 fn epiano_of(t: &TrackDoc) -> Option<crate::model::EPianoUse> {
     let saved = t.epiano.as_ref()?;
     let mut params = prowave_engine::epiano::defaults();
@@ -3069,6 +3088,48 @@ mod stack_io_tests {
                 ("E".to_string(), 0, false, 0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_deepwater_track_is_saved_with_its_dials_and_odd_saves_are_put_right() {
+        use crate::model::DeepwaterUse;
+        use prowave_engine::deepwater as dw;
+        let mut p = Project::demo();
+        let mut params = dw::defaults();
+        params[dw::DEEPWATER_DECAY] = 3.5;
+        params[dw::DEEPWATER_DRIVE] = 0.8;
+        p.tracks[0].deepwater = Some(DeepwaterUse {
+            sample: Some("kick.wav".into()),
+            params,
+        });
+        let (doc, _) = to_doc(&p);
+        let saved = doc.tracks[0].deepwater.as_ref().expect("saved");
+        assert_eq!(saved.sample, "kick.wav");
+        assert_eq!(saved.params.len(), dw::PARAMS);
+        let dir = tempfile::tempdir().unwrap();
+        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        assert_eq!(q.tracks[0].deepwater.as_ref().unwrap().params, params);
+        assert_eq!(
+            q.tracks[0].deepwater.as_ref().unwrap().sample.as_deref(),
+            Some("kick.wav")
+        );
+
+        // A short list, a value out of range and a NaN: kept in range, the rest at their start.
+        let mut odd = doc.clone();
+        odd.tracks[0].deepwater = Some(prowave_project::DeepwaterDoc {
+            sample: String::new(),
+            params: vec![9999.0, f32::NAN],
+        });
+        let (r, _) = from_doc(&odd, dir.path(), &egui::Context::default());
+        let d = r.tracks[0].deepwater.as_ref().unwrap();
+        assert_eq!(d.sample, None);
+        assert_eq!(d.params[0], dw::DEEPWATER_PARAMS[0].hi);
+        assert_eq!(d.params[1], dw::defaults()[1]);
+        assert_eq!(d.params[2], dw::defaults()[2]);
+
+        odd.tracks[0].deepwater = None;
+        let (n, _) = from_doc(&odd, dir.path(), &egui::Context::default());
+        assert!(n.tracks[0].deepwater.is_none());
     }
 
     #[test]
