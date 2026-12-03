@@ -1295,6 +1295,10 @@ enum CtxAction {
     ToggleTakeFolder(usize, usize),
     FlattenTakeFolder(usize, usize),
     Normalize(usize, usize),
+    /// Lookout: the region's spectrogram in a window.
+    ShowSpectrogram(usize, usize),
+    /// Inkwave: asks for a picture and paints it into a new audio track.
+    PaintImage,
     /// Smart Tempo: say the region's tempo (false) or make it the project's (true).
     DetectTempo(usize, usize, bool),
     /// Smart Tempo of every audio region together (multitrack).
@@ -1352,6 +1356,14 @@ fn new_track_items(ui: &mut Ui, picked: &mut Option<CtxAction>) {
     ] {
         pick(ui, label, "", CtxAction::NewTrack(kind), picked);
     }
+    ui.separator();
+    pick(
+        ui,
+        tr("Paint Image to Audio…"),
+        "",
+        CtxAction::PaintImage,
+        picked,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1412,6 +1424,13 @@ fn region_items(
             tr("Normalize Region Gain"),
             "",
             CtxAction::Normalize(ti, ri),
+            picked,
+        );
+        pick(
+            ui,
+            tr("Show Spectrogram"),
+            "",
+            CtxAction::ShowSpectrogram(ti, ri),
             picked,
         );
         ui.menu_button(tr("Smart Tempo"), |ui| {
@@ -1662,6 +1681,8 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
             }
         }
         CtxAction::Normalize(t, r) => start_normalize(p, s, t, r),
+        CtxAction::ShowSpectrogram(t, r) => crate::lookout_ui::open(p, s, t, r),
+        CtxAction::PaintImage => s.inkwave.pick = true,
         CtxAction::DetectTempo(t, r, adapt) => crate::smart_tempo::start(p, s, t, r, adapt),
         CtxAction::AdaptTempoToAll => crate::smart_tempo::start_all(p, s),
         CtxAction::ToggleGrooveTrack(i) => {
