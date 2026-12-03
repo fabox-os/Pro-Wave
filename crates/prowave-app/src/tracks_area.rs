@@ -767,7 +767,7 @@ fn draw_fade_tool(g: &Painter, at: Pos2, c: Color32) {
     g.line_segment([at + vec2(-6.0, 5.0), at + vec2(-6.0, -5.0)], stroke(c));
     g.line_segment([at + vec2(-6.0, -5.0), at + vec2(6.0, 5.0)], stroke(c));
 }
-
+/// The Marquee tool's icon: a dashed box.
 /// The Pencil tool's icon: a pencil on a diagonal.
 fn draw_marquee_tool(g: &Painter, at: Pos2, c: Color32) {
     for (a, b) in [
@@ -782,6 +782,9 @@ fn draw_marquee_tool(g: &Painter, at: Pos2, c: Color32) {
     ] {
         g.line_segment([at + a, at + b], stroke(c));
     }
+}
+
+/// The Solo tool's icon: a circled S.
 fn draw_solo_tool(g: &Painter, at: Pos2, c: Color32) {
     g.circle_stroke(at, 6.5, stroke(c));
     g.text(
@@ -1211,7 +1214,7 @@ fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
         let icon_at = pos2(r.left() + 13.0, cy);
         if i == 0 && v.tool == TrackTool::Marquee {
             draw_marquee_tool(g, icon_at, TEXT);
-        if i == 0 && v.tool == TrackTool::Solo {
+        } else if i == 0 && v.tool == TrackTool::Solo {
             draw_solo_tool(g, icon_at, TEXT);
         } else if i == 0 && v.tool == TrackTool::Fade {
             draw_fade_tool(g, icon_at, TEXT);
@@ -3309,9 +3312,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
 
-            // The Marquee tool works on time, not on regions: they are not clicked or dragged.
-            if v.tool == TrackTool::Marquee {
-
             // Eddy: the loop's repeats, and the handle that drags them out of the region's right
             // edge (its upper half). The song changes when the drag ends.
             crate::eddy::draw_repeats(&g, p, (ti, ri), full, &x_of);
@@ -3328,6 +3328,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             ) {
                 moved = true;
             }
+            // The Marquee tool works on time, not on regions: they are not clicked or dragged.
+            if v.tool == TrackTool::Marquee {
+                continue;
+            }
             // The Solo tool: pressing on a region plays it alone from there until let go. It
             // selects and moves nothing.
             if v.tool == TrackTool::Solo {
@@ -3340,7 +3344,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 ) {
                     v.spotlight_was = crate::spotlight::begin(p, (ti, ri), beat_of(pt.x));
                 }
-
                 continue;
             }
             // Shift or Command click adds to the selection (or takes the region out of it). A
