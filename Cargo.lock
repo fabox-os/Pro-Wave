@@ -3725,6 +3725,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-signalman"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "prowave-stretch"
 version = "0.1.0"
 dependencies = [

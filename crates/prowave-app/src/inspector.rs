@@ -91,6 +91,7 @@ fn use_soundfont_file(p: &mut Project, ti: usize, path: String) {
     p.tracks[ti].epiano = None;
     p.tracks[ti].sampler = None;
     p.tracks[ti].drums = None;
+    p.tracks[ti].deepwater = None;
 }
 
 /// The Sampler's dials as inspector rows: dial, name, drag steps per unit and range in steps.
@@ -143,6 +144,7 @@ fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerS
     p.tracks[ti].soundfont = None;
     p.tracks[ti].epiano = None;
     p.tracks[ti].drums = None;
+    p.tracks[ti].deepwater = None;
 }
 
 /// The Sampler's rows under the instrument row: its three dials, and for a single audio file its
@@ -1006,8 +1008,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 let piano = p.tracks[ti].epiano;
                 let sampler = p.tracks[ti].sampler.clone();
                 let has_drums = p.tracks[ti].drums.is_some();
+                let has_deepwater = p.tracks[ti].deepwater.is_some();
                 let shown = match (&current, piano) {
                     _ if has_drums => tr("Drum Machine").to_string(),
+                    _ if has_deepwater => "Deepwater".to_string(),
                     _ if sampler.is_some() => {
                         let name = sampler
                             .as_ref()
@@ -1053,11 +1057,32 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                             p.tracks[ti].soundfont = None;
                             p.tracks[ti].sampler = None;
                             p.tracks[ti].drums = None;
+                            p.tracks[ti].deepwater = None;
                             ui.close();
+                        }
+                        if ui.button("Deepwater").clicked() {
+                            p.tracks[ti].deepwater = Some(crate::model::DeepwaterUse::default());
+                            p.tracks[ti].epiano = None;
+                            p.tracks[ti].soundfont = None;
+                            p.tracks[ti].sampler = None;
+                            p.tracks[ti].drums = None;
+                            s.show_deepwater = Some(ti);
+                            ui.close();
+                        }
+                        if has_deepwater {
+                            if ui.button(tr("Edit Deepwater…")).clicked() {
+                                s.show_deepwater = Some(ti);
+                                ui.close();
+                            }
+                            if ui.button(tr("Remove Deepwater")).clicked() {
+                                p.tracks[ti].deepwater = None;
+                                ui.close();
+                            }
                         }
                         ui.separator();
                         if ui.button(tr("Drum Machine")).clicked() {
                             p.tracks[ti].drums = Some(crate::drum_kit::DrumsUse::new());
+                            p.tracks[ti].deepwater = None;
                             p.tracks[ti].sampler = None;
                             p.tracks[ti].epiano = None;
                             p.tracks[ti].soundfont = None;
