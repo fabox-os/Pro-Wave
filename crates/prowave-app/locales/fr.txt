@@ -1059,6 +1059,7 @@ True Peak = Crête vraie
 Peak = Crête
 Correlation = Corrélation
 Reset Peaks = Réinitialiser les crêtes
+K-Scale = Échelle K
 Type a command… = Saisir une commande…
 Soft Square = Carré doux
 Skimmer = Skimmer

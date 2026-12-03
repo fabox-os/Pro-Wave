@@ -1059,6 +1059,7 @@ True Peak = True peak
 Peak = Huippu
 Correlation = Korrelaatio
 Reset Peaks = Nollaa huiput
+K-Scale = K-asteikko
 Type a command… = Kirjoita komento…
 Soft Square = Pehmeä neliö
 Skimmer = Skimmer

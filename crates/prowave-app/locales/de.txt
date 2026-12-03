@@ -1059,6 +1059,7 @@ True Peak = True Peak
 Peak = Spitze
 Correlation = Korrelation
 Reset Peaks = Spitzen zurücksetzen
+K-Scale = K-Skala
 Type a command… = Befehl eingeben …
 Soft Square = Weiches Rechteck
 Skimmer = Skimmer

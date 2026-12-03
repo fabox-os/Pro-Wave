@@ -1059,6 +1059,7 @@ True Peak = 真峰值
 Peak = 峰值
 Correlation = 相关性
 Reset Peaks = 重置峰值
+K-Scale = K 刻度
 Type a command… = 输入命令…
 Soft Square = 柔和方波
 Skimmer = Skimmer

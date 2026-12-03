@@ -1059,6 +1059,7 @@ True Peak = Tikrasis pikas
 Peak = Pikas
 Correlation = Koreliacija
 Reset Peaks = Atstatyti pikus
+K-Scale = K skalė
 Type a command… = Įveskite komandą…
 Soft Square = Švelni kvadratinė
 Skimmer = Skimmer

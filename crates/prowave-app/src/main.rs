@@ -2020,6 +2020,10 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
         }
 
         "tidegauge" => app.ui.tidegauge.open = true,
+        "tidegaugek" => {
+            app.ui.tidegauge.open = true;
+            app.ui.tidegauge.k_scale = Some(14);
+        }
         // The Chartroom with "mix" typed.
         "chartroom" => {
             chartroom::toggle(&mut app.ui.chartroom);

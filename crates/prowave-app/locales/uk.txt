@@ -1059,6 +1059,7 @@ True Peak = Справжній пік
 Peak = Пік
 Correlation = Кореляція
 Reset Peaks = Скинути піки
+K-Scale = Шкала K
 Type a command… = Введіть команду…
 Soft Square = М'яка прямокутна
 Skimmer = Skimmer

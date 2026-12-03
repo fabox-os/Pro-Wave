@@ -1059,6 +1059,7 @@ True Peak = True peak
 Peak = Szczyt
 Correlation = Korelacja
 Reset Peaks = Zeruj szczyty
+K-Scale = Skala K
 Type a command… = Wpisz polecenie…
 Soft Square = Miękki prostokąt
 Skimmer = Skimmer

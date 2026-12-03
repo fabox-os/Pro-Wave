@@ -1059,6 +1059,7 @@ True Peak = True peak
 Peak = Topp
 Correlation = Korrelation
 Reset Peaks = Nollställ toppar
+K-Scale = K-skala
 Type a command… = Skriv ett kommando…
 Soft Square = Mjuk fyrkant
 Skimmer = Skimmer

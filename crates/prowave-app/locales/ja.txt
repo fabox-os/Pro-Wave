@@ -1059,6 +1059,7 @@ True Peak = トゥルーピーク
 Peak = ピーク
 Correlation = 相関
 Reset Peaks = ピークをリセット
+K-Scale = Kスケール
 Type a command… = コマンドを入力…
 Soft Square = ソフトスクエア
 Skimmer = Skimmer
