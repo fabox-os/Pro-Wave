@@ -27,6 +27,8 @@
   <a href="AGENTS.md">Contributing</a>
 </p>
 
+> 📌 **Project Status:** ProWave is currently in low-maintenance mode. Core development is on pause, but the project remains fully open-source. Community contributions, pull requests, and forks are warmly welcomed!
+
 ![Pro Wave: Tracks area with MIDI and audio regions, the Library, inspector and Mixer](docs/screenshots/tracks-and-mixer.webp)
 
 <table>
