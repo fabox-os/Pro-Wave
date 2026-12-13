@@ -626,6 +626,21 @@ fn plan(known: &[Scanned], on_disk: &[Found], rescan_all: bool) -> Plan {
     Plan { scan, forget }
 }
 
+/// Writes the cache so a reader (or a second Pro Wave that is scanning too) only ever sees
+/// the old file or the new one whole: the text goes to a sibling temporary file, then is
+/// renamed over `file`. Writing in place leaves a torn, interleaved cache behind when two
+/// instances write at once — plug-ins filed under another file's header, which then load
+/// through the wrong format's loader.
+fn write_cache(file: &Path, text: &str) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, file);
+    }
+}
+
 fn cache_text(files: &[Scanned]) -> String {
     let mut out = String::new();
     for file in files {
@@ -843,10 +858,7 @@ fn run_scan(again: bool) {
     }
     let files = rack().files.clone();
     if let Some(file) = cache_file() {
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(file, cache_text(&files));
+        write_cache(&file, &cache_text(&files));
     }
     let mut rack = rack();
     rack.scan = Scan::Done;
@@ -925,6 +937,24 @@ mod tests {
             "the mislabelled file is dropped whole; the sound LV2 file and an empty one stay"
         );
         assert_eq!(read[0].plugins[0].format, Format::Lv2);
+    }
+
+    #[test]
+    fn a_cache_write_replaces_the_old_file_wholly() {
+        let dir = std::env::temp_dir().join(format!(
+            "prowave-cache-write-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("plugins.txt");
+        write_cache(&file, "file\tLV2\t1\t/plug-ins/calf.lv2\nplugin\ta\tA\n");
+        write_cache(&file, "file\tLV2\t2\t/x.lv2\n");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "file\tLV2\t2\t/x.lv2\n",
+            "no tail of the previous cache survives a shorter rewrite"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -75,6 +75,19 @@ fn color(
     }
 }
 
+/// The X error handler: host chrome must never die of an X error. A plug-in that focuses a
+/// window before it is mapped (BadMatch from `XSetInputFocus`, seen with JUCE VST3 views) or
+/// touches a window that is already gone would otherwise take the whole plug-in process —
+/// and its editor — down via Xlib's default handler, which prints and exits.
+/// # Safety
+/// Called by Xlib with its error event; it only reports the error as handled.
+unsafe extern "C" fn ignore_x_error(
+    _display: *mut xlib::Display,
+    _error: *mut xlib::XErrorEvent,
+) -> c_int {
+    0
+}
+
 /// Interns one atom on `display`. The names here are static C strings, so they cannot fail.
 fn atom(xlib: &Xlib, display: *mut xlib::Display, name: &CStr) -> xlib::Atom {
     // SAFETY: `display` is open and `name` is NUL-terminated; `XInternAtom` creates it if needed.
@@ -91,6 +104,7 @@ pub(crate) struct Window {
     footer: xlib::Window,
     power: xlib::Window,
     wm_delete: xlib::Atom,
+    wm_protocols: xlib::Atom,
     xembed: xlib::Atom,
     xembed_info: xlib::Atom,
     utf8: xlib::Atom,
@@ -115,6 +129,11 @@ impl Window {
         if display.is_null() {
             return None;
         }
+        // Errors on this connection must not kill the plug-in process (see `ignore_x_error`).
+        // SAFETY: the handler only returns, and Xlib calls it on this process's main thread.
+        unsafe {
+            (xlib.XSetErrorHandler)(Some(ignore_x_error));
+        }
         // SAFETY: the connection is open; these accessors only read its screen and colormap.
         let (colormap, black) = unsafe {
             let screen = (xlib.XDefaultScreen)(display);
@@ -126,6 +145,7 @@ impl Window {
         let dark = color(&xlib, display, colormap, black, 28, 28, 30);
         let power_color = color(&xlib, display, colormap, black, 90, 90, 94);
         let wm_delete = atom(&xlib, display, c"WM_DELETE_WINDOW");
+        let wm_protocols = atom(&xlib, display, c"WM_PROTOCOLS");
         let xembed = atom(&xlib, display, c"_XEMBED");
         let xembed_info = atom(&xlib, display, c"_XEMBED_INFO");
         let utf8 = atom(&xlib, display, c"UTF8_STRING");
@@ -218,6 +238,7 @@ impl Window {
             footer,
             power,
             wm_delete,
+            wm_protocols,
             xembed,
             xembed_info,
             utf8,
@@ -343,9 +364,13 @@ impl Window {
         match any.type_ {
             xlib::ClientMessage => {
                 let message: &xlib::XClientMessageEvent = event.as_ref();
+                // ICCCM: a WM_DELETE_WINDOW close arrives as a WM_PROTOCOLS client message
+                // with WM_DELETE_WINDOW in data[0] (some senders put the atom in the type
+                // itself; accept both, or real window managers' close buttons land nowhere).
                 if message.window == self.window
-                    && message.message_type == self.wm_delete
                     && message.data.get_long(0) == self.wm_delete as c_long
+                    && (message.message_type == self.wm_delete
+                        || message.message_type == self.wm_protocols)
                 {
                     self.state.note_close();
                 }
@@ -396,15 +421,24 @@ impl Window {
         self.embedded.set(Some(child));
         self.send_xembed(child, 0, 0, self.parent as c_long, 0);
         self.sync_embedded_map(child);
-        // SAFETY: `child` is alive and is the plug-in's embedded view; focus reverts to its
-        // parent if it disappears.
+        // Focus the view for keyboard input, but only once it is viewable: `XSetInputFocus`
+        // on a window that is not yet mapped is a BadMatch error, and views are embedded
+        // here straight from their CreateNotify, before the plug-in maps them.
+        // SAFETY: `child` was just created under our parent and is alive for this call; the
+        // attributes are written by Xlib and read immediately after.
         unsafe {
-            (self.xlib.XSetInputFocus)(
-                self.display,
-                child,
-                xlib::RevertToParent,
-                xlib::CurrentTime,
-            );
+            let mut attrs = std::mem::MaybeUninit::<xlib::XWindowAttributes>::uninit();
+            if (self.xlib.XGetWindowAttributes)(self.display, child, attrs.as_mut_ptr()) != 0 {
+                let attrs = attrs.assume_init_ref();
+                if attrs.map_state == xlib::IsViewable {
+                    (self.xlib.XSetInputFocus)(
+                        self.display,
+                        child,
+                        xlib::RevertToParent,
+                        xlib::CurrentTime,
+                    );
+                }
+            }
         }
     }
 
