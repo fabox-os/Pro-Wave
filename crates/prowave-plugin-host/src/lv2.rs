@@ -152,7 +152,9 @@ struct GtkApi {
     _gobject: Option<Library>,
     window_new: unsafe extern "C" fn(std::os::raw::c_int) -> *mut std::os::raw::c_void,
     window_set_title: unsafe extern "C" fn(*mut std::os::raw::c_void, *const c_char),
-    window_resize: Option<unsafe extern "C" fn(*mut std::os::raw::c_void, std::os::raw::c_int, std::os::raw::c_int)>,
+    window_resize: Option<
+        unsafe extern "C" fn(*mut std::os::raw::c_void, std::os::raw::c_int, std::os::raw::c_int),
+    >,
     container_add: unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void),
     widget_show_all: unsafe extern "C" fn(*mut std::os::raw::c_void),
     widget_destroy: unsafe extern "C" fn(*mut std::os::raw::c_void),
@@ -198,7 +200,10 @@ impl GtkApi {
                 unsafe { gtk.get::<$ty>($name) }.ok().map(|s| *s)
             };
         }
-        let init_check = sym!(b"gtk_init_check\0", unsafe extern "C" fn(*mut std::os::raw::c_int, *mut *mut c_char) -> std::os::raw::c_int)?;
+        let init_check = sym!(
+            b"gtk_init_check\0",
+            unsafe extern "C" fn(*mut std::os::raw::c_int, *mut *mut c_char) -> std::os::raw::c_int
+        )?;
         GTK_INIT.call_once(|| {
             let mut argc: std::os::raw::c_int = 0;
             // SAFETY: GTK accepts a null argv when argc is 0; this runs once, on the main thread.
@@ -215,31 +220,64 @@ impl GtkApi {
         let signal_connect = gobject.as_ref().and_then(|g| {
             // SAFETY: the path is a system library and the symbol type is the C function's.
             unsafe {
-                g.get::<
-                    unsafe extern "C" fn(
-                        *mut std::os::raw::c_void,
-                        *const c_char,
-                        *mut std::os::raw::c_void,
-                        *mut std::os::raw::c_void,
-                        *mut std::os::raw::c_void,
-                        std::os::raw::c_int,
-                    ) -> std::os::raw::c_ulong,
-                >(b"g_signal_connect_data\0")
-                .ok()
-                .map(|s| *s)
+                g.get::<unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    *const c_char,
+                    *mut std::os::raw::c_void,
+                    *mut std::os::raw::c_void,
+                    *mut std::os::raw::c_void,
+                    std::os::raw::c_int,
+                ) -> std::os::raw::c_ulong>(b"g_signal_connect_data\0")
+                    .ok()
+                    .map(|s| *s)
             }
         });
         // The library handles go last: the other fields resolve symbols through `gtk`.
         Some(GtkApi {
-            window_new: sym!(b"gtk_window_new\0", unsafe extern "C" fn(std::os::raw::c_int) -> *mut std::os::raw::c_void)?,
-            window_set_title: sym!(b"gtk_window_set_title\0", unsafe extern "C" fn(*mut std::os::raw::c_void, *const c_char))?,
-            window_resize: sym!(b"gtk_window_resize\0", unsafe extern "C" fn(*mut std::os::raw::c_void, std::os::raw::c_int, std::os::raw::c_int)),
-            container_add: sym!(b"gtk_container_add\0", unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void))?,
-            widget_show_all: sym!(b"gtk_widget_show_all\0", unsafe extern "C" fn(*mut std::os::raw::c_void))?,
-            widget_destroy: sym!(b"gtk_widget_destroy\0", unsafe extern "C" fn(*mut std::os::raw::c_void))?,
-            main_iteration_do: sym!(b"gtk_main_iteration_do\0", unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int)?,
-            size_request: sym!(b"gtk_widget_size_request\0", unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)),
-            get_preferred_size: sym!(b"gtk_widget_get_preferred_size\0", unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition, *mut GtkRequisition)),
+            window_new: sym!(
+                b"gtk_window_new\0",
+                unsafe extern "C" fn(std::os::raw::c_int) -> *mut std::os::raw::c_void
+            )?,
+            window_set_title: sym!(
+                b"gtk_window_set_title\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *const c_char)
+            )?,
+            window_resize: sym!(
+                b"gtk_window_resize\0",
+                unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    std::os::raw::c_int,
+                    std::os::raw::c_int,
+                )
+            ),
+            container_add: sym!(
+                b"gtk_container_add\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void)
+            )?,
+            widget_show_all: sym!(
+                b"gtk_widget_show_all\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void)
+            )?,
+            widget_destroy: sym!(
+                b"gtk_widget_destroy\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void)
+            )?,
+            main_iteration_do: sym!(
+                b"gtk_main_iteration_do\0",
+                unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int
+            )?,
+            size_request: sym!(
+                b"gtk_widget_size_request\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)
+            ),
+            get_preferred_size: sym!(
+                b"gtk_widget_get_preferred_size\0",
+                unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    *mut GtkRequisition,
+                    *mut GtkRequisition,
+                )
+            ),
             signal_connect,
             _gtk: gtk,
             _gobject: gobject,
@@ -253,7 +291,11 @@ impl GtkApi {
                 let (mut min, mut nat) = (GtkRequisition::default(), GtkRequisition::default());
                 // SAFETY: `widget` is a live GTK widget and both out parameters are ours.
                 unsafe { get(widget, &mut min, &mut nat) };
-                let pick = if nat.width > 0 && nat.height > 0 { nat } else { min };
+                let pick = if nat.width > 0 && nat.height > 0 {
+                    nat
+                } else {
+                    min
+                };
                 return (pick.width, pick.height);
             }
             if let Some(get) = self.size_request {
@@ -283,7 +325,11 @@ unsafe extern "C" fn gtk_delete_event(
     data: *mut std::os::raw::c_void,
 ) -> std::os::raw::c_int {
     if !data.is_null() {
-        unsafe { (*(data as *const Lv2Backend)).ui_gtk_closed.store(true, Ordering::Release) };
+        unsafe {
+            (*(data as *const Lv2Backend))
+                .ui_gtk_closed
+                .store(true, Ordering::Release)
+        };
     }
     1
 }
@@ -1024,7 +1070,11 @@ impl Backend for Lv2Backend {
             if let Some(resize) = api.window_resize {
                 // SAFETY: `window` is the live GtkWindow made in `main_editor_open_gtk`.
                 unsafe {
-                    resize(window, size.0 as std::os::raw::c_int, size.1 as std::os::raw::c_int)
+                    resize(
+                        window,
+                        size.0 as std::os::raw::c_int,
+                        size.1 as std::os::raw::c_int,
+                    )
                 };
             }
         }

@@ -78,6 +78,8 @@ mod plugins;
 mod plumbline_ui;
 mod project_io;
 mod project_settings;
+mod radial_menu;
+mod radial_prefs;
 mod recent_files;
 mod recorder;
 mod redraw;
@@ -302,6 +304,8 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
+    /// Right-clicks open the radial menu instead of the classic context menu (saved choice).
+    pub radial_context: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
     /// Window > Tidegauge: the loudness of the mix.
@@ -422,6 +426,7 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
+            radial_context: radial_prefs::load(),
             lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
             chartroom: chartroom::Chartroom::default(),

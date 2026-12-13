@@ -941,10 +941,7 @@ mod tests {
 
     #[test]
     fn a_cache_write_replaces_the_old_file_wholly() {
-        let dir = std::env::temp_dir().join(format!(
-            "prowave-cache-write-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("prowave-cache-write-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("plugins.txt");
         write_cache(&file, "file\tLV2\t1\t/plug-ins/calf.lv2\nplugin\ta\tA\n");

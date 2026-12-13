@@ -82,6 +82,14 @@ enum Tool {
     Pencil,
 }
 
+/// What the Piano Roll's radial menu can ask for.
+#[derive(Clone, Copy)]
+enum PianoRadial {
+    DeleteNote(usize),
+    SetTool(Tool),
+    SetRadialMenu(bool),
+}
+
 enum Drag {
     None,
     /// Pencil: a note was just created; dragging sets its length.
@@ -921,10 +929,74 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if secondary {
-            if let Some((i, _)) = over_note {
+            if s.radial_context {
+                // The radial menu instead of the instant delete: its Note section deletes.
+                let note_item = match over_note {
+                    Some((i, _)) => crate::radial_menu::RadialItem {
+                        label: crate::i18n::tr("Delete Note").to_string(),
+                        action: PianoRadial::DeleteNote(i),
+                        enabled: true,
+                        checked: false,
+                    },
+                    None => crate::radial_menu::RadialItem {
+                        label: crate::i18n::tr("Delete Note").to_string(),
+                        action: PianoRadial::DeleteNote(0),
+                        enabled: false,
+                        checked: false,
+                    },
+                };
+                let tool_item = |label: &str, tool: Tool| crate::radial_menu::RadialItem {
+                    label: crate::i18n::tr(label).to_string(),
+                    action: PianoRadial::SetTool(tool),
+                    enabled: true,
+                    checked: v.tool == tool,
+                };
+                crate::radial_menu::open(
+                    ui.ctx(),
+                    pt,
+                    vec![
+                        crate::radial_menu::RadialSection {
+                            label: crate::i18n::tr("Note").to_string(),
+                            items: vec![note_item],
+                        },
+                        crate::radial_menu::RadialSection {
+                            label: crate::i18n::tr("Tools").to_string(),
+                            items: vec![
+                                tool_item("Pointer", Tool::Pointer),
+                                tool_item("Pencil", Tool::Pencil),
+                            ],
+                        },
+                        crate::radial_menu::RadialSection {
+                            label: crate::i18n::tr("Menu").to_string(),
+                            items: vec![crate::radial_menu::RadialItem {
+                                label: crate::i18n::tr("Use Classic Menu").to_string(),
+                                action: PianoRadial::SetRadialMenu(false),
+                                enabled: true,
+                                checked: false,
+                            }],
+                        },
+                    ],
+                );
+            } else if let Some((i, _)) = over_note {
                 notes.remove(i);
                 v.selected.clear();
                 v.dirty = true;
+            }
+        }
+    }
+    if let Some(action) = crate::radial_menu::show::<PianoRadial>(ui.ctx()) {
+        match action {
+            PianoRadial::DeleteNote(i) => {
+                if i < notes.len() {
+                    notes.remove(i);
+                    v.selected.clear();
+                    v.dirty = true;
+                }
+            }
+            PianoRadial::SetTool(tool) => v.tool = tool,
+            PianoRadial::SetRadialMenu(on) => {
+                s.radial_context = on;
+                crate::radial_prefs::save(on);
             }
         }
     }

@@ -121,14 +121,23 @@ fn check(label: &str, info: &PluginInfo, problems: &mut Vec<String>) {
     }
     instance.open_editor(label, false);
     if !wait_open(&instance) {
-        fail(problems, format!("editor did not open (crashed={})", instance.crashed()));
+        fail(
+            problems,
+            format!("editor did not open (crashed={})", instance.crashed()),
+        );
         return;
     }
     // Close the way the X button does.
     if !wm_delete(label) {
         fail(problems, "could not send WM_DELETE_WINDOW".into());
     } else if !wait_closed(&instance) {
-        fail(problems, format!("WM_DELETE did not close it (crashed={})", instance.crashed()));
+        fail(
+            problems,
+            format!(
+                "WM_DELETE did not close it (crashed={})",
+                instance.crashed()
+            ),
+        );
         return;
     }
     if instance.crashed() {
@@ -140,7 +149,10 @@ fn check(label: &str, info: &PluginInfo, problems: &mut Vec<String>) {
     if wait_open(&instance) {
         instance.close_editor();
         if !wait_closed(&instance) || instance.crashed() {
-            fail(problems, format!("host close failed (crashed={})", instance.crashed()));
+            fail(
+                problems,
+                format!("host close failed (crashed={})", instance.crashed()),
+            );
             return;
         }
     }
@@ -152,7 +164,12 @@ fn check(label: &str, info: &PluginInfo, problems: &mut Vec<String>) {
 fn installed_editors_open_close_and_survive() {
     let mut problems = Vec::new();
     let mut checked = 0usize;
-    let one = |format: Format, path: &str, needle: &str, label: &str, problems: &mut Vec<String>, checked: &mut usize| {
+    let one = |format: Format,
+               path: &str,
+               needle: &str,
+               label: &str,
+               problems: &mut Vec<String>,
+               checked: &mut usize| {
         let path = Path::new(path);
         if !path.exists() {
             return;
@@ -165,13 +182,53 @@ fn installed_editors_open_close_and_survive() {
         }
     };
     // LV2 with a GtkUI (Calf): its own GTK window.
-    one(Format::Lv2, "/usr/lib/lv2/calf.lv2", "Crusher", "Calf Crusher", &mut problems, &mut checked);
+    one(
+        Format::Lv2,
+        "/usr/lib/lv2/calf.lv2",
+        "Crusher",
+        "Calf Crusher",
+        &mut problems,
+        &mut checked,
+    );
     // LV2 with an X11UI.
-    one(Format::Lv2, "/usr/lib/lv2/Noise Repellent.lv2", "Noise Repellent", "LV2 Noise Repellent", &mut problems, &mut checked);
+    one(
+        Format::Lv2,
+        "/usr/lib/lv2/Noise Repellent.lv2",
+        "Noise Repellent",
+        "LV2 Noise Repellent",
+        &mut problems,
+        &mut checked,
+    );
     // Direct Linux VST3s (JUCE-based ones used to die on an X error when embedding).
-    one(Format::Vst3, "/usr/lib/vst3/Noise Repellent.vst3", "Noise Repellent", "VST3 Noise Repellent", &mut problems, &mut checked);
-    one(Format::Vst3, "/home/david/.vst3/lsp-plugins.vst3", "Profiler Stereo", "VST3 Profiler Stereo", &mut problems, &mut checked);
-    one(Format::Vst3, "/home/david/.vst3/NeuralNote.vst3", "NeuralNote", "VST3 NeuralNote", &mut problems, &mut checked);
+    one(
+        Format::Vst3,
+        "/usr/lib/vst3/Noise Repellent.vst3",
+        "Noise Repellent",
+        "VST3 Noise Repellent",
+        &mut problems,
+        &mut checked,
+    );
+    one(
+        Format::Vst3,
+        "/home/david/.vst3/lsp-plugins.vst3",
+        "Profiler Stereo",
+        "VST3 Profiler Stereo",
+        &mut problems,
+        &mut checked,
+    );
+    one(
+        Format::Vst3,
+        "/home/david/.vst3/NeuralNote.vst3",
+        "NeuralNote",
+        "VST3 NeuralNote",
+        &mut problems,
+        &mut checked,
+    );
     assert!(checked > 0, "no known plug-ins were found to check");
-    assert!(problems.is_empty(), "{} editor problems:\n{}", problems.len(), problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "{} editor problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
 }

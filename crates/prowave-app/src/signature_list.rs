@@ -213,8 +213,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, area: Rect, top: f32) {
     if let Some(bar) = edit_bar {
         let (num, den) = p.signature_of_bar(bar - 1);
         let (mut new_num, mut new_den) = (num, den);
-        let y = head.bottom()
-            + rows(p).iter().position(|r| r.bar == bar).unwrap_or(0) as f32 * ROW_H;
+        let y =
+            head.bottom() + rows(p).iter().position(|r| r.bar == bar).unwrap_or(0) as f32 * ROW_H;
         let mut close = false;
         let area = egui::Area::new(egui::Id::unique("signature_list_editor"))
             .fixed_pos(pos2(area.left() + COL_VALUE - 4.0, y + ROW_H + 2.0))

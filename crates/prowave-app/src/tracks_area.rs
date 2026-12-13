@@ -1320,6 +1320,10 @@ enum CtxAction {
     /// Makes the track the Groove Track, or (if it is) no track.
     ToggleGrooveTrack(usize),
     ToggleFollowGroove(usize),
+    /// Right-clicks open the radial menu (true) or the classic menu (false); saved.
+    SetRadialMenu(bool),
+    /// The pointer tool becomes this (the radial menu's Tools section).
+    SetTool(TrackTool),
 }
 
 /// What the track menu needs to know about the track that was right-clicked.
@@ -1557,6 +1561,13 @@ fn region_items(
     );
     ui.separator();
     pick(ui, tr("Delete"), "⌫", CtxAction::DeleteRegion, picked);
+    pick(
+        ui,
+        tr("Use Radial Context Menu"),
+        "",
+        CtxAction::SetRadialMenu(true),
+        picked,
+    );
 }
 
 fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
@@ -1619,12 +1630,359 @@ fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
     if delete.clicked() {
         *picked = Some(CtxAction::DeleteTrack(t.i));
     }
+    ui.separator();
+    pick(
+        ui,
+        tr("Use Radial Context Menu"),
+        "",
+        CtxAction::SetRadialMenu(true),
+        picked,
+    );
+}
+
+// ------------------------------------------------------------------ radial menus
+//
+// The same entries as the classic menus above, grouped into ring sections for
+// `radial_menu`. Built when the right-click happens, from the same facts the classic
+// menu closures read.
+
+use crate::radial_menu::{RadialItem, RadialSection};
+
+fn ritem(label: String, action: CtxAction) -> RadialItem<CtxAction> {
+    RadialItem {
+        label,
+        action,
+        enabled: true,
+        checked: false,
+    }
+}
+
+fn tool_section(tool: TrackTool) -> RadialSection<CtxAction> {
+    let item = |label: &str, t: TrackTool| RadialItem {
+        label: tr(label).to_string(),
+        action: CtxAction::SetTool(t),
+        enabled: true,
+        checked: tool == t,
+    };
+    RadialSection {
+        label: tr("Tools").to_string(),
+        items: vec![
+            item("Pointer", TrackTool::Pointer),
+            item("Pencil", TrackTool::Pencil),
+            item("Fade", TrackTool::Fade),
+            item("Marquee", TrackTool::Marquee),
+            item("Solo", TrackTool::Solo),
+        ],
+    }
+}
+
+/// The section that turns the radial menu back off (the classic menus offer the way on).
+fn menu_section() -> RadialSection<CtxAction> {
+    RadialSection {
+        label: tr("Menu").to_string(),
+        items: vec![ritem(
+            tr("Use Classic Menu").to_string(),
+            CtxAction::SetRadialMenu(false),
+        )],
+    }
+}
+
+fn new_track_section() -> RadialSection<CtxAction> {
+    RadialSection {
+        label: tr("New Track").to_string(),
+        items: [
+            ("New Software Instrument Track", TrackKind::Instrument),
+            ("New Audio Track", TrackKind::Audio),
+            ("New Aux Track", TrackKind::Aux),
+            ("New VCA Track", TrackKind::Vca),
+            ("New External MIDI Track", TrackKind::ExternalMidi),
+        ]
+        .into_iter()
+        .map(|(label, kind)| ritem(tr(label).to_string(), CtxAction::NewTrack(kind)))
+        .chain(std::iter::once(ritem(
+            tr("Paint Image to Audio…").to_string(),
+            CtxAction::PaintImage,
+        )))
+        .collect(),
+    }
+}
+
+fn track_radial_sections(t: &TrackInfo, tool: TrackTool) -> Vec<RadialSection<CtxAction>> {
+    let mut track = vec![RadialItem {
+        label: tr("Create Track Stack").to_string(),
+        action: CtxAction::CreateStack(t.i),
+        enabled: t.stackable,
+        checked: false,
+    }];
+    if t.folder {
+        track.push(ritem(
+            tr("Release Track Stack").to_string(),
+            CtxAction::ReleaseStack(t.i),
+        ));
+    }
+    track.push(ritem(
+        tr(if t.mute { "Unmute Track" } else { "Mute Track" }).to_string(),
+        CtxAction::ToggleMute(t.i),
+    ));
+    track.push(ritem(
+        tr(if t.solo { "Unsolo Track" } else { "Solo Track" }).to_string(),
+        CtxAction::ToggleSolo(t.i),
+    ));
+    if t.custom_height {
+        track.push(ritem(
+            tr("Reset Track Height").to_string(),
+            CtxAction::ResetHeight(t.i),
+        ));
+    }
+    track.push(ritem(
+        tr(if t.groove {
+            "Clear Groove Track"
+        } else {
+            "Set as Groove Track"
+        })
+        .to_string(),
+        CtxAction::ToggleGrooveTrack(t.i),
+    ));
+    if let Some(follows) = t.follow_groove {
+        track.push(ritem(
+            tr(if follows {
+                "Stop Following Groove Track"
+            } else {
+                "Follow Groove Track"
+            })
+            .to_string(),
+            CtxAction::ToggleFollowGroove(t.i),
+        ));
+    }
+    track.push(RadialItem {
+        label: tr("Delete Track").to_string(),
+        action: CtxAction::DeleteTrack(t.i),
+        enabled: !t.last,
+        checked: false,
+    });
+    vec![
+        RadialSection {
+            label: tr("Track").to_string(),
+            items: track,
+        },
+        new_track_section(),
+        tool_section(tool),
+        menu_section(),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn region_radial_sections(
+    is_audio: bool,
+    muted: bool,
+    folder: Option<bool>,
+    generated: bool,
+    keep_formants: Option<bool>,
+    ti: usize,
+    ri: usize,
+    tool: TrackTool,
+) -> Vec<RadialSection<CtxAction>> {
+    let mut region: Vec<RadialItem<CtxAction>> = Vec::new();
+    if !is_audio {
+        region.push(ritem(
+            tr(if generated {
+                "Open Editor"
+            } else {
+                "Open in Piano Roll"
+            })
+            .to_string(),
+            CtxAction::OpenPianoRoll,
+        ));
+        if generated {
+            region.push(ritem(
+                tr("Convert to MIDI Region").to_string(),
+                CtxAction::ConvertToMidi(ti, ri),
+            ));
+        }
+    }
+    if let Some(open) = folder {
+        region.push(ritem(
+            tr(if open {
+                "Close Take Folder"
+            } else {
+                "Open Take Folder"
+            })
+            .to_string(),
+            CtxAction::ToggleTakeFolder(ti, ri),
+        ));
+        region.push(ritem(
+            tr("Flatten Take Folder").to_string(),
+            CtxAction::FlattenTakeFolder(ti, ri),
+        ));
+    }
+    region.push(ritem(
+        tr(if muted {
+            "Unmute Region"
+        } else {
+            "Mute Region"
+        })
+        .to_string(),
+        CtxAction::ToggleRegionMute(ti, ri),
+    ));
+    region.push(ritem(
+        tr("Repeat Region").to_string(),
+        CtxAction::RepeatRegion,
+    ));
+    region.push(ritem(
+        tr("Set Locators by Region").to_string(),
+        CtxAction::LocatorsByRegion,
+    ));
+    region.push(ritem(tr("Delete").to_string(), CtxAction::DeleteRegion));
+    let mut sections = vec![RadialSection {
+        label: tr("Region").to_string(),
+        items: region,
+    }];
+    if is_audio {
+        sections.push(RadialSection {
+            label: tr("Audio").to_string(),
+            items: vec![
+                ritem(
+                    tr("Normalize Region Gain").to_string(),
+                    CtxAction::Normalize(ti, ri),
+                ),
+                ritem(
+                    tr("Show Spectrogram").to_string(),
+                    CtxAction::ShowSpectrogram(ti, ri),
+                ),
+                ritem(
+                    tr("Reverse Region").to_string(),
+                    CtxAction::ToggleReverse(ti, ri),
+                ),
+            ],
+        });
+        sections.push(RadialSection {
+            label: tr("Smart Tempo").to_string(),
+            items: vec![
+                ritem(
+                    tr("Smart Tempo Editor…").to_string(),
+                    CtxAction::SmartTempoEditor(ti, ri),
+                ),
+                ritem(
+                    tr("Detect Tempo").to_string(),
+                    CtxAction::DetectTempo(ti, ri, false),
+                ),
+                ritem(
+                    tr("Adapt Project Tempo to Region").to_string(),
+                    CtxAction::DetectTempo(ti, ri, true),
+                ),
+                ritem(
+                    tr("Adapt Project Tempo to All Audio Regions").to_string(),
+                    CtxAction::AdaptTempoToAll,
+                ),
+                ritem(
+                    tr("Region Follows Project Tempo").to_string(),
+                    CtxAction::Flex(ti, ri, crate::flex_edit::Command::FollowProjectTempo),
+                ),
+            ],
+        });
+        let mut flex: Vec<RadialItem<CtxAction>> = prowave_engine::FlexMode::ALL
+            .into_iter()
+            .map(|mode| {
+                ritem(
+                    crate::flex_edit::mode_label(mode).to_string(),
+                    CtxAction::FlexMode(ti, ri, mode),
+                )
+            })
+            .collect();
+        flex.push(ritem(
+            tr("Quantize Audio to 1/16").to_string(),
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.25 }),
+        ));
+        flex.push(ritem(
+            tr("Quantize Audio to 1/8").to_string(),
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.5 }),
+        ));
+        flex.push(ritem(
+            tr("Remove Flex Edits").to_string(),
+            CtxAction::FlexRemove(ti, ri),
+        ));
+        flex.push(ritem(
+            tr("Correct Pitch to Key").to_string(),
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::CorrectPitch),
+        ));
+        flex.push(ritem(
+            tr("Create MIDI Track from Flex Pitch").to_string(),
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::MidiFromPitch),
+        ));
+        if let Some(keep) = keep_formants {
+            flex.push(ritem(
+                tr(if keep {
+                    "Let Formants Follow Pitch"
+                } else {
+                    "Keep Formants"
+                })
+                .to_string(),
+                CtxAction::FlexKeepFormants(ti, ri),
+            ));
+        }
+        sections.push(RadialSection {
+            label: tr("Flex").to_string(),
+            items: flex,
+        });
+    }
+    sections.push(tool_section(tool));
+    sections.push(menu_section());
+    sections
+}
+
+fn lane_radial_sections(
+    p: &Project,
+    lane_menu: Option<(usize, f32)>,
+    tool: TrackTool,
+) -> Vec<RadialSection<CtxAction>> {
+    let mut sections = Vec::new();
+    if let Some((row, bar)) = lane_menu {
+        if let Some(track) = p.tracks.get(row) {
+            if track.kind.has_regions() && track.kind != TrackKind::Audio {
+                let mut create = vec![ritem(
+                    tr("Create MIDI Region").to_string(),
+                    CtxAction::CreateMidiRegion { track: row, bar },
+                )];
+                if track.kind == TrackKind::Instrument {
+                    create.push(ritem(
+                        tr("Create Pattern Region").to_string(),
+                        CtxAction::CreatePatternRegion { track: row, bar },
+                    ));
+                }
+                if track.kind == TrackKind::Drummer {
+                    create.push(ritem(
+                        tr("Create Drummer Region").to_string(),
+                        CtxAction::CreateDrummerRegion { track: row, bar },
+                    ));
+                }
+                sections.push(RadialSection {
+                    label: tr("Create").to_string(),
+                    items: create,
+                });
+            }
+        }
+    }
+    sections.push(new_track_section());
+    sections.push(RadialSection {
+        label: tr("View").to_string(),
+        items: vec![ritem(tr("Zoom to Fit").to_string(), CtxAction::ZoomToFit)],
+    });
+    sections.push(tool_section(tool));
+    sections.push(menu_section());
+    sections
 }
 
 /// Runs a right-click menu entry.
 fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) {
     let v = &mut s.tracks;
     match action {
+        CtxAction::SetRadialMenu(on) => {
+            s.radial_context = on;
+            crate::radial_prefs::save(on);
+        }
+        CtxAction::SetTool(tool) => {
+            v.tool = tool;
+        }
         CtxAction::NewTrack(kind) => {
             p.add_track(kind);
         }
@@ -3148,36 +3506,49 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             }
         }
     }
-    context_menu(&lane_resp, |ui| {
-        if let Some((row, bar)) = v.lane_menu {
-            if let Some(track) = p.tracks.get(row) {
-                if track.kind.has_regions() && track.kind != TrackKind::Audio {
-                    if ui.button("Create MIDI Region").clicked() {
-                        picked = Some(CtxAction::CreateMidiRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Instrument
-                        && ui.button("Create Pattern Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreatePatternRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Drummer
-                        && ui.button("Create Drummer Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreateDrummerRegion { track: row, bar });
-                        ui.close();
-                    }
-                    ui.separator();
-                }
+    if s.radial_context {
+        if context_click(&lane_resp) {
+            if let Some(pt) = lane_resp.interact_pointer_pos() {
+                let sections = lane_radial_sections(p, v.lane_menu, v.tool);
+                crate::radial_menu::open(ui.ctx(), pt, sections);
             }
         }
-        new_track_items(ui, &mut picked);
-        ui.separator();
-        if ui.button(tr("Zoom to Fit")).clicked() {
-            picked = Some(CtxAction::ZoomToFit);
-        }
-    });
+    } else {
+        context_menu(&lane_resp, |ui| {
+            if let Some((row, bar)) = v.lane_menu {
+                if let Some(track) = p.tracks.get(row) {
+                    if track.kind.has_regions() && track.kind != TrackKind::Audio {
+                        if ui.button("Create MIDI Region").clicked() {
+                            picked = Some(CtxAction::CreateMidiRegion { track: row, bar });
+                            ui.close();
+                        }
+                        if track.kind == TrackKind::Instrument
+                            && ui.button("Create Pattern Region").clicked()
+                        {
+                            picked = Some(CtxAction::CreatePatternRegion { track: row, bar });
+                            ui.close();
+                        }
+                        if track.kind == TrackKind::Drummer
+                            && ui.button("Create Drummer Region").clicked()
+                        {
+                            picked = Some(CtxAction::CreateDrummerRegion { track: row, bar });
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
+                }
+            }
+            new_track_items(ui, &mut picked);
+            ui.separator();
+            if ui.button(tr("Zoom to Fit")).clicked() {
+                picked = Some(CtxAction::ZoomToFit);
+            }
+            if ui.button(tr("Use Radial Context Menu")).clicked() {
+                picked = Some(CtxAction::SetRadialMenu(true));
+                ui.close();
+            }
+        });
+    }
 
     // ---- regions
     // Command-G (Ctrl-G on Windows and Linux): Snap to Grid on or off.
@@ -3554,19 +3925,37 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 .and_then(|a| a.flex.as_ref())
                 .map(|f| f.keep_formants);
             let shown = v.shot_menu == Some((ti, Some(ri)));
-            crate::widgets::context_menu_shown(&resp, shown, |ui| {
-                region_items(
-                    ui,
-                    is_audio,
-                    muted,
-                    folder_open,
-                    generated,
-                    keep_formants,
-                    ti,
-                    ri,
-                    &mut picked,
-                );
-            });
+            if s.radial_context && !shown {
+                if context_click(&resp) {
+                    if let Some(pt) = resp.interact_pointer_pos() {
+                        let sections = region_radial_sections(
+                            is_audio,
+                            muted,
+                            folder_open,
+                            generated,
+                            keep_formants,
+                            ti,
+                            ri,
+                            v.tool,
+                        );
+                        crate::radial_menu::open(ui.ctx(), pt, sections);
+                    }
+                }
+            } else {
+                crate::widgets::context_menu_shown(&resp, shown, |ui| {
+                    region_items(
+                        ui,
+                        is_audio,
+                        muted,
+                        folder_open,
+                        generated,
+                        keep_formants,
+                        ti,
+                        ri,
+                        &mut picked,
+                    );
+                });
+            }
             let selected = v.is_selected(ti, ri);
             if folder_open.is_some() {
                 // The triangle opens and closes the folder; the rows of an opened one are
@@ -3769,7 +4158,23 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 .map(|_| t.params.follow_groove),
         };
         let shown = v.shot_menu == Some((i, None));
-        crate::widgets::context_menu_shown(&resp, shown, |ui| track_items(ui, &info, &mut picked));
+        if s.radial_context && !shown {
+            if context_click(&resp) {
+                if let Some(pt) = resp.interact_pointer_pos() {
+                    let sections = track_radial_sections(&info, v.tool);
+                    crate::radial_menu::open(ui.ctx(), pt, sections);
+                }
+            }
+        } else {
+            crate::widgets::context_menu_shown(&resp, shown, |ui| {
+                track_items(ui, &info, &mut picked)
+            });
+        }
+    }
+    if picked.is_none() {
+        if let Some(action) = crate::radial_menu::show::<CtxAction>(ui.ctx()) {
+            picked = Some(action);
+        }
     }
     if let Some(action) = picked {
         apply_ctx(action, p, s, lanes.width());
@@ -4036,6 +4441,94 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             head_c,
             Stroke::new(1.0, edge_c),
         ));
+    }
+}
+
+#[cfg(test)]
+mod radial_tests {
+    use super::*;
+
+    fn track_info(last: bool) -> TrackInfo {
+        TrackInfo {
+            i: 2,
+            folder: false,
+            stackable: false,
+            mute: true,
+            solo: false,
+            custom_height: false,
+            last,
+            groove: false,
+            follow_groove: Some(false),
+        }
+    }
+
+    fn find<'a>(
+        sections: &'a [RadialSection<CtxAction>],
+        label: &str,
+    ) -> &'a RadialItem<CtxAction> {
+        sections
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .find(|it| it.label == label)
+            .expect("the entry is in a section")
+    }
+
+    #[test]
+    fn the_track_radial_menu_mirrors_the_classic_one() {
+        let sections = track_radial_sections(&track_info(false), TrackTool::Pencil);
+        let labels: Vec<&str> = sections.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Track", "New Track", "Tools", "Menu"],
+            "in English (no locale set)"
+        );
+        assert!(find(&sections, "Unmute Track").enabled);
+        assert!(find(&sections, "Delete Track").enabled);
+        assert!(
+            !find(&sections, "Create Track Stack").enabled,
+            "one track selected"
+        );
+        let pencil = find(&sections, "Pencil");
+        assert!(pencil.checked, "the current tool is checked");
+        assert_eq!(pencil.action, CtxAction::SetTool(TrackTool::Pencil));
+        assert_eq!(
+            find(&sections, "Use Classic Menu").action,
+            CtxAction::SetRadialMenu(false)
+        );
+        // The only track cannot be deleted.
+        let only = track_radial_sections(&track_info(true), TrackTool::Pointer);
+        assert!(!find(&only, "Delete Track").enabled);
+    }
+
+    #[test]
+    fn the_region_radial_menu_splits_audio_sections_from_midi_ones() {
+        let midi =
+            region_radial_sections(false, false, None, false, None, 0, 0, TrackTool::Pointer);
+        assert!(find(&midi, "Open in Piano Roll").enabled);
+        assert!(
+            midi.iter().all(|s| s.label != "Flex"),
+            "no Flex on a MIDI region"
+        );
+        let audio = region_radial_sections(
+            true,
+            true,
+            None,
+            false,
+            Some(true),
+            1,
+            2,
+            TrackTool::Pointer,
+        );
+        let labels: Vec<&str> = audio.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Region", "Audio", "Smart Tempo", "Flex", "Tools", "Menu"]
+        );
+        assert_eq!(
+            find(&audio, "Let Formants Follow Pitch").action,
+            CtxAction::FlexKeepFormants(1, 2)
+        );
+        assert_eq!(find(&audio, "Delete").action, CtxAction::DeleteRegion);
     }
 }
 
