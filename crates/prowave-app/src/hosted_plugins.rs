@@ -142,11 +142,52 @@ fn rack() -> MutexGuard<'static, Rack> {
 /// else (for a CLAP or VST3 file) the file itself when it is still at its path. An Audio Unit
 /// is only found in the catalog: the system finds it, not a path.
 fn installed_in(catalog: &[PluginInfo], info: &PluginInfo) -> Option<PluginInfo> {
+    find_in(catalog, info.format, &info.id)
+        .cloned()
+        .or_else(|| {
+            (info.format != Format::AudioUnit && info.path.exists()).then(|| {
+                let mut info = info.clone();
+                info.format = format_for_id(info.format, &info.id);
+                info
+            })
+        })
+}
+
+/// The catalog entry for `id`, by format and id, else by id alone. The id namespaces do not
+/// overlap (a VST3 class id is 16 bytes in hex, an LV2 id is a URI, a CLAP id a reverse-domain
+/// name), so an id found under another format is that plug-in with a mislabelled format —
+/// as a damaged plug-in cache or a project saved from one can produce — and the catalog's
+/// entry, with the right format and path, is the repair.
+fn find_in<'a>(catalog: &'a [PluginInfo], format: Format, id: &str) -> Option<&'a PluginInfo> {
     catalog
         .iter()
-        .find(|c| c.format == info.format && c.id == info.id)
-        .cloned()
-        .or_else(|| (info.format != Format::AudioUnit && info.path.exists()).then(|| info.clone()))
+        .find(|c| c.format == format && c.id == id)
+        .or_else(|| catalog.iter().find(|c| c.id == id))
+}
+
+/// Whether `id` can name a plug-in of `format`. A VST3 class id is exactly 32 hex digits and
+/// an LV2 id is a URI (it carries a scheme); CLAP and Audio Unit ids are left unchecked.
+fn id_belongs_to(format: Format, id: &str) -> bool {
+    match format {
+        Format::Vst3 => id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        Format::Lv2 => id.contains(':') && !id_belongs_to(Format::Vst3, id),
+        Format::Clap | Format::AudioUnit => true,
+    }
+}
+
+/// `format` repaired from the shape of `id` when it cannot name a plug-in of that format: a
+/// 32-digit hex id is a VST3 class id and a URI is an LV2 id. Anything else keeps `format`.
+pub(crate) fn format_for_id(format: Format, id: &str) -> Format {
+    if id_belongs_to(format, id) {
+        return format;
+    }
+    if id_belongs_to(Format::Vst3, id) {
+        Format::Vst3
+    } else if id_belongs_to(Format::Lv2, id) {
+        Format::Lv2
+    } else {
+        format
+    }
 }
 
 /// A hosted plug-in as the engine's effect: the engine's trait on the host's processor.
@@ -454,13 +495,11 @@ pub fn scan_status() -> Scan {
     rack().scan
 }
 
-/// The catalog entry of a plug-in a project file names: the same format and id.
+/// The catalog entry of a plug-in a project file names: the same format and id, else the
+/// same id under its true format (see [`find_in`]).
 pub fn find(format: Format, id: &str) -> Option<PluginInfo> {
-    rack()
-        .catalog
-        .iter()
-        .find(|info| info.format == format && info.id == id)
-        .cloned()
+    let catalog = rack().catalog.clone();
+    find_in(&catalog, format, id).cloned()
 }
 
 fn sort(catalog: &mut [PluginInfo]) {
@@ -606,6 +645,11 @@ fn cache_text(files: &[Scanned]) -> String {
 
 fn parse_cache(text: &str) -> Vec<Scanned> {
     let mut files: Vec<Scanned> = Vec::new();
+    // A file with a plug-in line that cannot belong to it (or that does not parse) is damaged:
+    // a torn or interleaved write can file one format's plug-ins under another's header, and
+    // trusting it would keep mislabelling them forever, because an unchanged stamp is never
+    // rescanned. Such a file is dropped whole, so the scan lists it afresh.
+    let mut damaged: Vec<bool> = Vec::new();
     for line in text.lines() {
         let mut parts = line.split('\t');
         if parts.next() == Some("file") {
@@ -618,14 +662,23 @@ fn parse_cache(text: &str) -> Vec<Scanned> {
                     stamp,
                     plugins: Vec::new(),
                 });
+                damaged.push(false);
             }
-        } else if let Some(file) = files.last_mut() {
-            if let Some(info) = parse_plugin_line(line, file.format, &file.path) {
-                file.plugins.push(info);
+        } else if line.starts_with("plugin\t") {
+            if let (Some(file), Some(bad)) = (files.last_mut(), damaged.last_mut()) {
+                match parse_plugin_line(line, file.format, &file.path) {
+                    Some(info) if id_belongs_to(file.format, &info.id) => file.plugins.push(info),
+                    _ => *bad = true,
+                }
             }
         }
     }
     files
+        .into_iter()
+        .zip(damaged)
+        .filter(|(_, bad)| !bad)
+        .map(|(file, _)| file)
+        .collect()
 }
 
 #[cfg(not(test))]
@@ -713,6 +766,7 @@ fn scan_in_child(format: Format, path: &Path) -> Vec<PluginInfo> {
     }
     text.lines()
         .filter_map(|line| parse_plugin_line(line, format, path))
+        .filter(|info| id_belongs_to(format, &info.id))
         .collect()
 }
 
@@ -848,6 +902,72 @@ mod tests {
     fn a_damaged_cache_is_read_as_far_as_it_makes_sense() {
         let read = parse_cache("plugin\tlost\tLost\n\nfile\tNo Format\t1\t/x\nfile\tCLAP\tx\t/y\n");
         assert!(read.is_empty());
+    }
+
+    #[test]
+    fn a_cache_that_files_lv2_plug_ins_under_a_vst3_header_is_dropped_for_a_rescan() {
+        // The damaged cache this guards against: LV2 plug-ins written under a VST3 file's
+        // header, so every launch loaded them as VST3 and failed on the class id.
+        let text = "file\tVST3\t7\t/plug-ins/host.vst3\n\
+                    plugin\tabcdef019182faeb4c644e524e726570\tReal VST3\tVendor\n\
+                    plugin\thttp://calf.sourceforge.net/plugins/Crusher\tCalf Crusher\tCalf\n\
+                    file\tLV2\t9\t/plug-ins/calf.lv2\n\
+                    plugin\thttp://calf.sourceforge.net/plugins/Crusher\tCalf Crusher\tCalf\n\
+                    file\tVST3\t3\t/plug-ins/empty.vst3\n";
+        let read = parse_cache(text);
+        let paths: Vec<&Path> = read.iter().map(|f| f.path.as_path()).collect();
+        assert_eq!(
+            paths,
+            [
+                Path::new("/plug-ins/calf.lv2"),
+                Path::new("/plug-ins/empty.vst3")
+            ],
+            "the mislabelled file is dropped whole; the sound LV2 file and an empty one stay"
+        );
+        assert_eq!(read[0].plugins[0].format, Format::Lv2);
+    }
+
+    #[test]
+    fn an_id_finds_its_plug_in_under_its_true_format() {
+        // A project or slot that names an LV2 URI as VST3: the catalog entry by id alone
+        // carries the right format and path.
+        let mut lv2 = info("Crusher");
+        lv2.format = Format::Lv2;
+        lv2.id = "http://calf.sourceforge.net/plugins/Crusher".to_string();
+        lv2.path = PathBuf::from("/plug-ins/calf.lv2");
+        let catalog = vec![lv2.clone()];
+        assert_eq!(
+            find_in(&catalog, Format::Vst3, &lv2.id),
+            Some(&lv2),
+            "the id alone finds it"
+        );
+        let mut wrong = lv2.clone();
+        wrong.format = Format::Vst3;
+        wrong.path = PathBuf::from("/plug-ins/host.vst3");
+        assert_eq!(installed_in(&catalog, &wrong), Some(lv2));
+    }
+
+    #[test]
+    fn a_format_that_cannot_hold_an_id_is_repaired_from_its_shape() {
+        let hex = "abcdef019182faeb4c644e524e726570";
+        let uri = "http://calf.sourceforge.net/plugins/Crusher";
+        assert_eq!(format_for_id(Format::Vst3, hex), Format::Vst3);
+        assert_eq!(format_for_id(Format::Lv2, uri), Format::Lv2);
+        assert_eq!(
+            format_for_id(Format::Vst3, uri),
+            Format::Lv2,
+            "an LV2 URI named as VST3"
+        );
+        assert_eq!(
+            format_for_id(Format::Lv2, hex),
+            Format::Vst3,
+            "a VST3 class id named as LV2"
+        );
+        assert_eq!(
+            format_for_id(Format::Clap, "org.test.Two"),
+            Format::Clap,
+            "a CLAP id is left alone"
+        );
     }
 
     #[test]
