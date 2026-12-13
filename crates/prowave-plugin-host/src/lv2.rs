@@ -157,6 +157,7 @@ struct GtkApi {
     >,
     container_add: unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void),
     widget_show_all: unsafe extern "C" fn(*mut std::os::raw::c_void),
+    widget_get_mapped: Option<unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int>,
     widget_destroy: unsafe extern "C" fn(*mut std::os::raw::c_void),
     main_iteration_do: unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int,
     size_request: Option<unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)>,
@@ -262,6 +263,10 @@ impl GtkApi {
                 b"gtk_widget_destroy\0",
                 unsafe extern "C" fn(*mut std::os::raw::c_void)
             )?,
+            widget_get_mapped: sym!(
+                b"gtk_widget_get_mapped\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int
+            ),
             main_iteration_do: sym!(
                 b"gtk_main_iteration_do\0",
                 unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int
@@ -360,6 +365,11 @@ pub(crate) struct Lv2Backend {
     /// Latched when the user closes the GtkWindow (its delete-event answers TRUE, so the
     /// window is still alive for `main_editor_close` to destroy in order).
     ui_gtk_closed: AtomicBool,
+    /// Whether the window was seen mapped, and whether its delete-event is guarded (only
+    /// then may `main_editor_gtk_closed` poll its mapped state: an unguarded window that
+    /// GTK destroyed itself must not be touched again).
+    ui_gtk_seen_mapped: AtomicBool,
+    ui_gtk_guarded: AtomicBool,
 
     port_values: std::cell::UnsafeCell<Vec<f32>>,
     audio_in_ports: Vec<usize>,
@@ -675,6 +685,8 @@ pub(crate) fn load(
         ui_gtk: std::cell::UnsafeCell::new(None),
         ui_gtk_window: std::cell::UnsafeCell::new(std::ptr::null_mut()),
         ui_gtk_closed: AtomicBool::new(false),
+        ui_gtk_seen_mapped: AtomicBool::new(false),
+        ui_gtk_guarded: AtomicBool::new(false),
     })
 }
 
@@ -1021,6 +1033,7 @@ impl Backend for Lv2Backend {
             (api.main_iteration_do)(0);
         }
         // The window's own close button: latch it (see `gtk_delete_event`).
+        let guarded = api.signal_connect.is_some();
         if let Some(connect) = api.signal_connect {
             // SAFETY: `window` is live, the signal name is a static C string, the handler is
             // the function above and its data this backend, which outlives the window.
@@ -1053,11 +1066,41 @@ impl Backend for Lv2Backend {
             *self.ui_gtk.get() = Some(api);
         }
         self.ui_gtk_closed.store(false, Ordering::Release);
+        self.ui_gtk_seen_mapped.store(false, Ordering::Release);
+        self.ui_gtk_guarded.store(guarded, Ordering::Release);
         Some(size)
     }
 
     fn main_editor_gtk_closed(&self) -> bool {
-        self.ui_gtk_closed.swap(false, Ordering::AcqRel)
+        if self.ui_gtk_closed.swap(false, Ordering::AcqRel) {
+            return true;
+        }
+        // Belt and braces for close forms GTK does not translate into delete-event (some
+        // compositors send them in a shape GDK ignores): a guarded window the user closed
+        // is unmapped by the window manager while GTK still holds it alive.
+        if !self.ui_gtk_guarded.load(Ordering::Acquire) {
+            return false;
+        }
+        let window = unsafe { *self.ui_gtk_window.get() };
+        if window.is_null() {
+            return false;
+        }
+        let gtk = unsafe { &*self.ui_gtk.get() };
+        let Some(api) = gtk else { return false };
+        let Some(mapped) = api.widget_get_mapped else {
+            return false;
+        };
+        // SAFETY: `window` is the live GtkWindow guarded above (its delete-event answers
+        // TRUE, so GTK itself never destroys it while it is ours).
+        let is_mapped = unsafe { mapped(window) } != 0;
+        if is_mapped {
+            self.ui_gtk_seen_mapped.store(true, Ordering::Release);
+            false
+        } else if self.ui_gtk_seen_mapped.swap(false, Ordering::AcqRel) {
+            true
+        } else {
+            false
+        }
     }
 
     fn main_editor_gtk_resize(&self, size: (u32, u32)) {
@@ -1110,6 +1153,8 @@ impl Backend for Lv2Backend {
         }
         self.ui_resize_pending.store(false, Ordering::Release);
         self.ui_gtk_closed.store(false, Ordering::Release);
+        self.ui_gtk_seen_mapped.store(false, Ordering::Release);
+        self.ui_gtk_guarded.store(false, Ordering::Release);
     }
 
     fn main_idle(&self) {

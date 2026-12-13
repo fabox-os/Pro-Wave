@@ -105,6 +105,7 @@ pub(crate) struct Window {
     power: xlib::Window,
     wm_delete: xlib::Atom,
     wm_protocols: xlib::Atom,
+    net_wm_protocols: xlib::Atom,
     xembed: xlib::Atom,
     xembed_info: xlib::Atom,
     utf8: xlib::Atom,
@@ -146,6 +147,8 @@ impl Window {
         let power_color = color(&xlib, display, colormap, black, 90, 90, 94);
         let wm_delete = atom(&xlib, display, c"WM_DELETE_WINDOW");
         let wm_protocols = atom(&xlib, display, c"WM_PROTOCOLS");
+        // XWayland's close message names this atom, not WM_PROTOCOLS.
+        let net_wm_protocols = atom(&xlib, display, c"_NET_WM_PROTOCOLS");
         let xembed = atom(&xlib, display, c"_XEMBED");
         let xembed_info = atom(&xlib, display, c"_XEMBED_INFO");
         let utf8 = atom(&xlib, display, c"UTF8_STRING");
@@ -239,6 +242,7 @@ impl Window {
             power,
             wm_delete,
             wm_protocols,
+            net_wm_protocols,
             xembed,
             xembed_info,
             utf8,
@@ -364,13 +368,15 @@ impl Window {
         match any.type_ {
             xlib::ClientMessage => {
                 let message: &xlib::XClientMessageEvent = event.as_ref();
-                // ICCCM: a WM_DELETE_WINDOW close arrives as a WM_PROTOCOLS client message
-                // with WM_DELETE_WINDOW in data[0] (some senders put the atom in the type
-                // itself; accept both, or real window managers' close buttons land nowhere).
+                // ICCCM: a WM_DELETE_WINDOW close arrives as a protocols client message
+                // with WM_DELETE_WINDOW in data[0]. The message type is WM_PROTOCOLS from a
+                // classic WM, _NET_WM_PROTOCOLS from XWayland, or WM_DELETE_WINDOW itself
+                // from simple senders; accept all three, or real close buttons land nowhere.
                 if message.window == self.window
                     && message.data.get_long(0) == self.wm_delete as c_long
                     && (message.message_type == self.wm_delete
-                        || message.message_type == self.wm_protocols)
+                        || message.message_type == self.wm_protocols
+                        || message.message_type == self.net_wm_protocols)
                 {
                     self.state.note_close();
                 }
@@ -409,14 +415,23 @@ impl Window {
 
     /// Starts XEmbed for a view the plug-in created inside the content window.
     fn embed(&self, child: xlib::Window) {
-        // SAFETY: `child` was just created by the plug-in under our content window and is alive
-        // for this call; `XSelectInput` only installs event masks on it.
+        // Add our two masks to whatever the plug-in selected for itself. `XSelectInput`
+        // REPLACES the mask: installing ours bare would take away the plug-in's button,
+        // motion and exposure events — its knobs would draw but never respond (seen with
+        // JUCE-based VST3 views, which select their masks as they create the window).
+        // SAFETY: `child` was just created by the plug-in under our content window and is
+        // alive for these calls; the attributes are written by Xlib and read right away.
         unsafe {
-            (self.xlib.XSelectInput)(
-                self.display,
-                child,
-                xlib::PropertyChangeMask | xlib::StructureNotifyMask,
-            );
+            let mut attrs = std::mem::MaybeUninit::<xlib::XWindowAttributes>::uninit();
+            let ours = if (self.xlib.XGetWindowAttributes)(self.display, child, attrs.as_mut_ptr()) != 0
+            {
+                attrs.assume_init_ref().your_event_mask
+                    | xlib::PropertyChangeMask
+                    | xlib::StructureNotifyMask
+            } else {
+                xlib::PropertyChangeMask | xlib::StructureNotifyMask
+            };
+            (self.xlib.XSelectInput)(self.display, child, ours);
         }
         self.embedded.set(Some(child));
         self.send_xembed(child, 0, 0, self.parent as c_long, 0);

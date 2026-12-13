@@ -80,6 +80,7 @@ matches = [(w, dep) for (w, dep) in wins if name_of(w) == sys.argv[1]]
 assert matches, "window not found"
 target = max(matches, key=lambda t: t[1])[0]
 atom = x11.XInternAtom(ctypes.c_void_p(d), b"WM_DELETE_WINDOW", 0)
+# The ICCCM form: WM_PROTOCOLS message type, WM_DELETE_WINDOW in data[0].
 protocols = x11.XInternAtom(ctypes.c_void_p(d), b"WM_PROTOCOLS", 0)
 class ClientMessageEvent(ctypes.Structure):
     _fields_ = [
@@ -90,6 +91,7 @@ class ClientMessageEvent(ctypes.Structure):
     ]
 ev = ClientMessageEvent()
 ev.type = 33
+ev.send_event = 1
 ev.display = d
 ev.window = target
 ev.message_type = protocols
@@ -221,6 +223,14 @@ fn installed_editors_open_close_and_survive() {
         "/home/david/.vst3/NeuralNote.vst3",
         "NeuralNote",
         "VST3 NeuralNote",
+        &mut problems,
+        &mut checked,
+    );
+    one(
+        Format::Vst3,
+        "/home/david/.vst3/13x MOI.vst3",
+        "MOI",
+        "VST3 MOI",
         &mut problems,
         &mut checked,
     );
