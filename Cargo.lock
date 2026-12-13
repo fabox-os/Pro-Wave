@@ -3566,6 +3566,7 @@ dependencies = [
  "prowave-rex",
  "prowave-sfz",
  "prowave-vamp",
+ "quick-xml 0.42.0",
  "rfd",
  "rhai",
  "rtrb",

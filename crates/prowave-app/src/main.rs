@@ -22,6 +22,7 @@ mod clock_in;
 mod compressor_ui;
 mod count_in;
 mod crest;
+mod dawproject;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
@@ -246,6 +247,8 @@ pub struct UiState {
     pub show_undo_history: bool,
     /// File > Import > Audio File… picked this frame.
     pub import_audio_cmd: bool,
+    /// File > Export > DAWproject… was chosen.
+    pub dawproject_export_cmd: bool,
     /// File > Export > Track as Audio File… picked this frame.
     pub export_track_cmd: bool,
     /// File > Bounce > Regions in Place… (and Record > Bounce In Place) picked this frame.
@@ -400,6 +403,7 @@ impl UiState {
             import_cmd: None,
             show_undo_history: false,
             import_audio_cmd: false,
+            dawproject_export_cmd: false,
             export_track_cmd: false,
             bounce_region_cmd: false,
             bounce_join_cmd: false,
@@ -700,6 +704,23 @@ impl App {
         });
     }
 
+    /// File > Export > DAWproject…: writes the session as a `.dawproject` interchange file.
+    fn export_dawproject(&mut self) {
+        let name = format!("{}.dawproject", self.project.name);
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(i18n::tr("DAWproject…"))
+            .set_file_name(name)
+            .add_filter(i18n::tr("DAWproject"), &["dawproject"])
+            .save_file()
+        else {
+            return;
+        };
+        self.ui.status = Some(match dawproject::export_project(&self.project, &path) {
+            Ok(()) => i18n::trf("exported DAWproject to {}", &[&path.display()]),
+            Err(e) => i18n::trf("cannot export DAWproject: {}", &[&e]),
+        });
+    }
+
     /// File > Import entries handled by the format-specific readers.
     fn run_import_cmd(&mut self, cmd: score_import::ImportCmd, ctx: &egui::Context) {
         use score_import::ImportCmd;
@@ -723,10 +744,34 @@ impl App {
                 .set_title(i18n::tr("REX Loop…"))
                 .add_filter(i18n::tr("REX Loop"), &["rx2", "rex"])
                 .pick_file(),
+            ImportCmd::DawProject => rfd::FileDialog::new()
+                .set_title(i18n::tr("DAWproject…"))
+                .add_filter(i18n::tr("DAWproject"), &["dawproject"])
+                .pick_file(),
         };
         let Some(path) = path else {
             return;
         };
+        // A DAWproject is a whole session, not more tracks for this one: it replaces
+        // the project (the file itself is never written to, like a Logic bundle).
+        if cmd == ImportCmd::DawProject {
+            self.ui.status = Some(match dawproject::load_project(&path) {
+                Ok((p, warnings)) => {
+                    let tracks = p.tracks.len();
+                    self.replace(p, None);
+                    if warnings.is_empty() {
+                        i18n::trf("imported {} tracks from {}", &[&tracks, &path.display()])
+                    } else {
+                        i18n::trf(
+                            "imported {} tracks from {}: {}",
+                            &[&tracks, &path.display(), &warnings[0]],
+                        )
+                    }
+                }
+                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
+            });
+            return;
+        }
         let result = match cmd {
             ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, &path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
@@ -736,6 +781,8 @@ impl App {
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
             ImportCmd::Rex => rex_import::import(&mut self.project, &path, ctx),
             ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
+            // Handled above (whole-project replace); unreachable here.
+            ImportCmd::DawProject => Err("handled above".to_string()),
         };
         self.ui.status = Some(match result {
             Ok(status) => {
@@ -1675,6 +1722,9 @@ impl eframe::App for App {
         }
         if std::mem::take(&mut self.ui.import_audio_cmd) {
             self.import_audio_file(&ctx);
+        }
+        if std::mem::take(&mut self.ui.dawproject_export_cmd) {
+            self.export_dawproject();
         }
         if std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();

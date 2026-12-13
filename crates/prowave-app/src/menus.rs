@@ -84,6 +84,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "Guitar Pro…",
             "Hydrogen Song…",
             "REX Loop…",
+            "DAWproject…",
             "LogicX Project (Preview)…",
             "Other Projects…",
         ],
@@ -92,6 +93,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
         "Export",
         &[
             "Selection as MIDI File…",
+            "DAWproject File…",
             "Track as Audio File…",
             "All Tracks as Audio Files…",
             "Score as MusicXML…",
@@ -617,6 +619,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Guitar Pro…"
         | "Hydrogen Song…"
         | "REX Loop…"
+        | "DAWproject…"
+        | "DAWproject File…"
         | "LogicX Project (Preview)…" => true,
         // File > Bounce > Project or Section…: something must be there to bounce, and one
         // bounce at a time.
@@ -890,6 +894,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Guitar Pro…" => s.import_cmd = Some(crate::score_import::ImportCmd::GuitarPro),
         "Hydrogen Song…" => s.import_cmd = Some(crate::score_import::ImportCmd::Hydrogen),
         "REX Loop…" => s.import_cmd = Some(crate::score_import::ImportCmd::Rex),
+        "DAWproject…" => s.import_cmd = Some(crate::score_import::ImportCmd::DawProject),
+        "DAWproject File…" => s.dawproject_export_cmd = true,
         "LogicX Project (Preview)…" => {
             s.import_cmd = Some(crate::score_import::ImportCmd::LogicX)
         }
@@ -1431,7 +1437,8 @@ mod tests {
                 (
                     s.tracks.show_tempo,
                     s.tracks.show_markers,
-                    s.tracks.show_signatures
+                    s.tracks.show_signatures,
+                    s.dawproject_export_cmd
                 ),
                 (i18n::chosen(), i18n::current()),
             )
