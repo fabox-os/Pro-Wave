@@ -1106,3 +1106,10 @@ Notes: {} = Nota: {}
 
 
 
+Step = Hakbang
+Edit Tempo… = I-edit ang tempo…
+Add Tempo Change = Magdagdag ng pagbabago ng tempo
+Add Signature Change = Magdagdag ng pagbabago ng tanda ng panahon
+Curve = Kurba
+Time = Oras
+Value = Halaga

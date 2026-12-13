@@ -1107,3 +1107,10 @@ Notes: {} = नोट्स: {}
 
 
 
+Step = चरण
+Edit Tempo… = टेम्पो संपादित करें…
+Add Tempo Change = टेम्पो परिवर्तन जोड़ें
+Add Signature Change = ताल-चिह्न परिवर्तन जोड़ें
+Curve = वक्र
+Time = समय
+Value = मान

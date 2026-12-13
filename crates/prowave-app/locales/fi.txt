@@ -1105,3 +1105,10 @@ Flex-edited regions cannot be cleaned. = Flex-muokattuja alueita ei voi siivota.
 Notes: {} = Nuotit: {}
 
 
+Step = Askel
+Edit Tempo… = Muokkaa tempoa…
+Add Tempo Change = Lisää tempon muutos
+Add Signature Change = Lisää tahtimuutos
+Curve = Käyrä
+Time = Aika
+Value = Arvo

@@ -1107,3 +1107,10 @@ Notes: {} = Notes : {}
 
 
 
+Step = Pas
+Edit Tempo… = Modifier le tempo…
+Add Tempo Change = Ajouter un changement de tempo
+Add Signature Change = Ajouter un changement de mesure
+Curve = Courbe
+Time = Temps
+Value = Valeur

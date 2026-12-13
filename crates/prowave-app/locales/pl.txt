@@ -1107,3 +1107,10 @@ Notes: {} = Nuty: {}
 
 
 
+Step = Krok
+Edit Tempo… = Edytuj tempo…
+Add Tempo Change = Dodaj zmianę tempa
+Add Signature Change = Dodaj zmianę metrum
+Curve = Krzywa
+Time = Czas
+Value = Wartość

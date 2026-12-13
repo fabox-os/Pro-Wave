@@ -1107,3 +1107,10 @@ Notes: {} = Not: {}
 
 
 
+Step = Langkah
+Edit Tempo… = Edit tempo…
+Add Tempo Change = Tambah perubahan tempo
+Add Signature Change = Tambah perubahan tanda birama
+Curve = Kurva
+Time = Waktu
+Value = Nilai

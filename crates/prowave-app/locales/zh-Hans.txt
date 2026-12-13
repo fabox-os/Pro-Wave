@@ -1107,3 +1107,10 @@ Notes: {} = 音符：{}
 
 
 
+Step = 阶梯
+Edit Tempo… = 编辑速度…
+Add Tempo Change = 添加速度变化
+Add Signature Change = 添加拍号变化
+Curve = 曲线
+Time = 时间
+Value = 值

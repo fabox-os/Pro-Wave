@@ -1106,3 +1106,10 @@ Notes: {} = ノート: {}
 
 
 
+Step = ステップ
+Edit Tempo… = テンポを編集…
+Add Tempo Change = テンポ変更を追加
+Add Signature Change = 拍子変更を追加
+Curve = カーブ
+Time = タイム
+Value = 値

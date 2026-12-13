@@ -1105,3 +1105,10 @@ Notes: {} = Note: {}
 
 
 
+Step = Passo
+Edit Tempo… = Modifica tempo…
+Add Tempo Change = Aggiungi cambio di tempo
+Add Signature Change = Aggiungi cambio di indicazione
+Curve = Curva
+Time = Tempo
+Value = Valore

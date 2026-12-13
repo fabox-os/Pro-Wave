@@ -1106,3 +1106,10 @@ Notes: {} = Noter: {}
 
 
 
+Step = Steg
+Edit Tempo… = Redigera tempo…
+Add Tempo Change = Lägg till tempoändring
+Add Signature Change = Lägg till taktändring
+Curve = Kurva
+Time = Tid
+Value = Värde

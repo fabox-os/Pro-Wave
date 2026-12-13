@@ -1107,3 +1107,10 @@ Notes: {} = Noter: {}
 
 
 
+Step = Trinn
+Edit Tempo… = Rediger tempo…
+Add Tempo Change = Legg til tempoendring
+Add Signature Change = Legg til taktforandring
+Curve = Kurve
+Time = Tid
+Value = Verdi

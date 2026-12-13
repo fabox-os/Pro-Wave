@@ -1105,3 +1105,10 @@ Flex-edited regions cannot be cleaned. = Las regiones editadas con Flex no se pu
 Notes: {} = Notas: {}
 
 
+Step = Paso
+Edit Tempo… = Editar tempo…
+Add Tempo Change = Añadir cambio de tempo
+Add Signature Change = Añadir cambio de signatura
+Curve = Curva
+Time = Tiempo
+Value = Valor

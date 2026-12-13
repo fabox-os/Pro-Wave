@@ -1108,3 +1108,10 @@ Notes: {} = Нот: {}
 
 
 
+Step = Крок
+Edit Tempo… = Редагувати темп…
+Add Tempo Change = Додати зміну темпу
+Add Signature Change = Додати зміну розміру
+Curve = Крива
+Time = Час
+Value = Значення

@@ -1105,3 +1105,10 @@ Flex-edited regions cannot be cleaned. = Flex redaguotų sričių išvalyti nega
 Notes: {} = Natų: {}
 
 
+Step = Žingsnis
+Edit Tempo… = Redaguoti tempą…
+Add Tempo Change = Pridėti tempo pakeitimą
+Add Signature Change = Pridėti metro pakeitimą
+Curve = Kreivė
+Time = Laikas
+Value = Vertė
