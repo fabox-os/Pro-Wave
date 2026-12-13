@@ -3,7 +3,7 @@
 What changed in each Pro Wave release. The release workflow copies the section of the version
 being released into the GitHub Release notes, so keep one `## <version>` heading per release.
 
-## Unreleased
+## 0.3.4
 
 ### New
 
@@ -18,6 +18,10 @@ being released into the GitHub Release notes, so keep one `## <version>` heading
 ✅ **The Audio Routing Matrix (Window menu):** the project's wiring on one grid, Ardour-style. **Inputs to Tracks** routes every device input (mono channels and stereo pairs) to audio tracks by clicking a cell; **Tracks to Buses** shows every track's output (blue) and send copies (green, drag vertically for the level), where a click cycles empty → output → send → empty. **+ Bus** makes a new bus with an Aux strip listening to it. The radial menu's View section opens it too.
 
 ### Fixed
+
+✅ **JUCE VST3 editors respond to the mouse again:** JUCE plug-ins (13x MOI, NeuralNote and most others) drew their windows but their knobs never moved. JUCE registers one event-handler object for several descriptors at once (its message socketpair and its X connection) and tells the host which fired; the host's run loop rejected every registration after the first for the same handler, so the X connection was never polled and X events were never dispatched to the editor. Registrations are now keyed by handler and descriptor together. Checked with real drags on MOI, NeuralNote and LSP VST3.
+
+✅ **EXS and SFZ instruments from real libraries load:** EXS files saved by current Logic end with binary-plist metadata blocks (and use size/flag variants of the older blocks); the reader now walks blocks the way ConvertWithMoss does — skipping metadata blocks, resyncing over padding, and accepting sample/group payloads without their later optional fields — and the Sampler finds samples in a sibling `Samples` folder (nested by drum), not just beside the `.exs`. SFZ sample paths are normalized (Windows backslashes, `..` to a sibling folder, unquoted spaces in file names like `sample=samples\wurly_el_piano up32_b0.wav`), a BOM no longer hides the first header, and `#include` is followed inside the instrument folder. Lorenzo's Drums (EXS) and the Wurlitzer kit (SFZ) both load end to end.
 
 ✅ **Plug-ins' own windows: Calf (GtkUI) editors, VST3 crashes on open, and close buttons that did nothing:** LV2 plug-ins whose editor is a GTK widget (all of Calf) now open their designed window instead of sliders; direct Linux VST3 editors (JUCE-based ones died on an X11 focus error while embedding) no longer take the plug-in process down when they open; and every plug-in window now closes from the window manager's close button (the close message is WM_PROTOCOLS carrying WM_DELETE_WINDOW, which the host now accepts). The plug-in cache is also written atomically, so two instances scanning at once can no longer tear it and file LV2 plug-ins under a VST3 header.
 

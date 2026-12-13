@@ -228,7 +228,10 @@ fn to_xml(p: &Project) -> (String, Vec<(String, Vec<u8>)>) {
 
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s.push_str("<Project version=\"1.0\">\n");
-    s.push_str("  <Application name=\"Pro Wave\" version=\"0.3.3\"/>\n");
+    s.push_str(&format!(
+        "  <Application name=\"Pro Wave\" version=\"{}\"/>\n",
+        env!("CARGO_PKG_VERSION")
+    ));
     s.push_str("  <Transport>\n");
     s.push_str(&format!(
         "    <Tempo max=\"666\" min=\"20\" unit=\"bpm\" value=\"{}\" id=\"{}\" name=\"Tempo\"/>\n",
