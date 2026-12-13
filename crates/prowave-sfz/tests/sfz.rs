@@ -334,3 +334,34 @@ fn includes_inside_the_folder_are_followed_and_outside_refused() {
     std::fs::write(&missing, "#include nope.sfz\n").expect("write missing");
     assert!(matches!(load(&missing), Err(Error::Io(_))));
 }
+
+#[test]
+fn unquoted_sample_paths_with_spaces_are_read_whole() {
+    // Real kits write Windows-style paths with unquoted spaces, e.g.
+    // `sample=samples\wurly_el_piano up32_b0.wav` on its own line.
+    let text = "<region>\nsample=samples\\wurly_el_piano up32_b0.wav\nlokey=33 hikey=35\n";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(
+        instrument.regions[0].sample,
+        "samples/wurly_el_piano up32_b0.wav"
+    );
+    assert_eq!(
+        (
+            instrument.regions[0].key_low,
+            instrument.regions[0].key_high
+        ),
+        (33, 35)
+    );
+
+    // Absorption stops at the next opcode on the same line.
+    let text = "<region> sample=my piano.wav lovel=10 hivel=20";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "my piano.wav");
+    assert_eq!(
+        (
+            instrument.regions[0].vel_low,
+            instrument.regions[0].vel_high
+        ),
+        (10, 20)
+    );
+}

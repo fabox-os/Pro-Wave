@@ -269,11 +269,30 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Instrument, Error> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        for token in tokenize(line)? {
+        let tokens = tokenize(line)?;
+        let mut i = 0;
+        while i < tokens.len() {
+            let token = tokens[i].clone();
+            i += 1;
             if token.starts_with('<') && token.ends_with('>') {
                 parser.begin(&token[1..token.len() - 1])?;
             } else if let Some((key, value)) = token.split_once('=') {
-                parser.opcode(key, value)?;
+                // `sample=` and `default_path=` values may contain unquoted spaces in
+                // real kits (`sample=samples\my piano.wav`): absorb following bare
+                // tokens — ones that are not another `key=value` opcode or a section
+                // header — into the path, until the next opcode.
+                let mut value = value.to_string();
+                if key.eq_ignore_ascii_case("sample") || key.eq_ignore_ascii_case("default_path") {
+                    while i < tokens.len()
+                        && !tokens[i].contains('=')
+                        && !(tokens[i].starts_with('<') && tokens[i].ends_with('>'))
+                    {
+                        value.push(' ');
+                        value.push_str(&tokens[i]);
+                        i += 1;
+                    }
+                }
+                parser.opcode(key, &value)?;
             }
         }
     }

@@ -661,6 +661,23 @@ mod tests {
     }
 
     #[test]
+    fn an_sfz_sample_path_with_backslash_and_unquoted_space_loads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let samples = dir.path().join("samples");
+        std::fs::create_dir_all(&samples).expect("samples dir");
+        std::fs::write(samples.join("wurly_el_piano up32_b0.wav"), wav(4_800, 0.5))
+            .expect("write sample");
+        let path = dir.path().join("Wurlitzer.sfz");
+        std::fs::write(
+            &path,
+            "<region>\nsample=samples\\wurly_el_piano up32_b0.wav\nlokey=33 hikey=35\n",
+        )
+        .expect("write kit");
+        let zones = build_zones(&SamplerSource::Sfz(path)).expect("zones");
+        assert_eq!(zones.len(), 1, "the backslash-and-space sample is found");
+    }
+
+    #[test]
     fn an_sfz_instrument_finds_samples_in_a_sibling_folder() {
         let dir = tempfile::tempdir().expect("temp dir");
         // Kits commonly keep Samples beside the instrument, with Windows separators.
@@ -677,6 +694,16 @@ mod tests {
         .expect("write kit");
         let zones = build_zones(&SamplerSource::Sfz(path)).expect("zones");
         assert_eq!(zones.len(), 1, "the sibling Samples file is found");
+    }
+
+    #[test]
+    #[ignore = "needs a real .sfz instrument: set PROWAVE_TEST_SFZ to its path"]
+    fn a_real_sfz_instrument_loads_its_zones() {
+        let Ok(path) = std::env::var("PROWAVE_TEST_SFZ") else {
+            return;
+        };
+        let zones = build_zones(&SamplerSource::Sfz(PathBuf::from(path))).expect("zones");
+        assert!(!zones.is_empty(), "some samples were found and decoded");
     }
 
     #[test]
