@@ -434,6 +434,24 @@ impl Window {
             (self.xlib.XSelectInput)(self.display, child, ours);
         }
         self.embedded.set(Some(child));
+        // The embedder owns _XEMBED_INFO on the embedded window (the spec puts it there,
+        // not on the parent): version 0, mapped. It goes on before EMBEDDED_NOTIFY, or
+        // views that check it (JUCE's X11 peer among them) treat their window as unmapped
+        // and swallow pointer input.
+        // SAFETY: `child` is alive; the property data is two longs on the stack for the call.
+        unsafe {
+            let info: [c_long; 2] = [0, 1];
+            (self.xlib.XChangeProperty)(
+                self.display,
+                child,
+                self.xembed_info,
+                self.xembed_info,
+                32,
+                xlib::PropModeReplace,
+                info.as_ptr().cast::<c_uchar>(),
+                info.len() as c_int,
+            );
+        }
         self.send_xembed(child, 0, 0, self.parent as c_long, 0);
         self.sync_embedded_map(child);
         // Focus the view for keyboard input, but only once it is viewable: `XSetInputFocus`

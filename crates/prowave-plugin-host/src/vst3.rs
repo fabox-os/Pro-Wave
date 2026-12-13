@@ -1328,6 +1328,95 @@ mod x11_tests {
     }
 
     #[test]
+    fn one_handler_may_watch_several_descriptors() {
+        // JUCE registers a single IEventHandler object for both its message socketpair
+        // and its X connection, distinguishing them by the fd passed to onFDIsSet.
+        // Dropping the second registration would leave the plug-in editor deaf.
+        static CALLS_A: AtomicUsize = AtomicUsize::new(0);
+        static CALLS_B: AtomicUsize = AtomicUsize::new(0);
+        static FD_A: AtomicUsize = AtomicUsize::new(0);
+        static FD_B: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "system" fn count_by_fd(_: super::Object, fd: i32) {
+            if fd as usize == FD_A.load(Ordering::Relaxed) {
+                CALLS_A.fetch_add(1, Ordering::Relaxed);
+            } else if fd as usize == FD_B.load(Ordering::Relaxed) {
+                CALLS_B.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let unknown = Unknown {
+            query: test_query,
+            add_ref: test_add_ref,
+            release: test_release,
+        };
+        let table = EventHandlerTable {
+            unknown,
+            on_fd_is_set: count_by_fd,
+        };
+        let mut table_ptr: *const EventHandlerTable = &table;
+        let handler = ptr::from_mut(&mut table_ptr).cast::<*const c_void>();
+        let run = RunLoop::new();
+        let this = ptr::from_ref(&run).cast::<*const c_void>().cast_mut();
+
+        let mut pipe_a = [0; 2];
+        let mut pipe_b = [0; 2];
+        // SAFETY: `pipe` writes two valid descriptors each, all closed below.
+        assert_eq!(unsafe { libc::pipe(pipe_a.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::pipe(pipe_b.as_mut_ptr()) }, 0);
+        FD_A.store(pipe_a[0] as usize, Ordering::Relaxed);
+        FD_B.store(pipe_b[0] as usize, Ordering::Relaxed);
+        // SAFETY: both write ends are open and have room for one byte.
+        unsafe {
+            assert_eq!(libc::write(pipe_a[1], b"x".as_ptr().cast(), 1), 1);
+            assert_eq!(libc::write(pipe_b[1], b"x".as_ptr().cast(), 1), 1);
+        }
+
+        // SAFETY: the handler begins with its live table, `this` is the `RunLoop`, the
+        // descriptors are open and the `RunLoop` outlives the registrations.
+        unsafe {
+            assert_eq!(runloop_register_event_handler(this, handler, pipe_a[0]), OK);
+            assert_eq!(
+                runloop_register_event_handler(this, handler, pipe_b[0]),
+                OK,
+                "the same handler must be registrable for a second descriptor"
+            );
+            assert_ne!(
+                runloop_register_event_handler(this, handler, pipe_a[0]),
+                OK,
+                "but the identical pair must not register twice"
+            );
+        }
+        run.pump();
+        assert_eq!(CALLS_A.load(Ordering::Relaxed), 1);
+        assert_eq!(CALLS_B.load(Ordering::Relaxed), 1);
+
+        // SAFETY: the handler is still registered with this live `RunLoop`.
+        unsafe {
+            assert_eq!(runloop_unregister_event_handler(this, handler), OK);
+        }
+        run.pump();
+        assert_eq!(
+            CALLS_A.load(Ordering::Relaxed),
+            1,
+            "unregister removes every fd"
+        );
+        assert_eq!(
+            CALLS_B.load(Ordering::Relaxed),
+            1,
+            "unregister removes every fd"
+        );
+
+        // SAFETY: all descriptors were opened above and are not used again.
+        unsafe {
+            libc::close(pipe_a[0]);
+            libc::close(pipe_a[1]);
+            libc::close(pipe_b[0]);
+            libc::close(pipe_b[1]);
+        }
+    }
+
+    #[test]
     fn frame_answers_the_runloop_interface() {
         let mut frame = Frame {
             table: &super::FRAME_TABLE,
@@ -1736,7 +1825,12 @@ unsafe extern "system" fn runloop_register_event_handler(
     let Ok(mut events) = run.events.lock() else {
         return FALSE;
     };
-    if events.iter().any(|(h, _)| *h == handler) {
+    // One handler object may watch several descriptors: JUCE registers a single
+    // IEventHandler for both its message socketpair and its X connection, and tells the
+    // host which one fired through the `fd` argument of onFDIsSet. Keying the dedupe on
+    // the handler alone would silently drop every descriptor after the first — for JUCE
+    // that is the X connection, so its editor would never receive pointer events.
+    if events.iter().any(|(h, f)| *h == handler && *f == fd) {
         return FALSE;
     }
     // SAFETY: `handler` is a live plug-in object that the host keeps until unregistration.
@@ -1755,17 +1849,33 @@ unsafe extern "system" fn runloop_unregister_event_handler(
     }
     // SAFETY: as in `runloop_register_event_handler`.
     let run = unsafe { &*this.cast::<RunLoop>() };
-    let entry = {
+    // Unregistering a handler removes every descriptor it was registered for (the
+    // pairing of `runloop_register_event_handler`): plug-ins re-register the whole set
+    // whenever their descriptor set changes.
+    let removed: Vec<Object> = {
         let Ok(mut events) = run.events.lock() else {
             return FALSE;
         };
-        let Some(index) = events.iter().position(|(h, _)| *h == handler) else {
-            return FALSE;
-        };
-        events.remove(index)
+        let mut taken = Vec::new();
+        let mut i = 0;
+        while i < events.len() {
+            if events[i].0 == handler {
+                taken.push(events.remove(i).0);
+            } else {
+                i += 1;
+            }
+        }
+        taken
     };
-    // SAFETY: the entry was registered above and held one reference for the host.
-    unsafe { release(entry.0) };
+    if removed.is_empty() {
+        return FALSE;
+    }
+    // SAFETY: each entry was registered above and held one reference for the host.
+    unsafe {
+        for object in removed {
+            release(object);
+        }
+    }
     OK
 }
 
