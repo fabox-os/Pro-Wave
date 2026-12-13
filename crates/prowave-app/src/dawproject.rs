@@ -839,7 +839,7 @@ pub fn load_project(path: &Path) -> Result<(Project, Vec<String>), String> {
     let mut aux_bus: HashMap<usize, u16> = HashMap::new();
     let mut next_bus: u16 = 1;
     for (i, t) in p.tracks.iter().enumerate() {
-        if t.kind == TrackKind::Aux {
+        if t.kind == TrackKind::Aux || (t.kind == TrackKind::Folder && t.summing_stack) {
             aux_bus.insert(i, next_bus);
             next_bus = next_bus.saturating_add(1).max(1);
         }
@@ -948,13 +948,19 @@ fn import_tracks(
         }
         if content == "tracks" {
             let at = p.tracks.len();
+            // A folder with its own channel is a submix: in this app that is a summing
+            // Aux strip (the kind the engine sums children through), not a plain folder.
             let mut folder = Track::new(
                 if name.is_empty() {
                     "Folder".into()
                 } else {
                     name
                 },
-                TrackKind::Folder,
+                if channel.is_some() {
+                    TrackKind::Aux
+                } else {
+                    TrackKind::Folder
+                },
             );
             folder.indent = depth as u8;
             if let Some(c) = color {
@@ -962,6 +968,32 @@ fn import_tracks(
             }
             if let Some(tid) = child.attr("id") {
                 track_ids.insert(tid.to_string(), at);
+            }
+            // A folder with a channel is a submix (MorningDAW/Bitwig style): children
+            // route into it, so it sums like a summing stack over its own bus.
+            if let Some(channel) = channel {
+                folder.summing_stack = true;
+                if let Some(cid) = channel.attr("id") {
+                    channel_track.insert(cid.to_string(), at);
+                }
+                if let Some(dest) = channel.attr("destination") {
+                    dest_of.insert(at, dest.to_string());
+                }
+                folder.solo = bool_attr(&channel.attrs, "solo");
+                folder.inserts = import_devices(channel, entries, at, param_map, warnings, false);
+                if let Some(mute) = channel.find("Mute") {
+                    folder.mute = bool_attr(&mute.attrs, "value");
+                }
+                if let Some(pan) = channel.find("Pan") {
+                    if let Some(v) = pan.attr("value").and_then(fnum) {
+                        folder.pan = ((v * 2.0) - 1.0).clamp(-1.0, 1.0) as f32;
+                    }
+                }
+                if let Some(vol) = channel.find("Volume") {
+                    if let Some(v) = vol.attr("value").and_then(fnum) {
+                        folder.volume_db = db_of_linear(v);
+                    }
+                }
             }
             p.tracks.push(folder);
             import_tracks(
@@ -1115,13 +1147,27 @@ fn import_devices(
                     "AuPlugin" => crate::hosted_plugins::Format::AudioUnit,
                     _ => crate::hosted_plugins::Format::Lv2,
                 };
-                let id = device.attr("deviceID").unwrap_or("").to_string();
+                let mut id = device.attr("deviceID").unwrap_or("").to_string();
+                let format = if let Some(rest) = id.strip_prefix("lv2:") {
+                    id = rest.to_string();
+                    crate::hosted_plugins::Format::Lv2
+                } else if let Some(rest) = id.strip_prefix("vst3:") {
+                    id = rest.to_string();
+                    crate::hosted_plugins::Format::Vst3
+                } else {
+                    format
+                };
+                let lookup_id = if matches!(format, crate::hosted_plugins::Format::Vst3) {
+                    id.to_ascii_lowercase()
+                } else {
+                    id.clone()
+                };
                 let name = device
                     .attr("deviceName")
                     .or_else(|| device.attr("name"))
                     .unwrap_or("")
                     .to_string();
-                let info = crate::hosted_plugins::find(format, &id).unwrap_or_else(|| {
+                let info = crate::hosted_plugins::find(format, &lookup_id).unwrap_or_else(|| {
                     crate::hosted_plugins::PluginInfo {
                         format,
                         id: id.clone(),
@@ -1250,6 +1296,19 @@ fn import_arrangement(
     }
 }
 
+/// The first descendant (depth-first) with this element name.
+fn find_descendant<'a>(node: &'a XNode, name: &str) -> Option<&'a XNode> {
+    for c in &node.children {
+        if c.name == name {
+            return Some(c);
+        }
+        if let Some(found) = find_descendant(c, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn collect_lanes<'a>(node: &'a XNode, out: &mut Vec<&'a XNode>) {
     for c in &node.children {
         if c.name == "Lanes" {
@@ -1340,8 +1399,20 @@ fn import_clip(
             }
         }
         region.notes = raw;
-    } else if let Some(audio) = content.find("Audio") {
-        let path = audio.attr("path").unwrap_or("");
+    } else if let Some(audio) = find_descendant(content, "Audio") {
+        // The path is an attribute (Bitwig style) or a <File> child (MorningDAW style).
+        let path_owned;
+        let path = match audio.attr("path") {
+            Some(p) => p,
+            None => {
+                path_owned = audio
+                    .find("File")
+                    .and_then(|f| f.attr("path"))
+                    .unwrap_or("")
+                    .to_string();
+                &path_owned
+            }
+        };
         let key = normalize_zip_path(path);
         let Some(file_name) = Path::new(&key).file_name() else {
             warnings.push("audio clip without a file name".to_string());
@@ -1370,8 +1441,37 @@ fn import_clip(
                 beats * 60.0 / tempo.max(1.0)
             }
         };
-        let start_frame = (play_secs * rate).max(0.0) as u64;
+        // A <Warps> map pins the content span exactly (its first point is the offset);
+        // it wins over the playStart approximation above.
+        let warp_span = content.find("Warps").and_then(|warps| {
+            let pts: Vec<(f64, f64)> = warps
+                .children
+                .iter()
+                .filter(|c| c.name == "Warp")
+                .filter_map(|w| {
+                    Some((
+                        w.attr("time").and_then(fnum)?,
+                        w.attr("contentTime").and_then(fnum)?,
+                    ))
+                })
+                .collect();
+            let first = pts.first()?;
+            let last = pts.last()?;
+            let unit = warps.attr("contentTimeUnit") == Some("seconds");
+            let secs = |v: f64| {
+                if unit {
+                    v
+                } else {
+                    v * 60.0 / p.tempo_at(start_beats).max(1.0) as f64
+                }
+            };
+            Some((secs(first.1), (secs(last.1) - secs(first.1)).max(0.0)))
+        });
+        let start_frame = (warp_span.map_or(play_secs, |(s, _)| s) * rate).max(0.0) as u64;
         let mut audio_region = AudioRegion::whole(file, Arc::new(std::sync::OnceLock::new()));
+        if let Some((_, span_secs)) = warp_span {
+            audio_region.len_frames = Some((span_secs * rate) as u64);
+        }
         audio_region.start_frame = start_frame;
         region.audio = Some(audio_region);
     } else {
@@ -1539,6 +1639,155 @@ mod tests {
         assert_eq!(back.markers.len(), 1);
         assert_eq!(back.markers[0].name, "Chorus");
         assert_eq!(back.markers[0].color, Color32::from_rgb(0, 0xff, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_morningdaw_file_imports_folders_routing_and_warped_audio() {
+        // Shaped like a real MorningDAW export: folder tracks carry their own submix
+        // channel, children route into it, LV2 rides as a ClapPlugin with an "lv2:"
+        // deviceID, VST3 ids are uppercase, and audio clips are
+        // Clip > Warps > Audio > File (not nested clips).
+        let xml = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Project version="1.0">
+  <Application name="MorningDAW"/>
+  <Transport>
+    <Tempo max="999" min="10" unit="bpm" value="80" id="id50" name="Tempo"/>
+    <TimeSignature denominator="4" numerator="4" id="id51"/>
+  </Transport>
+  <Structure>
+    <Track contentType="tracks" loaded="true" id="id0" name="instruments" color="#d9717d">
+      <Channel audioChannels="2" destination="id48" role="submix" solo="false" id="id1">
+        <Mute value="false" id="id52" name="Mute"/>
+        <Pan max="1" min="0" unit="normalized" value="0.5" id="id3" name="Pan"/>
+        <Volume max="2" min="0" unit="linear" value="0.9440608621" id="id2" name="Volume"/>
+      </Channel>
+      <Track contentType="notes" loaded="true" id="id4" name="drum set" color="#d9717d">
+        <Channel audioChannels="2" destination="id1" role="regular" solo="false" id="id5">
+          <Devices>
+            <ClapPlugin deviceID="lv2:http://calf.sourceforge.net/plugins/Compressor" deviceName="Calf Compressor" deviceRole="audioFX" loaded="true" id="id55" name="Calf Compressor">
+              <Parameters/>
+              <Enabled value="true" id="id54" name="On/Off"/>
+            </ClapPlugin>
+          </Devices>
+          <Mute value="false" id="id57" name="Mute"/>
+          <Pan max="1" min="0" unit="normalized" value="0.5" id="id7" name="Pan"/>
+          <Volume max="2" min="0" unit="linear" value="0.8661265373" id="id6" name="Volume"/>
+        </Channel>
+      </Track>
+      <Track contentType="tracks" loaded="true" id="id12" name="story track" color="#719dd9">
+        <Channel audioChannels="2" destination="id1" role="submix" solo="false" id="id29">
+          <Mute value="false" id="id67" name="Mute"/>
+          <Pan max="1" min="0" unit="normalized" value="0.5" id="id31" name="Pan"/>
+          <Volume max="2" min="0" unit="linear" value="1" id="id30" name="Volume"/>
+        </Channel>
+        <Track contentType="audio" loaded="true" id="id36" name="odogwu Audio" color="#719dd9">
+          <Channel audioChannels="2" destination="id29" role="regular" solo="false" id="id37">
+            <Mute value="false" id="id69" name="Mute"/>
+            <Pan max="1" min="0" unit="normalized" value="0.5" id="id39" name="Pan"/>
+            <Volume max="2" min="0" unit="linear" value="1" id="id38" name="Volume"/>
+          </Channel>
+        </Track>
+      </Track>
+    </Track>
+    <Track contentType="audio notes" loaded="true" id="id74" name="Master">
+      <Channel audioChannels="2" role="master" solo="false" id="id48">
+        <Mute value="false" id="id75" name="Mute"/>
+        <Pan max="1" min="0" unit="normalized" value="0.5" id="id76" name="Pan"/>
+        <Volume max="2" min="0" unit="linear" value="1" id="id49" name="Volume"/>
+      </Channel>
+    </Track>
+  </Structure>
+  <Arrangement id="id77">
+    <Lanes timeUnit="beats" id="id78">
+      <Lanes track="id36" id="id129">
+        <Clips id="id128">
+          <Clip time="13" duration="5" contentTimeUnit="beats" playStart="0" name="odogwu Take 1">
+            <Warps contentTimeUnit="seconds" timeUnit="beats" id="id120">
+              <Audio algorithm="stretch" channels="1" duration="13.3886875" sampleRate="8000" id="id121">
+                <File path="audio/take.wav"/>
+              </Audio>
+              <Warp time="0" contentTime="1.5"/>
+              <Warp time="5" contentTime="5.25"/>
+            </Warps>
+          </Clip>
+        </Clips>
+        <Points unit="linear" id="id110">
+          <Target parameter="id38"/>
+          <RealPoint time="4" value="0.5" interpolation="linear"/>
+        </Points>
+      </Lanes>
+    </Lanes>
+  </Arrangement>
+</Project>"##;
+        // A tiny real WAV (0.5 s of silence, 8 kHz mono 16-bit) for the audio clip.
+        let mut wav = Vec::new();
+        let data_len: u32 = 8000;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.resize(wav.len() + data_len as usize, 0);
+
+        let dir =
+            std::env::temp_dir().join(format!("prowave-dawproject-morning-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("morning.dawproject");
+        {
+            let file = std::fs::File::create(&path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("project.xml", options).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+            zip.start_file("audio/take.wav", options).unwrap();
+            zip.write_all(&wav).unwrap();
+            zip.finish().unwrap();
+        }
+        let (p, _w) = load_project(&path).expect("imports");
+        let names: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["instruments", "drum set", "story track", "odogwu Audio"]
+        );
+        let indents: Vec<u8> = p.tracks.iter().map(|t| t.indent).collect();
+        assert_eq!(indents, [0, 1, 1, 2], "nesting preserved: {indents:?}");
+        assert!(p.tracks[0].summing_stack, "the folder is a submix");
+        assert_eq!(p.aux_bus_of(0), 1, "first folder takes bus 1");
+        assert_eq!(p.aux_bus_of(2), 2, "nested folder takes the next bus");
+        assert_eq!(p.tracks[0].output, 0, "folder dest was the master channel");
+        assert_eq!(p.tracks[1].output, 1, "drum set routes into instruments");
+        assert_eq!(
+            p.tracks[3].output, 2,
+            "odogwu Audio routes into story track"
+        );
+        assert_eq!(p.tracks[1].inserts.len(), 1);
+        assert_eq!(p.tracks[1].inserts[0].kind, prowave_engine::FxKind::Plugin);
+        let info = crate::hosted_plugins::info(p.tracks[1].inserts[0].hosted).expect("hosted slot");
+        assert_eq!(
+            info.format,
+            crate::hosted_plugins::Format::Lv2,
+            "lv2: prefix decoded"
+        );
+        assert_eq!(info.id, "http://calf.sourceforge.net/plugins/Compressor");
+        assert_eq!(
+            p.tracks[3].regions.len(),
+            1,
+            "the warped audio clip imported"
+        );
+        let audio = p.tracks[3].regions[0].audio.as_ref().expect("audio region");
+        assert_eq!(audio.file.channels, 1);
+        assert_eq!(audio.start_frame, 12000, "warp offset 1.5 s at 8 kHz");
+        assert_eq!(audio.len_frames, Some(30000), "warp span 3.75 s at 8 kHz");
+        assert_eq!(p.tracks[3].auto.volume.len(), 1, "volume automation landed");
+        assert!((p.tracks[3].auto.volume[0].value - (-6.02)).abs() < 0.1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
