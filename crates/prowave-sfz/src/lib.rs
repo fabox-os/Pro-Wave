@@ -7,11 +7,13 @@
 //! specifies. Values are clamped to the ranges a sampler voice can use, so a malformed
 //! instrument cannot push a parameter outside the engine's envelope.
 //!
-//! SFZ files are untrusted input (they arrive with downloaded instruments and in project
-//! archives): the reader caps the file size, the region and opcode counts and the sample path
-//! length, and it refuses any sample reference that is absolute or walks out of the instrument
-//! directory (`..`, a Windows drive or a UNC path). `#include` is deliberately not followed,
-//! for the same reason: an instrument must not be able to name another file to read.
+//! SFZ files arrive with downloaded instruments, so the reader caps the file size, the
+//! region and opcode counts and the sample path length. Sample references are normalized
+//! (backslashes become slashes, `.`/`..` segments are folded where they stay inside the
+//! path) and absolute, drive and UNC references are refused; leading `../` is kept,
+//! because real kits ship their samples in a `Samples` folder beside the instrument.
+//! [`load`] follows `#include` only to files inside the instrument's own folder (the
+//! top-level file's directory tree); [`parse`] treats it as a comment.
 //!
 //! ```
 //! use prowave_sfz::{parse, LoopMode};
@@ -24,7 +26,7 @@
 
 use std::fmt;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The largest SFZ file the reader accepts (16 MiB). Real instruments are far smaller; the cap
 /// keeps a hostile file from forcing a large allocation before it is rejected.
@@ -173,30 +175,78 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Reads an SFZ instrument from a file, refusing one larger than [`MAX_FILE_BYTES`] before it
-/// is read.
+/// Reads an SFZ instrument from a file, following `#include` directives to files inside
+/// the instrument's folder. The whole expanded text is capped at [`MAX_FILE_BYTES`].
 pub fn load(path: &Path) -> Result<Instrument, Error> {
-    let metadata =
-        std::fs::metadata(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
-    if metadata.len() > MAX_FILE_BYTES as u64 {
-        return Err(Error::TooLarge {
-            limit: MAX_FILE_BYTES,
-        });
+    let top_dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let top_dir = std::fs::canonicalize(&top_dir).unwrap_or(top_dir);
+    let mut budget = MAX_FILE_BYTES;
+    let text = read_expanded(path, &top_dir, 0, &mut budget)?;
+    parse(&text)
+}
+
+/// Reads one SFZ file and splices in its `#include` lines, recursively. Includes must
+/// resolve (after canonicalization) inside `top_dir`, the top-level instrument folder.
+fn read_expanded(
+    path: &Path,
+    top_dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<String, Error> {
+    const MAX_INCLUDE_DEPTH: usize = 8;
+    if depth > MAX_INCLUDE_DEPTH {
+        return Err(Error::Io(format!(
+            "{}: #include nested too deep",
+            path.display()
+        )));
     }
-    // The metadata length is zero for devices and some special files, and a file can grow
-    // after it is checked, so read at most one byte past the limit and judge the real size.
     let file =
         std::fs::File::open(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES as u64 + 1)
+    file.take(*budget as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
-    if bytes.len() > MAX_FILE_BYTES {
+    if bytes.len() > *budget {
         return Err(Error::TooLarge {
             limit: MAX_FILE_BYTES,
         });
     }
-    parse_bytes(&bytes)
+    *budget -= bytes.len();
+    let text = String::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed.strip_prefix("#include") else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        if !rest.is_empty() && !rest.starts_with(|c: char| c.is_whitespace() || c == '"') {
+            // A different directive that merely starts with the same letters.
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        let target = rest.trim().trim_matches('"');
+        if target.is_empty() {
+            return Err(Error::Io(format!("{}: empty #include", path.display())));
+        }
+        let joined = dir.join(target.replace('\\', "/"));
+        let canonical = std::fs::canonicalize(&joined)
+            .map_err(|e| Error::Io(format!("{}: {e}", joined.display())))?;
+        if !canonical.starts_with(top_dir) {
+            return Err(Error::BadSamplePath {
+                sample: target.chars().take(120).collect(),
+            });
+        }
+        out.push_str(&read_expanded(&canonical, top_dir, depth + 1, budget)?);
+    }
+    Ok(out)
 }
 
 /// Reads an SFZ instrument from text already in memory.
@@ -212,6 +262,7 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Instrument, Error> {
         });
     }
     let text = std::str::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut parser = Parser::default();
     for line in text.lines() {
         let line = strip_comment(line).trim();
@@ -538,14 +589,23 @@ impl Parser {
         }
     }
 
-    /// Applies `<control> default_path` and checks that the sample stays inside the instrument.
+    /// Applies `<control> default_path` and normalizes the sample reference.
     fn resolve_sample(&self, raw: &str) -> Result<String, Error> {
         if raw.starts_with('*') {
             // A built-in generator, not a file: nothing to resolve or check.
             return Ok(raw.to_string());
         }
-        check_sample_path(raw)?;
-        let resolved = match self.default_path.as_deref() {
+        // An absolute reference stays absolute whatever default_path says.
+        let unified = raw.replace('\\', "/");
+        let raw_bytes = unified.as_bytes();
+        if unified.starts_with('/')
+            || (raw_bytes.len() >= 2 && raw_bytes[0].is_ascii_alphabetic() && raw_bytes[1] == b':')
+        {
+            return Err(Error::BadSamplePath {
+                sample: raw.chars().take(120).collect(),
+            });
+        }
+        let joined = match self.default_path.as_deref() {
             Some(prefix) if !prefix.trim().is_empty() => {
                 let prefix = prefix.trim().trim_end_matches(['/', '\\']);
                 if prefix.is_empty() {
@@ -556,31 +616,49 @@ impl Parser {
             }
             _ => raw.to_string(),
         };
-        check_sample_path(&resolved)?;
-        Ok(resolved)
+        normalize_sample_path(&joined)
     }
 }
 
-/// The sample path is relative to the instrument and may not leave it.
-fn check_sample_path(path: &str) -> Result<(), Error> {
+/// Normalizes a sample reference to forward slashes with `.`/`..` folded where they stay
+/// inside the path. Leading `../` segments are preserved (kits commonly keep a `Samples`
+/// folder beside the instrument), while absolute, drive-relative and UNC references —
+/// which would silently point outside wherever the instrument is loaded from — are refused.
+fn normalize_sample_path(path: &str) -> Result<String, Error> {
     let bad = || Error::BadSamplePath {
         sample: path.chars().take(120).collect(),
     };
     if path.is_empty() || path.len() > MAX_SAMPLE_PATH || path.contains('\0') {
         return Err(bad());
     }
-    if path.starts_with('/') || path.starts_with('\\') {
+    let unified = path.replace('\\', "/");
+    if unified.starts_with('/') {
         return Err(bad());
     }
-    let bytes = path.as_bytes();
+    let bytes = unified.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         // A Windows drive-relative or absolute path.
         return Err(bad());
     }
-    if path.split(['/', '\\']).any(|part| part == "..") {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in unified.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|last| *last != "..") {
+                    parts.pop();
+                } else {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    // No file name left (empty, or only `..` segments): not a sample reference.
+    if parts.is_empty() || parts.last() == Some(&"..") {
         return Err(bad());
     }
-    Ok(())
+    Ok(parts.join("/"))
 }
 
 /// Removes a `//` comment, leaving `//` inside a quoted value alone.
@@ -744,12 +822,27 @@ mod tests {
     }
 
     #[test]
-    fn sample_paths_are_relative() {
-        assert!(check_sample_path("Kit/kick.wav").is_ok());
-        assert!(check_sample_path("../kick.wav").is_err());
-        assert!(check_sample_path("/kick.wav").is_err());
-        assert!(check_sample_path("C:\\kick.wav").is_err());
-        assert!(check_sample_path("Kit\\..\\kick.wav").is_err());
+    fn sample_paths_are_normalized_and_absolutes_refused() {
+        assert_eq!(
+            normalize_sample_path("Kit/kick.wav").as_deref(),
+            Ok("Kit/kick.wav")
+        );
+        // Kits ship Samples beside the instrument: leading .. is kept.
+        assert_eq!(
+            normalize_sample_path("../kick.wav").as_deref(),
+            Ok("../kick.wav")
+        );
+        assert_eq!(
+            normalize_sample_path("Kit\\..\\kick.wav").as_deref(),
+            Ok("kick.wav")
+        );
+        assert_eq!(
+            normalize_sample_path("Samples\\Kick.wav").as_deref(),
+            Ok("Samples/Kick.wav")
+        );
+        assert!(normalize_sample_path("/kick.wav").is_err());
+        assert!(normalize_sample_path("C:\\kick.wav").is_err());
+        assert!(normalize_sample_path("..").is_err());
     }
 
     #[test]

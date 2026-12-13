@@ -100,10 +100,10 @@ fn loop_settings_are_read() {
 }
 
 #[test]
-fn sample_paths_that_leave_the_instrument_are_rejected() {
+fn absolute_sample_paths_are_rejected_and_relative_ones_normalized() {
+    // Absolute, drive and UNC references would point outside wherever the instrument
+    // lives; a bare ".." names no file. All are refused.
     for sample in [
-        "../../etc/passwd",
-        "samples/../../secret.wav",
         "/etc/passwd",
         "C:\\Windows\\win.ini",
         "\\\\server\\share\\x.wav",
@@ -115,6 +115,21 @@ fn sample_paths_that_leave_the_instrument_are_rejected() {
             other => panic!("{sample} should be rejected, got {other:?}"),
         }
     }
+
+    // Relative paths that climb out of a subfolder fold back inside it...
+    let text = "<control> default_path=samples/ <region> sample=snare/../kick.wav";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "samples/kick.wav");
+
+    // ...and leading ../ is kept, because kits ship Samples beside the instrument.
+    let text = "<control> default_path=samples/ <region> sample=../../etc/passwd";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "../etc/passwd");
+
+    // Windows separators become slashes.
+    let text = "<region> sample=Samples\\Kick.wav";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "Samples/Kick.wav");
 
     // Ordinary relative paths and SFZ's built-in generators are fine.
     for sample in ["kick.wav", "a/b/c.wav", "*sine", "*noise"] {
@@ -129,8 +144,9 @@ fn default_path_is_applied_and_checked() {
     let instrument = parse("<control> default_path=Kit/ <region> sample=kick.wav").expect("parse");
     assert_eq!(instrument.regions[0].sample, "Kit/kick.wav");
 
-    let escaped = parse("<control> default_path=../ <region> sample=kick.wav");
-    assert!(matches!(escaped, Err(Error::BadSamplePath { .. })));
+    // A default_path that climbs to the folder beside the instrument is kept.
+    let escaped = parse("<control> default_path=../ <region> sample=kick.wav").expect("parse");
+    assert_eq!(escaped.regions[0].sample, "../kick.wav");
 
     // A sample that is already generated must not be prefixed.
     let generated = parse("<control> default_path=Kit/ <region> sample=*sine").expect("parse");
@@ -258,4 +274,63 @@ fn a_region_plays_its_key_and_velocity_range() {
     assert!(region.plays(60, 100));
     assert!(!region.plays(59, 100), "below the key range");
     assert!(!region.plays(60, 63), "below the velocity range");
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_first_header() {
+    let text = "\u{feff}<region> sample=kick.wav key=36";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions.len(), 1);
+    assert_eq!(instrument.regions[0].sample, "kick.wav");
+}
+
+#[test]
+fn includes_inside_the_folder_are_followed_and_outside_refused() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("a temporary directory");
+    };
+    let sub = dir.path().join("sub");
+    if std::fs::create_dir_all(&sub).is_err() {
+        panic!("the sub folder");
+    }
+    std::fs::write(
+        sub.join("defs.sfz"),
+        "<group> volume=-6\n<region> sample=kick.wav key=36\n",
+    )
+    .expect("write defs");
+    let main = dir.path().join("kit.sfz");
+    std::fs::write(
+        &main,
+        "#include \"sub/defs.sfz\"\n<region> sample=snare.wav key=38\n",
+    )
+    .expect("write main");
+    let instrument = load(&main).expect("load follows the include");
+    assert_eq!(instrument.regions.len(), 2);
+    assert_eq!(instrument.regions[0].sample, "kick.wav");
+    assert_eq!(instrument.regions[0].volume_db, -6.0);
+    assert_eq!(instrument.regions[1].sample, "snare.wav");
+
+    // An include that canonicalizes outside the instrument folder is refused.
+    let outside = dir
+        .path()
+        .parent()
+        .expect("a parent folder")
+        .join("outside.sfz");
+    std::fs::write(&outside, "<region> sample=x.wav\n").expect("write outside");
+    let escaping = dir.path().join("escape.sfz");
+    let relative = format!(
+        "#include ../{}\n",
+        outside.file_name().expect("a name").to_string_lossy()
+    );
+    std::fs::write(&escaping, &relative).expect("write escaping");
+    match load(&escaping) {
+        Err(Error::BadSamplePath { .. }) => {}
+        other => panic!("an escaping include should be refused, got {other:?}"),
+    }
+    let _ = std::fs::remove_file(&outside);
+
+    // A missing include is an error naming the file, not silently-skipped regions.
+    let missing = dir.path().join("missing-include.sfz");
+    std::fs::write(&missing, "#include nope.sfz\n").expect("write missing");
+    assert!(matches!(load(&missing), Err(Error::Io(_))));
 }
