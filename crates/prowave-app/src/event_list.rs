@@ -199,7 +199,7 @@ pub(crate) fn length_parts(len: f64, bpb: f64) -> [i64; 4] {
 }
 
 /// Logic names the octaves so that pitch 60 is C3.
-fn note_name(pitch: u8) -> String {
+pub(crate) fn note_name(pitch: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];

@@ -157,7 +157,8 @@ struct GtkApi {
     >,
     container_add: unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void),
     widget_show_all: unsafe extern "C" fn(*mut std::os::raw::c_void),
-    widget_get_mapped: Option<unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int>,
+    widget_get_mapped:
+        Option<unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int>,
     widget_destroy: unsafe extern "C" fn(*mut std::os::raw::c_void),
     main_iteration_do: unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int,
     size_request: Option<unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)>,
@@ -1096,10 +1097,8 @@ impl Backend for Lv2Backend {
         if is_mapped {
             self.ui_gtk_seen_mapped.store(true, Ordering::Release);
             false
-        } else if self.ui_gtk_seen_mapped.swap(false, Ordering::AcqRel) {
-            true
         } else {
-            false
+            self.ui_gtk_seen_mapped.swap(false, Ordering::AcqRel)
         }
     }
 

@@ -2230,6 +2230,22 @@ impl Project {
         }
     }
 
+    /// Duplicates track `i` right below it and selects the copy: with its regions, or empty
+    /// (the settings only). Returns the copy's index.
+    pub fn duplicate_track(&mut self, i: usize, with_content: bool) -> Option<usize> {
+        let mut copy = self.tracks.get(i)?.clone();
+        if !with_content {
+            copy.regions.clear();
+        }
+        self.tracks.insert(i + 1, copy);
+        self.vca_inserted(i + 1);
+        let vca = self.tracks[i].vca;
+        self.tracks[i + 1].vca = vca;
+        self.selected_track = i + 1;
+        self.song_rev += 1;
+        Some(i + 1)
+    }
+
     /// Track > Release Track Stack: removes the stack parent `i` (a folder or a Summing Stack) and
     /// lifts the tracks inside it one level. A child of a Summing Stack goes back to Stereo Out.
     /// Returns false (and changes nothing) when `i` is not a stack parent.

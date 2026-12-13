@@ -82,11 +82,15 @@ enum Tool {
     Pencil,
 }
 
-/// What the Piano Roll's radial menu can ask for.
-#[derive(Clone, Copy)]
+/// What the Piano Roll's radial (keyboard) menu can ask for, over a fixed set of target
+/// notes (the selection, else the note under the pointer, else all of them).
+#[derive(Clone)]
 enum PianoRadial {
-    DeleteNote(usize),
-    SetTool(Tool),
+    DeleteNotes(Vec<usize>),
+    DuplicateNotes(Vec<usize>),
+    SelectAll,
+    Quantize(Vec<usize>),
+    Transform(Vec<usize>, crate::transform::Transform),
     SetRadialMenu(bool),
 }
 
@@ -913,6 +917,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let resp = ui.interact(grid, id("grid"), Sense::click_and_drag());
     let shift = ui.input(|i| i.modifiers.shift);
     let edge_beats = 10.0 / beat_px;
+    let region_len_now = p.region_len_beats(&p.tracks[ti].regions[ri]);
     let notes = &mut p.tracks[ti].regions[ri].notes;
     // Right-click deletes the note under the pointer.
     let (secondary, hover, down_now) = ui.input(|i| {
@@ -930,52 +935,259 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         if secondary {
             if s.radial_context {
-                // The radial menu instead of the instant delete: its Note section deletes.
-                let note_item = match over_note {
-                    Some((i, _)) => crate::radial_menu::RadialItem {
-                        label: crate::i18n::tr("Delete Note").to_string(),
-                        action: PianoRadial::DeleteNote(i),
-                        enabled: true,
-                        checked: false,
-                    },
-                    None => crate::radial_menu::RadialItem {
-                        label: crate::i18n::tr("Delete Note").to_string(),
-                        action: PianoRadial::DeleteNote(0),
-                        enabled: false,
-                        checked: false,
-                    },
+                // The keyboard radial menu (NOTES): the targets are the selection, else the
+                // note under the pointer, else every note of the region.
+                use crate::radial_menu::{RadialIcon, RadialMenu, RadialNode};
+                use crate::transform::{LengthOp, PitchOp, PositionOp, Transform, VelocityOp};
+                let targets: Vec<usize> = if !v.selected.is_empty() {
+                    v.selected.clone()
+                } else if let Some((i, _)) = over_note {
+                    vec![i]
+                } else {
+                    (0..notes.len()).collect()
                 };
-                let tool_item = |label: &str, tool: Tool| crate::radial_menu::RadialItem {
-                    label: crate::i18n::tr(label).to_string(),
-                    action: PianoRadial::SetTool(tool),
-                    enabled: true,
-                    checked: v.tool == tool,
+                let subtitle = if let Some((i, _)) = over_note.filter(|_| v.selected.is_empty()) {
+                    crate::event_list::note_name(notes[i].pitch)
+                } else if targets.len() == notes.len() && !notes.is_empty() {
+                    crate::i18n::tr("all notes").to_string()
+                } else {
+                    format!("{} {}", targets.len(), crate::i18n::tr("notes"))
                 };
+                let tf = |t: Transform| PianoRadial::Transform(targets.clone(), t);
+                let base = Transform::default();
+                let node =
+                    |label: &str, icon: RadialIcon, children: Vec<RadialNode<PianoRadial>>| {
+                        RadialNode::node(label.to_string(), icon, children)
+                    };
+                let leaf = |label: &str, icon: RadialIcon, action: PianoRadial| {
+                    RadialNode::leaf(label.to_string(), icon, action)
+                };
+                let step_beats = GRIDS[v.grid].1;
                 crate::radial_menu::open(
                     ui.ctx(),
                     pt,
-                    vec![
-                        crate::radial_menu::RadialSection {
-                            label: crate::i18n::tr("Note").to_string(),
-                            items: vec![note_item],
-                        },
-                        crate::radial_menu::RadialSection {
-                            label: crate::i18n::tr("Tools").to_string(),
-                            items: vec![
-                                tool_item("Pointer", Tool::Pointer),
-                                tool_item("Pencil", Tool::Pencil),
-                            ],
-                        },
-                        crate::radial_menu::RadialSection {
-                            label: crate::i18n::tr("Menu").to_string(),
-                            items: vec![crate::radial_menu::RadialItem {
-                                label: crate::i18n::tr("Use Classic Menu").to_string(),
-                                action: PianoRadial::SetRadialMenu(false),
-                                enabled: true,
-                                checked: false,
-                            }],
-                        },
-                    ],
+                    RadialMenu {
+                        title: crate::i18n::tr("NOTES").to_string(),
+                        subtitle,
+                        children: vec![
+                            node(
+                                "Edit",
+                                RadialIcon::Pencil,
+                                vec![
+                                    leaf(
+                                        "Delete",
+                                        RadialIcon::Trash,
+                                        PianoRadial::DeleteNotes(targets.clone()),
+                                    ),
+                                    leaf(
+                                        "Duplicate",
+                                        RadialIcon::Copy,
+                                        PianoRadial::DuplicateNotes(targets.clone()),
+                                    ),
+                                    leaf(
+                                        crate::i18n::tr("Select All"),
+                                        RadialIcon::Tag,
+                                        PianoRadial::SelectAll,
+                                    ),
+                                ],
+                            ),
+                            leaf(
+                                "Quantize",
+                                RadialIcon::Clock,
+                                PianoRadial::Quantize(targets.clone()),
+                            ),
+                            node(
+                                "Transpose",
+                                RadialIcon::Branch,
+                                vec![
+                                    leaf(
+                                        "+1",
+                                        RadialIcon::Music,
+                                        tf(Transform {
+                                            pitch_op: PitchOp::Add(1),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "+12",
+                                        RadialIcon::Music,
+                                        tf(Transform {
+                                            pitch_op: PitchOp::Add(12),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "-1",
+                                        RadialIcon::Music,
+                                        tf(Transform {
+                                            pitch_op: PitchOp::Add(-1),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "-12",
+                                        RadialIcon::Music,
+                                        tf(Transform {
+                                            pitch_op: PitchOp::Add(-12),
+                                            ..base
+                                        }),
+                                    ),
+                                ],
+                            ),
+                            node(
+                                "Velocity",
+                                RadialIcon::Speaker,
+                                vec![
+                                    leaf(
+                                        "Louder",
+                                        RadialIcon::Speaker,
+                                        tf(Transform {
+                                            velocity_op: VelocityOp::Add(10),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Softer",
+                                        RadialIcon::Speaker,
+                                        tf(Transform {
+                                            velocity_op: VelocityOp::Add(-10),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Set 100",
+                                        RadialIcon::Speaker,
+                                        tf(Transform {
+                                            velocity_op: VelocityOp::Set(100),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Set 64",
+                                        RadialIcon::Speaker,
+                                        tf(Transform {
+                                            velocity_op: VelocityOp::Set(64),
+                                            ..base
+                                        }),
+                                    ),
+                                ],
+                            ),
+                            node(
+                                "Shape",
+                                RadialIcon::Wave,
+                                vec![
+                                    leaf(
+                                        "Legato",
+                                        RadialIcon::Wave,
+                                        tf(Transform {
+                                            length_op: LengthOp::Legato,
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Double Length",
+                                        RadialIcon::Wave,
+                                        tf(Transform {
+                                            length_op: LengthOp::Scale(200),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Halve Length",
+                                        RadialIcon::Wave,
+                                        tf(Transform {
+                                            length_op: LengthOp::Scale(50),
+                                            ..base
+                                        }),
+                                    ),
+                                ],
+                            ),
+                            RadialNode::grey_node(
+                                crate::i18n::tr("MIDI Channel").to_string(),
+                                RadialIcon::Routing,
+                                vec![RadialNode::grey(
+                                    crate::i18n::tr("Channel 1").to_string(),
+                                    RadialIcon::Routing,
+                                )],
+                            ),
+                            node(
+                                "Rhythm",
+                                RadialIcon::Clock,
+                                vec![
+                                    leaf(
+                                        "Nudge Left",
+                                        RadialIcon::Clock,
+                                        tf(Transform {
+                                            position_op: PositionOp::Shift(-step_beats),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Nudge Right",
+                                        RadialIcon::Clock,
+                                        tf(Transform {
+                                            position_op: PositionOp::Shift(step_beats),
+                                            ..base
+                                        }),
+                                    ),
+                                    leaf(
+                                        "Humanize Timing",
+                                        RadialIcon::Clock,
+                                        tf(Transform {
+                                            position_op: PositionOp::Randomize(0.03),
+                                            ..base
+                                        }),
+                                    ),
+                                ],
+                            ),
+                            RadialNode::grey_node(
+                                crate::i18n::tr("Harmony").to_string(),
+                                RadialIcon::Music,
+                                vec![
+                                    RadialNode::grey(
+                                        crate::i18n::tr("Harmonize Third").to_string(),
+                                        RadialIcon::Music,
+                                    ),
+                                    RadialNode::grey(
+                                        crate::i18n::tr("Harmonize Fifth").to_string(),
+                                        RadialIcon::Music,
+                                    ),
+                                    RadialNode::grey(
+                                        crate::i18n::tr("Harmonize Octave").to_string(),
+                                        RadialIcon::Music,
+                                    ),
+                                ],
+                            ),
+                            node(
+                                "Variation",
+                                RadialIcon::Branch,
+                                vec![
+                                    leaf(
+                                        "Humanize",
+                                        RadialIcon::Branch,
+                                        tf(crate::transform::Preset::Humanize.transform()),
+                                    ),
+                                    leaf(
+                                        "Randomize Velocity",
+                                        RadialIcon::Branch,
+                                        tf(Transform {
+                                            velocity_op: VelocityOp::Randomize(12),
+                                            ..base
+                                        }),
+                                    ),
+                                ],
+                            ),
+                            node(
+                                "Menu",
+                                RadialIcon::Gear,
+                                vec![leaf(
+                                    crate::i18n::tr("Use Classic Menu"),
+                                    RadialIcon::Doc,
+                                    PianoRadial::SetRadialMenu(false),
+                                )],
+                            ),
+                        ],
+                    },
                 );
             } else if let Some((i, _)) = over_note {
                 notes.remove(i);
@@ -986,14 +1198,49 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
     if let Some(action) = crate::radial_menu::show::<PianoRadial>(ui.ctx()) {
         match action {
-            PianoRadial::DeleteNote(i) => {
-                if i < notes.len() {
-                    notes.remove(i);
-                    v.selected.clear();
+            PianoRadial::DeleteNotes(mut idxs) => {
+                idxs.sort_unstable_by(|a, b| b.cmp(a));
+                idxs.dedup();
+                for i in idxs {
+                    if i < notes.len() {
+                        notes.remove(i);
+                    }
+                }
+                v.selected.clear();
+                v.dirty = true;
+            }
+            PianoRadial::DuplicateNotes(idxs) => {
+                let mut copies: Vec<crate::model::Note> =
+                    idxs.iter().filter_map(|&i| notes.get(i)).cloned().collect();
+                if !copies.is_empty() {
+                    let from = copies.iter().map(|n| n.start).fold(f32::MAX, f32::min);
+                    let to = copies
+                        .iter()
+                        .map(|n| n.start + n.len)
+                        .fold(0.0f32, f32::max);
+                    let span = (to - from).max(0.25);
+                    let first_new = notes.len();
+                    for n in &mut copies {
+                        n.start += span;
+                    }
+                    notes.extend(copies);
+                    v.selected = (first_new..notes.len()).collect();
                     v.dirty = true;
                 }
             }
-            PianoRadial::SetTool(tool) => v.tool = tool,
+            PianoRadial::SelectAll => {
+                v.selected = (0..notes.len()).collect();
+            }
+            PianoRadial::Quantize(idxs) => {
+                note_edit::quantize(notes, &idxs, GRIDS[v.grid].1, v.strength, v.swing);
+                v.dirty = true;
+            }
+            PianoRadial::Transform(idxs, t) => {
+                let region_len = region_len_now;
+                if crate::transform::apply(&t, notes, Some(&idxs), region_len as f32, 1) > 0 {
+                    v.dirty = true;
+                }
+            }
             PianoRadial::SetRadialMenu(on) => {
                 s.radial_context = on;
                 crate::radial_prefs::save(on);
