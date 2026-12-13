@@ -423,14 +423,14 @@ impl Window {
         // alive for these calls; the attributes are written by Xlib and read right away.
         unsafe {
             let mut attrs = std::mem::MaybeUninit::<xlib::XWindowAttributes>::uninit();
-            let ours = if (self.xlib.XGetWindowAttributes)(self.display, child, attrs.as_mut_ptr()) != 0
-            {
-                attrs.assume_init_ref().your_event_mask
-                    | xlib::PropertyChangeMask
-                    | xlib::StructureNotifyMask
-            } else {
-                xlib::PropertyChangeMask | xlib::StructureNotifyMask
-            };
+            let ours =
+                if (self.xlib.XGetWindowAttributes)(self.display, child, attrs.as_mut_ptr()) != 0 {
+                    attrs.assume_init_ref().your_event_mask
+                        | xlib::PropertyChangeMask
+                        | xlib::StructureNotifyMask
+                } else {
+                    xlib::PropertyChangeMask | xlib::StructureNotifyMask
+                };
             (self.xlib.XSelectInput)(self.display, child, ours);
         }
         self.embedded.set(Some(child));
