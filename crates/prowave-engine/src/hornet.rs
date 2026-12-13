@@ -255,15 +255,15 @@ impl HornetState {
             let m = want[0].max(want[1]);
             want = [m, m];
         }
-        for ch in 0..2 {
-            let k = if want[ch] > self.reduction[ch] {
+        for (reduction, &want_ch) in self.reduction.iter_mut().zip(want.iter()) {
+            let k = if want_ch > *reduction {
                 self.attack
             } else {
                 self.release
             };
-            self.reduction[ch] += (want[ch] - self.reduction[ch]) * k;
-            if !self.reduction[ch].is_finite() {
-                self.reduction[ch] = 0.0;
+            *reduction += (want_ch - *reduction) * k;
+            if !reduction.is_finite() {
+                *reduction = 0.0;
             }
         }
         let mut out = [0.0f32; 2];
