@@ -86,6 +86,7 @@ mod redraw;
 mod region_edit;
 mod rex_import;
 mod ripplegrid;
+mod routing_matrix;
 mod ruler_marks;
 mod sampler_load;
 mod score;
@@ -306,6 +307,8 @@ pub struct UiState {
     pub show_plugin_manager: bool,
     /// Right-clicks open the radial menu instead of the classic context menu (saved choice).
     pub radial_context: bool,
+    /// Window > Audio Routing Matrix is open.
+    pub show_routing_matrix: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
     /// Window > Tidegauge: the loudness of the mix.
@@ -427,6 +430,7 @@ impl UiState {
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             radial_context: radial_prefs::load(),
+            show_routing_matrix: false,
             lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
             chartroom: chartroom::Chartroom::default(),
@@ -1723,6 +1727,7 @@ impl eframe::App for App {
             drum_kit,
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
+        routing_matrix::show(&ctx, &mut self.project, &mut self.ui);
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
 
         inkwave::show(&ctx, &mut self.project, &mut self.ui);

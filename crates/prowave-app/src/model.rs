@@ -2124,6 +2124,112 @@ impl Project {
         })
     }
 
+    /// Every bus in use, ascending: a track's output, a send's bus, or the bus an Aux strip
+    /// listens to.
+    pub fn buses_in_use(&self) -> Vec<u16> {
+        let mut buses: Vec<u16> = Vec::new();
+        let mut push = |b: u16| {
+            if b != 0 && !buses.contains(&b) {
+                buses.push(b);
+            }
+        };
+        for (i, t) in self.tracks.iter().enumerate() {
+            push(t.output);
+            for s in &t.sends {
+                if let Some(b) = s.bus {
+                    push(b);
+                }
+            }
+            push(self.aux_bus_of(i));
+        }
+        buses.sort_unstable();
+        buses
+    }
+
+    /// Makes a new bus: an Aux strip that listens to a free bus (Logic makes one as well), so
+    /// the bus can be heard. Returns the bus number. The selection is put back where it was.
+    pub fn add_bus(&mut self) -> Option<u16> {
+        let bus = self.free_bus()?;
+        let selected = self.selected_track;
+        let at = self.add_track(TrackKind::Aux);
+        self.tracks[at].aux_bus = bus;
+        self.selected_track = selected.min(self.tracks.len().saturating_sub(1));
+        self.song_rev += 1;
+        Some(bus)
+    }
+
+    /// Sends track `i`'s own output to `bus` (0 is Stereo Out). Returns whether it changed.
+    pub fn set_track_output(&mut self, i: usize, bus: u16) -> bool {
+        let bus = bus.min(prowave_engine::MAX_BUSES as u16);
+        match self.tracks.get_mut(i) {
+            Some(t) if t.output != bus => {
+                t.output = bus;
+                self.song_rev += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Makes (or sets the level of) track `i`'s send to `bus` (1..=[`MAX_BUSES`]); a level of
+    /// 0 to 1 along the send knob. Returns whether it changed; false also when the strip has
+    /// no free send slot for a new send.
+    pub fn set_track_send(&mut self, i: usize, bus: u16, level: f32) -> bool {
+        if bus == 0 || bus > prowave_engine::MAX_BUSES as u16 || !level.is_finite() {
+            return false;
+        }
+        let level = level.clamp(0.0, 1.0);
+        let Some(t) = self.tracks.get_mut(i) else {
+            return false;
+        };
+        match t.sends.iter_mut().find(|s| s.bus == Some(bus)) {
+            Some(s) => {
+                if s.level == level {
+                    return false;
+                }
+                s.level = level;
+            }
+            None => {
+                if t.sends.len() >= MAX_SENDS {
+                    return false;
+                }
+                t.sends.push(SendSlot {
+                    bus: Some(bus),
+                    level,
+                    pre: false,
+                });
+            }
+        }
+        self.song_rev += 1;
+        true
+    }
+
+    /// Removes track `i`'s send to `bus`, if it has one.
+    pub fn clear_track_send(&mut self, i: usize, bus: u16) -> bool {
+        let Some(t) = self.tracks.get_mut(i) else {
+            return false;
+        };
+        let before = t.sends.len();
+        t.sends.retain(|s| s.bus != Some(bus));
+        let changed = t.sends.len() != before;
+        if changed {
+            self.song_rev += 1;
+        }
+        changed
+    }
+
+    /// The input track `i` records (Logic: the Input slot): a device channel or pair.
+    pub fn set_track_input(&mut self, i: usize, source: prowave_engine::InputSource) -> bool {
+        match self.tracks.get_mut(i) {
+            Some(t) if t.input != source => {
+                t.input = source;
+                self.song_rev += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Track > Release Track Stack: removes the stack parent `i` (a folder or a Summing Stack) and
     /// lifts the tracks inside it one level. A child of a Summing Stack goes back to Stereo Out.
     /// Returns false (and changes nothing) when `i` is not a stack parent.
@@ -3728,6 +3834,42 @@ mod stack_tests {
         let aux = p.add_track(TrackKind::Aux);
         p.tracks[aux].aux_bus = top - 2;
         assert_eq!(p.free_bus(), Some(top - 3));
+    }
+
+    #[test]
+    fn a_new_bus_gets_an_aux_listening_to_a_free_one() {
+        let mut p = four();
+        let top = prowave_engine::MAX_BUSES as u16;
+        let selected = p.selected_track;
+        assert_eq!(p.add_bus(), Some(top));
+        let aux = p.tracks.last().unwrap();
+        assert_eq!(aux.kind, TrackKind::Aux);
+        assert_eq!(p.aux_bus_of(p.tracks.len() - 1), top);
+        assert!(p.buses_in_use().contains(&top));
+        assert_eq!(p.free_bus(), Some(top - 1), "the new bus is taken now");
+        assert_eq!(
+            p.selected_track, selected,
+            "making a bus does not reseat the user"
+        );
+        // Routing helpers: output, send, input.
+        assert!(p.set_track_output(0, 3));
+        assert!(!p.set_track_output(0, 3), "unchanged");
+        assert!(p.set_track_send(0, 5, 0.25));
+        assert!(p.set_track_send(0, 5, 0.75));
+        assert_eq!(p.tracks[0].sends.len(), 1, "one send per bus");
+        assert_eq!(p.tracks[0].sends[0].level, 0.75);
+        assert!(
+            !p.set_track_send(0, 0, 0.5),
+            "bus 0 is Stereo Out, not a send"
+        );
+        assert!(p.clear_track_send(0, 5));
+        assert!(!p.clear_track_send(0, 5));
+        assert!(p.set_track_input(0, prowave_engine::InputSource::Stereo(2)));
+        assert_eq!(buses_in_use_of(&p), vec![3, top]);
+    }
+
+    fn buses_in_use_of(p: &Project) -> Vec<u16> {
+        p.buses_in_use()
     }
 
     #[test]

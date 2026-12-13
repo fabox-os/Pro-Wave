@@ -304,6 +304,7 @@ const WINDOW: &[&str] = &[
     "Piano Roll",
     "Mixer",
     "Show Musical Typing",
+    "Audio Routing Matrix",
     "Plugin Manager",
     "Lantern",
     "Tidegauge",
@@ -385,6 +386,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Ruler",
     "Show Colors",
     "Show Grid",
+    "Audio Routing Matrix",
 ];
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
@@ -563,7 +565,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Configure Track Header…" | "Show Master Track" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
-        "Show Musical Typing" => true,
+        "Show Musical Typing" | "Audio Routing Matrix" => true,
         "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
         | "Tidegauge" | "Chartroom" | "Skimmer" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
@@ -741,6 +743,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Always visible in this app.
         "Show Colors" => s.show_colors,
         "Show Track Header" | "Show Ruler" | "Show Grid" => true,
+        "Audio Routing Matrix" => s.show_routing_matrix,
         _ => false,
     }
 }
@@ -780,6 +783,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 s.typing.release_all();
             }
         }
+        "Audio Routing Matrix" => s.show_routing_matrix = !s.show_routing_matrix,
         "Plugin Manager" => s.show_plugin_manager = true,
         "Tidegauge" => crate::tidegauge_ui::toggle(&mut s.tidegauge),
         "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
@@ -1407,6 +1411,7 @@ mod tests {
                     (
                         s.show_groups,
                         s.typing.open,
+                        s.show_routing_matrix,
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,

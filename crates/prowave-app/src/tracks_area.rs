@@ -1324,6 +1324,8 @@ enum CtxAction {
     SetRadialMenu(bool),
     /// The pointer tool becomes this (the radial menu's Tools section).
     SetTool(TrackTool),
+    /// Window > Audio Routing Matrix (the radial menu's View section).
+    OpenRoutingMatrix,
 }
 
 /// What the track menu needs to know about the track that was right-clicked.
@@ -1766,6 +1768,16 @@ fn track_radial_sections(t: &TrackInfo, tool: TrackTool) -> Vec<RadialSection<Ct
             items: track,
         },
         new_track_section(),
+        RadialSection {
+            label: tr("View").to_string(),
+            items: vec![
+                ritem(tr("Zoom to Fit").to_string(), CtxAction::ZoomToFit),
+                ritem(
+                    tr("Audio Routing Matrix").to_string(),
+                    CtxAction::OpenRoutingMatrix,
+                ),
+            ],
+        },
         tool_section(tool),
         menu_section(),
     ]
@@ -1965,7 +1977,13 @@ fn lane_radial_sections(
     sections.push(new_track_section());
     sections.push(RadialSection {
         label: tr("View").to_string(),
-        items: vec![ritem(tr("Zoom to Fit").to_string(), CtxAction::ZoomToFit)],
+        items: vec![
+            ritem(tr("Zoom to Fit").to_string(), CtxAction::ZoomToFit),
+            ritem(
+                tr("Audio Routing Matrix").to_string(),
+                CtxAction::OpenRoutingMatrix,
+            ),
+        ],
     });
     sections.push(tool_section(tool));
     sections.push(menu_section());
@@ -1982,6 +2000,9 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
         }
         CtxAction::SetTool(tool) => {
             v.tool = tool;
+        }
+        CtxAction::OpenRoutingMatrix => {
+            s.show_routing_matrix = true;
         }
         CtxAction::NewTrack(kind) => {
             p.add_track(kind);
@@ -4479,7 +4500,7 @@ mod radial_tests {
         let labels: Vec<&str> = sections.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
-            ["Track", "New Track", "Tools", "Menu"],
+            ["Track", "New Track", "View", "Tools", "Menu"],
             "in English (no locale set)"
         );
         assert!(find(&sections, "Unmute Track").enabled);
