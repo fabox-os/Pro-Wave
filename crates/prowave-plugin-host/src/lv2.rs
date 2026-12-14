@@ -135,6 +135,211 @@ impl Lv2Options {
     }
 }
 
+/// Which kind of UI a plug-in ships: an X11 window it draws in the host's parent window, or
+/// a GTK widget it expects in a GtkWindow of the host's making (Calf and its kin).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UiKind {
+    None,
+    X11,
+    Gtk,
+}
+
+/// The GTK functions a GtkUI window needs, resolved from the system GTK libraries at open
+/// time (GTK 2 first — Calf's UI links it — then GTK 3). Resolved by hand so this crate
+/// needs no link-time GTK dependency; the libraries outlive the window they made.
+struct GtkApi {
+    _gtk: Library,
+    _gobject: Option<Library>,
+    window_new: unsafe extern "C" fn(std::os::raw::c_int) -> *mut std::os::raw::c_void,
+    window_set_title: unsafe extern "C" fn(*mut std::os::raw::c_void, *const c_char),
+    window_resize: Option<
+        unsafe extern "C" fn(*mut std::os::raw::c_void, std::os::raw::c_int, std::os::raw::c_int),
+    >,
+    container_add: unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void),
+    widget_show_all: unsafe extern "C" fn(*mut std::os::raw::c_void),
+    widget_get_mapped:
+        Option<unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int>,
+    widget_destroy: unsafe extern "C" fn(*mut std::os::raw::c_void),
+    main_iteration_do: unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int,
+    size_request: Option<unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)>,
+    get_preferred_size: Option<
+        unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition, *mut GtkRequisition),
+    >,
+    /// `g_signal_connect_data` (the exported form of the `g_signal_connect` macro).
+    signal_connect: Option<
+        unsafe extern "C" fn(
+            *mut std::os::raw::c_void,
+            *const c_char,
+            *mut std::os::raw::c_void,
+            *mut std::os::raw::c_void,
+            *mut std::os::raw::c_void,
+            std::os::raw::c_int,
+        ) -> std::os::raw::c_ulong,
+    >,
+}
+
+/// GTK's size answer (two ints; the layout is the same in GTK 2 and 3).
+#[repr(C)]
+#[derive(Default)]
+struct GtkRequisition {
+    width: std::os::raw::c_int,
+    height: std::os::raw::c_int,
+}
+
+/// Whether GTK was initialised in this process, and whether that worked.
+static GTK_INIT: std::sync::Once = std::sync::Once::new();
+static GTK_OK: AtomicBool = AtomicBool::new(false);
+
+impl GtkApi {
+    /// Loads GTK and, once per process, initialises it on this (the main) thread.
+    fn load() -> Option<GtkApi> {
+        // SAFETY: these are standard system library paths; libloading validates the loads.
+        let gtk = unsafe { Library::new("libgtk-x11-2.0.so.0") }
+            .or_else(|_| unsafe { Library::new("libgtk-3.so.0") })
+            .ok()?;
+        macro_rules! sym {
+            ($name:literal, $ty:ty) => {
+                unsafe { gtk.get::<$ty>($name) }.ok().map(|s| *s)
+            };
+        }
+        let init_check = sym!(
+            b"gtk_init_check\0",
+            unsafe extern "C" fn(*mut std::os::raw::c_int, *mut *mut c_char) -> std::os::raw::c_int
+        )?;
+        GTK_INIT.call_once(|| {
+            let mut argc: std::os::raw::c_int = 0;
+            // SAFETY: GTK accepts a null argv when argc is 0; this runs once, on the main thread.
+            let ok = unsafe { init_check(&mut argc, std::ptr::null_mut()) };
+            GTK_OK.store(ok != 0, Ordering::Release);
+        });
+        if !GTK_OK.load(Ordering::Acquire) {
+            return None;
+        }
+        // g_signal_connect_data lives in GObject, which GTK has certainly loaded by now;
+        // opening it by name just gets a handle for dlsym. (`g_signal_connect` itself is a
+        // macro over this function and is not exported.)
+        let gobject = unsafe { Library::new("libgobject-2.0.so.0") }.ok();
+        let signal_connect = gobject.as_ref().and_then(|g| {
+            // SAFETY: the path is a system library and the symbol type is the C function's.
+            unsafe {
+                g.get::<unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    *const c_char,
+                    *mut std::os::raw::c_void,
+                    *mut std::os::raw::c_void,
+                    *mut std::os::raw::c_void,
+                    std::os::raw::c_int,
+                ) -> std::os::raw::c_ulong>(b"g_signal_connect_data\0")
+                    .ok()
+                    .map(|s| *s)
+            }
+        });
+        // The library handles go last: the other fields resolve symbols through `gtk`.
+        Some(GtkApi {
+            window_new: sym!(
+                b"gtk_window_new\0",
+                unsafe extern "C" fn(std::os::raw::c_int) -> *mut std::os::raw::c_void
+            )?,
+            window_set_title: sym!(
+                b"gtk_window_set_title\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *const c_char)
+            )?,
+            window_resize: sym!(
+                b"gtk_window_resize\0",
+                unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    std::os::raw::c_int,
+                    std::os::raw::c_int,
+                )
+            ),
+            container_add: sym!(
+                b"gtk_container_add\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *mut std::os::raw::c_void)
+            )?,
+            widget_show_all: sym!(
+                b"gtk_widget_show_all\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void)
+            )?,
+            widget_destroy: sym!(
+                b"gtk_widget_destroy\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void)
+            )?,
+            widget_get_mapped: sym!(
+                b"gtk_widget_get_mapped\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void) -> std::os::raw::c_int
+            ),
+            main_iteration_do: sym!(
+                b"gtk_main_iteration_do\0",
+                unsafe extern "C" fn(std::os::raw::c_int) -> std::os::raw::c_int
+            )?,
+            size_request: sym!(
+                b"gtk_widget_size_request\0",
+                unsafe extern "C" fn(*mut std::os::raw::c_void, *mut GtkRequisition)
+            ),
+            get_preferred_size: sym!(
+                b"gtk_widget_get_preferred_size\0",
+                unsafe extern "C" fn(
+                    *mut std::os::raw::c_void,
+                    *mut GtkRequisition,
+                    *mut GtkRequisition,
+                )
+            ),
+            signal_connect,
+            _gtk: gtk,
+            _gobject: gobject,
+        })
+    }
+
+    /// The size a widget wants: its natural preferred size, else its size request.
+    fn wanted_size(&self, widget: *mut std::os::raw::c_void) -> (u32, u32) {
+        let size = || {
+            if let Some(get) = self.get_preferred_size {
+                let (mut min, mut nat) = (GtkRequisition::default(), GtkRequisition::default());
+                // SAFETY: `widget` is a live GTK widget and both out parameters are ours.
+                unsafe { get(widget, &mut min, &mut nat) };
+                let pick = if nat.width > 0 && nat.height > 0 {
+                    nat
+                } else {
+                    min
+                };
+                return (pick.width, pick.height);
+            }
+            if let Some(get) = self.size_request {
+                let mut req = GtkRequisition::default();
+                // SAFETY: as above.
+                unsafe { get(widget, &mut req) };
+                return (req.width, req.height);
+            }
+            (0, 0)
+        };
+        let (w, h) = size();
+        (
+            if w > 0 { w as u32 } else { 480 },
+            if h > 0 { h as u32 } else { 320 },
+        )
+    }
+}
+
+/// The GtkWindow's delete-event: latch the close and answer TRUE so GTK does not destroy the
+/// window itself; `main_editor_close` destroys it in order (UI cleanup first).
+/// # Safety
+/// Called by GTK with the window; `data` is the `Lv2Backend` that connected it, alive while
+/// the window is.
+unsafe extern "C" fn gtk_delete_event(
+    _window: *mut std::os::raw::c_void,
+    _event: *mut std::os::raw::c_void,
+    data: *mut std::os::raw::c_void,
+) -> std::os::raw::c_int {
+    if !data.is_null() {
+        unsafe {
+            (*(data as *const Lv2Backend))
+                .ui_gtk_closed
+                .store(true, Ordering::Release)
+        };
+    }
+    1
+}
+
 pub(crate) struct Lv2Backend {
     // Rust drops struct fields in declaration order. The plug-in instance must be dropped first,
     // while its port buffers, options, URID map, and lilv world/plugin are still alive.
@@ -152,6 +357,20 @@ pub(crate) struct Lv2Backend {
     ui_size: std::cell::UnsafeCell<(u32, u32)>,
     ui_resize_pending: AtomicBool,
     ui_resize_feature: std::cell::UnsafeCell<Option<Box<lv2_sys::LV2UI_Resize>>>,
+    /// Which kind of UI the plug-in ships, if any (see `UiKind`).
+    ui_kind: UiKind,
+    /// The GTK side, while a GtkUI window is open (loaded libraries and their functions).
+    ui_gtk: std::cell::UnsafeCell<Option<GtkApi>>,
+    /// The GtkWindow the GtkUI was put in, or null.
+    ui_gtk_window: std::cell::UnsafeCell<*mut std::os::raw::c_void>,
+    /// Latched when the user closes the GtkWindow (its delete-event answers TRUE, so the
+    /// window is still alive for `main_editor_close` to destroy in order).
+    ui_gtk_closed: AtomicBool,
+    /// Whether the window was seen mapped, and whether its delete-event is guarded (only
+    /// then may `main_editor_gtk_closed` poll its mapped state: an unguarded window that
+    /// GTK destroyed itself must not be touched again).
+    ui_gtk_seen_mapped: AtomicBool,
+    ui_gtk_guarded: AtomicBool,
 
     port_values: std::cell::UnsafeCell<Vec<f32>>,
     audio_in_ports: Vec<usize>,
@@ -389,32 +608,51 @@ pub(crate) fn load(
 
     let active = unsafe { instance.activate() };
 
-    // UI discovery via lilv.
-    let mut has_ui = false;
+    // UI discovery via lilv. An X11 UI is preferred (it draws in the host's window); a
+    // GtkUI (Calf and most GTK plug-ins) is kept as the alternative — it needs a GtkWindow
+    // of its own, made in `main_editor_open_gtk`.
+    let mut ui_kind = UiKind::None;
     let mut ui_binary: Option<std::path::PathBuf> = None;
     let mut ui_bundle: Option<String> = None;
     if let Some(uis) = plugin.uis() {
+        let x11_uri = world.new_uri("http://lv2plug.in/ns/extensions/ui#X11UI");
+        let gtk_uri = world.new_uri("http://lv2plug.in/ns/extensions/ui#GtkUI");
+        let capture = |ui: &lilv::ui::UI,
+                       binary: &mut Option<std::path::PathBuf>,
+                       bundle: &mut Option<String>| {
+            if let Some(bu) = ui.bundle_uri() {
+                if let Some((_, p)) = bu.path() {
+                    *bundle = Some(p);
+                }
+            }
+            if let Some(bi) = ui.binary_uri() {
+                if let Some((_, p)) = bi.path() {
+                    *binary = Some(std::path::PathBuf::from(p));
+                }
+            }
+        };
+        let mut gtk_found: Option<(Option<std::path::PathBuf>, Option<String>)> = None;
         for ui in uis.iter() {
-            let is_x11 = {
-                let x11_uri = world.new_uri("http://lv2plug.in/ns/extensions/ui#X11UI");
-                ui.is_a(&x11_uri)
-            };
-            if is_x11 {
-                has_ui = true;
-                if let Some(bu) = ui.bundle_uri() {
-                    if let Some((_, p)) = bu.path() {
-                        ui_bundle = Some(p);
-                    }
-                }
-                if let Some(bi) = ui.binary_uri() {
-                    if let Some((_, p)) = bi.path() {
-                        ui_binary = Some(std::path::PathBuf::from(p));
-                    }
-                }
+            if ui.is_a(&x11_uri) {
+                ui_kind = UiKind::X11;
+                capture(&ui, &mut ui_binary, &mut ui_bundle);
                 break;
+            }
+            if gtk_found.is_none() && ui.is_a(&gtk_uri) {
+                let (mut binary, mut bundle) = (None, None);
+                capture(&ui, &mut binary, &mut bundle);
+                gtk_found = Some((binary, bundle));
+            }
+        }
+        if ui_kind == UiKind::None {
+            if let Some((binary, bundle)) = gtk_found {
+                ui_kind = UiKind::Gtk;
+                ui_binary = binary;
+                ui_bundle = bundle;
             }
         }
     }
+    let has_ui = ui_kind != UiKind::None;
 
     Ok(Lv2Backend {
         plugin,
@@ -444,6 +682,12 @@ pub(crate) fn load(
         ui_size: std::cell::UnsafeCell::new((480, 320)),
         ui_resize_pending: AtomicBool::new(false),
         ui_resize_feature: std::cell::UnsafeCell::new(None),
+        ui_kind,
+        ui_gtk: std::cell::UnsafeCell::new(None),
+        ui_gtk_window: std::cell::UnsafeCell::new(std::ptr::null_mut()),
+        ui_gtk_closed: AtomicBool::new(false),
+        ui_gtk_seen_mapped: AtomicBool::new(false),
+        ui_gtk_guarded: AtomicBool::new(false),
     })
 }
 
@@ -682,6 +926,202 @@ impl Backend for Lv2Backend {
         Some(size)
     }
 
+    fn main_editor_is_gtk(&self) -> bool {
+        self.ui_kind == UiKind::Gtk && self.ui_binary.is_some()
+    }
+
+    fn main_editor_open_gtk(&self, title: &str) -> Option<(u32, u32)> {
+        if self.ui_kind != UiKind::Gtk {
+            return None;
+        }
+        let binary = self.ui_binary.as_ref()?;
+        let api = GtkApi::load()?;
+        // SAFETY: GTK is initialised (in `load`) and this runs on the plug-in process's main
+        // thread; a top-level window is a plain widget handle.
+        let window = unsafe { (api.window_new)(0) };
+        if window.is_null() {
+            return None;
+        }
+        let destroy_on_fail = |api: &GtkApi, window: *mut std::os::raw::c_void| {
+            // SAFETY: `window` is the live window just made above.
+            unsafe { (api.widget_destroy)(window) };
+        };
+        if let Ok(title_c) = CString::new(title) {
+            // SAFETY: `window` is live and the title is NUL-terminated for the call.
+            unsafe { (api.window_set_title)(window, title_c.as_ptr()) };
+        }
+        // SAFETY: the binary path comes from the plug-in's own bundle metadata.
+        let lib = unsafe { Library::new(binary) }.ok()?;
+        let desc_fn: libloading::Symbol<unsafe extern "C" fn(usize) -> *const LV2UI_Descriptor> =
+            unsafe { lib.get(b"lv2ui_descriptor") }.ok()?;
+        let desc_ptr = unsafe { desc_fn(0) };
+        if desc_ptr.is_null() {
+            destroy_on_fail(&api, window);
+            return None;
+        }
+        let instantiate = unsafe { (*desc_ptr).instantiate? };
+        let urid_map_ptr = &**self._urid_map as *const LV2UridMap as *mut LV2UridMap;
+        let feat_urid = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/ext/urid#map".as_ptr(),
+            data: urid_map_ptr as *mut std::os::raw::c_void,
+        };
+        // A GtkUI expects its parent to be the GtkWidget it is put in: our new window.
+        let feat_parent = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/extensions/ui#parent".as_ptr(),
+            data: window,
+        };
+        let instance_handle = unsafe { (&*self.instance.get()).instance().handle() };
+        let feat_instance = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/ext/instance-access".as_ptr(),
+            data: instance_handle as *mut std::os::raw::c_void,
+        };
+        let feat_idle = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/extensions/ui#idleInterface".as_ptr(),
+            data: std::ptr::null_mut(),
+        };
+        let mut resize_feature = Box::new(lv2_sys::LV2UI_Resize {
+            handle: self as *const Self as *mut std::os::raw::c_void,
+            ui_resize: Some(host_ui_resize),
+        });
+        let resize_ptr =
+            resize_feature.as_mut() as *mut lv2_sys::LV2UI_Resize as *mut std::os::raw::c_void;
+        let feat_resize = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/extensions/ui#resize".as_ptr(),
+            data: resize_ptr,
+        };
+        let feat_options = lv2_sys::LV2_Feature {
+            URI: c"http://lv2plug.in/ns/ext/options#options".as_ptr(),
+            data: self.options.values.as_ptr() as *mut std::os::raw::c_void,
+        };
+        let features: [*const lv2_sys::LV2_Feature; 7] = [
+            &feat_urid,
+            &feat_parent,
+            &feat_instance,
+            &feat_idle,
+            &feat_resize,
+            &feat_options,
+            std::ptr::null(),
+        ];
+        let plugin_uri = CString::new(self.plugin_uri.clone()).ok()?;
+        let bundle = self.ui_bundle.clone().unwrap_or_else(|| "/".to_string());
+        let bundle = CString::new(format!("{}/", bundle.trim_end_matches('/'))).ok()?;
+        let mut widget: *mut std::os::raw::c_void = std::ptr::null_mut();
+        let ui_handle = unsafe {
+            instantiate(
+                desc_ptr,
+                plugin_uri.as_ptr(),
+                bundle.as_ptr(),
+                Some(ui_write),
+                self as *const Self as *mut std::os::raw::c_void,
+                &mut widget,
+                features.as_ptr(),
+            )
+        };
+        if ui_handle.is_null() || widget.is_null() {
+            destroy_on_fail(&api, window);
+            return None;
+        }
+        // SAFETY: `window` is a GtkContainer and `widget` the live widget the UI returned.
+        unsafe {
+            (api.container_add)(window, widget);
+            (api.widget_show_all)(window);
+        }
+        let size = api.wanted_size(widget);
+        // One iteration so the window has a real allocation before it is shown to the user.
+        // SAFETY: GTK is running on this thread; a non-blocking iteration only works queued
+        // events (the size request above already sized the widget).
+        unsafe {
+            (api.main_iteration_do)(0);
+        }
+        // The window's own close button: latch it (see `gtk_delete_event`).
+        let guarded = api.signal_connect.is_some();
+        if let Some(connect) = api.signal_connect {
+            // SAFETY: `window` is live, the signal name is a static C string, the handler is
+            // the function above and its data this backend, which outlives the window.
+            unsafe {
+                connect(
+                    window,
+                    c"delete-event".as_ptr(),
+                    gtk_delete_event as *mut std::os::raw::c_void,
+                    self as *const Self as *mut std::os::raw::c_void,
+                    std::ptr::null_mut(),
+                    0,
+                );
+            }
+        }
+        unsafe {
+            if let Some(ext_fn) = (*desc_ptr).extension_data {
+                let idle_ptr = ext_fn(c"http://lv2plug.in/ns/extensions/ui#idleInterface".as_ptr());
+                if !idle_ptr.is_null() {
+                    let idle = &*(idle_ptr as *const lv2_sys::LV2UI_Idle_Interface);
+                    *self.ui_idle.get() = idle.idle;
+                }
+            }
+            *self.ui_size.get() = size;
+            *self.ui_lib.get() = Some(lib);
+            *self.ui_handle.get() = ui_handle;
+            *self.ui_desc.get() = desc_ptr;
+            *self.ui_widget.get() = widget as usize;
+            *self.ui_resize_feature.get() = Some(resize_feature);
+            *self.ui_gtk_window.get() = window;
+            *self.ui_gtk.get() = Some(api);
+        }
+        self.ui_gtk_closed.store(false, Ordering::Release);
+        self.ui_gtk_seen_mapped.store(false, Ordering::Release);
+        self.ui_gtk_guarded.store(guarded, Ordering::Release);
+        Some(size)
+    }
+
+    fn main_editor_gtk_closed(&self) -> bool {
+        if self.ui_gtk_closed.swap(false, Ordering::AcqRel) {
+            return true;
+        }
+        // Belt and braces for close forms GTK does not translate into delete-event (some
+        // compositors send them in a shape GDK ignores): a guarded window the user closed
+        // is unmapped by the window manager while GTK still holds it alive.
+        if !self.ui_gtk_guarded.load(Ordering::Acquire) {
+            return false;
+        }
+        let window = unsafe { *self.ui_gtk_window.get() };
+        if window.is_null() {
+            return false;
+        }
+        let gtk = unsafe { &*self.ui_gtk.get() };
+        let Some(api) = gtk else { return false };
+        let Some(mapped) = api.widget_get_mapped else {
+            return false;
+        };
+        // SAFETY: `window` is the live GtkWindow guarded above (its delete-event answers
+        // TRUE, so GTK itself never destroys it while it is ours).
+        let is_mapped = unsafe { mapped(window) } != 0;
+        if is_mapped {
+            self.ui_gtk_seen_mapped.store(true, Ordering::Release);
+            false
+        } else {
+            self.ui_gtk_seen_mapped.swap(false, Ordering::AcqRel)
+        }
+    }
+
+    fn main_editor_gtk_resize(&self, size: (u32, u32)) {
+        let window = unsafe { *self.ui_gtk_window.get() };
+        if window.is_null() {
+            return;
+        }
+        let gtk = unsafe { &*self.ui_gtk.get() };
+        if let Some(api) = gtk {
+            if let Some(resize) = api.window_resize {
+                // SAFETY: `window` is the live GtkWindow made in `main_editor_open_gtk`.
+                unsafe {
+                    resize(
+                        window,
+                        size.0 as std::os::raw::c_int,
+                        size.1 as std::os::raw::c_int,
+                    )
+                };
+            }
+        }
+    }
+
     fn main_editor_close(&self) {
         unsafe {
             let handle = *self.ui_handle.get();
@@ -693,18 +1133,45 @@ impl Backend for Lv2Backend {
                     }
                 }
             }
+            let window = *self.ui_gtk_window.get();
+            if !window.is_null() {
+                if let Some(api) = &*self.ui_gtk.get() {
+                    // SAFETY: the UI's widget was cleaned up above; the window is still ours
+                    // to destroy (its delete-event answers TRUE, so GTK kept it alive).
+                    (api.widget_destroy)(window);
+                }
+                *self.ui_gtk_window.get() = std::ptr::null_mut();
+            }
             *self.ui_handle.get() = std::ptr::null_mut();
             *self.ui_desc.get() = std::ptr::null();
             *self.ui_widget.get() = 0;
             *self.ui_lib.get() = None;
             *self.ui_idle.get() = None;
             *self.ui_resize_feature.get() = None;
+            *self.ui_gtk.get() = None;
         }
         self.ui_resize_pending.store(false, Ordering::Release);
+        self.ui_gtk_closed.store(false, Ordering::Release);
+        self.ui_gtk_seen_mapped.store(false, Ordering::Release);
+        self.ui_gtk_guarded.store(false, Ordering::Release);
     }
 
     fn main_idle(&self) {
+        // A GtkUI window lives off GTK's own event loop: work what is queued (drawing,
+        // buttons) before the UI's idle callback updates its meters. Bounded, so a busy
+        // window cannot starve the plug-in's pipe work.
         unsafe {
+            if !(*self.ui_gtk_window.get()).is_null() {
+                if let Some(api) = &*self.ui_gtk.get() {
+                    for _ in 0..8 {
+                        // SAFETY: GTK is running on this thread; a non-blocking iteration
+                        // works one queued event and reports whether more are waiting.
+                        if (api.main_iteration_do)(0) == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
             if let Some(idle) = *self.ui_idle.get() {
                 let handle = *self.ui_handle.get();
                 if !handle.is_null() {

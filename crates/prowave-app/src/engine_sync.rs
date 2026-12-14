@@ -71,6 +71,9 @@ pub struct EngineSync {
     externals: Vec<bool>,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
+    /// The song revision those controls were computed from: rebuilding the list
+    /// every frame (and comparing it) is wasted work when nothing changed.
+    controls_rev: Option<u64>,
     /// MIDI Time Code as the engine was last told: on, frame rate, project start in frames.
     mtc: Option<(bool, prowave_engine::SmpteRate, i64)>,
     song_rev: Option<u64>,
@@ -725,6 +728,7 @@ impl EngineSync {
             pianos: Vec::new(),
             externals: Vec::new(),
             controls: Vec::new(),
+            controls_rev: None,
             mtc: None,
             song_rev: None,
             layout: None,
@@ -793,12 +797,18 @@ impl EngineSync {
                 self.song_rev = Some(p.song_rev);
             }
         }
-        let controls = song_controls(p);
-        if self.song_rev == Some(p.song_rev)
-            && controls != self.controls
-            && self.send(Command::set_controls(controls.clone()))
-        {
-            self.controls = controls;
+        if self.controls_rev != Some(p.song_rev) {
+            let controls = song_controls(p);
+            if self.song_rev == Some(p.song_rev) {
+                let mut settled = controls == self.controls;
+                if !settled && self.send(Command::set_controls(controls.clone())) {
+                    self.controls = controls;
+                    settled = true;
+                }
+                if settled {
+                    self.controls_rev = Some(p.song_rev);
+                }
+            }
         }
         // The user moved the playhead (ruler drag, rewind buttons, menu).
         let seek_done = match self.position {

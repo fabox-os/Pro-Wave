@@ -7,11 +7,13 @@
 //! specifies. Values are clamped to the ranges a sampler voice can use, so a malformed
 //! instrument cannot push a parameter outside the engine's envelope.
 //!
-//! SFZ files are untrusted input (they arrive with downloaded instruments and in project
-//! archives): the reader caps the file size, the region and opcode counts and the sample path
-//! length, and it refuses any sample reference that is absolute or walks out of the instrument
-//! directory (`..`, a Windows drive or a UNC path). `#include` is deliberately not followed,
-//! for the same reason: an instrument must not be able to name another file to read.
+//! SFZ files arrive with downloaded instruments, so the reader caps the file size, the
+//! region and opcode counts and the sample path length. Sample references are normalized
+//! (backslashes become slashes, `.`/`..` segments are folded where they stay inside the
+//! path) and absolute, drive and UNC references are refused; leading `../` is kept,
+//! because real kits ship their samples in a `Samples` folder beside the instrument.
+//! [`load`] follows `#include` only to files inside the instrument's own folder (the
+//! top-level file's directory tree); [`parse`] treats it as a comment.
 //!
 //! ```
 //! use prowave_sfz::{parse, LoopMode};
@@ -22,9 +24,11 @@
 //! ```
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The largest SFZ file the reader accepts (16 MiB). Real instruments are far smaller; the cap
 /// keeps a hostile file from forcing a large allocation before it is rejected.
@@ -35,6 +39,9 @@ pub const MAX_REGIONS: usize = 65_536;
 
 /// The most opcodes one instrument may contain, across every section.
 pub const MAX_OPCODES: usize = 1_000_000;
+
+/// The most `#define` macros one instrument may name.
+const MAX_DEFINES: usize = 65_536;
 
 /// The longest sample path (relative to the instrument) a region may name.
 pub const MAX_SAMPLE_PATH: usize = 1024;
@@ -173,30 +180,172 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Reads an SFZ instrument from a file, refusing one larger than [`MAX_FILE_BYTES`] before it
-/// is read.
+/// Reads an SFZ instrument from a file, following `#include` directives to files inside
+/// the instrument's folder. The whole expanded text is capped at [`MAX_FILE_BYTES`].
 pub fn load(path: &Path) -> Result<Instrument, Error> {
-    let metadata =
-        std::fs::metadata(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
-    if metadata.len() > MAX_FILE_BYTES as u64 {
-        return Err(Error::TooLarge {
-            limit: MAX_FILE_BYTES,
-        });
+    let top_dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let top_dir = std::fs::canonicalize(&top_dir).unwrap_or(top_dir);
+    let mut budget = MAX_FILE_BYTES;
+    let text = read_expanded(path, &top_dir, 0, &mut budget)?;
+    parse(&text)
+}
+
+/// Reads one SFZ file and splices in its `#include` directives, recursively. Includes
+/// may appear anywhere on a line (kits write `<group> #include "vel.txt" lovel=1 ...`),
+/// not only on a line of their own, and the spliced text flows into the surrounding
+/// line. Includes must resolve (after canonicalization) inside `top_dir`, the
+/// top-level instrument folder.
+fn read_expanded(
+    path: &Path,
+    top_dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<String, Error> {
+    const MAX_INCLUDE_DEPTH: usize = 8;
+    if depth > MAX_INCLUDE_DEPTH {
+        return Err(Error::Io(format!(
+            "{}: #include nested too deep",
+            path.display()
+        )));
     }
-    // The metadata length is zero for devices and some special files, and a file can grow
-    // after it is checked, so read at most one byte past the limit and judge the real size.
+    let text = read_file_text(path, budget)?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = expand_includes(&text, path, dir, top_dir, depth, budget)?;
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Reads one file as UTF-8 text within the shared size budget.
+fn read_file_text(path: &Path, budget: &mut usize) -> Result<String, Error> {
     let file =
         std::fs::File::open(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES as u64 + 1)
+    file.take(*budget as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
-    if bytes.len() > MAX_FILE_BYTES {
+    if bytes.len() > *budget {
         return Err(Error::TooLarge {
             limit: MAX_FILE_BYTES,
         });
     }
-    parse_bytes(&bytes)
+    *budget -= bytes.len();
+    String::from_utf8(bytes).map_err(|_| Error::NotUtf8)
+}
+
+/// Splices the expanded text of every `#include` in `text` in place of the directive.
+fn expand_includes(
+    text: &str,
+    from_path: &Path,
+    dir: &Path,
+    top_dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<String, Error> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let Some(at) = find_include(rest) else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let after = rest[at + "#include".len()..].trim_start();
+        let (target, consumed) = include_target(after, from_path)?;
+        // Kits disagree: some write include paths from the including file's folder,
+        // others (Salamander) from the top-level instrument folder even inside files
+        // in subfolders. Try the including folder first, then the instrument root.
+        let relative = target.replace('\\', "/");
+        let mut canonical = None;
+        let mut first_error: Option<Error> = None;
+        for base in [dir, top_dir] {
+            let joined = base.join(&relative);
+            match std::fs::canonicalize(&joined) {
+                Ok(path) if path.starts_with(top_dir) => {
+                    canonical = Some(path);
+                    break;
+                }
+                Ok(_) => {
+                    first_error.get_or_insert(Error::BadSamplePath {
+                        sample: target.chars().take(120).collect(),
+                    });
+                }
+                Err(e) => {
+                    first_error.get_or_insert(Error::Io(format!("{}: {e}", joined.display())));
+                }
+            }
+        }
+        let canonical = match canonical {
+            Some(path) => path,
+            None => match first_error {
+                Some(error) => return Err(error),
+                None => {
+                    return Err(Error::Io(format!(
+                        "{}: empty #include",
+                        from_path.display()
+                    )));
+                }
+            },
+        };
+        out.push_str(&read_expanded(&canonical, top_dir, depth + 1, budget)?);
+        rest = &after[consumed..];
+    }
+    Ok(out)
+}
+
+/// The offset of the next `#include` directive outside quotes and `//` comments.
+fn find_include(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut in_quotes = false;
+    let mut in_comment = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => in_comment = false,
+            b'"' if !in_comment => in_quotes = !in_quotes,
+            b'/' if !in_comment && !in_quotes && bytes.get(i + 1) == Some(&b'/') => {
+                in_comment = true;
+            }
+            b'#' if !in_quotes && !in_comment && text[i..].starts_with("#include") => {
+                let after = &text[i + "#include".len()..];
+                if after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || c == '"') {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The path of an `#include` directive (quoted or bare) and how many bytes it spans.
+fn include_target<'a>(after: &'a str, from_path: &Path) -> Result<(&'a str, usize), Error> {
+    if let Some(quoted) = after.strip_prefix('"') {
+        return match quoted.find('"') {
+            Some(end) => Ok((&quoted[..end], end + 2)),
+            None => Err(Error::Io(format!(
+                "{}: unterminated #include path",
+                from_path.display()
+            ))),
+        };
+    }
+    let end = after
+        .find(|c: char| c.is_whitespace())
+        .unwrap_or(after.len());
+    let target = &after[..end];
+    if target.is_empty() {
+        return Err(Error::Io(format!(
+            "{}: empty #include",
+            from_path.display()
+        )));
+    }
+    Ok((target, end))
 }
 
 /// Reads an SFZ instrument from text already in memory.
@@ -212,17 +361,75 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Instrument, Error> {
         });
     }
     let text = std::str::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut parser = Parser::default();
+    let mut defines: HashMap<String, String> = HashMap::new();
     for line in text.lines() {
         let line = strip_comment(line).trim();
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() {
             continue;
         }
-        for token in tokenize(line)? {
+        if let Some(def) = line.strip_prefix("#define") {
+            // `#define $NAME value` (SFZ v2): the rest of the line is the value, and
+            // later `$NAME` occurrences — in opcode names and values alike — expand
+            // to it (`sample=A0$VEL.$EXT`, `offset_oncc$OFFSET=...`).
+            let def = def.trim_start();
+            if let Some(rest) = def.strip_prefix('$') {
+                if let Some((name, value)) = rest.split_once(|c: char| c.is_whitespace()) {
+                    if defines.len() < MAX_DEFINES {
+                        defines.insert(name.trim().to_string(), value.trim().to_string());
+                    }
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        let tokens = tokenize(line)?;
+        let mut i = 0;
+        while i < tokens.len() {
+            let raw = tokens[i].clone();
+            i += 1;
+            if raw == "#define" {
+                // A #define spliced mid-line by an #include (kits glue them after
+                // `<group>`): the next two tokens are its name and its value. Only
+                // single-token values work here; line-leading #defines (handled
+                // above) may take the rest of the line.
+                if i + 1 < tokens.len() {
+                    let name_token = tokens[i].clone();
+                    let value = substitute_macros(&tokens[i + 1], &defines).into_owned();
+                    i += 2;
+                    if let Some(name) = name_token.strip_prefix('$') {
+                        if defines.len() < MAX_DEFINES {
+                            defines.insert(name.to_string(), value);
+                        }
+                    }
+                }
+                continue;
+            }
+            // Macros expand with the defines known when the token is reached, so a
+            // mid-line #define above affects the rest of its own line too.
+            let token = substitute_macros(&raw, &defines).into_owned();
             if token.starts_with('<') && token.ends_with('>') {
                 parser.begin(&token[1..token.len() - 1])?;
             } else if let Some((key, value)) = token.split_once('=') {
-                parser.opcode(key, value)?;
+                // `sample=` and `default_path=` values may contain unquoted spaces in
+                // real kits (`sample=samples\my piano.wav`): absorb following bare
+                // tokens — ones that are not another `key=value` opcode or a section
+                // header — into the path, until the next opcode.
+                let mut value = value.to_string();
+                if key.eq_ignore_ascii_case("sample") || key.eq_ignore_ascii_case("default_path") {
+                    while i < tokens.len()
+                        && !tokens[i].contains('=')
+                        && !(tokens[i].starts_with('<') && tokens[i].ends_with('>'))
+                    {
+                        value.push(' ');
+                        value.push_str(&substitute_macros(&tokens[i], &defines));
+                        i += 1;
+                    }
+                }
+                parser.opcode(key, &value)?;
             }
         }
     }
@@ -538,14 +745,23 @@ impl Parser {
         }
     }
 
-    /// Applies `<control> default_path` and checks that the sample stays inside the instrument.
+    /// Applies `<control> default_path` and normalizes the sample reference.
     fn resolve_sample(&self, raw: &str) -> Result<String, Error> {
         if raw.starts_with('*') {
             // A built-in generator, not a file: nothing to resolve or check.
             return Ok(raw.to_string());
         }
-        check_sample_path(raw)?;
-        let resolved = match self.default_path.as_deref() {
+        // An absolute reference stays absolute whatever default_path says.
+        let unified = raw.replace('\\', "/");
+        let raw_bytes = unified.as_bytes();
+        if unified.starts_with('/')
+            || (raw_bytes.len() >= 2 && raw_bytes[0].is_ascii_alphabetic() && raw_bytes[1] == b':')
+        {
+            return Err(Error::BadSamplePath {
+                sample: raw.chars().take(120).collect(),
+            });
+        }
+        let joined = match self.default_path.as_deref() {
             Some(prefix) if !prefix.trim().is_empty() => {
                 let prefix = prefix.trim().trim_end_matches(['/', '\\']);
                 if prefix.is_empty() {
@@ -556,31 +772,85 @@ impl Parser {
             }
             _ => raw.to_string(),
         };
-        check_sample_path(&resolved)?;
-        Ok(resolved)
+        normalize_sample_path(&joined)
     }
 }
 
-/// The sample path is relative to the instrument and may not leave it.
-fn check_sample_path(path: &str) -> Result<(), Error> {
+/// Normalizes a sample reference to forward slashes with `.`/`..` folded where they stay
+/// inside the path. Leading `../` segments are preserved (kits commonly keep a `Samples`
+/// folder beside the instrument), while absolute, drive-relative and UNC references —
+/// which would silently point outside wherever the instrument is loaded from — are refused.
+fn normalize_sample_path(path: &str) -> Result<String, Error> {
     let bad = || Error::BadSamplePath {
         sample: path.chars().take(120).collect(),
     };
     if path.is_empty() || path.len() > MAX_SAMPLE_PATH || path.contains('\0') {
         return Err(bad());
     }
-    if path.starts_with('/') || path.starts_with('\\') {
+    let unified = path.replace('\\', "/");
+    if unified.starts_with('/') {
         return Err(bad());
     }
-    let bytes = path.as_bytes();
+    let bytes = unified.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         // A Windows drive-relative or absolute path.
         return Err(bad());
     }
-    if path.split(['/', '\\']).any(|part| part == "..") {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in unified.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|last| *last != "..") {
+                    parts.pop();
+                } else {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    // No file name left (empty, or only `..` segments): not a sample reference.
+    if parts.is_empty() || parts.last() == Some(&"..") {
         return Err(bad());
     }
-    Ok(())
+    Ok(parts.join("/"))
+}
+
+/// Substitutes `#define`d macros (`$NAME`) in a line, in keys and values alike.
+/// Undefined names stay literal, and replacement text is not rescanned.
+fn substitute_macros<'a>(line: &'a str, defines: &HashMap<String, String>) -> Cow<'a, str> {
+    if defines.is_empty() || !line.contains('$') {
+        return Cow::Borrowed(line);
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' {
+            let mut j = i + 1;
+            while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                j += 1;
+            }
+            if j > i + 1 {
+                let name: String = chars[i + 1..j].iter().collect();
+                if let Some(value) = defines.get(&name) {
+                    out.push_str(value);
+                    changed = true;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 /// Removes a `//` comment, leaving `//` inside a quoted value alone.
@@ -744,12 +1014,27 @@ mod tests {
     }
 
     #[test]
-    fn sample_paths_are_relative() {
-        assert!(check_sample_path("Kit/kick.wav").is_ok());
-        assert!(check_sample_path("../kick.wav").is_err());
-        assert!(check_sample_path("/kick.wav").is_err());
-        assert!(check_sample_path("C:\\kick.wav").is_err());
-        assert!(check_sample_path("Kit\\..\\kick.wav").is_err());
+    fn sample_paths_are_normalized_and_absolutes_refused() {
+        assert_eq!(
+            normalize_sample_path("Kit/kick.wav").as_deref(),
+            Ok("Kit/kick.wav")
+        );
+        // Kits ship Samples beside the instrument: leading .. is kept.
+        assert_eq!(
+            normalize_sample_path("../kick.wav").as_deref(),
+            Ok("../kick.wav")
+        );
+        assert_eq!(
+            normalize_sample_path("Kit\\..\\kick.wav").as_deref(),
+            Ok("kick.wav")
+        );
+        assert_eq!(
+            normalize_sample_path("Samples\\Kick.wav").as_deref(),
+            Ok("Samples/Kick.wav")
+        );
+        assert!(normalize_sample_path("/kick.wav").is_err());
+        assert!(normalize_sample_path("C:\\kick.wav").is_err());
+        assert!(normalize_sample_path("..").is_err());
     }
 
     #[test]

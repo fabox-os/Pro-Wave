@@ -452,9 +452,9 @@ impl Effect for BiquadEffect {
                 let m = ch_map[k];
                 self.selected[m as usize] = true;
                 self.state[m as usize] = src.state[k];
-                for i in k..src.stream.channels {
-                    if src.selected[i] && ch_map[i] == m {
-                        src.selected[i] = false;
+                for (i, selected) in src.selected.iter_mut().enumerate().skip(k) {
+                    if *selected && ch_map[i] == m {
+                        *selected = false;
                         src.state[i] = Biquad::default();
                         rem -= 1;
                     }

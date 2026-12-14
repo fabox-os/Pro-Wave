@@ -516,3 +516,155 @@ fn reads_a_file() {
     assert_eq!(instrument.name, "Test Kit");
     assert_eq!(instrument.zones.len(), 1);
 }
+
+#[test]
+fn trailing_metadata_blocks_are_skipped_not_refused() {
+    // Real files end with metadata blocks (tagged records, binary plists) whose types
+    // this reader does not use; they (and any other unknown type) are skipped by size.
+    let mut b = minimal(Order::Little);
+    for (signature, name) in [
+        (0x0500_0101, "tagged"),      // tagged records of float values
+        (0x0700_0101, "unknown-1"),   // 48 zero bytes named after the sound
+        (0x0800_0101, "unknown-2"),   // 4 zero bytes
+        (0x0A00_0101, "sampler-ui"),  // binary plist: Sampler layout (Lorenzo's Drums)
+        (0x0B00_0101, "macos-plist"), // binary plist: sample file information
+        (0x0D00_0101, "future"),      // a type nobody documented yet
+    ] {
+        b.block(signature, name, &[0u8; 64]);
+    }
+    let instrument = parse(&b.bytes).expect("parse");
+    assert_eq!(instrument.zones.len(), 1);
+    assert_eq!(instrument.samples.len(), 1);
+    assert_eq!(instrument.samples[0].file_name, "Kick.wav");
+}
+
+#[test]
+fn a_sample_without_a_file_name_field_falls_back_to_the_block_name() {
+    // Older sample blocks end after the 256-byte path field (336 payload bytes): the
+    // file name then comes from the block header's name.
+    let mut b = Builder::new(Order::Little);
+    b.instrument("Old Kit");
+    let mut data = b.sample_data(SampleSpec::default());
+    data.truncate(336);
+    b.block(LITTLE[3], "Kick.wav", &data);
+    let instrument = parse(&b.bytes).expect("parse");
+    assert_eq!(instrument.samples.len(), 1);
+    assert_eq!(
+        instrument.samples[0].file_path,
+        "/Users/me/Samples/Kick.wav"
+    );
+    assert_eq!(instrument.samples[0].file_name, "Kick.wav");
+}
+
+#[test]
+fn a_short_group_has_no_round_robin_extension() {
+    let mut b = Builder::new(Order::Little);
+    b.instrument("Old Kit");
+    let mut data = b.group_data(GroupSpec::default());
+    data.truncate(76);
+    b.block(LITTLE[2], "group", &data);
+    let instrument = parse(&b.bytes).expect("parse");
+    assert_eq!(instrument.groups.len(), 1);
+    assert_eq!(instrument.groups[0].round_robin_position, None);
+    assert_eq!(
+        (
+            instrument.groups[0].start_note,
+            instrument.groups[0].end_note
+        ),
+        (0, 127)
+    );
+}
+
+/// A block header in the strict (magic-carrying) form real files use.
+fn strict_block(order: Order, type_byte: u8, name: &str, data: &[u8], size_flag: bool) -> Vec<u8> {
+    let mut header = [0u8; 84];
+    header[0] = if matches!(order, Order::Little) { 1 } else { 0 };
+    header[1] = 1;
+    header[3] = type_byte;
+    let (size, magic): (u32, &[u8; 4]) = match order {
+        Order::Little => (data.len() as u32, b"TBOS"),
+        Order::Big => {
+            let size = data.len() as u32 | if size_flag { 0x8000 } else { 0 };
+            (size, b"SOBT")
+        }
+    };
+    let size_bytes = match order {
+        Order::Little => size.to_le_bytes(),
+        Order::Big => size.to_be_bytes(),
+    };
+    header[4..8].copy_from_slice(&size_bytes);
+    header[16..20].copy_from_slice(magic);
+    let name = name.as_bytes();
+    let len = name.len().min(63);
+    header[20..20 + len].copy_from_slice(&name[..len]);
+    let mut out = header.to_vec();
+    out.extend_from_slice(data);
+    out
+}
+
+#[test]
+fn a_magic_file_with_padding_between_blocks_resyncs() {
+    let b = Builder::new(Order::Little);
+    let mut bytes = strict_block(Order::Little, 0x00, "Padded Kit", &[0u8; 88], false);
+    bytes.extend_from_slice(&[0u8; 7]); // padding the walk must skip over
+    bytes.extend_from_slice(&strict_block(
+        Order::Little,
+        0x01,
+        "zone",
+        &b.zone_data(ZoneSpec::default()),
+        false,
+    ));
+    let instrument = parse(&bytes).expect("parse");
+    assert_eq!(instrument.name, "Padded Kit");
+    assert_eq!(instrument.zones.len(), 1);
+}
+
+#[test]
+fn a_flagged_big_endian_file_reads() {
+    // The big-endian variant flags the type byte with 0x80 and sets bit 15 of the size.
+    let b = Builder::new(Order::Big);
+    let mut bytes = strict_block(Order::Big, 0x80, "BE Kit", &[0u8; 88], true);
+    bytes.extend_from_slice(&strict_block(
+        Order::Big,
+        0x81,
+        "zone",
+        &b.zone_data(ZoneSpec::default()),
+        true,
+    ));
+    bytes.extend_from_slice(&strict_block(
+        Order::Big,
+        0x83,
+        "Kick.wav",
+        &b.sample_data(SampleSpec::default()),
+        true,
+    ));
+    let instrument = parse(&bytes).expect("parse");
+    assert_eq!(instrument.byte_order, ByteOrder::Big);
+    assert_eq!(instrument.name, "BE Kit");
+    assert_eq!(instrument.zones.len(), 1);
+    assert_eq!(instrument.samples[0].file_name, "Kick.wav");
+    assert_eq!(instrument.samples[0].sample_rate, 44_100);
+}
+
+#[test]
+#[ignore = "needs a real .exs instrument: set PROWAVE_TEST_EXS to its path"]
+fn loads_a_real_exs_instrument() {
+    let Ok(path) = std::env::var("PROWAVE_TEST_EXS") else {
+        return;
+    };
+    let instrument = load(Path::new(&path)).expect("load the real instrument");
+    assert!(!instrument.zones.is_empty(), "the instrument has zones");
+    assert!(
+        !instrument.samples.is_empty(),
+        "the instrument names samples"
+    );
+    let linked = instrument
+        .zones
+        .iter()
+        .filter(|z| {
+            z.sample
+                .is_some_and(|i| instrument.samples.get(i).is_some())
+        })
+        .count();
+    assert!(linked > 0, "some zone resolves to a sample");
+}

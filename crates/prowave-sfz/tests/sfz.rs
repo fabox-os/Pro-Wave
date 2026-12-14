@@ -100,10 +100,10 @@ fn loop_settings_are_read() {
 }
 
 #[test]
-fn sample_paths_that_leave_the_instrument_are_rejected() {
+fn absolute_sample_paths_are_rejected_and_relative_ones_normalized() {
+    // Absolute, drive and UNC references would point outside wherever the instrument
+    // lives; a bare ".." names no file. All are refused.
     for sample in [
-        "../../etc/passwd",
-        "samples/../../secret.wav",
         "/etc/passwd",
         "C:\\Windows\\win.ini",
         "\\\\server\\share\\x.wav",
@@ -115,6 +115,21 @@ fn sample_paths_that_leave_the_instrument_are_rejected() {
             other => panic!("{sample} should be rejected, got {other:?}"),
         }
     }
+
+    // Relative paths that climb out of a subfolder fold back inside it...
+    let text = "<control> default_path=samples/ <region> sample=snare/../kick.wav";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "samples/kick.wav");
+
+    // ...and leading ../ is kept, because kits ship Samples beside the instrument.
+    let text = "<control> default_path=samples/ <region> sample=../../etc/passwd";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "../etc/passwd");
+
+    // Windows separators become slashes.
+    let text = "<region> sample=Samples\\Kick.wav";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "Samples/Kick.wav");
 
     // Ordinary relative paths and SFZ's built-in generators are fine.
     for sample in ["kick.wav", "a/b/c.wav", "*sine", "*noise"] {
@@ -129,8 +144,9 @@ fn default_path_is_applied_and_checked() {
     let instrument = parse("<control> default_path=Kit/ <region> sample=kick.wav").expect("parse");
     assert_eq!(instrument.regions[0].sample, "Kit/kick.wav");
 
-    let escaped = parse("<control> default_path=../ <region> sample=kick.wav");
-    assert!(matches!(escaped, Err(Error::BadSamplePath { .. })));
+    // A default_path that climbs to the folder beside the instrument is kept.
+    let escaped = parse("<control> default_path=../ <region> sample=kick.wav").expect("parse");
+    assert_eq!(escaped.regions[0].sample, "../kick.wav");
 
     // A sample that is already generated must not be prefixed.
     let generated = parse("<control> default_path=Kit/ <region> sample=*sine").expect("parse");
@@ -258,4 +274,154 @@ fn a_region_plays_its_key_and_velocity_range() {
     assert!(region.plays(60, 100));
     assert!(!region.plays(59, 100), "below the key range");
     assert!(!region.plays(60, 63), "below the velocity range");
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_first_header() {
+    let text = "\u{feff}<region> sample=kick.wav key=36";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions.len(), 1);
+    assert_eq!(instrument.regions[0].sample, "kick.wav");
+}
+
+#[test]
+fn includes_inside_the_folder_are_followed_and_outside_refused() {
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("a temporary directory");
+    };
+    let sub = dir.path().join("sub");
+    if std::fs::create_dir_all(&sub).is_err() {
+        panic!("the sub folder");
+    }
+    std::fs::write(
+        sub.join("defs.sfz"),
+        "<group> volume=-6\n<region> sample=kick.wav key=36\n",
+    )
+    .expect("write defs");
+    let main = dir.path().join("kit.sfz");
+    std::fs::write(
+        &main,
+        "#include \"sub/defs.sfz\"\n<region> sample=snare.wav key=38\n",
+    )
+    .expect("write main");
+    let instrument = load(&main).expect("load follows the include");
+    assert_eq!(instrument.regions.len(), 2);
+    assert_eq!(instrument.regions[0].sample, "kick.wav");
+    assert_eq!(instrument.regions[0].volume_db, -6.0);
+    assert_eq!(instrument.regions[1].sample, "snare.wav");
+
+    // An include that canonicalizes outside the instrument folder is refused.
+    let outside = dir
+        .path()
+        .parent()
+        .expect("a parent folder")
+        .join("outside.sfz");
+    std::fs::write(&outside, "<region> sample=x.wav\n").expect("write outside");
+    let escaping = dir.path().join("escape.sfz");
+    let relative = format!(
+        "#include ../{}\n",
+        outside.file_name().expect("a name").to_string_lossy()
+    );
+    std::fs::write(&escaping, &relative).expect("write escaping");
+    match load(&escaping) {
+        Err(Error::BadSamplePath { .. }) => {}
+        other => panic!("an escaping include should be refused, got {other:?}"),
+    }
+    let _ = std::fs::remove_file(&outside);
+
+    // A missing include is an error naming the file, not silently-skipped regions.
+    let missing = dir.path().join("missing-include.sfz");
+    std::fs::write(&missing, "#include nope.sfz\n").expect("write missing");
+    assert!(matches!(load(&missing), Err(Error::Io(_))));
+}
+
+#[test]
+fn unquoted_sample_paths_with_spaces_are_read_whole() {
+    // Real kits write Windows-style paths with unquoted spaces, e.g.
+    // `sample=samples\wurly_el_piano up32_b0.wav` on its own line.
+    let text = "<region>\nsample=samples\\wurly_el_piano up32_b0.wav\nlokey=33 hikey=35\n";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(
+        instrument.regions[0].sample,
+        "samples/wurly_el_piano up32_b0.wav"
+    );
+    assert_eq!(
+        (
+            instrument.regions[0].key_low,
+            instrument.regions[0].key_high
+        ),
+        (33, 35)
+    );
+
+    // Absorption stops at the next opcode on the same line.
+    let text = "<region> sample=my piano.wav lovel=10 hivel=20";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "my piano.wav");
+    assert_eq!(
+        (
+            instrument.regions[0].vel_low,
+            instrument.regions[0].vel_high
+        ),
+        (10, 20)
+    );
+}
+
+#[test]
+fn defines_substitute_in_opcode_names_and_values() {
+    // SFZ v2 kits name files and opcodes through macros: `sample=A0$VEL.$EXT`,
+    // `offset_oncc$OFFSET=$OFF01`, `sw_lokey=$NATURAL`.
+    let text = "#define $EXT flac\n\
+                #define $VEL v9\n\
+                #define $OFFSET 98\n\
+                #define $OFF01 481\n\
+                #define $NATURAL C0\n\
+                <region> sample=A0$VEL.$EXT offset_oncc$OFFSET=$OFF01 key=36\n\
+                <region> sample=B0$VEL.$EXT key=37\n";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions.len(), 2);
+    assert_eq!(instrument.regions[0].sample, "A0v9.flac");
+    assert_eq!(instrument.regions[1].sample, "B0v9.flac");
+    assert_eq!(instrument.regions[0].key_low, 36);
+
+    // An undefined macro stays literal rather than vanishing.
+    let text = "<region> sample=C1$NOPE.wav key=40";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "C1$NOPE.wav");
+}
+
+#[test]
+fn includes_mid_line_are_spliced_with_their_defines() {
+    // Salamander-style: `<group> #include "vel.txt" lovel=1 hivel=26 #include "region.txt"`,
+    // where the velocity file only defines macros the region file uses.
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("a temporary directory");
+    };
+    std::fs::write(
+        dir.path().join("vel.txt"),
+        "#define $VEL v1\n#define $EXT wav\n",
+    )
+    .expect("write vel");
+    std::fs::write(
+        dir.path().join("region.txt"),
+        "<region> sample=A0$VEL.$EXT lokey=21 hikey=22\n",
+    )
+    .expect("write region");
+    let main = dir.path().join("kit.sfz");
+    std::fs::write(
+        &main,
+        "<control> default_path=Samples/\n\
+         <group> #include \"vel.txt\" lovel=1 hivel=26 #include \"region.txt\"\n",
+    )
+    .expect("write main");
+    let instrument = load(&main).expect("load");
+    assert_eq!(instrument.regions.len(), 1);
+    assert_eq!(instrument.regions[0].sample, "Samples/A0v1.wav");
+    assert_eq!(
+        (
+            instrument.regions[0].vel_low,
+            instrument.regions[0].vel_high
+        ),
+        (1, 26),
+        "the group's velocity range, written after the first include, applies"
+    );
 }

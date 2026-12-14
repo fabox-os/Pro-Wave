@@ -6,8 +6,9 @@
 //! thread (see `engine_sync.rs`); the finished [`Sampler`] is handed to the engine. A sample
 //! that is missing is skipped (and counted in the error text when none could be loaded); an
 //! instrument that names more audio than [`MAX_TOTAL_FRAMES`] stops there, so a wrong file
-//! cannot use unbounded memory. SFZ and EXS parsing is done by `prowave-sfz` and `prowave-exs`,
-//! which refuse sample paths that leave the instrument's folder.
+//! cannot use unbounded memory. SFZ and EXS parsing is done by `prowave-sfz` and `prowave-exs`;
+//! EXS samples are found by file name under the instrument folder and its sibling
+//! `Samples` folder (see `ExsSampleIndex`).
 
 use prowave_engine::sample_file::{read_sample, SampleData};
 use prowave_engine::sampler::{LoopMode, Zone};
@@ -15,8 +16,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-/// The most sample frames one instrument may load in all (8 bytes each: 256 MB).
-pub const MAX_TOTAL_FRAMES: usize = 32 * 1024 * 1024;
+/// The most sample frames one instrument may load in all. At 8 bytes per stereo
+/// f32 frame this bounds decoded sample memory at 4 GiB: large enough for heavily
+/// sampled instruments (Salamander Grand Piano decodes to ~2.6 GB), small enough
+/// that a wrong or hostile file cannot allocate without limit. Once the cap is
+/// reached the loader stops decoding further files.
+pub const MAX_TOTAL_FRAMES: usize = 512 * 1024 * 1024;
 
 /// Where a track's Sampler gets its sounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +71,8 @@ struct Loader {
     cache: HashMap<PathBuf, Option<Arc<SampleData>>>,
     frames: usize,
     missing: usize,
+    /// Set once a sample would pass [`MAX_TOTAL_FRAMES`]: nothing further is decoded.
+    exhausted: bool,
 }
 
 impl Loader {
@@ -74,6 +81,7 @@ impl Loader {
             cache: HashMap::new(),
             frames: 0,
             missing: 0,
+            exhausted: false,
         }
     }
 
@@ -83,18 +91,28 @@ impl Loader {
         if let Some(known) = self.cache.get(path) {
             return known.clone();
         }
-        let loaded = match read_sample(path) {
-            Ok(s) if self.frames + s.frames.len() <= MAX_TOTAL_FRAMES => {
-                self.frames += s.frames.len();
-                Some(Arc::new(s))
-            }
-            Ok(_) => {
-                tracing::warn!("sampler: {} would pass the memory limit", path.display());
-                None
-            }
-            Err(e) => {
-                tracing::warn!("sampler: {e}");
-                None
+        // Past the cap there is nothing more to take: do not decode the remaining
+        // files (a sampled piano names hundreds) just to discard them.
+        let loaded = if self.exhausted {
+            None
+        } else {
+            match read_sample(path) {
+                Ok(s) if self.frames + s.frames.len() <= MAX_TOTAL_FRAMES => {
+                    self.frames += s.frames.len();
+                    Some(Arc::new(s))
+                }
+                Ok(_) => {
+                    self.exhausted = true;
+                    tracing::warn!(
+                        "sampler: {} would pass the memory limit;                          further samples of this instrument are skipped",
+                        path.display()
+                    );
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!("sampler: {e}");
+                    None
+                }
             }
         };
         if loaded.is_none() {
@@ -180,6 +198,7 @@ fn zones_from_sfz(path: &Path) -> Result<Vec<Zone>, String> {
 fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
     let instrument = prowave_exs::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let samples = ExsSampleIndex::build(&dir);
     let mut loader = Loader::new();
     let mut zones = Vec::new();
     for z in &instrument.zones {
@@ -189,22 +208,119 @@ fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
         if !sample.file_name_is_safe() {
             continue;
         }
-        // EXS stores an absolute path of the machine it was made on: the file is looked for by
-        // its name next to the instrument, then in a `Samples` folder there.
-        let found = [
-            dir.join(&sample.file_name),
-            dir.join("Samples").join(&sample.file_name),
-        ]
-        .into_iter()
-        .find(|p| p.is_file());
-        let Some(data) = found.and_then(|p| loader.get(&p)) else {
+        let Some(found) = samples.find(sample) else {
             loader.missing += 1;
+            continue;
+        };
+        let Some(data) = loader.get(&found) else {
             continue;
         };
         let group = z.group.and_then(|g| instrument.groups.get(g));
         zones.push(exs_zone(z, group, data));
     }
     finish(zones, &loader, path)
+}
+
+/// Where an EXS instrument's samples actually live. EXS records the absolute path from
+/// the machine that saved it, which says nothing here; kits keep the audio in a
+/// `Samples` folder (often beside the `Instruments` folder the `.exs` sits in, nested
+/// by drum or articulation). The index walks the instrument folder, its `Samples`
+/// folder and the sibling `Samples` folder once, by file name.
+struct ExsSampleIndex {
+    by_name: HashMap<String, PathBuf>,
+    paths: Vec<PathBuf>,
+}
+
+impl ExsSampleIndex {
+    fn build(dir: &Path) -> Self {
+        let mut index = Self {
+            by_name: HashMap::new(),
+            paths: Vec::new(),
+        };
+        let mut roots = vec![dir.to_path_buf(), dir.join("Samples")];
+        if let Some(parent) = dir.parent() {
+            roots.push(parent.join("Samples"));
+        }
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for root in roots {
+            if !seen.contains(&root) {
+                seen.push(root.clone());
+                index.walk(&root, 0);
+            }
+        }
+        index
+    }
+
+    fn walk(&mut self, dir: &Path, depth: usize) {
+        const MAX_DEPTH: usize = 6;
+        const MAX_ENTRIES: usize = 20_000;
+        if depth > MAX_DEPTH || self.paths.len() >= MAX_ENTRIES {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if self.paths.len() >= MAX_ENTRIES {
+                return;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // AppleDouble sidecars and macOS archive junk are not samples.
+            if name.starts_with("._") {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if name != "__MACOSX" {
+                    self.walk(&path, depth + 1);
+                }
+            } else if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                self.by_name
+                    .entry(name.to_lowercase())
+                    .or_insert_with(|| path.clone());
+                self.paths.push(path);
+            }
+        }
+    }
+
+    fn find(&self, sample: &prowave_exs::Sample) -> Option<PathBuf> {
+        // The author's own absolute path, when it still exists and names this file.
+        let stored = Path::new(&sample.file_path);
+        if stored.is_file()
+            && stored.file_name().is_some_and(|found| {
+                found
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&sample.file_name)
+            })
+        {
+            return Some(stored.to_path_buf());
+        }
+        if let Some(found) = self.by_name.get(&sample.file_name.to_lowercase()) {
+            return Some(found.clone());
+        }
+        // Logic truncates long sample names to `prefix#HASH.ext` in the block; match
+        // the prefix and extension against what is actually on disk.
+        let (prefix, _) = sample.file_name.split_once('#')?;
+        let extension = Path::new(&sample.file_name)
+            .extension()
+            .map(|ext| ext.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut candidates: Vec<&PathBuf> = self
+            .paths
+            .iter()
+            .filter(|path| {
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                name.starts_with(prefix)
+                    && Path::new(&name)
+                        .extension()
+                        .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case(&extension))
+            })
+            .collect();
+        candidates.sort();
+        candidates.first().map(|path| (*path).clone())
+    }
 }
 
 /// One EXS zone as a Sampler zone (the sample is already loaded).
@@ -510,6 +626,111 @@ mod tests {
         assert_eq!(src.name(), "junk.exs");
         assert_eq!(src.kind(), "exs");
         assert_eq!(SamplerSource::Sfz("/x/a.sfz".into()).kind(), "sfz");
+    }
+
+    /// A minimal strict-magic EXS file naming one sample, for resolver tests.
+    fn exs_bytes(file_name: &str) -> Vec<u8> {
+        fn block(type_byte: u8, name: &str, data: &[u8]) -> Vec<u8> {
+            let mut header = [0u8; 84];
+            header[0] = 1;
+            header[1] = 1;
+            header[3] = type_byte;
+            header[4..8].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            header[16..20].copy_from_slice(b"TBOS");
+            let name = name.as_bytes();
+            let len = name.len().min(63);
+            header[20..20 + len].copy_from_slice(&name[..len]);
+            let mut out = header.to_vec();
+            out.extend_from_slice(data);
+            out
+        }
+        let mut zone = vec![0u8; 96];
+        zone[9] = 1;
+        zone[10] = 127;
+        let mut sample = vec![0u8; 592];
+        sample[4..8].copy_from_slice(&4_800u32.to_le_bytes());
+        sample[8..12].copy_from_slice(&48_000u32.to_le_bytes());
+        sample[12..16].copy_from_slice(&16u32.to_le_bytes());
+        sample[16..20].copy_from_slice(&1u32.to_le_bytes());
+        sample[28..32].copy_from_slice(b"WAVE");
+        let stored = format!("/Users/author/Samples/{file_name}");
+        sample[80..80 + stored.len()].copy_from_slice(stored.as_bytes());
+        sample[336..336 + file_name.len()].copy_from_slice(file_name.as_bytes());
+        let mut bytes = block(0x00, "Kit", &[0u8; 88]);
+        bytes.extend_from_slice(&block(0x01, file_name, &zone));
+        bytes.extend_from_slice(&block(0x03, file_name, &sample));
+        bytes
+    }
+
+    #[test]
+    fn exs_samples_are_found_in_the_sibling_samples_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // Lorenzo-shaped layout: Instruments/kit.exs, Samples/<nested>/Kick.wav.
+        let instruments = dir.path().join("Instruments");
+        let nested = dir.path().join("Samples/Kick (SN)/Deep");
+        std::fs::create_dir_all(&instruments).expect("instruments dir");
+        std::fs::create_dir_all(&nested).expect("samples dir");
+        std::fs::write(nested.join("Kick.wav"), wav(4_800, 0.5)).expect("write kick");
+        let kit = instruments.join("kit.exs");
+        std::fs::write(&kit, exs_bytes("Kick.wav")).expect("write kit");
+        let zones = build_zones(&SamplerSource::Exs(kit)).expect("zones");
+        assert_eq!(zones.len(), 1, "the nested sibling Samples file is found");
+    }
+
+    #[test]
+    fn an_sfz_sample_path_with_backslash_and_unquoted_space_loads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let samples = dir.path().join("samples");
+        std::fs::create_dir_all(&samples).expect("samples dir");
+        std::fs::write(samples.join("wurly_el_piano up32_b0.wav"), wav(4_800, 0.5))
+            .expect("write sample");
+        let path = dir.path().join("Wurlitzer.sfz");
+        std::fs::write(
+            &path,
+            "<region>\nsample=samples\\wurly_el_piano up32_b0.wav\nlokey=33 hikey=35\n",
+        )
+        .expect("write kit");
+        let zones = build_zones(&SamplerSource::Sfz(path)).expect("zones");
+        assert_eq!(zones.len(), 1, "the backslash-and-space sample is found");
+    }
+
+    #[test]
+    fn an_sfz_instrument_finds_samples_in_a_sibling_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // Kits commonly keep Samples beside the instrument, with Windows separators.
+        let instruments = dir.path().join("Instruments");
+        let samples = dir.path().join("Samples");
+        std::fs::create_dir_all(&instruments).expect("instruments dir");
+        std::fs::create_dir_all(&samples).expect("samples dir");
+        std::fs::write(samples.join("Kick.wav"), wav(4_800, 0.5)).expect("write kick");
+        let path = instruments.join("kit.sfz");
+        std::fs::write(
+            &path,
+            "<control> default_path=..\\Samples\\ <region> sample=Kick.wav key=36\n",
+        )
+        .expect("write kit");
+        let zones = build_zones(&SamplerSource::Sfz(path)).expect("zones");
+        assert_eq!(zones.len(), 1, "the sibling Samples file is found");
+    }
+
+    #[test]
+    #[ignore = "needs a real .sfz instrument: set PROWAVE_TEST_SFZ to its path"]
+    fn a_real_sfz_instrument_loads_its_zones() {
+        let Ok(path) = std::env::var("PROWAVE_TEST_SFZ") else {
+            return;
+        };
+        let zones = build_zones(&SamplerSource::Sfz(PathBuf::from(path))).expect("zones");
+        assert!(!zones.is_empty(), "some samples were found and decoded");
+    }
+
+    #[test]
+    #[ignore = "needs a real .exs instrument: set PROWAVE_TEST_EXS to its path"]
+    fn a_real_exs_instrument_loads_its_zones() {
+        let Ok(path) = std::env::var("PROWAVE_TEST_EXS") else {
+            return;
+        };
+        let zones = build_zones(&SamplerSource::Exs(PathBuf::from(path))).expect("zones");
+        assert!(!zones.is_empty(), "some samples were found and decoded");
     }
 
     #[test]

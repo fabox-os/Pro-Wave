@@ -38,6 +38,7 @@ pub enum ImportCmd {
     Hydrogen,
     Rex,
     LogicX,
+    DawProject,
 }
 
 #[derive(Clone, Copy, Debug)]

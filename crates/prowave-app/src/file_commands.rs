@@ -92,9 +92,12 @@ fn dialog() -> FileDialog {
     FileDialog::new().add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
 }
 
-/// File > Open's picker: Pro Wave projects, and Logic Pro bundles (which open as a new project).
+/// File > Open's picker: Pro Wave projects, Logic Pro bundles and DAWproject files
+/// (the latter two open as a new project).
 fn open_dialog() -> FileDialog {
-    dialog().add_filter(tr("Logic Pro Project"), &["logicx"])
+    dialog()
+        .add_filter(tr("Logic Pro Project"), &["logicx"])
+        .add_filter(tr("DAWproject"), &["dawproject"])
 }
 
 /// Opens the system's file manager with `path` (the project file) selected.
@@ -303,6 +306,22 @@ impl App {
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
         if crate::logicx::is_bundle(path) {
             self.open_logicx(path, ctx);
+            return;
+        }
+        if crate::dawproject::is_dawproject(path) {
+            match crate::dawproject::load_project(path) {
+                Ok((p, warnings)) => {
+                    self.replace(p, None);
+                    self.ui.recent.add(path);
+                    if !warnings.is_empty() {
+                        self.ui.status = Some(trf("missing media: {}", &[&warnings.join(", ")]));
+                    }
+                }
+                Err(e) => {
+                    self.ui.recent.remove(path);
+                    self.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
+                }
+            }
             return;
         }
         match project_io::open_project(path, ctx) {

@@ -27,6 +27,9 @@ modules:
     buildsystem: simple
     build-commands:
       - install -D -m 755 prowave /app/bin/prowave
+      # Optional bundled libraries (CI copies the host's liblilv family into libs/;
+      # a dir source lands its contents at the build root, not in a libs/ folder).
+      - for f in liblilv-0.so.0 libserd-0.so.0 libsord-0.so.0 libsratom-0.so.0 libzix-0.so.0 libzix.so.0 libsuil-0.so.0; do if [ -e "$f" ]; then install -D -m 755 "$f" "/app/lib/$f"; fi; done
       # Flatpak requires the desktop file, icon and MIME file to be named after the app id.
       - install -D -m 644 prowave-studio.desktop /app/share/applications/studio.prowave.Studio.desktop
       - sed -i 's/^Icon=.*/Icon=studio.prowave.Studio/' /app/share/applications/studio.prowave.Studio.desktop
@@ -41,3 +44,6 @@ modules:
         path: prowave.png
       - type: file
         path: prowave-mime.xml
+      # May be an empty directory in a local build; CI fills it with liblilv & friends.
+      - type: dir
+        path: libs

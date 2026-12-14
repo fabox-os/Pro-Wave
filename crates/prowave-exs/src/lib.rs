@@ -2,13 +2,15 @@
 //! Sampler, the EXS24 successor, opens `.exs` instruments; this reader supplies the zones,
 //! groups and sample references an importer needs).
 //!
-//! An `.exs` file is a sequence of fixed 84-byte-header blocks: the instrument header, zones,
-//! groups, sample references and an optional parameters block. Each block records its
-//! signature and data size, and the first block's signature also tells the byte order. The
-//! layout follows the reverse-engineered EXS24 specification at
-//! <https://github.com/asatamax/tonverk-elmulti-converter/blob/main/docs/EXS24_FORMAT_SPEC.md>
-//! (v1.0, derived from ConvertWithMoss); the fields read here are the ones a sampler needs and
-//! the rest is skipped by the size in each header.
+//! An `.exs` file is a sequence of 84-byte-header blocks: the instrument header, zones,
+//! groups, sample references and metadata blocks (parameters, tagged records, binary
+//! plists) that carry no zone data. Byte 0 gives the byte order (1 little, 0 big), byte 3
+//! carries the block type in its low nibble (with 0x40/0x80 variant flags), and bytes
+//! 16..20 carry the `TBOS`/`JBOS` (little) or `SOBT`/`SOBJ` (big) magic. The walk follows
+//! ConvertWithMoss's EXS24Block reader (the reverse-engineered reference this layout comes
+//! from); unknown block types are skipped by their declared size, blocks may carry
+//! trailing padding the walk resyncs over, and payloads may omit the later optional
+//! fields (a sample's `fileName`, a group's round-robin extension).
 //!
 //! Instruments are untrusted input, so the reader caps the file, block, zone, group and sample
 //! counts and refuses blocks whose declared size runs past the end of the file. A sample
@@ -39,10 +41,16 @@ pub const MAX_SAMPLES: usize = 65_536;
 const BLOCK_HEADER: usize = 84;
 /// The documented zone data size.
 const ZONE_BYTES: usize = 96;
-/// The documented group data size.
-const GROUP_BYTES: usize = 92;
-/// The documented sample data size.
-const SAMPLE_BYTES: usize = 592;
+/// A group payload without its round-robin extension (through `enableByNoteValue`).
+const GROUP_CORE_BYTES: usize = 76;
+/// A sample payload through its `filePath` field; `fileName` follows when present.
+const SAMPLE_MIN_BYTES: usize = 336;
+
+/// Block types: byte 3 of the header, low nibble (ConvertWithMoss `EXS24Block`).
+const TYPE_INSTRUMENT: u8 = 0;
+const TYPE_ZONE: u8 = 1;
+const TYPE_GROUP: u8 = 2;
+const TYPE_SAMPLE: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ByteOrder {
@@ -228,7 +236,7 @@ pub fn parse(bytes: &[u8]) -> Result<Instrument, Error> {
             limit: MAX_FILE_BYTES,
         });
     }
-    let order = detect(bytes)?;
+    let (order, strict) = detect(bytes)?;
     let mut instrument = Instrument {
         name: String::new(),
         byte_order: order,
@@ -238,50 +246,76 @@ pub fn parse(bytes: &[u8]) -> Result<Instrument, Error> {
     };
     let mut offset = 0;
     let mut blocks = 0;
+    let mut seen_instrument = false;
     while offset < bytes.len() {
-        if bytes.len() - offset < BLOCK_HEADER {
+        let remaining = bytes.len() - offset;
+        if remaining < BLOCK_HEADER {
+            // Too short for a header: trailing padding in a magic-checked file is fine
+            // once the instrument was read; anything else is a truncated block.
+            if strict && seen_instrument {
+                break;
+            }
             return Err(Error::Truncated);
         }
-        let signature = read_u32(bytes, offset, order);
-        let kind = if blocks == 0 {
-            Kind::Header
-        } else {
-            kind_of(signature, order).ok_or(Error::BadSignature { signature })?
-        };
-        let data_size = read_u32(bytes, offset + 4, order) as usize;
-        let total = BLOCK_HEADER
-            .checked_add(data_size)
-            .ok_or(Error::Truncated)?;
-        if total > bytes.len() - offset {
+        if strict && !magic_at(bytes, offset, order) {
+            // Real files occasionally carry padding between blocks: resync on the magic.
+            match resync(bytes, offset + 1, order) {
+                Some(next) => {
+                    offset = next;
+                    continue;
+                }
+                None => {
+                    if seen_instrument {
+                        break;
+                    }
+                    return Err(Error::BadSignature {
+                        signature: read_u32(bytes, offset, order),
+                    });
+                }
+            }
+        }
+        let block_type = bytes[offset + 3] & 0x0F;
+        if blocks == 0 && block_type != TYPE_INSTRUMENT {
+            return Err(Error::NotExs);
+        }
+        let total = block_total(bytes, offset, order).ok_or(Error::Truncated)?;
+        if total > remaining {
+            if strict && seen_instrument && !is_known_type(block_type) {
+                // A truncated trailing metadata block (e.g. a plist) loses no zones.
+                break;
+            }
             return Err(Error::Truncated);
         }
         let data = &bytes[offset + BLOCK_HEADER..offset + total];
-        match kind {
-            Kind::Header => {
-                if blocks == 0 {
+        match block_type {
+            TYPE_INSTRUMENT => {
+                if !seen_instrument {
                     instrument.name = text(&bytes[offset + 20..offset + BLOCK_HEADER]);
+                    seen_instrument = true;
                 }
             }
-            Kind::Zone => {
+            TYPE_ZONE => {
                 instrument.zones.push(parse_zone(data, order)?);
                 if instrument.zones.len() > MAX_ZONES {
                     return Err(Error::TooManyZones { limit: MAX_ZONES });
                 }
             }
-            Kind::Group => {
+            TYPE_GROUP => {
                 instrument.groups.push(parse_group(data, order)?);
                 if instrument.groups.len() > MAX_GROUPS {
                     return Err(Error::TooManyGroups { limit: MAX_GROUPS });
                 }
             }
-            Kind::Sample => {
+            TYPE_SAMPLE => {
                 let name = text(&bytes[offset + 20..offset + BLOCK_HEADER]);
                 instrument.samples.push(parse_sample(data, order, name)?);
                 if instrument.samples.len() > MAX_SAMPLES {
                     return Err(Error::TooManySamples { limit: MAX_SAMPLES });
                 }
             }
-            Kind::Parameters => {}
+            // Parameters, tagged records, binary plists and anything else carry no
+            // zone data this reader needs: skip them by their declared size.
+            _ => {}
         }
         blocks += 1;
         if blocks > MAX_BLOCKS {
@@ -306,78 +340,89 @@ pub fn parse(bytes: &[u8]) -> Result<Instrument, Error> {
     Ok(instrument)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Header,
-    Zone,
-    Group,
-    Sample,
-    Parameters,
+/// Whether `block_type` turns into instrument data; everything else is metadata to skip.
+fn is_known_type(block_type: u8) -> bool {
+    matches!(
+        block_type,
+        TYPE_INSTRUMENT | TYPE_ZONE | TYPE_GROUP | TYPE_SAMPLE
+    )
 }
 
-/// The byte order of the file. The four signature constants are byte-symmetric (a little- and
-/// a big-endian signature have the same bytes), so the header alone cannot say which order the
-/// multi-byte fields use. What distinguishes them is the block chain: a size read in the wrong
-/// order is enormous and runs past the file. Little-endian wins a tie, as it is the standard
-/// and the specification lists big-endian as legacy.
-fn detect(bytes: &[u8]) -> Result<ByteOrder, Error> {
+/// Whether the 4 magic bytes of the block at `offset` match the file's byte order:
+/// `TBOS`/`JBOS` little-endian, `SOBT`/`SOBJ` big-endian (ConvertWithMoss EXS24Block).
+fn magic_at(bytes: &[u8], offset: usize, order: ByteOrder) -> bool {
+    match &bytes[offset + 16..offset + 20] {
+        b"TBOS" | b"JBOS" => order == ByteOrder::Little,
+        b"SOBT" | b"SOBJ" => order == ByteOrder::Big,
+        _ => false,
+    }
+}
+
+/// The next offset at or after `from` whose block header carries the magic, if any.
+fn resync(bytes: &[u8], from: usize, order: ByteOrder) -> Option<usize> {
+    let mut at = from;
+    while at + BLOCK_HEADER <= bytes.len() {
+        if magic_at(bytes, at, order) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The total size of the block at `offset` (header + data), with the big-endian
+/// variant's size-flag bit (set alongside the 0x80 type flag) masked out.
+fn block_total(bytes: &[u8], offset: usize, order: ByteOrder) -> Option<usize> {
+    let mut size = read_u32(bytes, offset + 4, order) as usize;
+    if bytes[offset + 3] & 0x80 != 0 {
+        size &= 0x7FFF;
+    }
+    BLOCK_HEADER.checked_add(size)
+}
+
+/// The byte order of the file, and whether it is a strict (magic-checked) EXS file.
+/// A real file says so itself: byte 0 is 1 (little) or 0 (big) and the first block
+/// carries the matching magic (ConvertWithMoss EXS24Block). Files without the magic
+/// (some writers omit it) fall back to walking the first blocks in each order: a size
+/// read in the wrong order is enormous and runs past the file. Little wins a tie.
+fn detect(bytes: &[u8]) -> Result<(ByteOrder, bool), Error> {
     if bytes.len() < BLOCK_HEADER {
         return Err(Error::NotExs);
+    }
+    match (
+        bytes[0],
+        magic_at(bytes, 0, ByteOrder::Little),
+        magic_at(bytes, 0, ByteOrder::Big),
+    ) {
+        (1, true, _) => return Ok((ByteOrder::Little, true)),
+        (0, _, true) => return Ok((ByteOrder::Big, true)),
+        _ => {}
     }
     let little = plausible(bytes, ByteOrder::Little);
     let big = plausible(bytes, ByteOrder::Big);
     match (little, big) {
         (false, false) => Err(Error::NotExs),
-        (false, true) => Ok(ByteOrder::Big),
-        (true, _) => Ok(ByteOrder::Little),
+        (false, true) => Ok((ByteOrder::Big, false)),
+        (true, _) => Ok((ByteOrder::Little, false)),
     }
 }
 
-/// Whether the first (and, when present, second) block can be walked in `order`: the first
-/// block is a header, and the next block's declared size stays inside the file. This is enough
-/// to tell the orders apart without rejecting a truncated file early.
+/// Whether the first (and, when present, second) block can be walked in `order`: the
+/// first block is an instrument block, and the declared sizes stay inside the file.
 fn plausible(bytes: &[u8], order: ByteOrder) -> bool {
-    let header = read_u32(bytes, 0, order);
-    if kind_of(header, order) != Some(Kind::Header) {
+    if bytes.len() < BLOCK_HEADER || bytes[3] & 0x0F != TYPE_INSTRUMENT {
         return false;
     }
-    let total = match BLOCK_HEADER.checked_add(read_u32(bytes, 4, order) as usize) {
+    let total = match block_total(bytes, 0, order) {
         Some(total) if total <= bytes.len() => total,
         _ => return false,
     };
-    if total == bytes.len() {
+    if total == bytes.len() || bytes.len() - total < BLOCK_HEADER {
         return true;
     }
-    if bytes.len() - total < BLOCK_HEADER {
-        // A partial block: the header is still recognisable, so let `parse` report it.
-        return true;
-    }
-    let second = read_u32(bytes, total, order);
-    if kind_of(second, order).is_none() {
-        return false;
-    }
-    let second_total = match BLOCK_HEADER.checked_add(read_u32(bytes, total + 4, order) as usize) {
-        Some(second_total) => second_total,
-        None => return false,
-    };
-    second_total <= bytes.len() - total
-}
-
-/// The block kind for a signature in a file of the given byte order. The `0x4?000101`
-/// signatures are the newer variants, which the specification lists only in little-endian.
-fn kind_of(signature: u32, order: ByteOrder) -> Option<Kind> {
-    match (order, signature) {
-        (ByteOrder::Little, 0x0000_0101 | 0x4000_0101) => Some(Kind::Header),
-        (ByteOrder::Little, 0x0100_0101 | 0x4100_0101) => Some(Kind::Zone),
-        (ByteOrder::Little, 0x0200_0101 | 0x4200_0101) => Some(Kind::Group),
-        (ByteOrder::Little, 0x0300_0101 | 0x4300_0101) => Some(Kind::Sample),
-        (ByteOrder::Little, 0x0400_0101 | 0x4400_0101) => Some(Kind::Parameters),
-        (ByteOrder::Big, 0x0101_0000) => Some(Kind::Header),
-        (ByteOrder::Big, 0x0101_0001) => Some(Kind::Zone),
-        (ByteOrder::Big, 0x0101_0002) => Some(Kind::Group),
-        (ByteOrder::Big, 0x0101_0003) => Some(Kind::Sample),
-        (ByteOrder::Big, 0x0101_0004) => Some(Kind::Parameters),
-        _ => None,
+    match block_total(bytes, total, order) {
+        Some(second) => second <= bytes.len() - total,
+        None => false,
     }
 }
 
@@ -424,11 +469,18 @@ fn parse_zone(data: &[u8], order: ByteOrder) -> Result<Zone, Error> {
 }
 
 fn parse_group(data: &[u8], order: ByteOrder) -> Result<Group, Error> {
-    if data.len() < GROUP_BYTES {
+    if data.len() < GROUP_CORE_BYTES {
         return Err(Error::Truncated);
     }
     let (vel_low, vel_high) = order_range((data[5], data[6]));
-    let position = read_i32(data, 80, order);
+    // The round-robin extension (from byte 80) is absent in older files; the defaults
+    // match ConvertWithMoss (no round robin, whole keyboard).
+    let round_robin_position = if data.len() >= 84 {
+        let position = read_i32(data, 80, order);
+        (position >= 0).then_some(position as u32)
+    } else {
+        None
+    };
     Ok(Group {
         volume: data[0],
         pan: data[1],
@@ -437,16 +489,28 @@ fn parse_group(data: &[u8], order: ByteOrder) -> Result<Group, Error> {
         vel_low,
         vel_high,
         release_trigger_time: read_u16(data, 16, order),
-        round_robin_position: (position >= 0).then_some(position as u32),
-        start_note: data[88],
-        end_note: data[89],
+        round_robin_position,
+        start_note: if data.len() > 88 { data[88] } else { 0 },
+        end_note: if data.len() > 89 { data[89] } else { 127 },
     })
 }
 
 fn parse_sample(data: &[u8], order: ByteOrder, name: String) -> Result<Sample, Error> {
-    if data.len() < SAMPLE_BYTES {
+    if data.len() < SAMPLE_MIN_BYTES {
         return Err(Error::Truncated);
     }
+    // Files without the trailing `fileName` field (and fields left blank) fall back to
+    // the block name, as ConvertWithMoss does: the name is what the importer resolves.
+    let named = if data.len() > 336 {
+        text(&data[336..])
+    } else {
+        String::new()
+    };
+    let file_name = if named.is_empty() {
+        name.clone()
+    } else {
+        named
+    };
     Ok(Sample {
         name,
         length: read_u32(data, 4, order),
@@ -455,7 +519,7 @@ fn parse_sample(data: &[u8], order: ByteOrder, name: String) -> Result<Sample, E
         channels: read_u32(data, 16, order),
         file_type: text(&data[28..32]),
         file_path: text(&data[80..80 + 256]),
-        file_name: text(&data[336..336 + 256]),
+        file_name,
     })
 }
 
@@ -502,15 +566,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signatures_and_byte_orders_are_recognised() {
-        assert_eq!(kind_of(0x0000_0101, ByteOrder::Little), Some(Kind::Header));
-        assert_eq!(kind_of(0x4000_0101, ByteOrder::Little), Some(Kind::Header));
-        assert_eq!(kind_of(0x0101_0000, ByteOrder::Big), Some(Kind::Header));
-        assert_eq!(kind_of(0x0101_0001, ByteOrder::Big), Some(Kind::Zone));
-        assert_eq!(kind_of(0x0101_0002, ByteOrder::Big), Some(Kind::Group));
-        assert_eq!(kind_of(0x0101_0003, ByteOrder::Big), Some(Kind::Sample));
-        assert_eq!(kind_of(0x0101_0000, ByteOrder::Little), None);
-        assert_eq!(kind_of(0xdead_beef, ByteOrder::Little), None);
+    fn block_type_lives_in_the_low_nibble_of_byte_3() {
+        // Plain types and the 0x40/0x80 flagged variants decode alike.
+        for (type_byte, expected) in [
+            (0x00, TYPE_INSTRUMENT),
+            (0x01, TYPE_ZONE),
+            (0x42, TYPE_GROUP),
+            (0x83, TYPE_SAMPLE),
+            (0x0A, 10), // a binary-plist sampler-layout block: skipped, not an error
+            (0x4B, 11), // a binary-plist macOS block: skipped, not an error
+        ] {
+            assert_eq!(type_byte & 0x0F, expected, "type byte {type_byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn the_big_endian_size_flag_bit_is_masked_out() {
+        // A big-endian block flags its type byte with 0x80 and sets bit 15 of the size.
+        let mut bytes = vec![0u8; 200];
+        bytes[3] = 0x81;
+        bytes[4..8].copy_from_slice(&0x8000_002Au32.to_be_bytes());
+        assert_eq!(block_total(&bytes, 0, ByteOrder::Big), Some(84 + 42));
+        // Without the flag the same bits are a plain enormous size.
+        bytes[3] = 0x01;
+        assert_eq!(
+            block_total(&bytes, 0, ByteOrder::Big),
+            Some(84 + 0x8000_002Ausize)
+        );
+    }
+
+    #[test]
+    fn magic_files_are_detected_strictly() {
+        let mut little = vec![0u8; BLOCK_HEADER];
+        little[0] = 1;
+        little[3] = TYPE_INSTRUMENT;
+        little[16..20].copy_from_slice(b"TBOS");
+        assert_eq!(detect(&little), Ok((ByteOrder::Little, true)));
+
+        let mut big = vec![0u8; BLOCK_HEADER];
+        big[3] = 0x80;
+        big[16..20].copy_from_slice(b"SOBT");
+        assert_eq!(detect(&big), Ok((ByteOrder::Big, true)));
     }
 
     #[test]

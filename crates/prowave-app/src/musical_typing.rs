@@ -48,8 +48,8 @@ const DRUM_OCTAVE: i8 = 1;
 /// The lowest and highest octave of the lowest C (C-2 is note 0).
 pub const MIN_OCTAVE: i8 = -2;
 pub const MAX_OCTAVE: i8 = 7;
-/// How much a velocity key changes the velocity.
-const VELOCITY_STEP: i16 = 8;
+/// How much a velocity key changes the velocity (Logic steps by 5).
+const VELOCITY_STEP: i16 = 5;
 /// The centre of the pitch bend and its two ends.
 const BEND_CENTRE: u16 = 8192;
 const BEND_MAX: u16 = 16383;
@@ -259,7 +259,12 @@ impl MusicalTyping {
                     val: self.modulation,
                 });
             }
-            Action::Sustain => self.sustain = true,
+            Action::Sustain => {
+                self.sustain = true;
+                // The pedal itself is a live note too, so a recording keeps the CC64 moves a
+                // real keyboard's pedal makes, on top of the held note-offs.
+                self.pending.push(LiveNote::Sustain { val: 127 });
+            }
         }
         self.down.push(Down {
             source,
@@ -302,6 +307,7 @@ impl MusicalTyping {
             }
             Action::Sustain => {
                 self.sustain = false;
+                self.pending.push(LiveNote::Sustain { val: 0 });
                 // The notes the pedal was holding end now, except any that are held again.
                 for pitch in std::mem::take(&mut self.sustained) {
                     self.pending.push(LiveNote::Off { pitch });
@@ -863,10 +869,10 @@ mod tests {
         }
         assert_eq!(t.velocity(), 1);
         t.press(Source::Key(Key::V), Action::VelocityUp);
-        assert_eq!(t.velocity(), 9);
+        assert_eq!(t.velocity(), 6, "Logic steps the velocity by 5");
         t.release(Source::Key(Key::V));
         t.press(Source::Key(Key::A), Action::Note(0));
-        assert_eq!(t.take(), vec![on(60, 9)]);
+        assert_eq!(t.take(), vec![on(60, 6)]);
     }
 
     #[test]
@@ -880,8 +886,8 @@ mod tests {
         t.release(Source::Key(Key::S));
         assert_eq!(
             t.take(),
-            vec![on(60, 93), on(62, 93)],
-            "no note ended: the pedal is down"
+            vec![LiveNote::Sustain { val: 127 }, on(60, 93), on(62, 93)],
+            "no note ended: the pedal is down (and the pedal itself is a live note)"
         );
         // The held note is struck again: it ends and starts.
         t.press(Source::Key(Key::A), Action::Note(0));
@@ -889,8 +895,13 @@ mod tests {
         t.release(Source::Key(Key::A));
         assert!(t.take().is_empty());
         t.release(Source::Key(Key::Tab));
-        let mut ended: Vec<u8> = t
-            .take()
+        let taken = t.take();
+        assert_eq!(
+            taken.first(),
+            Some(&LiveNote::Sustain { val: 0 }),
+            "the pedal comes up before the notes it held end"
+        );
+        let mut ended: Vec<u8> = taken
             .into_iter()
             .filter_map(|n| {
                 if let LiveNote::Off { pitch } = n {
@@ -908,7 +919,11 @@ mod tests {
         t.press(Source::Key(Key::D), Action::Note(4));
         t.take();
         t.release(Source::Key(Key::Tab));
-        assert!(t.take().is_empty(), "the key is still down");
+        assert_eq!(
+            t.take(),
+            vec![LiveNote::Sustain { val: 0 }],
+            "only the pedal comes up: the key is still down"
+        );
         t.release(Source::Key(Key::D));
         assert_eq!(t.take(), vec![LiveNote::Off { pitch: 64 }]);
     }

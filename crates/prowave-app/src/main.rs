@@ -22,6 +22,7 @@ mod clock_in;
 mod compressor_ui;
 mod count_in;
 mod crest;
+mod dawproject;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
@@ -51,8 +52,8 @@ mod lantern;
 mod library;
 mod logicx;
 mod logicx_import;
-mod lookout_ui;
 mod lookalike;
+mod lookout_ui;
 mod marker_track;
 mod menus;
 mod midi_file;
@@ -78,12 +79,15 @@ mod plugins;
 mod plumbline_ui;
 mod project_io;
 mod project_settings;
+mod radial_menu;
+mod radial_prefs;
 mod recent_files;
 mod recorder;
 mod redraw;
 mod region_edit;
 mod rex_import;
 mod ripplegrid;
+mod routing_matrix;
 mod ruler_marks;
 mod sampler_load;
 mod score;
@@ -95,6 +99,7 @@ mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
+mod signature_list;
 mod signature_track;
 mod skimmer_ui;
 mod smart_tempo;
@@ -109,6 +114,7 @@ mod sync_menu;
 mod sysex;
 mod takes;
 mod tape_delay_ui;
+mod tempo_list;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
@@ -241,6 +247,8 @@ pub struct UiState {
     pub show_undo_history: bool,
     /// File > Import > Audio File… picked this frame.
     pub import_audio_cmd: bool,
+    /// File > Export > DAWproject… was chosen.
+    pub dawproject_export_cmd: bool,
     /// File > Export > Track as Audio File… picked this frame.
     pub export_track_cmd: bool,
     /// File > Bounce > Regions in Place… (and Record > Bounce In Place) picked this frame.
@@ -300,6 +308,10 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
+    /// Right-clicks open the radial menu instead of the classic context menu (saved choice).
+    pub radial_context: bool,
+    /// Window > Audio Routing Matrix is open.
+    pub show_routing_matrix: bool,
     /// Window > Lantern: the MIDI ports and what goes through them.
     pub lantern: lantern::Lantern,
     /// Window > Tidegauge: the loudness of the mix.
@@ -391,6 +403,7 @@ impl UiState {
             import_cmd: None,
             show_undo_history: false,
             import_audio_cmd: false,
+            dawproject_export_cmd: false,
             export_track_cmd: false,
             bounce_region_cmd: false,
             bounce_join_cmd: false,
@@ -420,6 +433,8 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
+            radial_context: radial_prefs::load(),
+            show_routing_matrix: false,
             lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
             chartroom: chartroom::Chartroom::default(),
@@ -689,6 +704,23 @@ impl App {
         });
     }
 
+    /// File > Export > DAWproject…: writes the session as a `.dawproject` interchange file.
+    fn export_dawproject(&mut self) {
+        let name = format!("{}.dawproject", self.project.name);
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(i18n::tr("DAWproject…"))
+            .set_file_name(name)
+            .add_filter(i18n::tr("DAWproject"), &["dawproject"])
+            .save_file()
+        else {
+            return;
+        };
+        self.ui.status = Some(match dawproject::export_project(&self.project, &path) {
+            Ok(()) => i18n::trf("exported DAWproject to {}", &[&path.display()]),
+            Err(e) => i18n::trf("cannot export DAWproject: {}", &[&e]),
+        });
+    }
+
     /// File > Import entries handled by the format-specific readers.
     fn run_import_cmd(&mut self, cmd: score_import::ImportCmd, ctx: &egui::Context) {
         use score_import::ImportCmd;
@@ -712,10 +744,34 @@ impl App {
                 .set_title(i18n::tr("REX Loop…"))
                 .add_filter(i18n::tr("REX Loop"), &["rx2", "rex"])
                 .pick_file(),
+            ImportCmd::DawProject => rfd::FileDialog::new()
+                .set_title(i18n::tr("DAWproject…"))
+                .add_filter(i18n::tr("DAWproject"), &["dawproject"])
+                .pick_file(),
         };
         let Some(path) = path else {
             return;
         };
+        // A DAWproject is a whole session, not more tracks for this one: it replaces
+        // the project (the file itself is never written to, like a Logic bundle).
+        if cmd == ImportCmd::DawProject {
+            self.ui.status = Some(match dawproject::load_project(&path) {
+                Ok((p, warnings)) => {
+                    let tracks = p.tracks.len();
+                    self.replace(p, None);
+                    if warnings.is_empty() {
+                        i18n::trf("imported {} tracks from {}", &[&tracks, &path.display()])
+                    } else {
+                        i18n::trf(
+                            "imported {} tracks from {}: {}",
+                            &[&tracks, &path.display(), &warnings[0]],
+                        )
+                    }
+                }
+                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
+            });
+            return;
+        }
         let result = match cmd {
             ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, &path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
@@ -725,6 +781,8 @@ impl App {
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
             ImportCmd::Rex => rex_import::import(&mut self.project, &path, ctx),
             ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
+            // Handled above (whole-project replace); unreachable here.
+            ImportCmd::DawProject => Err("handled above".to_string()),
         };
         self.ui.status = Some(match result {
             Ok(status) => {
@@ -1344,7 +1402,11 @@ impl App {
         if s.audio_rec.active() {
             redraw::next_frame(ctx);
         } else if s.audio_rec.listening() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            // Armed but not recording: nothing moves but the input meters, and only
+            // while somebody actually plays into them. A slow cadence keeps the
+            // armed state fresh without redrawing the whole window 30x a second
+            // for as long as a track stays armed (which can be the whole session).
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
@@ -1665,6 +1727,9 @@ impl eframe::App for App {
         if std::mem::take(&mut self.ui.import_audio_cmd) {
             self.import_audio_file(&ctx);
         }
+        if std::mem::take(&mut self.ui.dawproject_export_cmd) {
+            self.export_dawproject();
+        }
         if std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
         }
@@ -1716,6 +1781,7 @@ impl eframe::App for App {
             drum_kit,
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
+        routing_matrix::show(&ctx, &mut self.project, &mut self.ui);
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
 
         inkwave::show(&ctx, &mut self.project, &mut self.ui);

@@ -84,6 +84,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "Guitar Pro…",
             "Hydrogen Song…",
             "REX Loop…",
+            "DAWproject…",
             "LogicX Project (Preview)…",
             "Other Projects…",
         ],
@@ -92,6 +93,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
         "Export",
         &[
             "Selection as MIDI File…",
+            "DAWproject File…",
             "Track as Audio File…",
             "All Tracks as Audio Files…",
             "Score as MusicXML…",
@@ -304,6 +306,7 @@ const WINDOW: &[&str] = &[
     "Piano Roll",
     "Mixer",
     "Show Musical Typing",
+    "Audio Routing Matrix",
     "Plugin Manager",
     "Lantern",
     "Tidegauge",
@@ -385,6 +388,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Ruler",
     "Show Colors",
     "Show Grid",
+    "Audio Routing Matrix",
 ];
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
@@ -563,7 +567,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Configure Track Header…" | "Show Master Track" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
-        "Show Musical Typing" => true,
+        "Show Musical Typing" | "Audio Routing Matrix" => true,
         "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
         | "Tidegauge" | "Chartroom" | "Skimmer" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
@@ -615,6 +619,8 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Guitar Pro…"
         | "Hydrogen Song…"
         | "REX Loop…"
+        | "DAWproject…"
+        | "DAWproject File…"
         | "LogicX Project (Preview)…" => true,
         // File > Bounce > Project or Section…: something must be there to bounce, and one
         // bounce at a time.
@@ -741,6 +747,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Always visible in this app.
         "Show Colors" => s.show_colors,
         "Show Track Header" | "Show Ruler" | "Show Grid" => true,
+        "Audio Routing Matrix" => s.show_routing_matrix,
         _ => false,
     }
 }
@@ -780,6 +787,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 s.typing.release_all();
             }
         }
+        "Audio Routing Matrix" => s.show_routing_matrix = !s.show_routing_matrix,
         "Plugin Manager" => s.show_plugin_manager = true,
         "Tidegauge" => crate::tidegauge_ui::toggle(&mut s.tidegauge),
         "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
@@ -886,6 +894,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Guitar Pro…" => s.import_cmd = Some(crate::score_import::ImportCmd::GuitarPro),
         "Hydrogen Song…" => s.import_cmd = Some(crate::score_import::ImportCmd::Hydrogen),
         "REX Loop…" => s.import_cmd = Some(crate::score_import::ImportCmd::Rex),
+        "DAWproject…" => s.import_cmd = Some(crate::score_import::ImportCmd::DawProject),
+        "DAWproject File…" => s.dawproject_export_cmd = true,
         "LogicX Project (Preview)…" => {
             s.import_cmd = Some(crate::score_import::ImportCmd::LogicX)
         }
@@ -1407,6 +1417,7 @@ mod tests {
                     (
                         s.show_groups,
                         s.typing.open,
+                        s.show_routing_matrix,
                         s.show_plugin_manager,
                         s.lantern.open,
                         s.shelf.open,
@@ -1426,7 +1437,8 @@ mod tests {
                 (
                     s.tracks.show_tempo,
                     s.tracks.show_markers,
-                    s.tracks.show_signatures
+                    s.tracks.show_signatures,
+                    s.dawproject_export_cmd
                 ),
                 (i18n::chosen(), i18n::current()),
             )

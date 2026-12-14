@@ -2121,6 +2121,12 @@ impl Chain {
         self.fx.iter().map(Fx::input_level).fold(0.0, f32::max)
     }
 
+    /// Whether any effect in the chain is a hosted plug-in (which must keep being
+    /// fed blocks while stopped so it hears the song position).
+    pub fn has_hosted_plugin(&self) -> bool {
+        self.fx.iter().any(|f| f.has_plugin())
+    }
+
     /// The delay of the whole chain, in samples.
     pub fn latency_samples(&self) -> usize {
         self.fx.iter().map(Fx::latency_samples).sum()

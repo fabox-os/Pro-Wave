@@ -1320,6 +1320,34 @@ enum CtxAction {
     /// Makes the track the Groove Track, or (if it is) no track.
     ToggleGrooveTrack(usize),
     ToggleFollowGroove(usize),
+    /// Right-clicks open the radial menu (true) or the classic menu (false); saved.
+    SetRadialMenu(bool),
+    /// The pointer tool becomes this (the radial menu's Tools section).
+    SetTool(TrackTool),
+    /// Window > Audio Routing Matrix (the radial menu's View section).
+    OpenRoutingMatrix,
+    /// The radial track menu: rename / colour dialogs, icon, input, output.
+    RenameTrack(usize),
+    OpenTrackColor(usize),
+    SetTrackIcon(usize, crate::track_icons::IconKind),
+    SetTrackInput(usize, prowave_engine::InputSource),
+    SetTrackOutput(usize, u16),
+    /// The radial clip menu: colour, duplication, consolidation, bounce.
+    SetRegionColor(usize, usize, Option<egui::Color32>),
+    DuplicateTrack(usize, bool),
+    ConsolidateTrack(usize),
+    BounceInPlace(usize, usize),
+    BounceAndJoin(usize, usize),
+    /// The radial empty-lane menu.
+    CreateClipAt(usize, f32),
+    PasteAtBar(usize, f32),
+    ImportAudioToTrack(usize),
+    /// The radial track-list menu.
+    NewAudioTrackLen {
+        bars: f32,
+        stereo: bool,
+    },
+    OpenNewTrackDialog,
 }
 
 /// What the track menu needs to know about the track that was right-clicked.
@@ -1335,6 +1363,13 @@ struct TrackInfo {
     /// The Groove Track, and whether this track follows it (`None`: there is none).
     groove: bool,
     follow_groove: Option<bool>,
+    /// For the radial menu: the track's name (its centre disc), icon, input, output and
+    /// region count.
+    track_name: String,
+    icon: Option<crate::track_icons::IconKind>,
+    input: prowave_engine::InputSource,
+    output: u16,
+    regions: usize,
 }
 
 fn pick(ui: &mut Ui, label: &str, key: &str, action: CtxAction, picked: &mut Option<CtxAction>) {
@@ -1557,6 +1592,13 @@ fn region_items(
     );
     ui.separator();
     pick(ui, tr("Delete"), "⌫", CtxAction::DeleteRegion, picked);
+    pick(
+        ui,
+        tr("Use Radial Context Menu"),
+        "",
+        CtxAction::SetRadialMenu(true),
+        picked,
+    );
 }
 
 fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
@@ -1619,12 +1661,683 @@ fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
     if delete.clicked() {
         *picked = Some(CtxAction::DeleteTrack(t.i));
     }
+    ui.separator();
+    pick(
+        ui,
+        tr("Use Radial Context Menu"),
+        "",
+        CtxAction::SetRadialMenu(true),
+        picked,
+    );
+}
+
+// ------------------------------------------------------------------ radial menus
+//
+// MorningDaw-style menus (see `radial_menu`): the track header gets TRACK, a region
+// gets CLIP, an empty lane gets TRACK (point to choose), and the track list (the corner
+// above the headers, and the empty stretch below them) gets TRACKS. Entries greyed here
+// are parts of that layout this app has no equivalent for yet; everything else runs the
+// same `CtxAction`s as the classic menus.
+
+use crate::radial_menu::{RadialIcon, RadialMenu, RadialNode};
+
+type RNode = RadialNode<CtxAction>;
+
+fn leaf(label: &str, icon: RadialIcon, action: CtxAction) -> RNode {
+    RadialNode::leaf(label.to_string(), icon, action)
+}
+
+fn grey(label: &str, icon: RadialIcon) -> RNode {
+    RadialNode::grey(label.to_string(), icon)
+}
+
+/// The segment that turns the radial menu back off (the classic menus offer the way on).
+fn menu_node() -> RNode {
+    RadialNode::node(
+        tr("Menu").to_string(),
+        RadialIcon::Gear,
+        vec![leaf(
+            tr("Use Classic Menu"),
+            RadialIcon::Doc,
+            CtxAction::SetRadialMenu(false),
+        )],
+    )
+}
+
+fn tools_node(tool: TrackTool) -> RNode {
+    let item = |label: &str, t: TrackTool| {
+        RadialNode::ticked(
+            tr(label).to_string(),
+            RadialIcon::Pencil,
+            CtxAction::SetTool(t),
+            tool == t,
+        )
+    };
+    RadialNode::node(
+        tr("Tools").to_string(),
+        RadialIcon::Grid,
+        vec![
+            item("Pointer", TrackTool::Pointer),
+            item("Pencil", TrackTool::Pencil),
+            item("Fade", TrackTool::Fade),
+            item("Marquee", TrackTool::Marquee),
+            item("Solo", TrackTool::Solo),
+        ],
+    )
+}
+
+fn icon_label(kind: crate::track_icons::IconKind) -> &'static str {
+    use crate::track_icons::IconKind as K;
+    match kind {
+        K::Note => "Note",
+        K::Waveform => "Waveform",
+        K::DrumKit => "Drum Kit",
+        K::DrummerTile => "Drummer",
+        K::Piano => "Piano",
+        K::WoodKeys => "Wood Keys",
+        K::Synth => "Synth",
+        K::Bass => "Bass",
+        K::Guitar => "Guitar",
+        K::Mic => "Microphone",
+        K::Strings => "Strings",
+        K::Aux => "Aux",
+        K::Folder => "Folder",
+        K::Vca => "VCA",
+        K::ExternalMidi => "External MIDI",
+    }
+}
+
+/// The track header's radial menu: Rename, Color, Icon, Devices, Routing, Organize,
+/// Save CPU, Delete — with the track's name in the centre.
+fn track_menu(t: &TrackInfo, channels: u16, buses: &[u16]) -> RadialMenu<CtxAction> {
+    let inputs: Vec<RNode> = (0..channels.min(16))
+        .map(|c| {
+            let source = prowave_engine::InputSource::Mono(c);
+            RadialNode::ticked(
+                format!("Input {}", c + 1),
+                RadialIcon::Mic,
+                CtxAction::SetTrackInput(t.i, source),
+                t.input == source,
+            )
+        })
+        .chain(
+            (0..channels.min(16))
+                .step_by(2)
+                .filter(|&c| c + 1 < channels)
+                .map(|c| {
+                    let source = prowave_engine::InputSource::Stereo(c);
+                    RadialNode::ticked(
+                        format!("Input {}+{}", c + 1, c + 2),
+                        RadialIcon::Mic,
+                        CtxAction::SetTrackInput(t.i, source),
+                        t.input == source,
+                    )
+                }),
+        )
+        .collect();
+    let mut outputs: Vec<RNode> = vec![RadialNode::ticked(
+        tr("Stereo Out").to_string(),
+        RadialIcon::Speaker,
+        CtxAction::SetTrackOutput(t.i, 0),
+        t.output == 0,
+    )];
+    outputs.extend(buses.iter().map(|&bus| {
+        RadialNode::ticked(
+            format!("Bus {}", bus),
+            RadialIcon::Speaker,
+            CtxAction::SetTrackOutput(t.i, bus),
+            t.output == bus,
+        )
+    }));
+    let icons: Vec<RNode> = crate::track_icons::IconKind::ALL
+        .into_iter()
+        .map(|kind| {
+            RadialNode::ticked(
+                tr(icon_label(kind)).to_string(),
+                RadialIcon::Grid,
+                CtxAction::SetTrackIcon(t.i, kind),
+                t.icon == Some(kind),
+            )
+        })
+        .collect();
+    let organize = RadialNode::node(
+        tr("Organize").to_string(),
+        RadialIcon::Branch,
+        vec![
+            leaf(
+                "Duplicate Empty",
+                RadialIcon::Copy,
+                CtxAction::DuplicateTrack(t.i, false),
+            ),
+            leaf(
+                "Duplicate with content",
+                RadialIcon::Copy,
+                CtxAction::DuplicateTrack(t.i, true),
+            ),
+            RadialNode::choice(
+                tr("Group").to_string(),
+                RadialIcon::Folder,
+                CtxAction::CreateStack(t.i),
+                t.stackable,
+                false,
+            ),
+            if t.folder {
+                leaf(
+                    "Remove from group",
+                    RadialIcon::Folder,
+                    CtxAction::ReleaseStack(t.i),
+                )
+            } else {
+                grey(tr("Remove from group"), RadialIcon::Folder)
+            },
+            grey(tr("Save as Track Preset…"), RadialIcon::Doc),
+            RadialNode::node(
+                tr("Track Settings").to_string(),
+                RadialIcon::Gear,
+                vec![
+                    grey(tr("Copy"), RadialIcon::Copy),
+                    grey(tr("Paste…"), RadialIcon::Paste),
+                ],
+            ),
+            RadialNode::choice(
+                tr("Consolidate from start").to_string(),
+                RadialIcon::Doc,
+                CtxAction::ConsolidateTrack(t.i),
+                t.regions > 0,
+                false,
+            ),
+            grey(tr("Link for editing"), RadialIcon::Link),
+            grey(tr("Template"), RadialIcon::Grid),
+        ],
+    );
+    RadialMenu {
+        title: tr("TRACK").to_string(),
+        subtitle: t.track_name.clone(),
+        children: vec![
+            leaf(
+                tr("Rename"),
+                RadialIcon::Pencil,
+                CtxAction::RenameTrack(t.i),
+            ),
+            leaf(
+                tr("Color"),
+                RadialIcon::Palette,
+                CtxAction::OpenTrackColor(t.i),
+            ),
+            RadialNode::node(tr("Icon").to_string(), RadialIcon::Grid, icons),
+            RadialNode::node(
+                tr("Devices").to_string(),
+                RadialIcon::Speaker,
+                vec![
+                    RadialNode::node(tr("Input").to_string(), RadialIcon::Mic, inputs),
+                    RadialNode::node(tr("Output").to_string(), RadialIcon::Speaker, outputs),
+                ],
+            ),
+            leaf(
+                tr("Routing"),
+                RadialIcon::Routing,
+                CtxAction::OpenRoutingMatrix,
+            ),
+            organize,
+            grey(tr("Save CPU"), RadialIcon::Cpu),
+            RadialNode::choice(
+                tr("Delete").to_string(),
+                RadialIcon::Trash,
+                CtxAction::DeleteTrack(t.i),
+                !t.last,
+                false,
+            ),
+            menu_node(),
+        ],
+    }
+}
+
+/// The region (clip) radial menu.
+#[allow(clippy::too_many_arguments)]
+fn region_menu(
+    is_audio: bool,
+    muted: bool,
+    folder: Option<bool>,
+    generated: bool,
+    keep_formants: Option<bool>,
+    region_color: Option<egui::Color32>,
+    ti: usize,
+    ri: usize,
+) -> RadialMenu<CtxAction> {
+    let mut edit: Vec<RNode> = Vec::new();
+    if let Some(open) = folder {
+        edit.push(leaf(
+            if open {
+                "Close Take Folder"
+            } else {
+                "Open Take Folder"
+            },
+            RadialIcon::Folder,
+            CtxAction::ToggleTakeFolder(ti, ri),
+        ));
+        edit.push(leaf(
+            "Flatten Take Folder",
+            RadialIcon::Folder,
+            CtxAction::FlattenTakeFolder(ti, ri),
+        ));
+    }
+    edit.push(leaf(
+        if muted {
+            "Unmute Region"
+        } else {
+            "Mute Region"
+        },
+        RadialIcon::Speaker,
+        CtxAction::ToggleRegionMute(ti, ri),
+    ));
+    edit.push(leaf(
+        "Repeat Region",
+        RadialIcon::Copy,
+        CtxAction::RepeatRegion,
+    ));
+    edit.push(leaf(
+        "Set Locators by Region",
+        RadialIcon::Tag,
+        CtxAction::LocatorsByRegion,
+    ));
+    edit.push(leaf(
+        tr("Delete"),
+        RadialIcon::Trash,
+        CtxAction::DeleteRegion,
+    ));
+    let transform: RNode = if is_audio {
+        let mut items: Vec<RNode> = vec![leaf(
+            "Reverse Region",
+            RadialIcon::Wave,
+            CtxAction::ToggleReverse(ti, ri),
+        )];
+        items.extend(prowave_engine::FlexMode::ALL.into_iter().map(|mode| {
+            crate::radial_menu::RadialNode::leaf(
+                crate::flex_edit::mode_label(mode).to_string(),
+                RadialIcon::Wave,
+                CtxAction::FlexMode(ti, ri, mode),
+            )
+        }));
+        items.push(leaf(
+            "Quantize Audio to 1/16",
+            RadialIcon::Clock,
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.25 }),
+        ));
+        items.push(leaf(
+            "Quantize Audio to 1/8",
+            RadialIcon::Clock,
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.5 }),
+        ));
+        items.push(leaf(
+            "Remove Flex Edits",
+            RadialIcon::Trash,
+            CtxAction::FlexRemove(ti, ri),
+        ));
+        items.push(leaf(
+            "Correct Pitch to Key",
+            RadialIcon::Music,
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::CorrectPitch),
+        ));
+        items.push(leaf(
+            "Create MIDI Track from Flex Pitch",
+            RadialIcon::Music,
+            CtxAction::Flex(ti, ri, crate::flex_edit::Command::MidiFromPitch),
+        ));
+        if let Some(keep) = keep_formants {
+            items.push(leaf(
+                if keep {
+                    "Let Formants Follow Pitch"
+                } else {
+                    "Keep Formants"
+                },
+                RadialIcon::Wave,
+                CtxAction::FlexKeepFormants(ti, ri),
+            ));
+        }
+        RadialNode::node(tr("Transform").to_string(), RadialIcon::Wave, items)
+    } else if generated {
+        RadialNode::node(
+            tr("Transform").to_string(),
+            RadialIcon::Wave,
+            vec![leaf(
+                "Convert to MIDI Region",
+                RadialIcon::Doc,
+                CtxAction::ConvertToMidi(ti, ri),
+            )],
+        )
+    } else {
+        RadialNode::grey_node(
+            tr("Transform").to_string(),
+            RadialIcon::Wave,
+            vec![grey(tr("Convert to MIDI Region"), RadialIcon::Doc)],
+        )
+    };
+    let clip_node: RNode = if is_audio {
+        RadialNode::node(
+            tr("Clip").to_string(),
+            RadialIcon::Doc,
+            vec![
+                leaf(
+                    "Normalize Region Gain",
+                    RadialIcon::Wave,
+                    CtxAction::Normalize(ti, ri),
+                ),
+                leaf(
+                    "Smart Tempo Editor…",
+                    RadialIcon::Clock,
+                    CtxAction::SmartTempoEditor(ti, ri),
+                ),
+                leaf(
+                    "Detect Tempo",
+                    RadialIcon::Clock,
+                    CtxAction::DetectTempo(ti, ri, false),
+                ),
+                leaf(
+                    "Adapt Project Tempo to Region",
+                    RadialIcon::Clock,
+                    CtxAction::DetectTempo(ti, ri, true),
+                ),
+                leaf(
+                    "Adapt Project Tempo to All Audio Regions",
+                    RadialIcon::Clock,
+                    CtxAction::AdaptTempoToAll,
+                ),
+                leaf(
+                    "Region Follows Project Tempo",
+                    RadialIcon::Clock,
+                    CtxAction::Flex(ti, ri, crate::flex_edit::Command::FollowProjectTempo),
+                ),
+            ],
+        )
+    } else {
+        RadialNode::node(
+            tr("Clip").to_string(),
+            RadialIcon::Doc,
+            vec![
+                leaf(
+                    tr("Repeat Region"),
+                    RadialIcon::Copy,
+                    CtxAction::RepeatRegion,
+                ),
+                leaf(
+                    "Set Locators by Region",
+                    RadialIcon::Tag,
+                    CtxAction::LocatorsByRegion,
+                ),
+            ],
+        )
+    };
+    let convert: RNode = if generated && !is_audio {
+        leaf(
+            tr("Convert"),
+            RadialIcon::Doc,
+            CtxAction::ConvertToMidi(ti, ri),
+        )
+    } else if is_audio {
+        leaf(
+            tr("Convert"),
+            RadialIcon::Doc,
+            CtxAction::BounceInPlace(ti, ri),
+        )
+    } else {
+        grey(tr("Convert"), RadialIcon::Doc)
+    };
+    let mut colors: Vec<RNode> = vec![RadialNode::ticked(
+        tr("Auto").to_string(),
+        RadialIcon::Dot,
+        CtxAction::SetRegionColor(ti, ri, None),
+        region_color.is_none(),
+    )];
+    colors.extend(crate::track_dialogs::TRACK_COLORS.into_iter().map(|c| {
+        RadialNode::ticked(
+            String::new(),
+            RadialIcon::Color(c),
+            CtxAction::SetRegionColor(ti, ri, Some(c)),
+            region_color == Some(c),
+        )
+    }));
+    RadialMenu {
+        title: tr("CLIP").to_string(),
+        subtitle: tr("Point to choose").to_string(),
+        children: vec![
+            if is_audio {
+                leaf(
+                    "Open in Editor",
+                    RadialIcon::Doc,
+                    CtxAction::ShowSpectrogram(ti, ri),
+                )
+            } else {
+                leaf(
+                    tr("Open in Editor"),
+                    RadialIcon::Doc,
+                    CtxAction::OpenPianoRoll,
+                )
+            },
+            RadialNode::node(tr("Edit").to_string(), RadialIcon::Pencil, edit),
+            transform,
+            clip_node,
+            convert,
+            RadialNode::node(
+                tr("Bounce").to_string(),
+                RadialIcon::Import,
+                vec![
+                    leaf(
+                        "Bounce and Join",
+                        RadialIcon::Wave,
+                        CtxAction::BounceAndJoin(ti, ri),
+                    ),
+                    leaf(
+                        "Bounce In Place",
+                        RadialIcon::Wave,
+                        CtxAction::BounceInPlace(ti, ri),
+                    ),
+                ],
+            ),
+            RadialNode::node(tr("Color").to_string(), RadialIcon::Palette, colors),
+            grey(tr("Save to Browser"), RadialIcon::Folder),
+            leaf(tr("Delete"), RadialIcon::Trash, CtxAction::DeleteRegion),
+            menu_node(),
+        ],
+    }
+}
+
+/// The empty-lane radial menu (a track with nothing under the pointer).
+fn lane_menu(
+    lane: Option<(usize, f32)>,
+    can_paste: bool,
+    tool: TrackTool,
+) -> RadialMenu<CtxAction> {
+    let (row, bar) = lane.unzip();
+    RadialMenu {
+        title: tr("TRACK").to_string(),
+        subtitle: tr("Point to choose").to_string(),
+        children: vec![
+            match row {
+                Some(t) => leaf(
+                    "New clip",
+                    RadialIcon::Plus,
+                    CtxAction::CreateClipAt(t, bar.unwrap_or(1.0)),
+                ),
+                None => grey(tr("New clip"), RadialIcon::Plus),
+            },
+            match (row, can_paste) {
+                (Some(t), true) => leaf(
+                    "Paste",
+                    RadialIcon::Paste,
+                    CtxAction::PasteAtBar(t, bar.unwrap_or(1.0)),
+                ),
+                _ => grey(tr("Paste"), RadialIcon::Paste),
+            },
+            match row {
+                Some(t) => leaf(
+                    "Import audio",
+                    RadialIcon::Import,
+                    CtxAction::ImportAudioToTrack(t),
+                ),
+                None => grey(tr("Import audio"), RadialIcon::Import),
+            },
+            grey(tr("Chords"), RadialIcon::Music),
+            grey(tr("Melody"), RadialIcon::Music),
+            grey(tr("Progression"), RadialIcon::Music),
+            tools_node(tool),
+            menu_node(),
+        ],
+    }
+}
+
+/// The track-list radial menu (the corner above the headers and the empty stretch
+/// below them): creating tracks, with lengths for the audio ones.
+fn tracks_menu() -> RadialMenu<CtxAction> {
+    let lengths = |stereo: bool, label: &str| {
+        RadialNode::node(
+            tr(label).to_string(),
+            RadialIcon::Plus,
+            [2.0f32, 4.0, 6.0, 8.0, 12.0, 16.0]
+                .into_iter()
+                .map(|bars| {
+                    RadialNode::leaf(
+                        format!("{bars:.0}"),
+                        RadialIcon::Doc,
+                        CtxAction::NewAudioTrackLen { bars, stereo },
+                    )
+                })
+                .collect(),
+        )
+    };
+    RadialMenu {
+        title: tr("TRACKS").to_string(),
+        subtitle: tr("Point to choose").to_string(),
+        children: vec![
+            leaf(
+                "Create New Track (TRX)",
+                RadialIcon::Plus,
+                CtxAction::NewTrack(TrackKind::Instrument),
+            ),
+            lengths(false, "Create TRX Inc In (M)"),
+            lengths(true, "Create TRX Inc In (S)"),
+            leaf(
+                "Create FX Track",
+                RadialIcon::Plus,
+                CtxAction::NewTrack(TrackKind::Aux),
+            ),
+            leaf(
+                "New Track & Browse",
+                RadialIcon::Plus,
+                CtxAction::OpenNewTrackDialog,
+            ),
+            menu_node(),
+        ],
+    }
 }
 
 /// Runs a right-click menu entry.
 fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) {
     let v = &mut s.tracks;
     match action {
+        CtxAction::SetRadialMenu(on) => {
+            s.radial_context = on;
+            crate::radial_prefs::save(on);
+        }
+        CtxAction::SetTool(tool) => {
+            v.tool = tool;
+        }
+        CtxAction::OpenRoutingMatrix => {
+            s.show_routing_matrix = true;
+        }
+        CtxAction::RenameTrack(i) => {
+            p.selected_track = i;
+            s.track_dialog = crate::track_dialogs::open_for("Rename Track", p);
+        }
+        CtxAction::OpenTrackColor(i) => {
+            p.selected_track = i;
+            s.track_dialog = crate::track_dialogs::open_for("Assign Track Color…", p);
+        }
+        CtxAction::SetTrackIcon(i, kind) => {
+            if let Some(t) = p.tracks.get_mut(i) {
+                t.icon = Some(kind);
+                p.song_rev += 1;
+            }
+        }
+        CtxAction::SetTrackInput(i, source) => {
+            p.set_track_input(i, source);
+        }
+        CtxAction::SetTrackOutput(i, bus) => {
+            p.set_track_output(i, bus);
+        }
+        CtxAction::SetRegionColor(t, r, color) => {
+            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                region.params.color = color;
+                p.song_rev += 1;
+            }
+        }
+        CtxAction::DuplicateTrack(i, with_content) => {
+            p.duplicate_track(i, with_content);
+        }
+        CtxAction::ConsolidateTrack(i) => {
+            // Bounce and Join over every region of the track (its own menu action).
+            if p.tracks.get(i).is_some_and(|t| !t.regions.is_empty()) {
+                p.selected_track = i;
+                v.select_only(i, 0);
+                let extra: Vec<(usize, usize)> =
+                    (1..p.tracks[i].regions.len()).map(|r| (i, r)).collect();
+                v.extra = extra;
+                s.bounce_join_cmd = true;
+            }
+        }
+        CtxAction::BounceInPlace(t, r) => {
+            v.select_only(t, r);
+            v.extra.clear();
+            s.bounce_region_cmd = true;
+        }
+        CtxAction::BounceAndJoin(t, r) => {
+            v.select_only(t, r);
+            v.extra.clear();
+            s.bounce_join_cmd = true;
+        }
+        CtxAction::CreateClipAt(track, bar) => match p.tracks.get(track).map(|t| t.kind) {
+            Some(TrackKind::Drummer) => {
+                if let Some(ri) = p.add_generated_region(track, true, bar) {
+                    p.selected_track = track;
+                    v.select_only(track, ri);
+                }
+            }
+            Some(kind) if kind.has_regions() => {
+                if let Some(ri) = p.add_empty_region(track, bar) {
+                    p.selected_track = track;
+                    v.select_only(track, ri);
+                    if kind != TrackKind::Audio {
+                        s.bottom = Bottom::PianoRoll;
+                    }
+                }
+            }
+            _ => {}
+        },
+        CtxAction::PasteAtBar(track, bar) => {
+            p.selected_track = track;
+            let clip = std::mem::take(&mut s.region_clip);
+            crate::region_edit::paste_at_bar(p, v, &clip, track, bar);
+            s.region_clip = clip;
+        }
+        CtxAction::ImportAudioToTrack(i) => {
+            p.selected_track = i;
+            s.import_audio_cmd = true;
+        }
+        CtxAction::NewAudioTrackLen { bars, stereo } => {
+            let at = p.add_track(TrackKind::Audio);
+            p.tracks[at].input = if stereo {
+                prowave_engine::InputSource::Stereo(0)
+            } else {
+                prowave_engine::InputSource::Mono(0)
+            };
+            if let Some(ri) = p.add_empty_region(at, 1.0) {
+                p.tracks[at].regions[ri].len_bars = bars.max(0.25);
+                v.select_only(at, ri);
+                p.song_rev += 1;
+            }
+        }
+        CtxAction::OpenNewTrackDialog => {
+            s.new_track.open();
+        }
         CtxAction::NewTrack(kind) => {
             p.add_track(kind);
         }
@@ -3148,36 +3861,58 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             }
         }
     }
-    context_menu(&lane_resp, |ui| {
-        if let Some((row, bar)) = v.lane_menu {
-            if let Some(track) = p.tracks.get(row) {
-                if track.kind.has_regions() && track.kind != TrackKind::Audio {
-                    if ui.button("Create MIDI Region").clicked() {
-                        picked = Some(CtxAction::CreateMidiRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Instrument
-                        && ui.button("Create Pattern Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreatePatternRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Drummer
-                        && ui.button("Create Drummer Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreateDrummerRegion { track: row, bar });
-                        ui.close();
-                    }
-                    ui.separator();
-                }
+    if s.radial_context {
+        if context_click(&lane_resp) {
+            if let Some(pt) = lane_resp.interact_pointer_pos() {
+                let can_paste = v.lane_menu.is_some_and(|(row, _)| {
+                    !s.region_clip.is_empty()
+                        && p.tracks.get(row).is_some_and(|t| {
+                            t.kind.has_regions()
+                                && s.region_clip
+                                    .iter()
+                                    .all(|r| r.audio.is_some() == (t.kind == TrackKind::Audio))
+                        })
+                });
+                let menu = lane_menu(v.lane_menu, can_paste, v.tool);
+                crate::radial_menu::open(ui.ctx(), pt, menu);
             }
         }
-        new_track_items(ui, &mut picked);
-        ui.separator();
-        if ui.button(tr("Zoom to Fit")).clicked() {
-            picked = Some(CtxAction::ZoomToFit);
-        }
-    });
+    } else {
+        context_menu(&lane_resp, |ui| {
+            if let Some((row, bar)) = v.lane_menu {
+                if let Some(track) = p.tracks.get(row) {
+                    if track.kind.has_regions() && track.kind != TrackKind::Audio {
+                        if ui.button("Create MIDI Region").clicked() {
+                            picked = Some(CtxAction::CreateMidiRegion { track: row, bar });
+                            ui.close();
+                        }
+                        if track.kind == TrackKind::Instrument
+                            && ui.button("Create Pattern Region").clicked()
+                        {
+                            picked = Some(CtxAction::CreatePatternRegion { track: row, bar });
+                            ui.close();
+                        }
+                        if track.kind == TrackKind::Drummer
+                            && ui.button("Create Drummer Region").clicked()
+                        {
+                            picked = Some(CtxAction::CreateDrummerRegion { track: row, bar });
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
+                }
+            }
+            new_track_items(ui, &mut picked);
+            ui.separator();
+            if ui.button(tr("Zoom to Fit")).clicked() {
+                picked = Some(CtxAction::ZoomToFit);
+            }
+            if ui.button(tr("Use Radial Context Menu")).clicked() {
+                picked = Some(CtxAction::SetRadialMenu(true));
+                ui.close();
+            }
+        });
+    }
 
     // ---- regions
     // Command-G (Ctrl-G on Windows and Linux): Snap to Grid on or off.
@@ -3554,19 +4289,38 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 .and_then(|a| a.flex.as_ref())
                 .map(|f| f.keep_formants);
             let shown = v.shot_menu == Some((ti, Some(ri)));
-            crate::widgets::context_menu_shown(&resp, shown, |ui| {
-                region_items(
-                    ui,
-                    is_audio,
-                    muted,
-                    folder_open,
-                    generated,
-                    keep_formants,
-                    ti,
-                    ri,
-                    &mut picked,
-                );
-            });
+            if s.radial_context && !shown {
+                if context_click(&resp) {
+                    if let Some(pt) = resp.interact_pointer_pos() {
+                        let region_color = p.tracks[ti].regions[ri].params.color;
+                        let menu = region_menu(
+                            is_audio,
+                            muted,
+                            folder_open,
+                            generated,
+                            keep_formants,
+                            region_color,
+                            ti,
+                            ri,
+                        );
+                        crate::radial_menu::open(ui.ctx(), pt, menu);
+                    }
+                }
+            } else {
+                crate::widgets::context_menu_shown(&resp, shown, |ui| {
+                    region_items(
+                        ui,
+                        is_audio,
+                        muted,
+                        folder_open,
+                        generated,
+                        keep_formants,
+                        ti,
+                        ri,
+                        &mut picked,
+                    );
+                });
+            }
             let selected = v.is_selected(ti, ri);
             if folder_open.is_some() {
                 // The triangle opens and closes the folder; the rows of an opened one are
@@ -3767,9 +4521,32 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             follow_groove: crate::groove::groove_track(p)
                 .filter(|g| *g != i)
                 .map(|_| t.params.follow_groove),
+            track_name: t.name.clone(),
+            icon: t.icon,
+            input: t.input,
+            output: t.output,
+            regions: t.regions.len(),
         };
         let shown = v.shot_menu == Some((i, None));
-        crate::widgets::context_menu_shown(&resp, shown, |ui| track_items(ui, &info, &mut picked));
+        if s.radial_context && !shown {
+            if context_click(&resp) {
+                if let Some(pt) = resp.interact_pointer_pos() {
+                    let channels = s.mixer.inputs.channels();
+                    let buses = p.buses_in_use();
+                    let menu = track_menu(&info, channels, &buses);
+                    crate::radial_menu::open(ui.ctx(), pt, menu);
+                }
+            }
+        } else {
+            crate::widgets::context_menu_shown(&resp, shown, |ui| {
+                track_items(ui, &info, &mut picked)
+            });
+        }
+    }
+    if picked.is_none() {
+        if let Some(action) = crate::radial_menu::show::<CtxAction>(ui.ctx()) {
+            picked = Some(action);
+        }
     }
     if let Some(action) = picked {
         apply_ctx(action, p, s, lanes.width());
@@ -3819,6 +4596,29 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         [corner.left_bottom(), corner.right_bottom()],
         Stroke::new(1.0, Color32::from_gray(0x24)),
     );
+    // Right-clicking the track-list corner (or the empty headers below the last track)
+    // opens the TRACKS radial menu, when radial menus are on.
+    if s.radial_context {
+        let cresp = ui.interact(corner, id("corner_radial"), Sense::click());
+        if context_click(&cresp) {
+            if let Some(pt) = cresp.interact_pointer_pos() {
+                crate::radial_menu::open(ui.ctx(), pt, tracks_menu());
+            }
+        }
+        let last_bottom = rows
+            .last()
+            .map_or(headers.top(), |(top, h)| headers.top() + top + h);
+        if headers.bottom() > last_bottom + 8.0 {
+            let empty =
+                Rect::from_min_max(pos2(headers.left(), last_bottom), headers.right_bottom());
+            let eresp = ui.interact(empty, id("headers_empty_radial"), Sense::click());
+            if context_click(&eresp) {
+                if let Some(pt) = eresp.interact_pointer_pos() {
+                    crate::radial_menu::open(ui.ctx(), pt, tracks_menu());
+                }
+            }
+        }
+    }
     let plus = Rect::from_center_size(
         pos2(corner.left() + 18.0, corner.center().y),
         vec2(24.0, 18.0),
@@ -4036,6 +4836,180 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             head_c,
             Stroke::new(1.0, edge_c),
         ));
+    }
+}
+
+#[cfg(test)]
+mod radial_tests {
+    use super::*;
+    use crate::radial_menu::RadialNode;
+
+    fn track_info(last: bool) -> TrackInfo {
+        TrackInfo {
+            i: 2,
+            folder: false,
+            stackable: false,
+            mute: true,
+            solo: false,
+            custom_height: false,
+            last,
+            groove: false,
+            follow_groove: Some(false),
+            track_name: "drum set".to_string(),
+            icon: None,
+            input: prowave_engine::InputSource::Mono(0),
+            output: 0,
+            regions: 0,
+        }
+    }
+
+    fn walk<'a>(nodes: &'a [RadialNode<CtxAction>], out: &mut Vec<&'a RadialNode<CtxAction>>) {
+        for n in nodes {
+            out.push(n);
+            walk(&n.children, out);
+        }
+    }
+
+    fn find<'a>(nodes: &'a [RadialNode<CtxAction>], label: &str) -> &'a RadialNode<CtxAction> {
+        let mut all = Vec::new();
+        walk(nodes, &mut all);
+        all.into_iter()
+            .find(|n| n.label == label)
+            .unwrap_or_else(|| panic!("{label} is in the menu"))
+    }
+
+    #[test]
+    fn the_track_menu_is_morningdaws_track_ring() {
+        let menu = track_menu(&track_info(false), 4, &[3]);
+        assert_eq!(menu.title, "TRACK");
+        assert_eq!(menu.subtitle, "drum set");
+        let labels: Vec<&str> = menu.children.iter().map(|n| n.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Rename", "Color", "Icon", "Devices", "Routing", "Organize", "Save CPU", "Delete",
+                "Menu"
+            ],
+            "in English (no locale set)"
+        );
+        assert_eq!(
+            find(&menu.children, "Delete").action,
+            Some(CtxAction::DeleteTrack(2))
+        );
+        assert!(
+            !find(&menu.children, "Save CPU").enabled,
+            "no freeze model yet"
+        );
+        assert_eq!(
+            find(&menu.children, "Use Classic Menu").action,
+            Some(CtxAction::SetRadialMenu(false))
+        );
+        // Organize holds the duplication and grouping actions.
+        let organize = find(&menu.children, "Organize");
+        assert_eq!(
+            find(&organize.children, "Duplicate Empty").action,
+            Some(CtxAction::DuplicateTrack(2, false))
+        );
+        assert!(
+            !find(&organize.children, "Group").enabled,
+            "one track selected"
+        );
+        assert!(
+            !find(&organize.children, "Consolidate from start").enabled,
+            "no regions"
+        );
+        // Devices > Input carries the current input checked.
+        assert_eq!(
+            find(&menu.children, "Input 1").action,
+            Some(CtxAction::SetTrackInput(
+                2,
+                prowave_engine::InputSource::Mono(0)
+            ))
+        );
+        assert!(find(&menu.children, "Input 1").checked);
+        assert_eq!(
+            find(&menu.children, "Bus 3").action,
+            Some(CtxAction::SetTrackOutput(2, 3))
+        );
+        // The only track cannot be deleted.
+        let only = track_menu(&track_info(true), 2, &[]);
+        assert!(!find(&only.children, "Delete").enabled);
+    }
+
+    #[test]
+    fn the_clip_menu_splits_audio_from_midi() {
+        let midi = region_menu(false, false, None, false, None, None, 0, 0);
+        assert_eq!(midi.title, "CLIP");
+        assert_eq!(
+            find(&midi.children, "Open in Editor").action,
+            Some(CtxAction::OpenPianoRoll)
+        );
+        assert!(
+            !find(&midi.children, "Transform").enabled,
+            "no transforms on a plain MIDI clip"
+        );
+        assert!(!find(&midi.children, "Convert").enabled);
+        let audio = region_menu(
+            true,
+            true,
+            None,
+            false,
+            Some(true),
+            Some(egui::Color32::RED),
+            1,
+            2,
+        );
+        let transform = find(&audio.children, "Transform");
+        assert!(transform.enabled);
+        assert_eq!(
+            find(&transform.children, "Let Formants Follow Pitch").action,
+            Some(CtxAction::FlexKeepFormants(1, 2))
+        );
+        assert_eq!(
+            find(&audio.children, "Auto").action,
+            Some(CtxAction::SetRegionColor(1, 2, None))
+        );
+        assert!(
+            !find(&audio.children, "Auto").checked,
+            "a region colour is set"
+        );
+        assert_eq!(
+            find(&audio.children, "Bounce and Join").action,
+            Some(CtxAction::BounceAndJoin(1, 2))
+        );
+    }
+
+    #[test]
+    fn the_lane_and_track_list_menus_carry_creation() {
+        let lane = lane_menu(Some((3, 9.0)), true, TrackTool::Pencil);
+        assert_eq!(lane.title, "TRACK");
+        assert_eq!(
+            find(&lane.children, "New clip").action,
+            Some(CtxAction::CreateClipAt(3, 9.0))
+        );
+        assert_eq!(
+            find(&lane.children, "Paste").action,
+            Some(CtxAction::PasteAtBar(3, 9.0))
+        );
+        assert!(
+            !find(&lane.children, "Chords").enabled,
+            "no chord generator yet"
+        );
+        assert!(find(&lane.children, "Pencil").checked);
+        let tracks = tracks_menu();
+        assert_eq!(tracks.title, "TRACKS");
+        let inc_s = find(&tracks.children, "Create TRX Inc In (S)");
+        assert_eq!(
+            find(&inc_s.children, "8").action,
+            Some(CtxAction::NewAudioTrackLen {
+                bars: 8.0,
+                stereo: true
+            })
+        );
+        assert_eq!(
+            find(&tracks.children, "Create FX Track").action,
+            Some(CtxAction::NewTrack(TrackKind::Aux))
+        );
     }
 }
 
