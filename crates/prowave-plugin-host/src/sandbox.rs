@@ -680,7 +680,9 @@ impl RemoteProcessor {
         let mut spins = 0u32;
         let offline = audio.offline;
         while shared.done.load(Ordering::Acquire) != asked {
-            if offline {
+            if offline || spins >= 4096 {
+                // Offline, or after a fair spin: yield so the other process gets a
+                // core to answer on instead of sharing this one.
                 std::thread::yield_now();
             } else {
                 std::hint::spin_loop();
@@ -829,6 +831,8 @@ struct Server {
     #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     name: String,
     latency: usize,
+    /// When the plug-in's parameters were last reported back to Pro Wave.
+    last_refresh: Instant,
     /// Parameters Pro Wave just set: the plug-in may still report the old position for a
     /// moment, which must not travel back as a move.
     quiet: HashMap<usize, Instant>,
@@ -995,9 +999,21 @@ impl Server {
         self.instance.idle();
         let now = Instant::now();
         self.quiet.retain(|_, until| *until > now);
-        if let Some(local) = self.local() {
-            for (index, value) in local.refresh(|index| self.quiet.contains_key(&index)) {
-                self.out.line(&format!("e\tparam\t{index}\t{value}"));
+        // Reading every parameter back (a plug-in may have thousands) every tick is
+        // only useful while its own window is open to move them; with it closed a
+        // once-a-second catch-up for automation moves is enough.
+        #[cfg(target_os = "linux")]
+        let editor_open = self.window.is_some() || self.gtk_open;
+        #[cfg(target_os = "macos")]
+        let editor_open = self.window.is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let editor_open = false;
+        if editor_open || self.last_refresh.elapsed() >= Duration::from_secs(1) {
+            self.last_refresh = Instant::now();
+            if let Some(local) = self.local() {
+                for (index, value) in local.refresh(|index| self.quiet.contains_key(&index)) {
+                    self.out.line(&format!("e\tparam\t{index}\t{value}"));
+                }
             }
         }
         let latency = self.instance.latency_samples();
@@ -1126,6 +1142,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
         latency,
         quiet: HashMap::new(),
         last_tick: Instant::now(),
+        last_refresh: Instant::now(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         window: None,
         #[cfg(target_os = "linux")]
@@ -1136,7 +1153,14 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     #[cfg(not(target_os = "macos"))]
     loop {
         server.tick();
-        std::thread::sleep(Duration::from_millis(4));
+        // Sleep until the next request (handled at once) or the tick interval,
+        // whichever comes first: an idle plug-in process wakes ~30x a second for
+        // housekeeping instead of polling at 250x.
+        match server.requests.recv_timeout(TICK) {
+            Ok(line) => server.request(&line),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => std::process::exit(0),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 
