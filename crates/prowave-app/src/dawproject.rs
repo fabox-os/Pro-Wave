@@ -277,8 +277,8 @@ fn to_xml(p: &Project) -> (String, Vec<(String, Vec<u8>)>) {
         "    <Lanes timeUnit=\"beats\" id=\"{}\">\n",
         ex.id()
     ));
-    for i in 0..p.tracks.len() {
-        if p.tracks[i].kind == TrackKind::Folder {
+    for (i, track) in p.tracks.iter().enumerate() {
+        if track.kind == TrackKind::Folder {
             continue;
         }
         write_lane(&mut ex, &mut s, i);

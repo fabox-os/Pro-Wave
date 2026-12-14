@@ -193,19 +193,24 @@ pub(crate) trait Backend {
     }
     /// Whether the plug-in's editor is a GTK widget that makes its own top-level window
     /// (an LV2 `ui:GtkUI`, e.g. Calf) instead of drawing inside the host's X11 window.
+    /// GTK editors exist only on Linux, so these four are unused elsewhere.
+    #[allow(dead_code)]
     fn main_editor_is_gtk(&self) -> bool {
         false
     }
     /// Opens that GTK editor as its own window titled `title`; the size it takes, or `None`
     /// if it refused.
+    #[allow(dead_code)]
     fn main_editor_open_gtk(&self, _title: &str) -> Option<(u32, u32)> {
         None
     }
     /// Whether the user closed the GTK editor window since the last call.
+    #[allow(dead_code)]
     fn main_editor_gtk_closed(&self) -> bool {
         false
     }
     /// Resizes the GTK editor window to `size`.
+    #[allow(dead_code)]
     fn main_editor_gtk_resize(&self, _size: (u32, u32)) {}
 }
 
