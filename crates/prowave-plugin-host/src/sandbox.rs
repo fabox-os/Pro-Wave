@@ -177,6 +177,41 @@ impl Wake {
         unsafe { libc::sem_post(self.sem) };
     }
 
+    /// Consumes one post without waiting; true if there was one.
+    fn try_wait(&self) -> bool {
+        // SAFETY: `sem` is open until `drop`.
+        unsafe { libc::sem_trywait(self.sem) == 0 }
+    }
+
+    /// Waits up to `dur` for a post; true if one arrived.
+    fn wait_timeout(&self, dur: Duration) -> bool {
+        let deadline = Instant::now() + dur;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let until = std::time::SystemTime::now() + (deadline - now);
+            let since = match until.duration_since(std::time::UNIX_EPOCH) {
+                Ok(since) => since,
+                Err(_) => return false,
+            };
+            let ts = libc::timespec {
+                tv_sec: since.as_secs() as libc::time_t,
+                tv_nsec: since.subsec_nanos() as libc::c_long,
+            };
+            // SAFETY: `sem` is open until `drop`; `ts` is a valid absolute deadline.
+            let result = unsafe { libc::sem_timedwait(self.sem, &ts) };
+            if result == 0 {
+                return true;
+            }
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(code) if code == libc::EINTR => continue,
+                _ => return false,
+            }
+        }
+    }
+
     /// Waits until the other side posts (an interrupted wait starts again).
     fn wait(&self) {
         // SAFETY: `sem` is open until `drop`.
@@ -309,6 +344,9 @@ pub(crate) struct Remote {
     pipes: Mutex<Pipes>,
     map: Map,
     wake: Wake,
+    /// The semaphore the plug-in posts when a block is done (the host sleeps on it
+    /// instead of spinning while the other core computes).
+    done_wake: Wake,
     audio: UnsafeCell<AudioSide>,
 }
 
@@ -335,9 +373,14 @@ impl Remote {
         let fail = |why: &str| Error::Process(why.to_string());
         // macOS allows 31 characters in these names.
         let tag = format!("{}-{}", std::process::id(), next_number());
-        let (map_name, wake_name) = (format!("/pwm-{tag}"), format!("/pws-{tag}"));
+        let (map_name, wake_name, done_name) = (
+            format!("/pwm-{tag}"),
+            format!("/pws-{tag}"),
+            format!("/pwd-{tag}"),
+        );
         let map = Map::open(&map_name, true).ok_or_else(|| fail("no shared memory"))?;
         let wake = Wake::open(&wake_name, true).ok_or_else(|| fail("no semaphore"))?;
+        let done_wake = Wake::open(&done_name, true).ok_or_else(|| fail("no semaphore"))?;
         let mut child = Command::new(program)
             .arg(crate::HOST_ARG)
             .arg(info.format.name())
@@ -346,6 +389,7 @@ impl Remote {
             .arg(block.to_string())
             .arg(&map_name)
             .arg(&wake_name)
+            .arg(&done_name)
             .arg(&info.name)
             .arg(&info.path)
             .stdin(Stdio::piped())
@@ -437,6 +481,7 @@ impl Remote {
             pipes: Mutex::new(pipes),
             map,
             wake,
+            done_wake,
             audio: UnsafeCell::new(AudioSide {
                 behind: false,
                 pending: 0,
@@ -673,28 +718,32 @@ impl RemoteProcessor {
         shared.asked.store(asked, Ordering::Release);
         remote.wake.post();
 
-        // The answer takes about a thread switch: spin, looking at the clock now and then.
-        // Offline, nothing is real time: the wait yields the processor instead, and only a
-        // plug-in that has died (or hung for `OFFLINE_WAIT`) is given up.
+        // The answer takes about a thread switch for a fast plug-in: spin briefly
+        // for it, then sleep on the done semaphore instead of burning this core
+        // while the other process computes. Offline rendering waits the same way
+        // (its limit is just much longer); a plug-in that died or hung for the
+        // limit is given up and the block passes dry.
         let started = Instant::now();
         let mut spins = 0u32;
-        let offline = audio.offline;
+        let limit = if audio.offline { OFFLINE_WAIT } else { WAIT };
         while shared.done.load(Ordering::Acquire) != asked {
-            if offline || spins >= 4096 {
-                // Offline, or after a fair spin: yield so the other process gets a
-                // core to answer on instead of sharing this one.
-                std::thread::yield_now();
-            } else {
+            if spins < 4096 {
                 std::hint::spin_loop();
+                spins = spins.wrapping_add(1);
+                continue;
             }
-            spins = spins.wrapping_add(1);
-            if spins.is_multiple_of(256) {
-                let limit = if offline { OFFLINE_WAIT } else { WAIT };
-                if started.elapsed() > limit || remote.crashed() {
-                    audio.behind = true;
-                    return;
-                }
+            let elapsed = started.elapsed();
+            if elapsed >= limit || remote.crashed() {
+                audio.behind = true;
+                return;
             }
+            let slice = (limit - elapsed).min(Duration::from_millis(2));
+            let _ = remote.done_wake.wait_timeout(slice);
+        }
+        if spins < 4096 {
+            // Answered during the spin: consume this block's post if it already
+            // landed, so the semaphore count cannot drift upward block by block.
+            let _ = remote.done_wake.try_wait();
         }
         for (i, (l, r)) in left
             .iter_mut()
@@ -771,7 +820,13 @@ impl Out {
 }
 
 /// The plug-in's audio thread: a block each time Pro Wave raises the semaphore.
-fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, block: usize) {
+fn serve_audio(
+    map: &Map,
+    wake: &Wake,
+    done_wake: &Wake,
+    mut processor: crate::LocalProcessor,
+    block: usize,
+) {
     // SAFETY: a plain request to the scheduler about the calling thread.
     #[cfg(target_os = "macos")]
     unsafe {
@@ -815,6 +870,7 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::LocalProcessor, blo
             shared.audio[1][i].store(right[i].to_bits(), Ordering::Relaxed);
         }
         shared.done.store(asked, Ordering::Release);
+        done_wake.post();
     }
 }
 
@@ -1080,14 +1136,18 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     let info = PluginInfo {
         format,
         id: text(1),
-        name: text(6),
+        name: text(7),
         vendor: String::new(),
         path: args
-            .get(7)
+            .get(8)
             .map(std::path::PathBuf::from)
             .unwrap_or_default(),
     };
-    let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
+    let (Some(map), Some(wake), Some(done_wake)) = (
+        Map::open(&text(4), false),
+        Wake::open(&text(5), false),
+        Wake::open(&text(6), false),
+    ) else {
         fail("the shared memory is not there")
     };
     let instance = match crate::load(&info, rate, block) {
@@ -1121,7 +1181,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     out.line("r\tend");
 
     let processor = local.processor();
-    std::thread::spawn(move || serve_audio(&map, &wake, processor, block));
+    std::thread::spawn(move || serve_audio(&map, &wake, &done_wake, processor, block));
     let (tx, requests) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
