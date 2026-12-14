@@ -16,8 +16,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-/// The most sample frames one instrument may load in all (8 bytes each: 256 MB).
-pub const MAX_TOTAL_FRAMES: usize = 32 * 1024 * 1024;
+/// The most sample frames one instrument may load in all. At 8 bytes per stereo
+/// f32 frame this bounds decoded sample memory at 4 GiB: large enough for heavily
+/// sampled instruments (Salamander Grand Piano decodes to ~2.6 GB), small enough
+/// that a wrong or hostile file cannot allocate without limit. Once the cap is
+/// reached the loader stops decoding further files.
+pub const MAX_TOTAL_FRAMES: usize = 512 * 1024 * 1024;
 
 /// Where a track's Sampler gets its sounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +71,8 @@ struct Loader {
     cache: HashMap<PathBuf, Option<Arc<SampleData>>>,
     frames: usize,
     missing: usize,
+    /// Set once a sample would pass [`MAX_TOTAL_FRAMES`]: nothing further is decoded.
+    exhausted: bool,
 }
 
 impl Loader {
@@ -75,6 +81,7 @@ impl Loader {
             cache: HashMap::new(),
             frames: 0,
             missing: 0,
+            exhausted: false,
         }
     }
 
@@ -84,10 +91,9 @@ impl Loader {
         if let Some(known) = self.cache.get(path) {
             return known.clone();
         }
-        // At the cap there is nothing more to take: do not decode the remaining files
-        // (a sampled piano names hundreds) just to discard them.
-        let loaded = if self.frames >= MAX_TOTAL_FRAMES {
-            tracing::warn!("sampler: {} past the memory limit", path.display());
+        // Past the cap there is nothing more to take: do not decode the remaining
+        // files (a sampled piano names hundreds) just to discard them.
+        let loaded = if self.exhausted {
             None
         } else {
             match read_sample(path) {
@@ -96,7 +102,11 @@ impl Loader {
                     Some(Arc::new(s))
                 }
                 Ok(_) => {
-                    tracing::warn!("sampler: {} would pass the memory limit", path.display());
+                    self.exhausted = true;
+                    tracing::warn!(
+                        "sampler: {} would pass the memory limit;                          further samples of this instrument are skipped",
+                        path.display()
+                    );
                     None
                 }
                 Err(e) => {
