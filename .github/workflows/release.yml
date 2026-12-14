@@ -284,7 +284,17 @@ jobs:
       - name: Build Flatpak bundle
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder liblilv-dev
+          # The release binary links liblilv (LV2 hosting) dynamically, and the
+          # freedesktop runtime does not provide it: bundle the lilv family of
+          # libraries from the runner into the Flatpak (see the manifest's libs/).
+          mkdir -p dist/linux/libs
+          for lib in liblilv-0.so.0 libserd-0.so.0 libsord-0.so.0 libzix-0.so.0 libsuil-0.so.0; do
+            if [ -e "/usr/lib/x86_64-linux-gnu/$lib" ]; then
+              cp -L "/usr/lib/x86_64-linux-gnu/$lib" dist/linux/libs/
+            fi
+          done
+          ls -l dist/linux/libs
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --install-deps-from=flathub --force-clean \
             --repo=flatpak-repo flatpak-build dist/linux/studio.prowave.Studio.yml
@@ -310,6 +320,9 @@ jobs:
   macos:
     name: macOS universal app
     runs-on: macos-latest
+    # The two-architecture release build outgrows the default job timeout on the
+    # macOS runners (jobs were cancelled at 15m01s).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
