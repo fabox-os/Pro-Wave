@@ -370,6 +370,37 @@ positions (fixed, tested), prefetch size now follows the number of clips.
    its name for the next choice. Not done: SysEx for audio, Pattern and Drummer regions; the list's
    other columns for SysEx (the Length column is empty).
 
+## Status at release 0.3.4 (2026-12-14)
+
+Done since 0.3.3 (see CHANGELOG.md for the full, dated list):
+
+- Plug-in editors on Linux: LV2 GtkUI windows (Calf) beside X11UI, dead JUCE
+  VST3/CLAP knobs fixed (the host run loop now registers one handler for several
+  descriptors, as JUCE expects), and plug-in windows close from the window
+  manager's close button.
+- DAWproject 1.0 import/export (File > Import, File > Export, File > Open),
+  including MorningDAW-shaped files: nested submix folders with routing,
+  warped audio clips, tempo/volume/pan/send automation (issue #249).
+- Sampler import robustness: EXS24 block walking per ConvertWithMoss (metadata
+  blocks skipped, magic/padding resync, short group/sample payloads), SFZ v2
+  `#define` macros and mid-line `#include`, sibling `Samples` resolution, and a
+  512M-frame load cap. Lorenzo's Drums (EXS), the Wurlitzer kit and Salamander
+  Grand Piano (SFZ) all load end to end. More formats (SF2, Giga, E-MU) are
+  still open (issue #148).
+- Performance: stopped/silent strips and hosted plug-ins no longer process
+  silence at block rate, plug-in child loops block on their request channel
+  instead of polling, parameter read-back is editor-gated, and an armed track
+  no longer repaints the window 30x a second. Release bench: 24-track DSP load
+  0.085 of a core (limit 0.15); check the bench log for the rest.
+- CI/release: serde_json advisories cleared by updating to 1.0.157, the
+  Flatpak bundle ships liblilv, and macOS jobs have explicit 60-minute
+  timeouts. Release 0.3.4 is published with Linux/Windows/macOS packages.
+
+Still open, in the order the phase lists below take them: Windows plug-in
+windows and sandboxed instruments; Sampler zone/group editor UI depth and the
+mod matrix; Flex Time/Pitch completion and Smart Tempo editing; Score Editor;
+Live Loops polish; control surfaces and hardware; Mastering Assistant.
+
 ## Status at release 0.2.2 (2026-11-06)
 
 The items below marked done are in 0.2.2 (see CHANGELOG.md for the full list, and its known
