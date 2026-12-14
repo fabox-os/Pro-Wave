@@ -1402,7 +1402,11 @@ impl App {
         if s.audio_rec.active() {
             redraw::next_frame(ctx);
         } else if s.audio_rec.listening() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            // Armed but not recording: nothing moves but the input meters, and only
+            // while somebody actually plays into them. A slow cadence keeps the
+            // armed state fresh without redrawing the whole window 30x a second
+            // for as long as a track stays armed (which can be the whole session).
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 
