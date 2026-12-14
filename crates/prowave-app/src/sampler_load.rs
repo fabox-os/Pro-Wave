@@ -84,18 +84,25 @@ impl Loader {
         if let Some(known) = self.cache.get(path) {
             return known.clone();
         }
-        let loaded = match read_sample(path) {
-            Ok(s) if self.frames + s.frames.len() <= MAX_TOTAL_FRAMES => {
-                self.frames += s.frames.len();
-                Some(Arc::new(s))
-            }
-            Ok(_) => {
-                tracing::warn!("sampler: {} would pass the memory limit", path.display());
-                None
-            }
-            Err(e) => {
-                tracing::warn!("sampler: {e}");
-                None
+        // At the cap there is nothing more to take: do not decode the remaining files
+        // (a sampled piano names hundreds) just to discard them.
+        let loaded = if self.frames >= MAX_TOTAL_FRAMES {
+            tracing::warn!("sampler: {} past the memory limit", path.display());
+            None
+        } else {
+            match read_sample(path) {
+                Ok(s) if self.frames + s.frames.len() <= MAX_TOTAL_FRAMES => {
+                    self.frames += s.frames.len();
+                    Some(Arc::new(s))
+                }
+                Ok(_) => {
+                    tracing::warn!("sampler: {} would pass the memory limit", path.display());
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!("sampler: {e}");
+                    None
+                }
             }
         };
         if loaded.is_none() {

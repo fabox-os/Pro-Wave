@@ -24,6 +24,8 @@
 //! ```
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,6 +39,9 @@ pub const MAX_REGIONS: usize = 65_536;
 
 /// The most opcodes one instrument may contain, across every section.
 pub const MAX_OPCODES: usize = 1_000_000;
+
+/// The most `#define` macros one instrument may name.
+const MAX_DEFINES: usize = 65_536;
 
 /// The longest sample path (relative to the instrument) a region may name.
 pub const MAX_SAMPLE_PATH: usize = 1024;
@@ -189,8 +194,11 @@ pub fn load(path: &Path) -> Result<Instrument, Error> {
     parse(&text)
 }
 
-/// Reads one SFZ file and splices in its `#include` lines, recursively. Includes must
-/// resolve (after canonicalization) inside `top_dir`, the top-level instrument folder.
+/// Reads one SFZ file and splices in its `#include` directives, recursively. Includes
+/// may appear anywhere on a line (kits write `<group> #include "vel.txt" lovel=1 ...`),
+/// not only on a line of their own, and the spliced text flows into the surrounding
+/// line. Includes must resolve (after canonicalization) inside `top_dir`, the
+/// top-level instrument folder.
 fn read_expanded(
     path: &Path,
     top_dir: &Path,
@@ -204,6 +212,17 @@ fn read_expanded(
             path.display()
         )));
     }
+    let text = read_file_text(path, budget)?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = expand_includes(&text, path, dir, top_dir, depth, budget)?;
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Reads one file as UTF-8 text within the shared size budget.
+fn read_file_text(path: &Path, budget: &mut usize) -> Result<String, Error> {
     let file =
         std::fs::File::open(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
     let mut bytes = Vec::new();
@@ -216,37 +235,117 @@ fn read_expanded(
         });
     }
     *budget -= bytes.len();
-    let text = String::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut out = String::new();
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix("#include") else {
-            out.push_str(line);
-            out.push('\n');
-            continue;
+    String::from_utf8(bytes).map_err(|_| Error::NotUtf8)
+}
+
+/// Splices the expanded text of every `#include` in `text` in place of the directive.
+fn expand_includes(
+    text: &str,
+    from_path: &Path,
+    dir: &Path,
+    top_dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<String, Error> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let Some(at) = find_include(rest) else {
+            out.push_str(rest);
+            break;
         };
-        if !rest.is_empty() && !rest.starts_with(|c: char| c.is_whitespace() || c == '"') {
-            // A different directive that merely starts with the same letters.
-            out.push_str(line);
-            out.push('\n');
-            continue;
+        out.push_str(&rest[..at]);
+        let after = rest[at + "#include".len()..].trim_start();
+        let (target, consumed) = include_target(after, from_path)?;
+        // Kits disagree: some write include paths from the including file's folder,
+        // others (Salamander) from the top-level instrument folder even inside files
+        // in subfolders. Try the including folder first, then the instrument root.
+        let relative = target.replace('\\', "/");
+        let mut canonical = None;
+        let mut first_error: Option<Error> = None;
+        for base in [dir, top_dir] {
+            let joined = base.join(&relative);
+            match std::fs::canonicalize(&joined) {
+                Ok(path) if path.starts_with(top_dir) => {
+                    canonical = Some(path);
+                    break;
+                }
+                Ok(_) => {
+                    first_error.get_or_insert(Error::BadSamplePath {
+                        sample: target.chars().take(120).collect(),
+                    });
+                }
+                Err(e) => {
+                    first_error.get_or_insert(Error::Io(format!("{}: {e}", joined.display())));
+                }
+            }
         }
-        let target = rest.trim().trim_matches('"');
-        if target.is_empty() {
-            return Err(Error::Io(format!("{}: empty #include", path.display())));
-        }
-        let joined = dir.join(target.replace('\\', "/"));
-        let canonical = std::fs::canonicalize(&joined)
-            .map_err(|e| Error::Io(format!("{}: {e}", joined.display())))?;
-        if !canonical.starts_with(top_dir) {
-            return Err(Error::BadSamplePath {
-                sample: target.chars().take(120).collect(),
-            });
-        }
+        let canonical = match canonical {
+            Some(path) => path,
+            None => match first_error {
+                Some(error) => return Err(error),
+                None => {
+                    return Err(Error::Io(format!(
+                        "{}: empty #include",
+                        from_path.display()
+                    )));
+                }
+            },
+        };
         out.push_str(&read_expanded(&canonical, top_dir, depth + 1, budget)?);
+        rest = &after[consumed..];
     }
     Ok(out)
+}
+
+/// The offset of the next `#include` directive outside quotes and `//` comments.
+fn find_include(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut in_quotes = false;
+    let mut in_comment = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => in_comment = false,
+            b'"' if !in_comment => in_quotes = !in_quotes,
+            b'/' if !in_comment && !in_quotes && bytes.get(i + 1) == Some(&b'/') => {
+                in_comment = true;
+            }
+            b'#' if !in_quotes && !in_comment && text[i..].starts_with("#include") => {
+                let after = &text[i + "#include".len()..];
+                if after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || c == '"') {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The path of an `#include` directive (quoted or bare) and how many bytes it spans.
+fn include_target<'a>(after: &'a str, from_path: &Path) -> Result<(&'a str, usize), Error> {
+    if let Some(quoted) = after.strip_prefix('"') {
+        return match quoted.find('"') {
+            Some(end) => Ok((&quoted[..end], end + 2)),
+            None => Err(Error::Io(format!(
+                "{}: unterminated #include path",
+                from_path.display()
+            ))),
+        };
+    }
+    let end = after
+        .find(|c: char| c.is_whitespace())
+        .unwrap_or(after.len());
+    let target = &after[..end];
+    if target.is_empty() {
+        return Err(Error::Io(format!(
+            "{}: empty #include",
+            from_path.display()
+        )));
+    }
+    Ok((target, end))
 }
 
 /// Reads an SFZ instrument from text already in memory.
@@ -264,16 +363,54 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Instrument, Error> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut parser = Parser::default();
+    let mut defines: HashMap<String, String> = HashMap::new();
     for line in text.lines() {
         let line = strip_comment(line).trim();
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(def) = line.strip_prefix("#define") {
+            // `#define $NAME value` (SFZ v2): the rest of the line is the value, and
+            // later `$NAME` occurrences — in opcode names and values alike — expand
+            // to it (`sample=A0$VEL.$EXT`, `offset_oncc$OFFSET=...`).
+            let def = def.trim_start();
+            if let Some(rest) = def.strip_prefix('$') {
+                if let Some((name, value)) = rest.split_once(|c: char| c.is_whitespace()) {
+                    if defines.len() < MAX_DEFINES {
+                        defines.insert(name.trim().to_string(), value.trim().to_string());
+                    }
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
             continue;
         }
         let tokens = tokenize(line)?;
         let mut i = 0;
         while i < tokens.len() {
-            let token = tokens[i].clone();
+            let raw = tokens[i].clone();
             i += 1;
+            if raw == "#define" {
+                // A #define spliced mid-line by an #include (kits glue them after
+                // `<group>`): the next two tokens are its name and its value. Only
+                // single-token values work here; line-leading #defines (handled
+                // above) may take the rest of the line.
+                if i + 1 < tokens.len() {
+                    let name_token = tokens[i].clone();
+                    let value = substitute_macros(&tokens[i + 1], &defines).into_owned();
+                    i += 2;
+                    if let Some(name) = name_token.strip_prefix('$') {
+                        if defines.len() < MAX_DEFINES {
+                            defines.insert(name.to_string(), value);
+                        }
+                    }
+                }
+                continue;
+            }
+            // Macros expand with the defines known when the token is reached, so a
+            // mid-line #define above affects the rest of its own line too.
+            let token = substitute_macros(&raw, &defines).into_owned();
             if token.starts_with('<') && token.ends_with('>') {
                 parser.begin(&token[1..token.len() - 1])?;
             } else if let Some((key, value)) = token.split_once('=') {
@@ -288,7 +425,7 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Instrument, Error> {
                         && !(tokens[i].starts_with('<') && tokens[i].ends_with('>'))
                     {
                         value.push(' ');
-                        value.push_str(&tokens[i]);
+                        value.push_str(&substitute_macros(&tokens[i], &defines));
                         i += 1;
                     }
                 }
@@ -678,6 +815,42 @@ fn normalize_sample_path(path: &str) -> Result<String, Error> {
         return Err(bad());
     }
     Ok(parts.join("/"))
+}
+
+/// Substitutes `#define`d macros (`$NAME`) in a line, in keys and values alike.
+/// Undefined names stay literal, and replacement text is not rescanned.
+fn substitute_macros<'a>(line: &'a str, defines: &HashMap<String, String>) -> Cow<'a, str> {
+    if defines.is_empty() || !line.contains('$') {
+        return Cow::Borrowed(line);
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '$' {
+            let mut j = i + 1;
+            while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                j += 1;
+            }
+            if j > i + 1 {
+                let name: String = chars[i + 1..j].iter().collect();
+                if let Some(value) = defines.get(&name) {
+                    out.push_str(value);
+                    changed = true;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 /// Removes a `//` comment, leaving `//` inside a quoted value alone.

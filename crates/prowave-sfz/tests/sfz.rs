@@ -365,3 +365,63 @@ fn unquoted_sample_paths_with_spaces_are_read_whole() {
         (10, 20)
     );
 }
+
+#[test]
+fn defines_substitute_in_opcode_names_and_values() {
+    // SFZ v2 kits name files and opcodes through macros: `sample=A0$VEL.$EXT`,
+    // `offset_oncc$OFFSET=$OFF01`, `sw_lokey=$NATURAL`.
+    let text = "#define $EXT flac\n\
+                #define $VEL v9\n\
+                #define $OFFSET 98\n\
+                #define $OFF01 481\n\
+                #define $NATURAL C0\n\
+                <region> sample=A0$VEL.$EXT offset_oncc$OFFSET=$OFF01 key=36\n\
+                <region> sample=B0$VEL.$EXT key=37\n";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions.len(), 2);
+    assert_eq!(instrument.regions[0].sample, "A0v9.flac");
+    assert_eq!(instrument.regions[1].sample, "B0v9.flac");
+    assert_eq!(instrument.regions[0].key_low, 36);
+
+    // An undefined macro stays literal rather than vanishing.
+    let text = "<region> sample=C1$NOPE.wav key=40";
+    let instrument = parse(text).expect("parse");
+    assert_eq!(instrument.regions[0].sample, "C1$NOPE.wav");
+}
+
+#[test]
+fn includes_mid_line_are_spliced_with_their_defines() {
+    // Salamander-style: `<group> #include "vel.txt" lovel=1 hivel=26 #include "region.txt"`,
+    // where the velocity file only defines macros the region file uses.
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("a temporary directory");
+    };
+    std::fs::write(
+        dir.path().join("vel.txt"),
+        "#define $VEL v1\n#define $EXT wav\n",
+    )
+    .expect("write vel");
+    std::fs::write(
+        dir.path().join("region.txt"),
+        "<region> sample=A0$VEL.$EXT lokey=21 hikey=22\n",
+    )
+    .expect("write region");
+    let main = dir.path().join("kit.sfz");
+    std::fs::write(
+        &main,
+        "<control> default_path=Samples/\n\
+         <group> #include \"vel.txt\" lovel=1 hivel=26 #include \"region.txt\"\n",
+    )
+    .expect("write main");
+    let instrument = load(&main).expect("load");
+    assert_eq!(instrument.regions.len(), 1);
+    assert_eq!(instrument.regions[0].sample, "Samples/A0v1.wav");
+    assert_eq!(
+        (
+            instrument.regions[0].vel_low,
+            instrument.regions[0].vel_high
+        ),
+        (1, 26),
+        "the group's velocity range, written after the first include, applies"
+    );
+}
