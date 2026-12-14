@@ -215,6 +215,12 @@ mod tests {
     #[test]
     fn the_listing_holds_every_entry_with_a_key() {
         let ctx = egui::Context::default();
+        // format_shortcut draws the macOS Command symbol from a font set, which only
+        // exists after the first frame (it panics before that on macOS).
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.label("prime fonts");
+        });
+        out.textures_delta.clear();
         let listed = listed(&ctx);
         assert!(listed.iter().any(|(l, _)| *l == "Join"));
         assert!(listed.iter().any(|(l, _)| *l == "Undo"));
