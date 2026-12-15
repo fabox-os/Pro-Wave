@@ -31,6 +31,7 @@ struct Drag {
     target: Target,
     start_y: f32,
     start: f32,
+    at: (f32, f32),
 }
 
 pub struct MixerView {
@@ -95,11 +96,14 @@ impl MixerView {
             target,
             start_y: f32::from(ev.position.y),
             start,
+            at: (f32::from(ev.position.x), f32::from(ev.position.y)),
         });
+        cx.notify();
     }
 
     fn drag_to(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(d) = &self.drag else { return };
+        let Some(d) = &mut self.drag else { return };
+        d.at = (f32::from(ev.position.x), f32::from(ev.position.y));
         let up = d.start_y - f32::from(ev.position.y);
         let fine = if ev.modifiers.shift { 0.2 } else { 1.0 };
         match d.target {
@@ -158,6 +162,35 @@ fn header(text: String) -> gpui::Div {
         .child(text)
 }
 
+impl MixerView {
+    fn drag_bubble(&self) -> Option<gpui::Div> {
+        let d = self.drag.as_ref()?;
+        let (name, value) = match d.target {
+            Target::Fader(i) => ("Volume", format!("{} dB", self.mixer.strips[i].db_text())),
+            Target::Pan(i) => ("Pan", self.mixer.strips[i].pan_text()),
+            Target::Send(i, n) => {
+                let db = self.mixer.strips[i].sends[n].as_ref()?.level_db;
+                ("Send", format!("{db:.1} dB"))
+            }
+        };
+        Some(
+            div()
+                .absolute()
+                .left(px(d.at.0 + 16.0))
+                .top(px(d.at.1 - 30.0))
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(0x8a_8a8a))
+                .bg(rgb(0x1e_1e1e))
+                .text_size(px(11.))
+                .text_color(rgb(TEXT))
+                .child(format!("{name}: {value}")),
+        )
+    }
+}
+
 impl Render for MixerView {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.mixer.strips.len();
@@ -183,8 +216,10 @@ impl Render for MixerView {
                 .text_color(rgb(TEXT))
                 .child(t)
         };
+        let bubble = self.drag_bubble();
         div()
             .size_full()
+            .relative()
             .flex()
             .bg(rgb(MIXER_BG))
             .text_color(rgb(TEXT))
@@ -240,5 +275,6 @@ impl Render for MixerView {
                     )
                     .child(div().p(px(6.)).child(row)),
             )
+            .children(bubble)
     }
 }
