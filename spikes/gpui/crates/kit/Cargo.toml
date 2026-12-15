@@ -1,0 +1,12 @@
+[package]
+name = "prowave-gpui-kit"
+description = "Shared GPUI controls for the Pro Wave spikes: theme, knob, fader, meter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+env_logger.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "prowave-gpui-mixer"
+description = "GPUI spike: Logic-style channel strips (inserts, sends, output, pan, fader, meters)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mixer"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+prowave-gpui-kit.workspace = true

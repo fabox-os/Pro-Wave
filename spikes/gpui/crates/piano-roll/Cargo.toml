@@ -1,0 +1,19 @@
+[package]
+name = "prowave-gpui-piano-roll"
+description = "GPUI spike: Logic-style piano roll (note grid, keyboard, velocity lane)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "piano-roll"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+prowave-gpui-kit.workspace = true
