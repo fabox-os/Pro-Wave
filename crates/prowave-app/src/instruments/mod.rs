@@ -16,6 +16,7 @@ mod quick_window;
 pub use quick_window::load as load_quick;
 mod record;
 mod sampler_window;
+pub mod sfz;
 mod synth_ui;
 pub mod waveform;
 mod zone_ui;

@@ -129,7 +129,7 @@ fn load_instrument(p: &mut Project, s: &mut UiState, ti: usize, path: &Path, ext
     } else {
         SamplerSource::Sfz(path.to_path_buf())
     };
-    super::set_sampler(p, ti, SamplerUse::new(source));
+    super::set_sampler(p, ti, super::sfz::new_sampler(source));
     s.instruments.editor.zone = None;
     s.instruments.editor.group = 0;
     s.instruments.error = None;

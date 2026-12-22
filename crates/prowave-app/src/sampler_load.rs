@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 use crate::instruments::mapping::{Group, Mapping, ZoneDef};
 use crate::instruments::quick::QuickDef;
+use crate::instruments::sfz;
 
 /// The most sample frames one instrument may load in all (8 bytes each: 256 MB).
 pub const MAX_TOTAL_FRAMES: usize = 32 * 1024 * 1024;
@@ -299,13 +300,19 @@ fn zone_of(def: &ZoneDef, group: &Group, sample: Arc<SampleData>) -> Zone {
 fn mapping_from_sfz(path: &Path) -> Result<Mapping, String> {
     let instrument = prowave_sfz::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let zones = instrument
+    // SFZ's built-in generators (`*sine`) name no file.
+    let regions: Vec<_> = instrument
         .regions
         .iter()
-        // SFZ's built-in generators (`*sine`) name no file.
         .filter(|r| !r.sample.starts_with('*'))
-        .map(|r| {
+        .collect();
+    let (groups, group_of) = sfz::groups(&regions);
+    let zones = regions
+        .iter()
+        .zip(group_of)
+        .map(|(r, group)| {
             let mut z = ZoneDef::new(dir.join(&r.sample));
+            z.group = group;
             z.key_low = r.key_low;
             z.key_high = r.key_high;
             z.vel_low = r.vel_low;
@@ -334,10 +341,7 @@ fn mapping_from_sfz(path: &Path) -> Result<Mapping, String> {
             z
         })
         .collect();
-    Ok(Mapping {
-        zones,
-        ..Mapping::default()
-    })
+    Ok(Mapping { groups, zones })
 }
 
 fn mapping_from_exs(path: &Path) -> Result<Mapping, String> {

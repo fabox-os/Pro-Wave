@@ -137,7 +137,7 @@ fn key_name(key: u8) -> String {
 
 /// Makes the track play the Sampler with `source`, and not a SoundFont or the Electric Piano.
 fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerSource) {
-    let sampler = crate::model::SamplerUse::new(source);
+    let sampler = crate::instruments::sfz::new_sampler(source);
     crate::instruments::set_sampler(p, ti, sampler);
 }
 
