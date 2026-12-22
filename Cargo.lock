@@ -3657,6 +3657,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-instruments"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+]
+
+[[package]]
 name = "prowave-ladspa"
 version = "0.1.0"
 dependencies = [
