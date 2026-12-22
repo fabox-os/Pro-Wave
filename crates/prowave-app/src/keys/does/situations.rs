@@ -356,6 +356,11 @@ fn live(p: &mut Project, s: &mut UiState) {
     p.live.quantize = crate::live::Quantize::Quarter;
     s.live.press(p, 1, 0);
     s.live.release(p);
+    s.live.rows[1].playing = Some((0, 0.0));
+    s.live.focus = 2;
+    if let Some(cell) = &mut p.tracks[1].live[2] {
+        cell.region.name = "Another loop".into();
+    }
     s.tracks.select_many(&[(0, 0), (1, 0)]);
     s.mixer.copied = Some(crate::mixer::CopiedStrip::of(&p.tracks[2]));
     s.library.loaded = Some((1, 0));

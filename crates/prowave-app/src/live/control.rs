@@ -49,6 +49,16 @@ pub struct Change {
     pub at: f64,
 }
 
+impl Row {
+    /// The cell waiting to start, as `playing` holds it.
+    pub(crate) fn queued_start(&self) -> Option<(u8, f64)> {
+        match self.queued {
+            Some(Queued::Start { scene, at }) => Some((scene, at)),
+            _ => None,
+        }
+    }
+}
+
 /// The state of the grid while the app runs.
 #[derive(Default)]
 pub struct State {
@@ -63,6 +73,10 @@ pub struct State {
     pub remix: Remix,
     /// A pad keeps its effect when the button is released.
     pub latch: bool,
+    /// The scene the key commands work on (the column lit in the grid).
+    pub focus: u8,
+    /// Cells drawn twice as wide.
+    pub wide: bool,
     /// Audio files being made ready for cells.
     pub(super) jobs: Vec<super::add::CellJob>,
     pub(super) feed: super::feed::Feed,

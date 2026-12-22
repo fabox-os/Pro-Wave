@@ -5,6 +5,7 @@
 //!
 //! View > Show Live Loops.
 mod add;
+pub(crate) mod cells;
 pub(crate) mod clips;
 pub(crate) mod control;
 pub(crate) mod doc;

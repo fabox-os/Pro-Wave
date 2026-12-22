@@ -169,6 +169,16 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
             (s.midi_panic, s.new_track.open, s.lists.clipboard.len()),
             &s.live.rows,
             &s.live.ops,
+            (s.live.open, s.live.focus, s.live.wide, s.live.recording()),
+            p.tracks
+                .iter()
+                .map(|t| {
+                    t.live
+                        .iter()
+                        .map(|c| c.as_ref().map(|c| c.region.name.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>(),
             s.tracks.normalize_jobs.len(),
         )
     );
