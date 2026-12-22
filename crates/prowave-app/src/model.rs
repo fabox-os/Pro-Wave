@@ -1276,6 +1276,8 @@ pub struct Project {
     /// Track > Show Master Track: the master strip under the tracks.
     pub show_master_track: bool,
     /// Parts hidden from every track header (Track > Configure Track Header). Empty: all shown.
+    /// Enable/Disable Groups: while set, no group moves its tracks together. Not saved.
+    pub groups_off: bool,
     pub header_hidden: Vec<HeaderPart>,
     /// The Smart Controls mapping of the Stereo Out, when the user made one.
     pub master_smart: Option<Box<crate::smart_layout::Layout>>,
@@ -1539,6 +1541,7 @@ impl Project {
             song_rev: 0,
             show_master_track: false,
             header_hidden: Vec::new(),
+            groups_off: false,
             master_smart: None,
             movie: None,
             tempo_ramp: false,
@@ -2506,7 +2509,7 @@ impl Project {
         let Some(g) = self.tracks.get(i).and_then(|t| t.group) else {
             return Vec::new();
         };
-        if !self.groups.get(g).is_some_and(attr) {
+        if self.groups_off || !self.groups.get(g).is_some_and(attr) {
             return Vec::new();
         }
         (0..self.tracks.len())

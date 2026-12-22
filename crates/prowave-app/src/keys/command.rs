@@ -1,5 +1,6 @@
 //! The list of every command: the menu entries, and the commands that are only keys.
-use super::actions;
+use super::{actions, cmds};
+use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
 use std::sync::OnceLock;
@@ -11,13 +12,25 @@ pub enum Scope {
     Global,
     /// On the Tracks area's regions and tracks: not while the pointer is over the Piano Roll.
     Tracks,
-    /// While the pointer is over the Piano Roll, which runs these itself.
+    /// While the Piano Roll has key focus. It runs its own `Action::Editor` commands.
     PianoRoll,
+    /// While the Score Editor has key focus.
+    Score,
+    /// While the Step Sequencer (the pattern editor) has key focus.
+    Steps,
+    /// While the Audio Track Editor has key focus.
+    AudioEditor,
+    /// While the Mixer has key focus.
+    Mixer,
+    /// While the List Editors have key focus.
+    EventList,
+    /// While the Step Input Keyboard is open.
+    StepInput,
 }
 
 impl Scope {
-    /// Whether one key cannot be two commands of these scopes. A Piano Roll key takes over the
-    /// same key elsewhere while the pointer is over the editor, which is not a conflict.
+    /// Whether one key cannot be two commands of these scopes. An editor's key takes over the
+    /// same key elsewhere while the editor has key focus, which is not a conflict.
     pub fn overlaps(self, other: Self) -> bool {
         self == other
             || matches!(
@@ -34,6 +47,17 @@ pub enum Action {
     Run(fn(&mut Project, &mut UiState)),
     /// The editor under the pointer does it.
     Editor,
+    /// One of a numbered family of commands, with its number.
+    Arg(fn(&mut Project, &mut UiState, u16), u16),
+}
+
+/// A key a command starts with.
+#[derive(Clone, Copy)]
+pub struct DefaultKey {
+    pub modifiers: egui::Modifiers,
+    pub key: egui::Key,
+    /// Logic's Control keys: only on a Mac, where Control is not the Command key.
+    pub mac_only: bool,
 }
 
 pub struct Command {
@@ -53,6 +77,19 @@ pub struct Command {
     pub in_text: bool,
     /// Runs while the Project Chooser or a dialog is open.
     pub in_dialogs: bool,
+    /// The text that fills the `{}` of `title`: a number or a note name, not translated.
+    pub arg: Option<&'static str>,
+    pub keys: [Option<DefaultKey>; 2],
+}
+
+impl Command {
+    /// The name the command is shown under.
+    pub fn name(&self) -> String {
+        match self.arg {
+            Some(arg) => trf(self.title, &[&arg]),
+            None => tr(self.title).to_string(),
+        }
+    }
 }
 
 const PIANO: &str = "Piano Roll";
@@ -122,6 +159,8 @@ fn menu_commands() -> Vec<Command> {
             repeats: REPEATING.contains(&label),
             in_text: label == "Chartroom",
             in_dialogs: menu == "File" || DIALOG_ENTRIES.contains(&label),
+            arg: None,
+            keys: [None; 2],
         });
     };
     for (menu, items) in crate::menus::MENUS {
@@ -158,6 +197,8 @@ fn extra(
         repeats: false,
         in_text: false,
         in_dialogs: false,
+        arg: None,
+        keys: [None; 2],
     }
 }
 
@@ -289,12 +330,12 @@ fn extra_commands() -> Vec<Command> {
         )),
         repeating(rg(
             "region.nudge_left",
-            "Move Region Left by a Beat",
+            "Nudge Region Position Left by Nudge Value",
             a::nudge_left,
         )),
         repeating(rg(
             "region.nudge_right",
-            "Move Region Right by a Beat",
+            "Nudge Region Position Right by Nudge Value",
             a::nudge_right,
         )),
         repeating(rg("region.next", "Select Next Region", a::next_region)),
@@ -345,6 +386,7 @@ pub fn commands() -> &'static [Command] {
     COMMANDS.get_or_init(|| {
         let mut all = menu_commands();
         all.extend(extra_commands());
+        cmds::all(&mut all);
         all
     })
 }

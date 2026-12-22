@@ -50,7 +50,7 @@ fn every_command_has_a_unique_id_and_a_translated_name() {
         }
     }
     // The count reported in the roadmap; change it on purpose.
-    assert!(commands().len() > 200, "{}", commands().len());
+    assert!(commands().len() >= 823, "{}", commands().len());
 }
 
 #[test]
@@ -187,4 +187,33 @@ fn the_default_keys_are_the_ones_the_menus_print() {
         Some(egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Z))
     );
     assert!(crate::menus::shortcut_of("Bounce and Join").is_none());
+}
+
+/// The built-in preset test sees only this system's keys: the Control keys of a Mac and the
+/// other systems' extra ones are checked here.
+#[test]
+fn no_two_commands_start_with_the_same_key_on_either_system() {
+    for mac in [true, false] {
+        let mut used: Vec<(&super::command::Command, egui::KeyboardShortcut)> = Vec::new();
+        let mut clashes = Vec::new();
+        for c in commands() {
+            for key in super::defaults::keys_on(c, mac) {
+                for (other, _) in used.iter().filter(|(o, k)| *k == key && o.id != c.id) {
+                    if other.scope.overlaps(c.scope) {
+                        clashes.push(format!("{mac} {key:?}: {} and {}", other.id, c.id));
+                    }
+                }
+                used.push((c, key));
+            }
+        }
+        assert!(clashes.is_empty(), "{clashes:#?}");
+    }
+}
+
+#[test]
+fn no_two_commands_of_a_section_have_the_same_name() {
+    let mut seen = std::collections::HashSet::new();
+    for c in commands() {
+        assert!(seen.insert((c.group, c.name())), "{} {}", c.group, c.name());
+    }
 }

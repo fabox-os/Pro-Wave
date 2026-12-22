@@ -13,7 +13,7 @@ pub(crate) type Shown = [bool; 6];
 /// with a movie has a use for.
 const FIRST: Shown = [true, true, false, true, true, true];
 
-fn shown(s: &UiState) -> Shown {
+pub(crate) fn shown(s: &UiState) -> Shown {
     [
         s.arrangement.shown,
         s.tracks.show_markers,
@@ -24,7 +24,10 @@ fn shown(s: &UiState) -> Shown {
     ]
 }
 
-fn set_shown(s: &mut UiState, [arrangement, marker, movie, chord, signature, tempo]: Shown) {
+pub(crate) fn set_shown(
+    s: &mut UiState,
+    [arrangement, marker, movie, chord, signature, tempo]: Shown,
+) {
     s.arrangement.shown = arrangement;
     s.tracks.show_markers = marker;
     s.movie.track_shown = movie;

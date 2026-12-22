@@ -254,29 +254,12 @@ pub fn octave_down(p: &mut Project, s: &mut UiState) {
     transpose(p, s, -12);
 }
 
-fn nudge(p: &mut Project, s: &UiState, direction: f64) {
-    let mut changed = false;
-    for (t, r) in s.tracks.selection() {
-        let Some(region) = p.tracks.get(t).and_then(|t| t.regions.get(r)) else {
-            continue;
-        };
-        let start = p.region_start_beats(region);
-        let moved = (start + direction * p.beat_unit_at(start)).max(0.0);
-        let bar = p.beats_to_bar(moved) as f32 + 1.0;
-        p.tracks[t].regions[r].start_bar = bar;
-        changed = true;
-    }
-    if changed {
-        p.song_rev += 1;
-    }
-}
-
 pub fn nudge_left(p: &mut Project, s: &mut UiState) {
-    nudge(p, s, -1.0);
+    super::cmds::nudge::position(p, s, -1.0);
 }
 
 pub fn nudge_right(p: &mut Project, s: &mut UiState) {
-    nudge(p, s, 1.0);
+    super::cmds::nudge::position(p, s, 1.0);
 }
 
 /// Selects the region after (or before) the selected one on its track, or the first (last) of

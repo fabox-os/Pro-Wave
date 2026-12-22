@@ -314,7 +314,7 @@ mod window_commands;
 
 use model::Project;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bottom {
     Mixer,
     PianoRoll,
@@ -1828,6 +1828,8 @@ impl eframe::App for App {
         automation::show(&ctx, p, s);
         menu_features::show_all(&ctx, p, s);
         keys::show(&ctx, s);
+        keys::naming::show(&ctx, p, s);
+        keys::step_input::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);

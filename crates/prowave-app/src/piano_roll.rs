@@ -182,6 +182,23 @@ impl Default for PianoView {
     }
 }
 
+impl PianoView {
+    #[cfg(test)]
+    pub(crate) fn set_fit(&mut self, fit: bool) {
+        self.fit = fit;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fits_next(&self) -> bool {
+        self.fit
+    }
+
+    /// Fits the region to the width of the editor on the next frame.
+    pub(crate) fn fit_next(&mut self) {
+        self.fit = true;
+    }
+}
+
 /// Starts, switches or stops the audition note; `pitch = None` releases.
 fn audition(
     out: &mut Vec<Audition>,

@@ -41,7 +41,7 @@ const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
 const REC_ON: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x30);
 const MON_ON: Color32 = Color32::from_rgb(0xe8, 0x8a, 0x2c);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Snap {
     Smart,
     Bar,
@@ -69,7 +69,7 @@ impl Snap {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DragMode {
     Overlap,
     NoOverlap,
@@ -79,14 +79,14 @@ pub enum DragMode {
 }
 
 impl DragMode {
-    const ALL: [DragMode; 5] = [
+    pub(crate) const ALL: [DragMode; 5] = [
         DragMode::Overlap,
         DragMode::NoOverlap,
         DragMode::XFade,
         DragMode::ShuffleR,
         DragMode::ShuffleL,
     ];
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             DragMode::Overlap => tr("Overlap"),
             DragMode::NoOverlap => tr("No Overlap"),

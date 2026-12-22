@@ -1,12 +1,13 @@
 //! Running the key commands of one frame.
 use super::command::{self, commands, Action, Command, Scope};
-use super::keymap;
+use super::{focus, keymap};
 use crate::model::Project;
 use crate::UiState;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 
-/// The key a press event carries. Command-C, X and V arrive as clipboard events.
-pub(super) fn key_of(e: &Event) -> Option<(Key, Modifiers, bool)> {
+/// The key a press event carries. Command-C, X and V arrive as clipboard events, which carry
+/// no modifiers: `held` are those down now.
+pub(super) fn key_of(e: &Event, held: Modifiers) -> Option<(Key, Modifiers, bool)> {
     match e {
         Event::Key {
             key,
@@ -15,10 +16,25 @@ pub(super) fn key_of(e: &Event) -> Option<(Key, Modifiers, bool)> {
             modifiers,
             ..
         } => Some((*key, *modifiers, *repeat)),
-        Event::Copy => Some((Key::C, Modifiers::COMMAND, false)),
-        Event::Cut => Some((Key::X, Modifiers::COMMAND, false)),
-        Event::Paste(_) => Some((Key::V, Modifiers::COMMAND, false)),
+        Event::Copy => Some((Key::C, with_command(held), false)),
+        Event::Cut => Some((Key::X, with_command(held), false)),
+        Event::Paste(_) => Some((Key::V, with_command(held), false)),
         _ => None,
+    }
+}
+
+/// Command with whatever else is held. A clipboard event sent without Command (the Copy and
+/// Paste keys of a keyboard) is Command alone.
+fn with_command(held: Modifiers) -> Modifiers {
+    if !held.command {
+        return Modifiers::COMMAND;
+    }
+    Modifiers {
+        ctrl: held.ctrl && held.mac_cmd,
+        mac_cmd: held.mac_cmd,
+        alt: held.alt,
+        shift: held.shift,
+        command: true,
     }
 }
 
@@ -43,6 +59,7 @@ fn command_for(
     frame: &Frame,
     (key, modifiers, repeat): (Key, Modifiers, bool),
 ) -> Option<&'static Command> {
+    let focus = focus::scope(p, s);
     let allowed = |c: &Command, k: &KeyboardShortcut| {
         (!frame.in_text || c.in_text)
             && (!frame.in_dialog || c.in_dialogs)
@@ -50,9 +67,10 @@ fn command_for(
             // With Musical Typing open the letter keys are notes.
             && !(s.typing.open && keymap::is_typing_key(k))
             && match c.scope {
-                Scope::PianoRoll => false,
                 Scope::Tracks => !s.piano_focus,
                 Scope::Global => true,
+                // The Piano Roll takes its own keys as it is drawn.
+                own => !matches!(c.action, Action::Editor) && focus == Some(own),
             }
     };
     let mut found: Vec<&'static Command> = keymap::with(|m| {
@@ -65,8 +83,12 @@ fn command_for(
             })
             .collect()
     });
-    // The Tracks area's own commands come before those that run anywhere.
-    found.sort_by_key(|c| c.scope != Scope::Tracks);
+    // The focused editor's commands come first, then the Tracks area's, then the rest.
+    found.sort_by_key(|c| match c.scope {
+        Scope::Global => 2,
+        Scope::Tracks => 1,
+        _ => 0,
+    });
     found
         .into_iter()
         .find(|c| !matches!(c.action, Action::Menu) || crate::menus::enabled(c.id, p, s))
@@ -98,6 +120,7 @@ fn run(ctx: &Context, c: &Command, p: &mut Project, s: &mut UiState) {
             }
         }
         Action::Run(f) => f(p, s),
+        Action::Arg(f, n) => f(p, s, n),
         Action::Editor => {}
     }
 }
@@ -109,15 +132,17 @@ pub fn dispatch(ctx: &Context, p: &mut Project, s: &mut UiState, in_text: bool) 
     if s.key_commands.is_learning() {
         return;
     }
-    let pressed: Vec<Event> = ctx.input(|i| {
-        i.events
+    let (pressed, held) = ctx.input(|i| {
+        let pressed: Vec<Event> = i
+            .events
             .iter()
-            .filter(|e| key_of(e).is_some())
+            .filter(|e| key_of(e, i.modifiers).is_some())
             .cloned()
-            .collect()
+            .collect();
+        (pressed, i.modifiers)
     });
     for event in pressed {
-        let Some(press) = key_of(&event) else {
+        let Some(press) = key_of(&event, held) else {
             continue;
         };
         let frame = Frame {
@@ -145,8 +170,9 @@ pub fn take(ui: &egui::Ui, id: &str) -> bool {
     let keys = keymap::with(|m| m.keys(c));
     let taken = ui.input_mut(|i| {
         let before = i.events.len();
+        let held = i.modifiers;
         i.events.retain(|e| {
-            !key_of(e).is_some_and(|(key, modifiers, repeat)| {
+            !key_of(e, held).is_some_and(|(key, modifiers, repeat)| {
                 (!repeat || c.repeats) && keys.iter().any(|s| keymap::matches(s, key, modifiers))
             })
         });

@@ -41,7 +41,7 @@ pub struct LaneView {
     pub shown: Option<LaneKind>,
     /// The tool in hand, as far as the lanes are concerned.
     pub tool: LaneTool,
-    selection: automation_select::State,
+    pub(crate) selection: automation_select::State,
     drag: Option<Held>,
 }
 

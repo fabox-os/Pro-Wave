@@ -40,6 +40,17 @@ enum Drag {
     },
 }
 
+impl State {
+    /// Selects the beats `from..=to` of `lane`, or nothing.
+    pub(crate) fn set_range(&mut self, range: Option<(LaneId, f64, f64)>) {
+        self.range = range;
+    }
+
+    pub(crate) fn range(&self) -> Option<(LaneId, f64, f64)> {
+        self.range
+    }
+}
+
 /// The curve that puts a stretch `share` of the way to its end value `t` of the way through
 /// its time (the inverse of the engine's bend).
 fn bend_for(t: f64, share: f64) -> f32 {

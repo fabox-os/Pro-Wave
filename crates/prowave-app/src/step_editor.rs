@@ -36,7 +36,7 @@ const PANEL_W: f32 = 330.0;
 
 /// What a click or drag in the pattern grid sets on a step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum EditMode {
+pub(crate) enum EditMode {
     /// Whether the step is on, and how hard.
     #[default]
     Velocity,
@@ -78,7 +78,7 @@ fn direction_name(d: Direction) -> &'static str {
 /// What the editors remember between frames.
 #[derive(Default)]
 pub struct StepView {
-    mode: EditMode,
+    pub(crate) mode: EditMode,
     gesture: Option<Gesture>,
     /// The pitch sounding because a row's name is held.
     held: Option<u8>,
@@ -481,6 +481,14 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
                 Stroke::new(b, Color32::from_gray(a)),
             );
         }
+    }
+    let at = s.key_commands.memory.step;
+    if s.key_commands.memory.focus == Some(crate::keys::command::Scope::Steps)
+        && at.row < pat.rows.len()
+        && at.step < steps
+    {
+        let ring = Stroke::new(1.5, Color32::WHITE);
+        g.rect_stroke(cell(at.row, at.step), 2.0, ring, egui::StrokeKind::Inside);
     }
     if let Some(k) = current {
         let x = grid.left() + k as f32 * cw;

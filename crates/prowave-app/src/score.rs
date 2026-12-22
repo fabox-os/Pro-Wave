@@ -484,7 +484,7 @@ pub struct ScoreView {
     /// The layout of the notes on show, and what it was made from.
     cache: Option<(u64, Arc<Written>)>,
     /// The note whose length is being edited, in region `.0`.
-    selected: Option<((usize, usize), usize)>,
+    pub(crate) selected: Option<((usize, usize), usize)>,
 }
 
 /// The written notes and rests and how they are engraved.

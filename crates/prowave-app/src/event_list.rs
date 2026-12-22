@@ -217,6 +217,24 @@ fn shown_events(p: &Project, s: &UiState) -> Vec<Event> {
     out
 }
 
+/// The events the commands work on: those shown that are not another region's.
+pub(crate) fn rows(p: &Project, s: &UiState) -> Vec<At> {
+    let shown = shown_events(p, s);
+    shown.iter().filter(|e| !e.dim).map(|e| e.at).collect()
+}
+
+impl ListView {
+    #[cfg(test)]
+    pub(crate) fn hidden_bits(&self) -> u8 {
+        self.hidden
+    }
+
+    /// Shows or hides the events of one type.
+    pub(crate) fn toggle_filter(&mut self, filter: Filter) {
+        self.hidden ^= filter.bit();
+    }
+}
+
 /// A position as minutes, seconds and thousandths.
 fn time_text(p: &Project, beats: f64) -> String {
     let ms = (p.tempo_map().seconds_at(beats) * 1000.0).round().max(0.0) as u64;
@@ -313,6 +331,7 @@ fn followed_scroll(scroll: f32, line_y: f32, view_h: f32, max_scroll: f32) -> f3
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     crate::sysex::window(ui.ctx(), p, s);
+    crate::keys::focus::clicked(ui, s, crate::keys::command::Scope::EventList);
     let area = ui.max_rect();
     let g = ui.painter_at(area);
     g.rect_filled(area, 0.0, BG);
