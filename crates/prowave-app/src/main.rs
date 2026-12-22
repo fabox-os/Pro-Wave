@@ -125,6 +125,8 @@ mod patches;
 mod pattern;
 mod pdf;
 mod performers;
+#[cfg(test)]
+mod phase2_tests;
 mod piano_color;
 mod piano_extras;
 mod piano_handles;
