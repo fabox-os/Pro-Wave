@@ -220,7 +220,8 @@ fn take(app: &mut App, arrived: Arrived, ctx: &egui::Context) {
             // What was stored counts as saved; later edits do not.
             app.saved = *content;
             app.saved.name = app.project.name.clone();
-            app.ui.status = Some(trf("saved a copy: {}", &[&name]));
+            // As on the desktop, a plain Save says nothing.
+            app.ui.status = None;
         }
         Arrived::Failed(e) => app.ui.status = Some(e),
     }

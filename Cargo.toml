@@ -13,3 +13,9 @@ codegen-units = 1
 strip = true
 panic = "abort"
 opt-level = 3
+
+# The browser build (`cargo xtask web`): quicker to link than `release`, and as fast enough.
+[profile.web]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
