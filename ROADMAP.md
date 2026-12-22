@@ -658,14 +658,14 @@ test of all the features above on Windows and macOS.
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
 
 ### Phase 5: Instruments - Part 1 (Weeks 31-40)
-- [ ] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS
-- [ ] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim
-- [ ] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip
-- [ ] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls)
+- [~] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS (2026-12-22: done and tested: the Sampler window with a key/velocity map (drag zones and their edges), groups, velocity layers, round robin, choke groups, a 12/24 dB low/high/band-pass filter, two LFOs, a second envelope, the ten-slot matrix, `.pwsampler` patches; SFZ import with its groups and its filter. Not done: EXS was only read from files built from the published reverse-engineered layout, not from one saved by Logic; its groups' volume and pan, filter, envelopes and matrix are not imported; SFZ LFO, pitch and filter envelope opcodes are not read)
+- [~] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim (2026-12-22: all of these are in the Quick Sampler window and tested, except that Record has not been tried with a real input device, and dropping was tested inside the app, not from a file manager)
+- [~] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip (2026-12-22: 48 pads in three banks; a pad has a sample with start/end, reverse, one-shot or gate, attack, release, filter, tune, level, pan, choke, mute, solo, up to four built-in effects and two bus sends. Not done: a pad has no Quick Sampler window of its own (no loop or slices), no plug-ins, and no channel strip in the Mixer)
+- [x] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls) (2026-12-22: eight pieces with two or three models each, level, pan, tune, damping and mute, four kits, four microphone levels, room size and overhead height. The sounds are synthesised by Pro Wave; they were not compared by ear with Logic's recorded kits)
 - [~] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise (2026-12-22: the synth is done, with its window and saved with the project. The preset requirement cannot be met: Apple's presets are not available to this project and must not be copied, and the parameters are Pro Wave's own, so no Logic preset loads or matches)
 - [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. The Library patches of these names still play synth sounds instead of loading them)
 - [x] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI (2026-12-22)
-- **DoD:** Load Sampler instrument, play with MIDI, patch saving
+- **DoD:** Load Sampler instrument, play with MIDI, patch saving (2026-12-22: met in tests: a saved patch loads again, and a MIDI region plays the loaded Sampler through the engine's offline render at the expected pitch. Not tried with a hardware MIDI keyboard or sound card)
 
 ### Phase 6: Instruments - Part 2 & FX Suite (Weeks 41-50)
 - [x] Sculpture: physical modeling (string model with Object, Material, Pick, etc.) (2026-12-22)
