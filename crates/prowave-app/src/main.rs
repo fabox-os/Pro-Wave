@@ -1926,13 +1926,15 @@ impl eframe::App for App {
         if std::mem::take(&mut self.ui.import_audio_cmd) {
             self.import_audio_file(&ctx);
         }
-        if std::mem::take(&mut self.ui.bounce_cmd) {
+        // A bounce waits for loops that are being matched to a new tempo or key.
+        let matched = !self.ui.browser.follow.busy();
+        if matched && std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
         }
-        if std::mem::take(&mut self.ui.bounce_region_cmd) {
+        if matched && std::mem::take(&mut self.ui.bounce_region_cmd) {
             self.bounce_region_in_place();
         }
-        if std::mem::take(&mut self.ui.bounce_join_cmd) {
+        if matched && std::mem::take(&mut self.ui.bounce_join_cmd) {
             self.bounce_and_join();
         }
         if std::mem::take(&mut self.ui.open_band_cmd) {

@@ -5,6 +5,9 @@ pub(crate) mod doc;
 mod drag;
 mod factory;
 mod follow;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod follow_tests;
 pub(crate) mod link;
 mod notes;
 mod place;
@@ -19,3 +22,10 @@ pub(crate) use factory::write_all as write_factory_loops;
 pub(crate) use follow::FollowState;
 pub(crate) use place::loops_dir;
 pub use place::{add, poll, Job, Target};
+
+/// Whether region `r` is an audio loop that follows the project.
+pub(crate) fn follows(r: &crate::model::Region) -> bool {
+    r.audio
+        .as_ref()
+        .is_some_and(|a| a.follow.is_some() && a.flex.is_none())
+}

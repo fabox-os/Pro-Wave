@@ -179,9 +179,15 @@ impl Change {
 
     /// A number that changes with anything that changes the copy.
     pub fn hash_into(&self, hash: &mut impl Hasher) {
-        for &(src, dst) in &self.map {
-            src.to_bits().hash(hash);
-            dst.to_bits().hash(hash);
+        // Rounded, so that the same tempo reached from another place is the same number.
+        let round = |x: f64| (x * 1e5).round() as i64;
+        match self.uniform_ratio() {
+            Some(ratio) => round(ratio).hash(hash),
+            None => {
+                for &(src, dst) in &self.map {
+                    (round(src), round(dst)).hash(hash);
+                }
+            }
         }
         self.semitones.hash(hash);
         self.percussive.hash(hash);

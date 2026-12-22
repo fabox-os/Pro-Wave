@@ -676,7 +676,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         let columns = crate::region_midi::Columns { left, vx, vw };
         let swung = midi && params.quantize.is_some();
         crate::region_midi::swing_row(ui, &g, &columns, &mut y, &mut params.midi, swung);
-        label(&g, left, y, tr("Transpose:"), midi);
+        // A loop that follows the project can be transposed like a MIDI region.
+        let pitched =
+            midi || sel.is_some_and(|(t, r)| crate::loops::follows(&p.tracks[t].regions[r]));
+        label(&g, left, y, tr("Transpose:"), pitched);
         let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
         if let Some(v) = drag_value(
             ui,
@@ -687,7 +690,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             (-96, 96),
             0,
             signed(params.transpose as i32),
-            midi,
+            pitched,
         ) {
             params.transpose = v as i8;
         }
