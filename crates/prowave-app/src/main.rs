@@ -152,6 +152,7 @@ mod project_assets;
 mod project_io;
 mod project_settings;
 mod prompts;
+mod quick_access;
 mod recent_files;
 mod recorder;
 mod redraw;
@@ -322,6 +323,8 @@ pub struct UiState {
     pub audio_prefs: audio_prefs::AudioPrefs,
     /// Low Latency Mode, as the control bar and Project Settings set it.
     pub low_latency: low_latency::LowLatency,
+    /// The controller of Mix > Automation Quick Access.
+    pub(crate) quick_access: quick_access::QuickAccess,
     /// A new output choice from Project Settings > Audio, carried out by `App` after the window.
     pub audio_request: Option<audio_prefs::AudioPrefs>,
     /// The output devices and the buffer sizes the chosen device takes, read when the Audio
@@ -525,6 +528,7 @@ impl UiState {
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
             low_latency: low_latency::LowLatency::default(),
+            quick_access: quick_access::QuickAccess::default(),
             audio_request: None,
             audio_devices: Vec::new(),
             audio_buffer_range: None,
@@ -1408,8 +1412,17 @@ impl App {
     /// them into the new region.
     fn play_and_record_midi(&mut self, ctx: &egui::Context) {
         let mut input = Vec::new();
+        let mut controllers = Vec::new();
         if let Some(midi) = self.midi.as_mut() {
             midi.poll(&mut input);
+            midi.poll_controllers(&mut controllers);
+        }
+        let now = std::time::Instant::now();
+        self.ui
+            .quick_access
+            .update(&mut self.project, &controllers, now);
+        if self.ui.quick_access.holding() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         // The computer keyboard, when Musical Typing is on, makes the same live notes.
         self.ui.typing.read_keys(ctx);
@@ -2534,6 +2547,7 @@ fn main() -> eframe::Result {
                 ui: UiState {
                     audio_prefs: prefs,
                     low_latency: low_latency::LowLatency::load(),
+                    quick_access: quick_access::QuickAccess::load(),
                     ..UiState::new()
                 },
                 sync,

@@ -2,6 +2,7 @@
 //! port) and turns its note messages into [`LiveNote`]s for the app to play and record.
 //! Without a MIDI device nothing happens; the app looks again every few seconds.
 
+use crate::quick_access::{controller, Controller};
 use crate::recorder::LiveNote;
 use midir::{MidiInput, MidiInputConnection};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
@@ -20,6 +21,8 @@ pub struct MidiIn {
     preferred: Option<String>,
     tx: SyncSender<LiveNote>,
     rx: Receiver<LiveNote>,
+    /// Control Changes, for Automation Quick Access.
+    controllers: (SyncSender<Controller>, Receiver<Controller>),
     last_try: Option<Instant>,
 }
 
@@ -116,6 +119,7 @@ impl MidiIn {
             preferred: None,
             tx,
             rx,
+            controllers: sync_channel(1024),
             last_try: None,
         };
         midi.connect();
@@ -173,6 +177,7 @@ impl MidiIn {
         };
         let (port, name) = (&ports[index], names[index].clone());
         let tx = self.tx.clone();
+        let controllers = self.controllers.0.clone();
         let seen_as = name.clone();
         let mut zones = prowave_midi::mpe::Detector::default();
         match input.connect(
@@ -193,6 +198,9 @@ impl MidiIn {
                         });
                     }
                 }
+                if let Some(control) = controller(msg) {
+                    let _ = controllers.try_send(control);
+                }
             },
             (),
         ) {
@@ -202,6 +210,13 @@ impl MidiIn {
                 self.port = Some(name);
             }
             Err(e) => tracing::warn!("cannot open MIDI input {name}: {e}"),
+        }
+    }
+
+    /// Appends the Control Changes received since the last call to `out`.
+    pub fn poll_controllers(&mut self, out: &mut Vec<Controller>) {
+        while let Ok(control) = self.controllers.1.try_recv() {
+            out.push(control);
         }
     }
 

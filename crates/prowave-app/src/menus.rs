@@ -250,6 +250,7 @@ const MIX: &[&str] = &[
     "Create Automation",
     "Convert Automation",
     "Delete Automation",
+    "Automation Quick Access…",
     "-",
     "Group",
     "Edit Groups…",
@@ -1469,6 +1470,7 @@ mod tests {
                         s.show_key_commands,
                         s.control_on,
                         s.capstone.open,
+                        s.quick_access.open,
                         (
                             s.tidegauge.open,
                             s.chartroom.open,
