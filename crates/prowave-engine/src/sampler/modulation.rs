@@ -1,16 +1,16 @@
-//! The LFOs, the second envelope and the modulation matrix: what each source reads and how the
+//! The LFOs, the modulation envelopes and the modulation matrix: what each source reads and how the
 //! ten slots add up into one amount per destination.
 
 use std::f32::consts::TAU;
 
-use super::settings::{LfoShape, ModDest, ModSource, SamplerSettings};
+use super::settings::{EnvSettings, LfoShape, ModDest, ModSource, SamplerSettings};
 
 /// Frames between two updates of the modulation (and of the filter).
 pub(crate) const CONTROL: u32 = 16;
 
 /// The number of sources and destinations, for the value tables.
-pub(crate) const SOURCES: usize = 10;
-pub(crate) const DESTS: usize = 9;
+pub(crate) const SOURCES: usize = 12;
+pub(crate) const DESTS: usize = 10;
 
 fn source_index(s: ModSource) -> usize {
     s as usize
@@ -48,6 +48,7 @@ impl Sources {
             ModSource::None => 1.0,
             ModSource::Lfo1
             | ModSource::Lfo2
+            | ModSource::Lfo3
             | ModSource::Key
             | ModSource::PitchBend
             | ModSource::Random => (v + 1.0) * 0.5,
@@ -114,24 +115,28 @@ pub(crate) fn random(state: &mut u32) -> f32 {
     (x as f32 / u32::MAX as f32) * 2.0 - 1.0
 }
 
-/// The second envelope (attack, decay, sustain, release), stepped once per control block.
+/// A modulation envelope (attack, hold, decay, sustain, release), stepped once per control
+/// block.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ModEnv {
     pub(crate) level: f32,
+    /// Seconds spent at the top so far.
+    held: f32,
     decaying: bool,
 }
 
 impl ModEnv {
-    /// Moves the envelope on by `dt` seconds and returns its level.
-    pub(crate) fn step(&mut self, settings: &SamplerSettings, released: bool, dt: f32) -> f32 {
-        let e = &settings.env2;
+    /// Moves the envelope `e` on by `dt` seconds and returns its level.
+    pub(crate) fn step(&mut self, e: &EnvSettings, released: bool, dt: f32) -> f32 {
         if released {
             // A 60 dB fall over the release time.
             self.level *= (-6.9078 * dt / e.release.max(0.001)).exp();
         } else if !self.decaying {
-            self.level += dt / e.attack.max(0.0005);
-            if self.level >= 1.0 {
-                self.level = 1.0;
+            if self.level < 1.0 {
+                self.level = (self.level + dt / e.attack.max(0.0005)).min(1.0);
+            } else if self.held < e.hold {
+                self.held += dt;
+            } else {
                 self.decaying = true;
             }
         } else {

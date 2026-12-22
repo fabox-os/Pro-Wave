@@ -2,7 +2,7 @@
 //! is what the zone editor changes and what a patch or project saves; the engine's zones are
 //! built from it (`sampler_load`).
 
-use prowave_engine::sampler::{LoopMode, MAX_ZONES};
+use prowave_engine::sampler::{CcRange, LoopMode, MAX_ZONES};
 use std::path::{Path, PathBuf};
 
 /// The most groups an instrument keeps.
@@ -66,6 +66,8 @@ pub struct ZoneDef {
     pub seq_position: u8,
     pub choke: u32,
     pub off_by: u32,
+    /// Only sounds while a controller is in this range (64 is the sustain pedal).
+    pub cc: Option<CcRange>,
 }
 
 impl ZoneDef {
@@ -98,6 +100,7 @@ impl ZoneDef {
             seq_position: 1,
             choke: 0,
             off_by: 0,
+            cc: None,
         }
     }
 
@@ -120,6 +123,12 @@ impl ZoneDef {
             std::mem::swap(&mut self.vel_low, &mut self.vel_high);
         }
         self.root_key = key(self.root_key);
+        if let Some(cc) = &mut self.cc {
+            (cc.number, cc.low, cc.high) = (key(cc.number), key(cc.low), key(cc.high));
+            if cc.high < cc.low {
+                std::mem::swap(&mut cc.low, &mut cc.high);
+            }
+        }
         self.group = self.group.min(groups.saturating_sub(1));
         let f = |v: &mut f32, lo: f32, hi: f32, d: f32| {
             *v = if v.is_finite() { v.clamp(lo, hi) } else { d };
@@ -265,8 +274,8 @@ impl Mapping {
             return Vec::new();
         };
         let same = |o: &ZoneDef| {
-            (o.key_low, o.key_high, o.vel_low, o.vel_high, o.group)
-                == (z.key_low, z.key_high, z.vel_low, z.vel_high, z.group)
+            (o.key_low, o.key_high, o.vel_low, o.vel_high, o.group, o.cc)
+                == (z.key_low, z.key_high, z.vel_low, z.vel_high, z.group, z.cc)
         };
         (0..self.zones.len())
             .filter(|&k| same(&self.zones[k]))

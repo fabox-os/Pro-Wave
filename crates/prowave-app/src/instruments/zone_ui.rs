@@ -3,7 +3,7 @@
 //! robin takes.
 
 use egui::{Color32, Ui};
-use prowave_engine::sampler::LoopMode;
+use prowave_engine::sampler::{CcRange, LoopMode};
 
 use super::common::{pick_audio, pick_audio_files, slider};
 use super::map_view;
@@ -320,6 +320,9 @@ fn playback(ui: &mut Ui, z: &mut ZoneDef) {
                 ui.add(egui::DragValue::new(&mut z.seq_length).range(1..=32));
             });
             ui.end_row();
+            ui.label(tr("Controller"));
+            ui.horizontal(|ui| controller(ui, z));
+            ui.end_row();
             ui.label(tr("Choke Group"));
             ui.add(egui::DragValue::new(&mut z.choke));
             ui.end_row();
@@ -345,4 +348,26 @@ fn envelope(ui: &mut Ui, z: &mut ZoneDef) {
                 ui.end_row();
             }
         });
+}
+
+/// The controller range the zone needs to sound (the sustain pedal is 64).
+fn controller(ui: &mut Ui, z: &mut ZoneDef) {
+    let mut on = z.cc.is_some();
+    if ui.checkbox(&mut on, "").changed() {
+        z.cc = on.then_some(CcRange {
+            number: 64,
+            low: 64,
+            high: 127,
+        });
+    }
+    let Some(cc) = &mut z.cc else {
+        return;
+    };
+    ui.add(
+        egui::DragValue::new(&mut cc.number)
+            .range(0..=127)
+            .prefix("CC "),
+    );
+    ui.add(egui::DragValue::new(&mut cc.low).range(0..=127));
+    ui.add(egui::DragValue::new(&mut cc.high).range(0..=127));
 }

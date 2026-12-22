@@ -7,7 +7,8 @@ use std::sync::Arc;
 use prowave_engine::drum_machine::{PadKind, PadSend, PadSettings, PAD_SENDS};
 use prowave_engine::drumkit::{KitSettings, PieceSettings};
 use prowave_engine::sampler::{
-    FilterMode, LfoShape, LoopMode, ModDest, ModSlot, ModSource, SamplerSettings,
+    CcRange, EnvSettings, FilterMode, LfoShape, LoopMode, ModDest, ModSlot, ModSource,
+    SamplerSettings,
 };
 use prowave_project::{
     DrumsDoc, KitDoc, LfoDoc, MappingDoc, ModSlotDoc, PadDoc, PadSendDoc, PieceDoc, QuickDoc,
@@ -24,6 +25,16 @@ fn path_string(p: &std::path::Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// An envelope as the file lists it: attack, decay, sustain and release.
+fn stages(e: &EnvSettings) -> [f32; 4] {
+    [e.attack, e.decay, e.sustain, e.release]
+}
+
+fn set_stages(e: &mut EnvSettings, stages: [f32; 4], hold: f32) {
+    [e.attack, e.decay, e.sustain, e.release] = stages;
+    e.hold = hold;
+}
+
 fn settings_doc(s: &SamplerSettings) -> SamplerSettingsDoc {
     SamplerSettingsDoc {
         filter_on: s.filter.on,
@@ -32,7 +43,9 @@ fn settings_doc(s: &SamplerSettings) -> SamplerSettingsDoc {
         cutoff_hz: s.filter.cutoff_hz,
         resonance: s.filter.resonance,
         key_track: s.filter.key_track,
-        env2: [s.env2.attack, s.env2.decay, s.env2.sustain, s.env2.release],
+        env2: stages(&s.env2),
+        env3: Some(stages(&s.env3)),
+        holds: [s.env2.hold, s.env3.hold],
         lfos: s
             .lfos
             .iter()
@@ -67,7 +80,10 @@ fn settings_of(d: &SamplerSettingsDoc) -> SamplerSettings {
     s.filter.cutoff_hz = d.cutoff_hz;
     s.filter.resonance = d.resonance;
     s.filter.key_track = d.key_track;
-    [s.env2.attack, s.env2.decay, s.env2.sustain, s.env2.release] = d.env2;
+    set_stages(&mut s.env2, d.env2, d.holds[0]);
+    if let Some(env3) = d.env3 {
+        set_stages(&mut s.env3, env3, d.holds[1]);
+    }
     for (lfo, l) in s.lfos.iter_mut().zip(&d.lfos) {
         lfo.shape = LfoShape::from_name(&l.shape).unwrap_or_default();
         lfo.rate_hz = l.rate_hz;
@@ -143,6 +159,7 @@ pub fn mapping_doc(m: &Mapping) -> MappingDoc {
                 seq_position: z.seq_position,
                 choke: z.choke,
                 off_by: z.off_by,
+                cc: z.cc.map(|c| [c.number, c.low, c.high]),
             })
             .collect(),
     }
@@ -197,6 +214,9 @@ pub fn mapping_of(d: &MappingDoc) -> Mapping {
                 seq_position: z.seq_position,
                 choke: z.choke,
                 off_by: z.off_by,
+                cc: z
+                    .cc
+                    .map(|[number, low, high]| CcRange { number, low, high }),
             })
             .collect(),
     };
@@ -314,6 +334,9 @@ pub fn drums_doc(d: &DrumsUse) -> DrumsDoc {
                     end: s.end,
                     reverse: s.reverse,
                     gate: s.gate,
+                    looped: s.looped,
+                    loop_start: s.loop_start,
+                    loop_end: s.loop_end,
                     attack_ms: s.attack_ms,
                     release_ms: s.release_ms,
                     filter: s.filter.map_or_else(String::new, |f| f.name().into()),
@@ -367,6 +390,9 @@ pub fn drums_of(d: &DrumsDoc) -> DrumsUse {
             end: saved.end,
             reverse: saved.reverse,
             gate: saved.gate,
+            looped: saved.looped,
+            loop_start: saved.loop_start,
+            loop_end: saved.loop_end,
             attack_ms: saved.attack_ms,
             release_ms: saved.release_ms,
             filter: FilterMode::from_name(&saved.filter),
@@ -385,7 +411,6 @@ pub fn drums_of(d: &DrumsDoc) -> DrumsUse {
             .map(PathBuf::from);
         pad.inserts = crate::project_io::inserts_from_fx_docs(&saved.inserts)
             .into_iter()
-            .filter(|i| i.plugin.is_none() && i.hosted == 0)
             .take(MAX_PAD_INSERTS)
             .collect();
     }

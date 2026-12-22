@@ -1287,7 +1287,7 @@ fn slot_menu_items(fx: Insert, k: usize, count: usize) -> Vec<Item<InsertAct>> {
 
 /// A new effect for a picker choice: one of Pro Wave's own, or a hosted plug-in, which joins
 /// the session's rack (`crate::hosted_plugins`).
-fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
+pub(crate) fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
     match pick {
         crate::plugin_picker::Pick::Effect(kind) => Insert::new(kind),
         crate::plugin_picker::Pick::Plugin(id) => Insert::new_plugin(id),
@@ -2798,9 +2798,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 
     // Which strips, in order.
     let keys = strip_keys(p, v);
+    let columns = pad_strips::columns(p, &keys, &s.instruments.pad_stacks);
 
     let strip_w = if v.wide { 96.0 } else { 80.0 };
-    let total_w = keys.len() as f32 * (strip_w + GAP);
+    let total_w = columns.len() as f32 * (strip_w + GAP);
     if ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|pt| strips_area.contains(pt))
@@ -2813,7 +2814,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
     let r = rows(
         body.top(),
-        fx_rows_for(p, &keys),
+        fx_rows_for(p, &keys).max(pad_strips::fx_rows(p, &columns)),
         send_rows_for(p, &keys),
         true,
     );
@@ -2844,8 +2845,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     label_at(r.db, 14.0, "dB");
 
     let gs = ui.painter_at(strips_area);
-    for (n, key) in keys.iter().enumerate() {
-        let x = strips_area.left() + 4.0 + n as f32 * (strip_w + GAP) - v.scroll_x;
+    for (n, column) in columns.iter().enumerate() {
+        let x = strips_area.left() + 4.0 + n as f32 * (strip_w + GAP) - s.mixer.scroll_x;
         let strip = Rect::from_min_max(
             pos2(x, body.top() + 2.0),
             pos2(x + strip_w, body.bottom() - 2.0),
@@ -2853,20 +2854,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         if strip.right() < strips_area.left() || strip.left() > strips_area.right() {
             continue;
         }
-        channel_strip(
-            ui,
-            &gs,
-            strip,
-            *key,
-            p,
-            v,
-            meters,
-            &r,
-            "mixer",
-            NameStyle::Coloured,
-        );
+        match *column {
+            pad_strips::Column::Strip(key) => {
+                let v = &mut s.mixer;
+                let name = NameStyle::Coloured;
+                channel_strip(ui, &gs, strip, key, p, v, meters, &r, "mixer", name);
+                pad_strips::disclosure(ui, &gs, strip, key, p, s, &r);
+            }
+            pad_strips::Column::Pad(t, pad) => {
+                pad_strips::strip(ui, &gs, strip, p, s, (t, pad), &r)
+            }
+        }
     }
-    if std::mem::take(&mut v.midi_fx_asked) {
+    if std::mem::take(&mut s.mixer.midi_fx_asked) {
         s.show_midi_fx = true;
     }
     // A click on a strip selects it alone.
@@ -2874,6 +2874,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         s.tracks.track_extra.clear();
     }
 }
+
+mod pad_strips;
 
 #[cfg(test)]
 mod tests {

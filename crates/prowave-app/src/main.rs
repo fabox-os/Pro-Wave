@@ -49,6 +49,7 @@ mod deepwater_ui;
 mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
+mod drum_pad_fx;
 mod drum_pad_ui;
 mod drummers;
 mod ebbtide;
@@ -1717,17 +1718,9 @@ impl eframe::App for App {
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(&ctx, &mut self.project, &mut self.ui);
         }
-        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect()
-        });
-        for path in dropped {
-            if !instruments::drop_file(&mut self.project, &mut self.ui, &path) {
-                self.import(&path, &ctx);
-            }
+        // Files an open instrument window takes go into it; the others are imported.
+        for path in instruments::take_drops(&ctx, &mut self.project, &mut self.ui) {
+            self.import(&path, &ctx);
         }
         let panic = std::mem::take(&mut self.ui.midi_panic);
         if let Some(out) = self.midi_out.as_mut() {

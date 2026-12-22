@@ -18,6 +18,15 @@ pub enum LoopMode {
     Sustain,
 }
 
+/// A controller's range a zone needs to sound (Logic: a group's "Enable by Control"; 64 is the
+/// sustain pedal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CcRange {
+    pub number: u8,
+    pub low: u8,
+    pub high: u8,
+}
+
 /// One playable zone: a sample and what selects and shapes it.
 #[derive(Clone, Debug)]
 pub struct Zone {
@@ -57,6 +66,8 @@ pub struct Zone {
     pub off_by: u32,
     /// Added to the filter's cutoff for this zone, in octaves (the group's filter offset).
     pub cutoff_oct: f32,
+    /// Only sounds when the controller is in this range as the note starts.
+    pub cc: Option<CcRange>,
 }
 
 impl Zone {
@@ -90,6 +101,7 @@ impl Zone {
             group: 0,
             off_by: 0,
             cutoff_oct: 0.0,
+            cc: None,
         }
     }
 

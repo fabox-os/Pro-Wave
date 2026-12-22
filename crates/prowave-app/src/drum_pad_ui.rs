@@ -1,16 +1,18 @@
-//! The selected pad of the Drum Machine window: its sound's Quick Sampler section (waveform,
-//! trim, reverse, one shot or gate, envelope and filter) and its channel strip (mute, solo,
-//! inserts and sends).
+//! The selected pad of the Drum Machine window: its sound (waveform and trim, one shot or gate
+//! with a loop, envelope and filter; the Quick Sampler window has the same on a larger view) and
+//! its channel strip (mute, solo, inserts and sends).
 
 use egui::{vec2, Color32, Ui};
 use prowave_engine::drum_machine::{PadKind, PadSettings, PAD_SENDS};
 use prowave_engine::sampler::FilterMode;
-use prowave_engine::{FxKind, MAX_BUSES};
+use prowave_engine::MAX_BUSES;
 
 use crate::drum_kit::{PadUse, MAX_PAD_INSERTS};
+use crate::drum_pad_fx;
 use crate::i18n::{tr, trf};
 use crate::instruments::common::slider;
 use crate::instruments::waveform;
+use crate::mixer::MixerView;
 use crate::model::Insert;
 use crate::UiState;
 
@@ -89,6 +91,7 @@ pub fn playback(ui: &mut Ui, st: &mut PadSettings) {
                     ui.selectable_value(&mut st.gate, false, tr("One Shot"));
                     ui.selectable_value(&mut st.gate, true, tr("Gate"));
                     ui.checkbox(&mut st.reverse, tr("Reverse"));
+                    ui.add_enabled(st.gate, egui::Checkbox::new(&mut st.looped, tr("Loop")));
                 });
                 ui.end_row();
             }
@@ -133,14 +136,14 @@ pub fn playback(ui: &mut Ui, st: &mut PadSettings) {
 }
 
 /// The pad's channel strip.
-pub fn strip(ui: &mut Ui, pad: &mut PadUse) {
+pub fn strip(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, pad: &mut PadUse) {
     let st = &mut pad.settings;
     ui.horizontal(|ui| {
         ui.toggle_value(&mut st.mute, tr("Mute"));
         ui.toggle_value(&mut st.solo, tr("Solo"));
     });
     ui.strong(tr("Audio FX"));
-    inserts(ui, &mut pad.inserts);
+    inserts(ui, s, ti, index, &mut pad.inserts);
     ui.strong(tr("Sends"));
     egui::Grid::new("drum_pad_sends")
         .num_columns(2)
@@ -170,59 +173,53 @@ pub fn strip(ui: &mut Ui, pad: &mut PadUse) {
         });
 }
 
-/// The effects the pad's strip can hold.
-fn kinds() -> impl Iterator<Item = FxKind> {
-    FxKind::ALL.into_iter().filter(|&k| k != FxKind::Plugin)
-}
-
-fn inserts(ui: &mut Ui, inserts: &mut Vec<Insert>) {
+/// The strip's effects: each with its power switch, its name (which opens its window) and a
+/// remove button, and a button that opens the plug-in menu to add one.
+fn inserts(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, inserts: &mut Vec<Insert>) {
     let mut remove = None;
-    for (i, insert) in inserts.iter_mut().enumerate() {
+    for (slot, insert) in inserts.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             let mut on = !insert.bypass;
             ui.checkbox(&mut on, "");
             insert.bypass = !on;
-            egui::CollapsingHeader::new(insert.kind.name())
-                .id_salt(("drum_pad_insert", i))
-                .show(ui, |ui| {
-                    egui::Grid::new(("drum_pad_insert_params", i))
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            for (info, value) in
-                                insert.kind.params().iter().zip(insert.params.iter_mut())
-                            {
-                                let suffix = format!(" {}", info.unit);
-                                slider(
-                                    ui,
-                                    info.name,
-                                    value,
-                                    info.min..=info.max,
-                                    &suffix,
-                                    info.log,
-                                );
-                            }
-                        });
-                });
+            if ui.button(insert.label()).clicked() {
+                drum_pad_fx::open(
+                    s,
+                    drum_pad_fx::Target {
+                        track: ti,
+                        pad: index,
+                        slot,
+                    },
+                );
+            }
             if ui.small_button("✕").clicked() {
-                remove = Some(i);
+                remove = Some(slot);
             }
         });
     }
-    if let Some(i) = remove {
-        inserts.remove(i);
+    if let Some(slot) = remove {
+        inserts.remove(slot);
+        s.instruments.pad_fx = None;
     }
     if inserts.len() < MAX_PAD_INSERTS {
-        ui.menu_button(tr("Add Effect"), |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(300.0)
-                .show(ui, |ui| {
-                    for kind in kinds() {
-                        if ui.button(kind.name()).clicked() {
-                            inserts.push(Insert::new(kind));
-                            ui.close();
-                        }
-                    }
-                });
-        });
+        let add = ui.button(tr("Add Effect"));
+        if let Some(insert) = pick_effect(&add, &mut s.mixer) {
+            inserts.push(insert);
+        }
+    }
+}
+
+/// The plug-in menu of an empty effect slot, opened by a click on `response`: the same as a
+/// track's (every effect, LADSPA and hosted plug-ins). Returns the effect picked.
+pub fn pick_effect(response: &egui::Response, mixer: &mut MixerView) -> Option<Insert> {
+    let recent = mixer.recent_picks.clone();
+    let choice =
+        crate::native_popup::menu(response, || crate::plugin_picker::items(&recent, false))?;
+    match choice {
+        crate::plugin_picker::Choice::NoPlugin => None,
+        crate::plugin_picker::Choice::Pick(pick) => {
+            crate::plugin_picker::remember(&mut mixer.recent_picks, pick.clone());
+            Some(crate::mixer::pick_insert(pick))
+        }
     }
 }

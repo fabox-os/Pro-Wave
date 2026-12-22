@@ -61,6 +61,7 @@ pub(crate) struct Voice {
     pub(crate) rng: u32,
     pub(crate) random: f32,
     pub(crate) env2: ModEnv,
+    pub(crate) env3: ModEnv,
     pub(crate) coeffs: Coeffs,
     pub(crate) second: Coeffs,
     pub(crate) filter: [[FilterStage; 2]; 2],
@@ -98,6 +99,7 @@ impl Voice {
             rng: 1,
             random: 0.0,
             env2: ModEnv::default(),
+            env3: ModEnv::default(),
             coeffs: Coeffs::default(),
             second: Coeffs::default(),
             filter: Default::default(),
@@ -133,20 +135,24 @@ impl Voice {
             }
             let wave = modulation::lfo_wave(lfo.shape, self.lfo_phase[i], self.lfo_held[i]);
             let value = wave * modulation::lfo_fade(age, lfo.delay, lfo.fade);
-            src.set([ModSource::Lfo1, ModSource::Lfo2][i], value);
+            src.set(
+                [ModSource::Lfo1, ModSource::Lfo2, ModSource::Lfo3][i],
+                value,
+            );
         }
         let released = self.stage == Phase::Release;
-        let env2 = if first {
-            0.0
-        } else {
-            self.env2.step(set, released, dt)
-        };
-        src.set(ModSource::Env2, env2);
+        if !first {
+            self.env2.step(&set.env2, released, dt);
+            self.env3.step(&set.env3, released, dt);
+        }
+        src.set(ModSource::Env2, self.env2.level);
+        src.set(ModSource::Env3, self.env3.level);
         src.set(ModSource::AmpEnv, self.env);
         let m = modulation::mix(set, &src);
         self.lfo_rate_oct = [
             modulation::dest(&m, ModDest::Lfo1Rate),
             modulation::dest(&m, ModDest::Lfo2Rate),
+            modulation::dest(&m, ModDest::Lfo3Rate),
         ];
         let semitones = modulation::dest(&m, ModDest::Pitch) + ctx.bend * f32::from(set.bend_range);
         self.step = (self.step_base * f64::from(semitones / 12.0).exp2()).clamp(1e-4, 64.0);

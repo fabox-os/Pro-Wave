@@ -5,7 +5,7 @@
 //! The synthesized drums are made from oscillators and noise, with no samples, in the manner of
 //! the classic analogue machines (see [`synth`]). A *Sample* pad plays a loaded sample: its
 //! part between Start and End, forwards or backwards, once (One Shot) or while the key is held
-//! (Gate), with an attack and a release. Each pad has Tune, Decay, Tone and a Choke group:
+//! (Gate, which can loop a part of it), with an attack and a release. Each pad has Tune, Decay, Tone and a Choke group:
 //! starting a pad cuts the sounding drums of the same group (a closed hi-hat cutting an open
 //! one). Then comes its channel strip: filter, insert effects, fader, pan, mute, solo and sends
 //! to the buses (see [`strip`]). 32 voices; the oldest is stolen.
@@ -17,11 +17,13 @@
 use std::sync::Arc;
 
 mod align;
+mod meters;
 mod pad;
 mod strip;
 mod synth;
 
 pub use crate::sample_file::SampleData;
+pub use meters::PadMeters;
 pub use pad::{
     default_kit, key_of, pad_of, PadKind, PadSend, PadSettings, BANK, FIRST_KEY, MAX_CHOKE, PADS,
     PAD_SENDS,
@@ -95,6 +97,7 @@ pub struct DrumMachine {
     /// Each pad's voices of this frame, summed.
     frame: [[f32; 2]; PADS],
     sends: Sends,
+    levels: meters::Levels,
     noise: u32,
 }
 
@@ -121,6 +124,7 @@ impl DrumMachine {
             voices: [Voice::IDLE; VOICES],
             frame: [[0.0; 2]; PADS],
             sends: Sends::new(),
+            levels: meters::Levels::default(),
             noise: 0x1234_5678,
         };
         for (strip, s) in machine.strips.iter_mut().zip(&machine.pads) {
@@ -137,6 +141,12 @@ impl DrumMachine {
             s.chain = chain;
         }
         self.align.make_room(&self.strips, self.sr);
+    }
+
+    /// Where the peak level of each pad's strip goes, for a mixer to read. Call it while
+    /// building the machine (it drops what it replaces).
+    pub fn set_meters(&mut self, meters: Arc<PadMeters>) {
+        self.levels.send_to(meters);
     }
 
     /// The delay the pads' look-ahead puts on the machine, in samples: every pad comes out this
@@ -333,8 +343,10 @@ impl DrumMachine {
             l += a;
             r += b;
             self.sends.add(s, a, b);
+            self.levels.hear(i, a, b);
         }
         self.align.advance();
+        self.levels.advance();
         (
             if l.is_finite() {
                 l.clamp(-4.0, 4.0)
@@ -364,16 +376,34 @@ impl DrumMachine {
         let part = (to - from).max(0.0);
         let rate = f64::from(sample.sample_rate.max(1)) / f64::from(self.sr);
         let step = (f64::from(v.tune_ratio) * rate).clamp(1e-4, 64.0);
+        // The loop, counted like `v.pos` (from the end of the part when it plays backwards).
+        let lap = (s.looped && s.gate)
+            .then(|| {
+                let a = (len * f64::from(s.loop_start)).floor() - from;
+                let b = (len * f64::from(s.loop_end)).ceil().min(len) - from;
+                let (a, b) = if s.reverse {
+                    (part - b, part - a)
+                } else {
+                    (a, b)
+                };
+                (a.clamp(0.0, part), b.clamp(0.0, part))
+            })
+            .filter(|(a, b)| b - a >= 2.0);
         // The part of it that plays, and a short fade at its end.
         let limit = (part * f64::from(v.decay.min(1.0))).max(2.0).min(part);
         let fade_len = (0.005 * f64::from(sample.sample_rate)).max(1.0);
-        if v.pos >= limit {
+        if lap.is_none() && v.pos >= limit {
             v.active = false;
             return (0.0, 0.0);
         }
         let i = v.pos.floor() as i64;
         let f = (v.pos - i as f64) as f32;
         let at = |j: i64| -> [f32; 2] {
+            // Past the loop's end comes its start again.
+            let j = match lap {
+                Some((a, b)) if j as f64 >= b => a as i64 + (j - b as i64) % (b - a) as i64,
+                _ => j,
+            };
             if j < 0 || j as f64 >= part {
                 return [0.0, 0.0];
             }
@@ -396,8 +426,16 @@ impl DrumMachine {
                 * (cc - a + f * (2.0 * a - 5.0 * b + 4.0 * cc - d + f * (3.0 * (b - cc) + d - a)))
         };
         let (mut l, mut r) = (cubic(0), cubic(1));
-        let tail = (((limit - v.pos) / fade_len) as f32).clamp(0.0, 1.0);
+        let tail = match lap {
+            Some(_) => 1.0,
+            None => (((limit - v.pos) / fade_len) as f32).clamp(0.0, 1.0),
+        };
         v.pos += step;
+        if let Some((a, b)) = lap {
+            if v.pos >= b {
+                v.pos = a + (v.pos - b) % (b - a);
+            }
+        }
         // Tone is a low pass for a sample: fully open at 1.
         if v.tone < 0.999 {
             let k = corner(200.0 * 100f32.powf(v.tone), self.sr);
@@ -413,3 +451,6 @@ mod tests;
 
 #[cfg(test)]
 mod tests_strip;
+
+#[cfg(test)]
+mod tests_loop;

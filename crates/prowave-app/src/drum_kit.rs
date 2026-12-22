@@ -2,18 +2,21 @@
 //! the file it plays, and each pad's insert effects. Building the engine's drum machine from it
 //! reads the sample files, so it runs on a background thread (see `engine_sync.rs`).
 
-use prowave_engine::drum_machine::{default_kit, DrumMachine, PadKind, PadSettings, PADS};
+use prowave_engine::drum_machine::{
+    default_kit, DrumMachine, PadKind, PadMeters, PadSettings, PADS,
+};
 use prowave_engine::sample_file::{read_sample, SampleData};
 
 use crate::model::Insert;
+use prowave_engine::FxKind;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The longest sample a drum pad takes, in seconds (a drum hit, not a loop).
 pub const MAX_PAD_SECONDS: f32 = 20.0;
-/// The most insert effects on one pad's strip.
-pub const MAX_PAD_INSERTS: usize = 4;
+/// The most insert effects on one pad's strip (as many as on a track's).
+pub const MAX_PAD_INSERTS: usize = prowave_engine::MAX_INSERTS;
 
 /// One pad: its settings, the sample file of a sample pad, and its strip's insert effects.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,20 +91,60 @@ impl DrumsUse {
             .collect()
     }
 
-    /// Which effects sit on which pad: two kits with the same list differ only in settings,
+    /// Which effects sit on which pad, with what a running chain cannot change (the plug-in,
+    /// the impulse response, a bank): two kits with the same list differ only in settings,
     /// which move live.
-    pub fn insert_kinds(&self) -> Vec<(usize, prowave_engine::FxKind)> {
+    pub fn insert_shape(&self) -> Vec<(usize, InsertShape)> {
         self.pads
             .iter()
             .enumerate()
             .flat_map(|(i, p)| {
-                p.inserts
-                    .iter()
-                    .take(MAX_PAD_INSERTS)
-                    .map(move |x| (i, x.kind))
+                p.inserts.iter().take(MAX_PAD_INSERTS).map(move |x| {
+                    // A Space Designer's response is made while the kit is built.
+                    let reverb = x.kind == FxKind::Reverb;
+                    let ir = x.ir_file.filter(|_| reverb);
+                    let shape = (x.kind, x.plugin, x.hosted, ir, x.bank);
+                    let ir_params = reverb.then(|| {
+                        prowave_engine::IR_PARAMS
+                            .map(|n| x.params[n].to_bits())
+                            .to_vec()
+                    });
+                    (i, (shape, ir_params))
+                })
             })
             .collect()
     }
+}
+
+/// What makes one pad insert a different running effect (see [`DrumsUse::insert_shape`]).
+pub type InsertShape = (
+    (
+        FxKind,
+        Option<crate::plugins::PluginId>,
+        u32,
+        Option<crate::ir_files::IrFileId>,
+        Option<crate::fx_banks::BankId>,
+    ),
+    Option<Vec<u32>>,
+);
+
+/// The level meters of the pads of the Drum Machine on each track, filled by the engine.
+fn meter_table() -> MutexGuard<'static, HashMap<usize, Arc<PadMeters>>> {
+    static METERS: OnceLock<Mutex<HashMap<usize, Arc<PadMeters>>>> = OnceLock::new();
+    METERS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// The meters for the machine now going onto `track`.
+pub fn set_meters(track: usize, meters: Arc<PadMeters>) {
+    meter_table().insert(track, meters);
+}
+
+/// The meters of the machine on `track`, if one was built.
+pub fn meters(track: usize) -> Option<Arc<PadMeters>> {
+    meter_table().get(&track).cloned()
 }
 
 /// The engine's drum machine for `kit`: every sample pad's file is read (a pad whose file cannot
@@ -132,7 +175,25 @@ pub fn build_machine(kit: &DrumsUse, sample_rate: f32) -> DrumMachine {
     for (i, pad) in kit.pads.iter().enumerate() {
         if !pad.inserts.is_empty() {
             let n = pad.inserts.len().min(MAX_PAD_INSERTS);
-            let chain = crate::engine_sync::chain_of(&pad.inserts[..n], sample_rate);
+            let inserts = &pad.inserts[..n];
+            let mut chain = crate::engine_sync::chain_of(inserts, sample_rate);
+            // A Space Designer with a response of its own: read and made here, as the thread
+            // is not the audio one. (The tracks' are made by the IR jobs.)
+            for (fx, insert) in chain.fx.iter_mut().zip(inserts) {
+                let file = insert.ir_file.filter(|_| {
+                    insert.kind == FxKind::Reverb
+                        && insert.params[prowave_engine::sd::IR_TYPE].round() as i32 == 2
+                });
+                if let Some(id) = file {
+                    let frames = crate::ir_files::resampled(id, sample_rate.round() as u32);
+                    let conv = prowave_engine::Convolver::for_params_with(
+                        &insert.params,
+                        sample_rate,
+                        frames.as_ref().map(|f| f.as_slice()),
+                    );
+                    drop(fx.set_convolver(Box::new(conv)));
+                }
+            }
             machine.set_chain(i, Some(chain));
         }
     }
@@ -242,6 +303,29 @@ mod tests {
         );
         assert!(error(&file).is_none());
         assert!(check_sample(&file).is_ok());
+    }
+
+    #[test]
+    fn a_kit_is_built_again_only_for_what_a_running_chain_cannot_change() {
+        let mut kit = DrumsUse::new();
+        kit.pads[3].inserts = vec![Insert::new(FxKind::Gate), Insert::new(FxKind::Reverb)];
+        let shape = kit.insert_shape();
+        let mut moved = kit.clone();
+        moved.pads[3].inserts[0].params[0] += 1.0;
+        moved.pads[3].inserts[0].bypass = true;
+        assert_eq!(moved.insert_shape(), shape, "a setting moves live");
+        moved.pads[3].inserts[1].params[prowave_engine::IR_PARAMS[0]] += 1.0;
+        assert_ne!(moved.insert_shape(), shape, "a new response");
+        let mut swapped = kit.clone();
+        swapped.pads[3].inserts[0] = Insert::new(FxKind::Delay);
+        assert_ne!(swapped.insert_shape(), shape);
+        // As many effects on a pad as on a track, and they all run.
+        kit.pads[0].inserts = vec![Insert::new(FxKind::Gate); MAX_PAD_INSERTS + 3];
+        assert_eq!(MAX_PAD_INSERTS, 15);
+        assert_eq!(kit.insert_shape().len(), MAX_PAD_INSERTS + 2);
+        let mut machine = build_machine(&kit, 48_000.0);
+        machine.note_on(36, 127);
+        assert!((0..4_800).any(|_| machine.render().0.abs() > 0.001));
     }
 
     #[test]

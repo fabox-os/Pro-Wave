@@ -42,8 +42,12 @@ pub struct SamplerSettingsDoc {
     pub cutoff_hz: f32,
     pub resonance: f32,
     pub key_track: f32,
-    /// Attack, decay, sustain and release of envelope 2.
+    /// Attack, decay, sustain and release of envelope 2 and (when saved) envelope 3, and how
+    /// long each holds at the top.
     pub env2: [f32; 4],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env3: Option<[f32; 4]>,
+    pub holds: [f32; 2],
     pub lfos: Vec<LfoDoc>,
     pub matrix: Vec<ModSlotDoc>,
     pub voices: u8,
@@ -118,6 +122,9 @@ pub struct ZoneDoc {
     pub seq_position: u8,
     pub choke: u32,
     pub off_by: u32,
+    /// A controller's number and range the zone needs to sound (64: the sustain pedal).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cc: Option<[u8; 3]>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -160,6 +167,10 @@ pub struct PadDoc {
     pub end: f32,
     pub reverse: bool,
     pub gate: bool,
+    /// Loop `loop_start..loop_end` (fractions of the sample) while a gated pad's key is held.
+    pub looped: bool,
+    pub loop_start: f32,
+    pub loop_end: f32,
     pub attack_ms: f32,
     pub release_ms: f32,
     /// The strip's filter: empty (off), `Low Pass`, `High Pass` or `Band Pass`.
@@ -188,6 +199,9 @@ impl Default for PadDoc {
             end: 1.0,
             reverse: false,
             gate: false,
+            looped: false,
+            loop_start: 0.0,
+            loop_end: 1.0,
             attack_ms: 0.0,
             release_ms: 100.0,
             filter: String::new(),
