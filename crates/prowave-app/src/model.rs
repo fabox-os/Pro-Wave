@@ -1276,9 +1276,9 @@ pub struct Project {
     /// Track > Show Master Track: the master strip under the tracks.
     pub show_master_track: bool,
     /// Parts hidden from every track header (Track > Configure Track Header). Empty: all shown.
+    pub header_hidden: Vec<HeaderPart>,
     /// Enable/Disable Groups: while set, no group moves its tracks together. Not saved.
     pub groups_off: bool,
-    pub header_hidden: Vec<HeaderPart>,
     /// The Smart Controls mapping of the Stereo Out, when the user made one.
     pub master_smart: Option<Box<crate::smart_layout::Layout>>,
     /// The movie that follows the playhead (File > Movie).
