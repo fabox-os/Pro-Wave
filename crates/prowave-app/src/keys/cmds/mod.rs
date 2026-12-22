@@ -17,6 +17,7 @@ pub(crate) mod nudge;
 mod piano;
 mod regions;
 mod score;
+mod score_notation;
 pub(crate) mod screensets;
 mod select;
 pub(crate) mod step_input;
@@ -65,6 +66,17 @@ impl<'a> Reg<'a> {
     /// A command.
     pub fn cmd(&mut self, id: &'static str, title: &'static str, run: Run) -> &mut Self {
         self.push(id, title, Action::Run(run))
+    }
+
+    /// A command that runs with `arg`, for a family with a title of its own for each.
+    pub fn arg(
+        &mut self,
+        id: &'static str,
+        title: &'static str,
+        run: fn(&mut Project, &mut UiState, u16),
+        arg: u16,
+    ) -> &mut Self {
+        self.push(id, title, Action::Arg(run, arg))
     }
 
     /// The commands `<prefix><n>` for each `n`, named by `title` with `{}` filled by `label(n)`.
@@ -152,6 +164,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     events::add(out);
     steps::add(out);
     score::add(out);
+    score_notation::add(out);
     audio::add(out);
     step_input::add(out);
     live::add(out);

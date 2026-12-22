@@ -20,6 +20,10 @@ pub(crate) enum What {
     PatternRow(usize),
     /// Saving the pattern on show to the library; `true` as a template without its steps.
     SavePattern(bool),
+    /// Go to Page in the Score.
+    ScorePage,
+    /// Text written over the Score.
+    ScoreText,
 }
 
 /// The window while it is open.
@@ -86,6 +90,11 @@ pub(crate) fn apply(p: &mut Project, s: &mut UiState, naming: &Naming) {
             });
         }
         What::SavePattern(template) => save_pattern(p, s, &text, *template),
+        What::ScorePage => match text.parse::<usize>() {
+            Ok(n) => super::score_notation::goto_page(p, s, n),
+            Err(_) => s.status = Some(tr("Type a page number").into()),
+        },
+        What::ScoreText => super::score_notation::insert_text(p, s, text),
     }
 }
 
@@ -141,6 +150,8 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         What::PatternRow(_) => (tr("Rename Row"), tr("Rename")),
         What::SavePattern(false) => (tr("Save Pattern"), tr("Save")),
         What::SavePattern(true) => (tr("Save Pattern Template"), tr("Save")),
+        What::ScorePage => (tr("Go to Page"), tr("OK")),
+        What::ScoreText => (tr("Insert Score Text"), tr("OK")),
     };
     match crate::prompts::name_window(ctx, "key-command", title, &mut naming.text, ok, None) {
         Some(Reply::Ok) => apply(p, s, &naming),

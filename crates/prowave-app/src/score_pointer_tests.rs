@@ -1,8 +1,9 @@
 //! The Score tried with a fed pointer: selecting a note and dragging its length.
 use super::*;
-use crate::model::{Region, Track, TrackKind};
+use crate::model::{Note, Project, Region, Track, TrackKind};
 use crate::ui_test::Harness;
-use egui::PointerButton;
+use crate::UiState;
+use egui::{pos2, vec2, PointerButton, Pos2, Rect, Ui};
 
 fn project() -> Project {
     let mut p = Project::empty();

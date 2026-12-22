@@ -20,7 +20,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 13] = [
+pub(super) const SITUATIONS: [Situation; 14] = [
     |_, _| {},
     arrangement,
     changed,
@@ -34,6 +34,7 @@ pub(super) const SITUATIONS: [Situation; 13] = [
     automation,
     live,
     versions,
+    engraved,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -267,6 +268,23 @@ fn score(p: &mut Project, s: &mut UiState) {
     // Another track has the focus, so there is somewhere to move the region to.
     p.selected_track = 0;
     p.tracks[at.0].regions[at.1].notes[3].len = 0.7;
+    // A low note, for the other staff.
+    p.tracks[at.0].regions[at.1]
+        .notes
+        .push(note(3.0, 1.0, 40, 80));
+}
+
+/// The score again, with a low note selected that was written by hand: nudged, unbeamed and
+/// fingered.
+fn engraved(p: &mut Project, s: &mut UiState) {
+    score(p, s);
+    let ((t, r), _) = s.score.selected.unwrap();
+    let notes = &mut p.tracks[t].regions[r].notes;
+    let low = notes.len() - 1;
+    notes[low].score.dy = 1;
+    notes[low].score.beam = crate::model::Beaming::Unbeamed;
+    notes[low].score.finger = 2;
+    s.score.selected = Some(((t, r), low));
 }
 
 /// Track and region automation, with a stretch of one lane selected.
