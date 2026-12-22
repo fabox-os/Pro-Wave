@@ -3,7 +3,8 @@
 
 use egui::Ui;
 use prowave_engine::sampler::{
-    dial, FilterMode, FilterSettings, LfoShape, ModDest, ModSource, SamplerSettings, PARAMS, VOICES,
+    dial, EnvSettings, FilterMode, FilterSettings, LfoShape, ModDest, ModSource, SamplerSettings,
+    PARAMS, VOICES,
 };
 
 use super::common::slider;
@@ -61,27 +62,16 @@ pub fn filter(ui: &mut Ui, f: &mut FilterSettings) {
     });
 }
 
-/// The voices, bend range, modulation envelope and LFOs.
+/// The modulation envelopes, the LFOs, the voices and the bend range.
 pub fn generators(ui: &mut Ui, s: &mut SamplerSettings) {
     ui.columns(3, |columns| {
-        let ui = &mut columns[0];
-        ui.strong(tr("Modulation Envelope"));
-        grid("sampler_env2").show(ui, |ui| {
-            let e = &mut s.env2;
-            slider(ui, tr("Attack"), &mut e.attack, 0.0..=10.0, " s", false);
-            slider(ui, tr("Decay"), &mut e.decay, 0.0..=10.0, " s", false);
-            slider(ui, tr("Sustain"), &mut e.sustain, 0.0..=1.0, "", false);
-            slider(ui, tr("Release"), &mut e.release, 0.0..=10.0, " s", false);
-        });
-        for (i, lfo) in s.lfos.iter_mut().enumerate() {
-            let ui = &mut columns[i + 1];
+        envelope(&mut columns[0], "Envelope 2", "sampler_env2", &mut s.env2);
+        envelope(&mut columns[1], "Envelope 3", "sampler_env3", &mut s.env3);
+    });
+    ui.columns(3, |columns| {
+        for (i, (lfo, ui)) in s.lfos.iter_mut().zip(columns.iter_mut()).enumerate() {
             ui.strong(format!("LFO {}", i + 1));
-            grid(if i == 0 {
-                "sampler_lfo1"
-            } else {
-                "sampler_lfo2"
-            })
-            .show(ui, |ui| {
+            grid(["sampler_lfo1", "sampler_lfo2", "sampler_lfo3"][i]).show(ui, |ui| {
                 ui.label(tr("Waveform"));
                 egui::ComboBox::from_id_salt(("sampler_lfo_shape", i))
                     .selected_text(tr(lfo.shape.name()))
@@ -109,6 +99,17 @@ pub fn generators(ui: &mut Ui, s: &mut SamplerSettings) {
                 .range(0..=24)
                 .suffix(" st"),
         );
+    });
+}
+
+fn envelope(ui: &mut Ui, title: &str, id: &str, e: &mut EnvSettings) {
+    ui.strong(tr(title));
+    grid(id).show(ui, |ui| {
+        slider(ui, tr("Attack"), &mut e.attack, 0.0..=10.0, " s", false);
+        slider(ui, tr("Hold"), &mut e.hold, 0.0..=10.0, " s", false);
+        slider(ui, tr("Decay"), &mut e.decay, 0.0..=10.0, " s", false);
+        slider(ui, tr("Sustain"), &mut e.sustain, 0.0..=1.0, "", false);
+        slider(ui, tr("Release"), &mut e.release, 0.0..=10.0, " s", false);
     });
 }
 

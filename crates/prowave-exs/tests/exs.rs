@@ -138,6 +138,9 @@ impl Builder {
         self.put_u32(&mut d, 12, spec.bit_depth);
         self.put_u32(&mut d, 16, spec.channels);
         d[28..32].copy_from_slice(spec.file_type.as_bytes());
+        if matches!(self.order, Order::Little) {
+            d[28..32].reverse();
+        }
         let path = spec.file_path.as_bytes();
         let path_len = path.len().min(255);
         d[80..80 + path_len].copy_from_slice(&path[..path_len]);

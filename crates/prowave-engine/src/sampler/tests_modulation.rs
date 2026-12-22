@@ -196,6 +196,7 @@ fn envelope_two_sweeps_the_cutoff_down_and_an_lfo_waits_and_fades_in() {
     set.filter.on = true;
     set.filter.cutoff_hz = 100.0;
     set.env2 = EnvSettings {
+        hold: 0.0,
         attack: 0.0,
         decay: 0.1,
         sustain: 0.0,
@@ -367,7 +368,28 @@ fn filtered_modulated_rendering_does_not_allocate() {
         dest: ModDest::Cutoff,
         amount: 0.5,
     };
-    let mut s = with(looped(sine(440.0, 1.0)), SamplerSettings::default());
+    for (slot, (source, dest)) in [
+        (ModSource::Lfo3, ModDest::Pitch),
+        (ModSource::Env3, ModDest::Volume),
+        (ModSource::Env2, ModDest::Lfo3Rate),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        set.matrix[slot + 1] = ModSlot {
+            source,
+            via: ModSource::None,
+            dest,
+            amount: 0.2,
+        };
+    }
+    let mut zone = looped(sine(440.0, 1.0));
+    zone.cc = Some(CcRange {
+        number: 64,
+        low: 0,
+        high: 127,
+    });
+    let mut s = with(zone, SamplerSettings::default());
     assert_no_alloc::assert_no_alloc(|| {
         s.set_settings(set);
         for k in 40..80u8 {
@@ -382,4 +404,69 @@ fn filtered_modulated_rendering_does_not_allocate() {
         s.controller(64, 0);
         s.all_notes_off();
     });
+}
+
+#[test]
+fn the_third_lfo_and_envelope_reach_their_destinations_and_hold() {
+    let mut set = SamplerSettings::default();
+    set.lfos[2].rate_hz = 6.0;
+    set.matrix[0] = ModSlot {
+        source: ModSource::Lfo3,
+        via: ModSource::None,
+        dest: ModDest::Pitch,
+        amount: 0.5,
+    };
+    let mut s = with(looped(sine(440.0, 1.0)), set);
+    s.note_on(60, 127);
+    let x = render(&mut s, 0.5);
+    // An octave of swing (±12 semitones): the pitch of short windows spreads widely.
+    let windows: Vec<f32> = x.chunks(1_200).map(pitch).collect();
+    let (lo, hi) = windows
+        .iter()
+        .fold((f32::MAX, 0.0f32), |(l, h), &p| (l.min(p), h.max(p)));
+    assert!(lo < 320.0 && hi > 620.0, "{lo} {hi}");
+
+    // Envelope 3 opens to full, holds, then falls to its sustain.
+    let mut set = SamplerSettings {
+        env3: EnvSettings {
+            attack: 0.0,
+            hold: 0.2,
+            decay: 0.05,
+            sustain: 0.0,
+            release: 0.1,
+        },
+        ..SamplerSettings::default()
+    };
+    set.matrix[0] = ModSlot {
+        source: ModSource::Env3,
+        via: ModSource::None,
+        dest: ModDest::Volume,
+        amount: -1.0,
+    };
+    let mut s = with(looped(sine(440.0, 1.0)), set);
+    s.note_on(60, 127);
+    let x = render(&mut s, 0.6);
+    let held = rms(&x[2_000..8_000]);
+    let after = rms(&x[20_000..]);
+    // 24 dB quieter while the envelope is at the top.
+    assert!(after > held * 10.0, "{held} {after}");
+}
+
+#[test]
+fn a_zone_switched_by_a_controller_only_sounds_inside_its_range() {
+    let pedal = |low, high| {
+        let mut z = looped(sine(440.0, 1.0));
+        z.cc = Some(CcRange {
+            number: 64,
+            low,
+            high,
+        });
+        z
+    };
+    let mut s = Sampler::new(vec![pedal(64, 127)], SR, [0.0, 0.0, 10.0]);
+    s.note_on(60, 100);
+    assert_eq!(s.active_voices(), 0, "pedal up");
+    s.controller(64, 127);
+    s.note_on(60, 100);
+    assert_eq!(s.active_voices(), 1, "pedal down");
 }

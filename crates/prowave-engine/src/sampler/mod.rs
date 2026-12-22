@@ -16,10 +16,12 @@
 //!   is played, so a repeated drum hit is not the same sample twice.
 //! - **Choke groups:** starting a zone of `group` N cuts the sounding notes of zones that are
 //!   `off_by` N (an open hi-hat closed by the closed one).
+//! - **Controller switches:** a zone can sound only while a controller (the sustain pedal, the
+//!   wheel) is in a range.
 //! - **Dials:** Level, and an Attack and Release that are added to every zone's own.
 //! - **Filter:** every voice goes through a low, high or band pass of 12 or 24 dB per octave.
-//! - **Modulation:** two LFOs, a second envelope, velocity, key, wheel, bend and a random value
-//!   reach pitch, filter, level, pan, LFO rates and sample start through a ten-slot matrix.
+//! - **Modulation:** three LFOs, two more envelopes, velocity, key, wheel, bend and a random
+//!   value reach pitch, filter, level, pan, LFO rates and sample start through a ten-slot matrix.
 //! - **Pedal, wheel and bend:** the sustain pedal (controller 64) holds released notes, the
 //!   modulation wheel and pitch bend are matrix sources, and the bend also moves the pitch by the
 //!   bend range.
@@ -39,7 +41,7 @@ pub use settings::{
     EnvSettings, FilterMode, FilterSettings, LfoSettings, LfoShape, ModDest, ModSlot, ModSource,
     SamplerSettings, LFOS, SLOTS, VOICES,
 };
-pub use zone::{LoopMode, Zone};
+pub use zone::{CcRange, LoopMode, Zone};
 
 use voice::{Context, Phase, Voice};
 
@@ -135,6 +137,8 @@ pub struct Sampler {
     mod_wheel: f32,
     bend: f32,
     pedal: bool,
+    /// The last value of each controller, for zones switched by one.
+    controllers: [u8; 128],
     rng: u32,
 }
 
@@ -160,6 +164,7 @@ impl Sampler {
             mod_wheel: 0.0,
             bend: 0.0,
             pedal: false,
+            controllers: [0; 128],
             rng: 0x2545_f491,
         };
         s.set_params(params);
@@ -196,6 +201,9 @@ impl Sampler {
     /// A controller: 1 is the modulation wheel, 64 the sustain pedal, 120 and 123 stop the
     /// notes, 128 the pitch bend (14 bits, 8192 in the middle). Allocation free.
     pub fn controller(&mut self, number: u8, value: u16) {
+        if let Some(slot) = self.controllers.get_mut(usize::from(number)) {
+            *slot = value.min(127) as u8;
+        }
         match number {
             1 => self.mod_wheel = f32::from(value.min(127)) / 127.0,
             64 => {
@@ -227,6 +235,12 @@ impl Sampler {
             let zone = &self.zones[z];
             if !zone.plays(key, vel) || zone.end <= zone.start || zone.sample.frames.is_empty() {
                 continue;
+            }
+            if let Some(cc) = zone.cc {
+                let value = self.controllers[usize::from(cc.number.min(127))];
+                if !(cc.low..=cc.high).contains(&value) {
+                    continue;
+                }
             }
             // Round robin: only the zone whose turn it is.
             let seq = u32::from(zone.seq_length.max(1));

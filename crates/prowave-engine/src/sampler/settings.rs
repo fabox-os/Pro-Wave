@@ -1,11 +1,11 @@
-//! The Sampler's instrument-wide settings: the filter, the second (modulation) envelope, the
-//! two LFOs, the ten-slot modulation matrix, polyphony and the pitch-bend range. Plain data
-//! that moves into a playing instrument without allocating.
+//! The Sampler's instrument-wide settings: the filter, the two modulation envelopes, the three
+//! LFOs, the ten-slot modulation matrix, polyphony and the pitch-bend range. Plain data that
+//! moves into a playing instrument without allocating.
 
 /// Modulation matrix slots.
 pub const SLOTS: usize = 10;
 /// LFOs.
-pub const LFOS: usize = 2;
+pub const LFOS: usize = 3;
 /// Notes that can sound at once.
 pub const VOICES: usize = 32;
 
@@ -38,7 +38,9 @@ pub enum ModSource {
     None,
     Lfo1,
     Lfo2,
+    Lfo3,
     Env2,
+    Env3,
     AmpEnv,
     Velocity,
     /// The note's key, zero at middle C.
@@ -61,6 +63,7 @@ pub enum ModDest {
     Pan,
     Lfo1Rate,
     Lfo2Rate,
+    Lfo3Rate,
     SampleStart,
 }
 
@@ -88,12 +91,13 @@ macro_rules! named {
 named!(FilterMode, LowPass => "Low Pass", HighPass => "High Pass", BandPass => "Band Pass");
 named!(LfoShape, Sine => "Sine", Triangle => "Triangle", SawUp => "Saw Up",
     SawDown => "Saw Down", Square => "Square", Random => "Random");
-named!(ModSource, None => "None", Lfo1 => "LFO 1", Lfo2 => "LFO 2", Env2 => "Envelope 2",
+named!(ModSource, None => "None", Lfo1 => "LFO 1", Lfo2 => "LFO 2", Lfo3 => "LFO 3",
+    Env2 => "Envelope 2", Env3 => "Envelope 3",
     AmpEnv => "Amp Envelope", Velocity => "Velocity", Key => "Key Position",
     ModWheel => "Mod Wheel", PitchBend => "Pitch Bend", Random => "Random");
 named!(ModDest, None => "None", Pitch => "Pitch", Cutoff => "Filter Cutoff",
     Resonance => "Filter Resonance", Volume => "Volume", Pan => "Pan", Lfo1Rate => "LFO 1 Rate",
-    Lfo2Rate => "LFO 2 Rate", SampleStart => "Sample Start");
+    Lfo2Rate => "LFO 2 Rate", Lfo3Rate => "LFO 3 Rate", SampleStart => "Sample Start");
 
 impl ModDest {
     /// What an amount of 1 means, and the unit (the engine scales by this).
@@ -105,7 +109,7 @@ impl ModDest {
             ModDest::Resonance => (1.0, ""),
             ModDest::Volume => (24.0, "dB"),
             ModDest::Pan => (1.0, ""),
-            ModDest::Lfo1Rate | ModDest::Lfo2Rate => (4.0, "oct"),
+            ModDest::Lfo1Rate | ModDest::Lfo2Rate | ModDest::Lfo3Rate => (4.0, "oct"),
             ModDest::SampleStart => (50.0, "%"),
         }
     }
@@ -130,6 +134,8 @@ pub struct FilterSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvSettings {
     pub attack: f32,
+    /// How long it stays at the top before it decays.
+    pub hold: f32,
     pub decay: f32,
     pub sustain: f32,
     pub release: f32,
@@ -165,6 +171,7 @@ pub struct ModSlot {
 pub struct SamplerSettings {
     pub filter: FilterSettings,
     pub env2: EnvSettings,
+    pub env3: EnvSettings,
     pub lfos: [LfoSettings; LFOS],
     pub matrix: [ModSlot; SLOTS],
     /// The most notes sounding at once, 1 to [`VOICES`].
@@ -182,6 +189,13 @@ impl Default for SamplerSettings {
             fade: 0.0,
             key_sync: false,
         };
+        let env = EnvSettings {
+            attack: 0.0,
+            hold: 0.0,
+            decay: 0.5,
+            sustain: 0.0,
+            release: 0.3,
+        };
         Self {
             filter: FilterSettings {
                 on: false,
@@ -191,13 +205,9 @@ impl Default for SamplerSettings {
                 resonance: 0.0,
                 key_track: 0.0,
             },
-            env2: EnvSettings {
-                attack: 0.0,
-                decay: 0.5,
-                sustain: 0.0,
-                release: 0.3,
-            },
-            lfos: [lfo, lfo],
+            env2: env,
+            env3: env,
+            lfos: [lfo, lfo, lfo],
             matrix: [ModSlot::default(); SLOTS],
             voices: VOICES as u8,
             bend_range: 2,
@@ -221,11 +231,13 @@ impl SamplerSettings {
         f.cutoff_hz = range(f.cutoff_hz, 20.0, 20_000.0, d.filter.cutoff_hz);
         f.resonance = range(f.resonance, 0.0, 1.0, 0.0);
         f.key_track = range(f.key_track, 0.0, 1.0, 0.0);
-        let e = &mut self.env2;
-        e.attack = range(e.attack, 0.0, 30.0, d.env2.attack);
-        e.decay = range(e.decay, 0.0, 30.0, d.env2.decay);
-        e.sustain = range(e.sustain, 0.0, 1.0, d.env2.sustain);
-        e.release = range(e.release, 0.0, 30.0, d.env2.release);
+        for e in [&mut self.env2, &mut self.env3] {
+            e.attack = range(e.attack, 0.0, 30.0, d.env2.attack);
+            e.hold = range(e.hold, 0.0, 30.0, d.env2.hold);
+            e.decay = range(e.decay, 0.0, 30.0, d.env2.decay);
+            e.sustain = range(e.sustain, 0.0, 1.0, d.env2.sustain);
+            e.release = range(e.release, 0.0, 30.0, d.env2.release);
+        }
         for l in &mut self.lfos {
             l.rate_hz = range(l.rate_hz, 0.01, 40.0, 5.0);
             l.delay = range(l.delay, 0.0, 10.0, 0.0);
