@@ -2053,3 +2053,4 @@ Curve = Kurva
 Ramp = Landai
 Step = Langkah
 Copy Pan to Send = Salin Pan ke Send
+{} ms = {} ms

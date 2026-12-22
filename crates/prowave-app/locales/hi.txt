@@ -2053,3 +2053,4 @@ Curve = कर्व
 Ramp = रैम्प
 Step = स्टेप
 Copy Pan to Send = पैन को सेंड पर कॉपी करें
+{} ms = {} ms

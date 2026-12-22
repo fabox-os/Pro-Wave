@@ -507,6 +507,7 @@ fn doc_of(
             midi_port: t.midi_port.clone(),
             midi_in_port: t.midi_in_port.clone(),
             midi_in_channel: t.params.midi_in_channel,
+            delay_ms: t.params.delay_ms,
             flex_mode: t.params.flex_mode.map(|m| m.name().to_string()),
             midi_channel: t.midi_channel,
             stereo_width: t.stereo_width,
@@ -1109,6 +1110,9 @@ fn project_of(
                 } else {
                     0
                 },
+                delay_ms: t
+                    .delay_ms
+                    .clamp(-crate::track_delay::MAX_MS, crate::track_delay::MAX_MS),
                 flex_mode: prowave_engine::FlexMode::ALL
                     .into_iter()
                     .find(|m| Some(m.name()) == t.flex_mode.as_deref()),

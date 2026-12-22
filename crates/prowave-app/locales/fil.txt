@@ -2053,3 +2053,4 @@ Curve = Kurba
 Ramp = Rampa
 Step = Hakbang
 Copy Pan to Send = Kopyahin ang Pan sa Send
+{} ms = {} ms

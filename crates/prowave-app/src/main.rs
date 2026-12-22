@@ -252,6 +252,7 @@ mod tidemark;
 mod tinge;
 mod to_sampler;
 mod tooltips;
+mod track_delay;
 mod track_dialogs;
 mod track_icons;
 mod track_inputs;

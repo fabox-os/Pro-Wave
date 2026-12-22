@@ -2053,3 +2053,4 @@ Curve = Kurva
 Ramp = Ramp
 Step = Steg
 Copy Pan to Send = Kopiera panorering till sänd
+{} ms = {} ms

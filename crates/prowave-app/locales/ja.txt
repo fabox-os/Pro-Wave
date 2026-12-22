@@ -2053,3 +2053,4 @@ Curve = カーブ
 Ramp = ランプ
 Step = ステップ
 Copy Pan to Send = パンをセンドにコピー
+{} ms = {} ms

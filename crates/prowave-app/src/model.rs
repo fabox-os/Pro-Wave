@@ -720,6 +720,8 @@ pub struct TrackParams {
     pub follow_groove: bool,
     /// The MIDI channel (1..=16) live notes must come on to play this track (0: all).
     pub midi_in_channel: u8,
+    /// Delay: the track's MIDI plays this many milliseconds later, or earlier.
+    pub delay_ms: i16,
     /// The Flex mode new Flex edits on this track start with (none: chosen by the region).
     pub flex_mode: Option<prowave_engine::FlexMode>,
 }
@@ -734,6 +736,7 @@ impl Default for TrackParams {
             groove: false,
             follow_groove: false,
             midi_in_channel: 0,
+            delay_ms: 0,
             flex_mode: None,
         }
     }

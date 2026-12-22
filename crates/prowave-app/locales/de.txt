@@ -2053,3 +2053,4 @@ Curve = Kurve
 Ramp = Rampe
 Step = Sprung
 Copy Pan to Send = Panorama auf Send kopieren
+{} ms = {} ms

@@ -6,6 +6,7 @@ use crate::patches::synth_patch;
 #[cfg(test)]
 use crate::pdc::latency_of;
 use crate::pdc::pdc_plan;
+use crate::track_delay::Delay;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
     NoteEvent, Pdc, Route, SendDelays, SendSpec, SfPlayer, Song, SynthPatch, TrackMix,
@@ -534,6 +535,9 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                         value: u16::from(m.value),
                     }),
             );
+            if let Some(delay) = Delay::of(p, t) {
+                delay.controls(&mut out);
+            }
             out
         })
         .collect()
@@ -585,10 +589,12 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
             }
             // The track's MIDI FX change what it plays.
             if t.midi_fx.iter().any(|s| s.on) {
-                crate::midi_fx::apply(&t.midi_fx, notes)
-            } else {
-                notes
+                notes = crate::midi_fx::apply(&t.midi_fx, notes);
             }
+            if let Some(delay) = Delay::of(p, t) {
+                delay.notes(&mut notes);
+            }
+            notes
         })
         .collect()
 }

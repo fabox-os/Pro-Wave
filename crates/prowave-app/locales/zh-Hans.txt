@@ -2053,3 +2053,4 @@ Curve = 曲线
 Ramp = 渐变
 Step = 阶跃
 Copy Pan to Send = 将声像拷贝到发送
+{} ms = {} 毫秒

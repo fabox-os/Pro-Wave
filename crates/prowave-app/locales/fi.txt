@@ -2053,3 +2053,4 @@ Curve = Käyrä
 Ramp = Liuku
 Step = Porras
 Copy Pan to Send = Kopioi panorointi lähetykseen
+{} ms = {} ms

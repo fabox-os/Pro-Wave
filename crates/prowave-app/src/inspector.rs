@@ -1325,7 +1325,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 tp.vel_limit.1 = v as u8;
             }
             y += ROW_H;
-            label(&g, left, y, tr("Delay:"), false);
+            label(&g, left, y, tr("Delay:"), true);
+            let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
+            let max = i32::from(crate::track_delay::MAX_MS);
+            if let Some(v) = drag_value(
+                ui,
+                &g,
+                r,
+                "track_delay",
+                i32::from(tp.delay_ms),
+                (-max, max),
+                0,
+                match i32::from(tp.delay_ms) {
+                    0 => String::new(),
+                    ms => crate::i18n::trf("{} ms", &[&signed(ms)]),
+                },
+                true,
+            ) {
+                tp.delay_ms = v as i16;
+            }
             y += ROW_H;
             for t in [tr("No Transpose:"), tr("No Reset:")] {
                 label(&g, left, y, t, false);

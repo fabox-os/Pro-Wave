@@ -2053,3 +2053,4 @@ Curve = Curva
 Ramp = Rampa
 Step = Degrau
 Copy Pan to Send = Copiar panorâmica para o envio
+{} ms = {} ms

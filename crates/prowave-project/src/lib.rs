@@ -495,6 +495,9 @@ pub struct TrackDoc {
     pub midi_in_port: Option<String>,
     /// The channel live notes must come on (0: all).
     pub midi_in_channel: u8,
+    /// The track's Delay in milliseconds (MIDI tracks).
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pub delay_ms: i16,
     /// The track's Flex mode, by its name (none: chosen by each region).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flex_mode: Option<String>,
@@ -698,6 +701,10 @@ impl Default for GroupDoc {
 }
 
 /// One send of a channel strip.
+fn is_zero_i16(v: &i16) -> bool {
+    *v == 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct SendDoc {
@@ -774,6 +781,7 @@ impl Default for TrackDoc {
             midi_port: None,
             midi_in_port: None,
             midi_in_channel: 0,
+            delay_ms: 0,
             flex_mode: None,
             midi_channel: 1,
             stereo_width: None,

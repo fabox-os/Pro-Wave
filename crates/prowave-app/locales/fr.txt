@@ -2053,3 +2053,4 @@ Curve = Courbe
 Ramp = Rampe
 Step = Palier
 Copy Pan to Send = Copier le panoramique vers le départ
+{} ms = {} ms
