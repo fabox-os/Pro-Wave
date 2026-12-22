@@ -110,6 +110,9 @@ impl PadKind {
             end: 1.0,
             reverse: false,
             gate: false,
+            looped: false,
+            loop_start: 0.0,
+            loop_end: 1.0,
             attack_ms: 0.0,
             release_ms: 100.0,
             filter: None,
@@ -159,6 +162,12 @@ pub struct PadSettings {
     pub reverse: bool,
     /// Stop when the key comes up (Classic) instead of playing to the end (One Shot).
     pub gate: bool,
+    /// Loop a part of the sample for as long as the key is held (only with
+    /// [`PadSettings::gate`]).
+    pub looped: bool,
+    /// The loop, as fractions of the sample's length.
+    pub loop_start: f32,
+    pub loop_end: f32,
     pub attack_ms: f32,
     /// Fade after the key comes up (with [`PadSettings::gate`]).
     pub release_ms: f32,
@@ -181,6 +190,11 @@ impl PadSettings {
         if end <= start {
             end = 1.0;
         }
+        let loop_start = f(self.loop_start, 0.0, 1.0, 0.0);
+        let mut loop_end = f(self.loop_end, 0.0, 1.0, 1.0);
+        if loop_end <= loop_start {
+            loop_end = 1.0;
+        }
         let mut sends = self.sends;
         for s in &mut sends {
             if usize::from(s.bus) > crate::MAX_BUSES {
@@ -197,6 +211,8 @@ impl PadSettings {
             choke: self.choke.min(MAX_CHOKE),
             start: if start >= 1.0 { 0.0 } else { start },
             end,
+            loop_start: if loop_start >= 1.0 { 0.0 } else { loop_start },
+            loop_end,
             attack_ms: f(self.attack_ms, 0.0, 2_000.0, 0.0),
             release_ms: f(self.release_ms, 1.0, 5_000.0, 100.0),
             cutoff_hz: f(self.cutoff_hz, 20.0, 20_000.0, 8_000.0),

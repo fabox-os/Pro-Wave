@@ -334,6 +334,9 @@ pub fn drums_doc(d: &DrumsUse) -> DrumsDoc {
                     end: s.end,
                     reverse: s.reverse,
                     gate: s.gate,
+                    looped: s.looped,
+                    loop_start: s.loop_start,
+                    loop_end: s.loop_end,
                     attack_ms: s.attack_ms,
                     release_ms: s.release_ms,
                     filter: s.filter.map_or_else(String::new, |f| f.name().into()),
@@ -387,6 +390,9 @@ pub fn drums_of(d: &DrumsDoc) -> DrumsUse {
             end: saved.end,
             reverse: saved.reverse,
             gate: saved.gate,
+            looped: saved.looped,
+            loop_start: saved.loop_start,
+            loop_end: saved.loop_end,
             attack_ms: saved.attack_ms,
             release_ms: saved.release_ms,
             filter: FilterMode::from_name(&saved.filter),
@@ -405,7 +411,6 @@ pub fn drums_of(d: &DrumsDoc) -> DrumsUse {
             .map(PathBuf::from);
         pad.inserts = crate::project_io::inserts_from_fx_docs(&saved.inserts)
             .into_iter()
-            .filter(|i| i.plugin.is_none() && i.hosted == 0)
             .take(MAX_PAD_INSERTS)
             .collect();
     }

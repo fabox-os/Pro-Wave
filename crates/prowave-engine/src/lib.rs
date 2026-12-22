@@ -90,7 +90,8 @@ pub use crate::analysis::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::capture::{
-    input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, MAX_INPUT_CHANNELS,
+    input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, SyntheticInput,
+    MAX_INPUT_CHANNELS,
 };
 pub use crate::clock::{song_position, tick_index, ClockMessage, TICKS_PER_BEAT};
 pub use crate::convolver::{

@@ -26,6 +26,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod synthetic;
+pub use synthetic::SyntheticInput;
+
 /// Most input channels that are metered and can be recorded.
 pub const MAX_INPUT_CHANNELS: usize = 32;
 /// How much audio the ring holds when the writer thread is held up.

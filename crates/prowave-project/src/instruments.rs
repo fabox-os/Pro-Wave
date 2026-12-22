@@ -167,6 +167,10 @@ pub struct PadDoc {
     pub end: f32,
     pub reverse: bool,
     pub gate: bool,
+    /// Loop `loop_start..loop_end` (fractions of the sample) while a gated pad's key is held.
+    pub looped: bool,
+    pub loop_start: f32,
+    pub loop_end: f32,
     pub attack_ms: f32,
     pub release_ms: f32,
     /// The strip's filter: empty (off), `Low Pass`, `High Pass` or `Band Pass`.
@@ -195,6 +199,9 @@ impl Default for PadDoc {
             end: 1.0,
             reverse: false,
             gate: false,
+            looped: false,
+            loop_start: 0.0,
+            loop_end: 1.0,
             attack_ms: 0.0,
             release_ms: 100.0,
             filter: String::new(),
