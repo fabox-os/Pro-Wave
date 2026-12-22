@@ -108,10 +108,8 @@ impl Master {
                 self.samples.write_all(&v.to_le_bytes())?;
             }
             let at = self.frame;
-            for (o, moves) in objects
-                .chunks_exact(CAPTURE_PER_OBJECT)
-                .zip(&mut self.moves)
-            {
+            let objects = objects.as_chunks::<CAPTURE_PER_OBJECT>().0;
+            for (o, moves) in objects.iter().zip(&mut self.moves) {
                 self.samples.write_all(&o[0].to_le_bytes())?;
                 let position = [o[1], o[2], o[3]];
                 if at.is_multiple_of(self.every)

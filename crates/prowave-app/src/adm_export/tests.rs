@@ -56,7 +56,9 @@ fn a_master_holds_the_bed_the_objects_and_where_they_moved() -> Result<(), Strin
     let data = chunk(&bytes, b"data");
     assert_eq!(data.len(), 4 * 48_000 * 12 * 3);
     let peak = |channel: usize| {
-        data.chunks_exact(36)
+        data.as_chunks::<36>()
+            .0
+            .iter()
             .map(|f| {
                 let at = channel * 3;
                 (i32::from_le_bytes([0, f[at], f[at + 1], f[at + 2]]) >> 8).unsigned_abs()

@@ -582,7 +582,7 @@ fn chna(check: &mut Check, chna: &[u8], uids: &HashMap<String, Node>) {
             .trim_end_matches('\0')
             .to_string()
     };
-    for (i, row) in chna[4..].chunks_exact(40).enumerate() {
+    for (i, row) in chna[4..].as_chunks::<40>().0.iter().enumerate() {
         check.that(
             usize::from(u16::from_le_bytes([row[0], row[1]])) == i + 1,
             "chna channels out of order",
