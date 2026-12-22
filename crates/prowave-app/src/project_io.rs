@@ -961,20 +961,16 @@ fn region_of(
                     }
                 }
             });
-            match file {
-                Some(f) => {
-                    let mut a = audio_region(f.clone(), ctx);
-                    a.flex = r
-                        .flex
-                        .as_ref()
-                        .map(|d| crate::flex_doc::from_doc(d, f.clone()));
-                    // A region cut from its file plays the part it was saved with.
-                    a.start_frame = r.audio_start;
-                    a.len_frames = r.audio_frames;
-                    Some(a)
-                }
-                None => return None,
-            }
+            let f = file.as_ref()?;
+            let mut a = audio_region(f.clone(), ctx);
+            a.flex = r
+                .flex
+                .as_ref()
+                .map(|d| crate::flex_doc::from_doc(d, f.clone()));
+            // A region cut from its file plays the part it was saved with.
+            a.start_frame = r.audio_start;
+            a.len_frames = r.audio_frames;
+            Some(a)
         }
     };
     let folder = folder_from_doc(r, &mut |zip_path| {

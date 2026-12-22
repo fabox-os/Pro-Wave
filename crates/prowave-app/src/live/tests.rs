@@ -28,6 +28,8 @@ fn loop_of_notes(mode: Mode) -> LiveCell {
         len: 0.5,
         pitch,
         vel: 90,
+        art: 0,
+        chan: 0,
     };
     let mut region = Project::demo().tracks[0].regions[0].clone();
     region.name = "Loop".into();

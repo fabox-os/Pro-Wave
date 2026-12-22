@@ -106,7 +106,7 @@ impl EngineCore {
                 i += 1;
             } else {
                 let note = self.ext_notes.swap_remove(i);
-                self.send_midi(note.track, false, note.pitch, 0);
+                self.send_midi(note.track, false, note.pitch, 0, note.chan);
             }
         }
     }

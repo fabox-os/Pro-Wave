@@ -468,6 +468,8 @@ mod tests {
                 len: 4.0,
                 pitch: 69,
                 vel: 100,
+                art: 0,
+                chan: 0,
             }],
             controls: Vec::new(),
             folder: None,

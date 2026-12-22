@@ -1449,9 +1449,7 @@ mod tests {
                 (
                     i18n::chosen(),
                     i18n::current(),
-                    s.movie.pick,
-                    s.movie.window,
-                    s.movie.track_shown,
+                    (s.movie.pick, s.movie.window, s.movie.track_shown),
                     s.editors.score,
                     s.editors.steps,
                     s.editors.audio,
