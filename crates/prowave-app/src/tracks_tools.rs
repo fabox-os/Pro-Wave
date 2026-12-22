@@ -6,7 +6,7 @@
 use egui::{vec2, Color32, CursorIcon, Key, Pos2, Rect, Stroke, StrokeKind, Ui};
 
 use crate::i18n::tr;
-use crate::model::{Note, Project, Region, MAX_REGION_GAIN, MIN_REGION_GAIN};
+use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::tracks_area::{TrackTool, TracksView};
 use crate::tracks_content::{content, ContentDrag};
 
