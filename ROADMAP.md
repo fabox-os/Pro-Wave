@@ -689,7 +689,7 @@ test of all the features above on Windows and macOS.
 - [ ] Compile `prowave-engine` to WASM + AudioWorklet (128-sample blocks, SharedArrayBuffer + Atomics)
 - [ ] `prowave-wasm`: OPFS for project storage, Web UI via `egui_web` (same egui code), Web Remote (like Logic Remote but via browser/WebSocket)
 - [ ] Collaboration: Project file with Ed25519 signing, simple CRDT for arrangement (optional)
-- [ ] Export: Bounce Project/Region/Track in Place (offline rendering done; normalize, dither Apogee UV22HR via `r8brain`, Export All Tracks as Audio), Export MIDI, MusicXML, AAF, ADM BWF (Atmos)
+- [ ] Export: Bounce Project/Region/Track in Place (offline rendering, Tracks in Place and All Tracks as Audio Files done; not yet: normalize, dither Apogee UV22HR via `r8brain`), Export MIDI, MusicXML, AAF, ADM BWF (Atmos)
 - [ ] Performance: SIMD (`wide`, `std::simd`), benchmarks vs Logic/Reaper
 - **DoD:** Open in Chrome/Firefox, play 16-track project <30ms latency, bounce to WAV
 
@@ -730,7 +730,9 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
   work), Share, Open in Sound Library Manager, Project Alternatives (done since 0.2.2: Import
   Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project;
   since 0.3.0: Import of MusicXML, Guitar Pro, Hydrogen Song, REX Loop and Logic Pro `.logicx`
-  projects, File > Open of a `.logicx`, Bounce to FLAC)
+  projects, File > Open of a `.logicx`, Bounce to FLAC; after 0.3.3: Close, Save as Template,
+  Alternatives and Project Alternatives, Clean Up, Consolidate, Rename Project, Page Setup, Print,
+  All Tracks as Audio Files, Bounce Tracks in Place, Share, Open in Sound Library Manager)
 - Track: Show Chord / Arrangement Track (both need new data: chord events and sections)
   (done since 0.3.0: Create Track Stack and Release Track Stack, which need two or more selected
   tracks)
