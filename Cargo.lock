@@ -3616,6 +3616,7 @@ dependencies = [
  "audio_thread_priority",
  "cpal",
  "memmap2",
+ "prowave-instruments",
  "prowave-stretch",
  "rtrb",
  "rustysynth",

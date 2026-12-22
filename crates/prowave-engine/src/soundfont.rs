@@ -13,6 +13,7 @@ use crate::deepwater::Deepwater;
 use crate::drum_machine::DrumMachine;
 use crate::epiano::EPiano;
 use crate::sampler::Sampler;
+use prowave_instruments::{Clock, Instrument};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
 /// The `number` of a live pitch bend in [`SfPlayer::control`] and `Command::LiveControl`.
@@ -100,6 +101,10 @@ pub struct SfPlayer {
     drums: Option<Box<DrumMachine>>,
     /// Deepwater, when this player is one (`SfPlayer::deepwater`).
     deep: Option<Box<Deepwater>>,
+    /// One of `prowave_instruments`, when this player is one (`SfPlayer::instrument`).
+    other: Option<Box<dyn Instrument>>,
+    /// The sustain pedal is down because a region's controller put it down.
+    song_pedal: bool,
     channel: i32,
     sample_rate: i32,
 }
@@ -128,6 +133,8 @@ impl SfPlayer {
             piano: None,
             drums: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel,
             sample_rate: rate,
         })
@@ -142,6 +149,8 @@ impl SfPlayer {
             piano: None,
             drums: Some(Box::new(drums)),
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -164,6 +173,8 @@ impl SfPlayer {
             piano: None,
             drums: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -187,6 +198,8 @@ impl SfPlayer {
             piano: Some(Box::new(EPiano::new(rate as f32, params))),
             drums: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: rate,
         }
@@ -200,6 +213,59 @@ impl SfPlayer {
         }
     }
 
+    /// A player that plays one of `prowave_instruments` (built off the audio thread).
+    pub fn instrument(instrument: Box<dyn Instrument>) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            deep: None,
+            other: Some(instrument),
+            song_pedal: false,
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    pub(crate) fn is_instrument(&self) -> bool {
+        self.other.is_some()
+    }
+
+    /// Sets setting `index` of the instrument while it plays (nothing for any other player).
+    /// Allocation free.
+    pub fn set_instrument_param(&mut self, index: usize, value: f32) {
+        if let Some(i) = self.other.as_mut() {
+            i.set_param(index, value);
+        }
+    }
+
+    /// Tells the instrument where the song is, before each frame.
+    pub(crate) fn clock(&mut self, clock: &Clock) {
+        if let Some(i) = self.other.as_mut() {
+            i.clock(clock);
+        }
+    }
+
+    /// A controller from a region: it reaches the instruments of `prowave_instruments`.
+    pub(crate) fn song_control(&mut self, number: u8, value: u16) {
+        if number == 64 {
+            self.song_pedal = value >= 64;
+        }
+        if let Some(i) = self.other.as_mut() {
+            i.control(number, value);
+        }
+    }
+
+    /// Lets up a sustain pedal a region put down (the playhead jumped or stopped).
+    pub(crate) fn release_song_pedal(&mut self) {
+        if std::mem::take(&mut self.song_pedal) {
+            if let Some(i) = self.other.as_mut() {
+                i.control(64, 0);
+            }
+        }
+    }
+
     /// A player that plays [`Deepwater`], the sub bass (built off the audio thread).
     pub fn deepwater(deep: Deepwater) -> Self {
         Self {
@@ -208,6 +274,8 @@ impl SfPlayer {
             piano: None,
             drums: None,
             deep: Some(Box::new(deep)),
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -244,6 +312,9 @@ impl SfPlayer {
         if let Some(s) = self.synth.as_mut() {
             s.note_on(self.channel, i32::from(pitch.min(127)), velocity);
         }
+        if let Some(i) = self.other.as_mut() {
+            i.note_on(pitch.min(127), vel.clamp(1, 127));
+        }
     }
 
     /// Releases the sounding `pitch`; it fades out with its release time.
@@ -263,12 +334,18 @@ impl SfPlayer {
         if let Some(s) = self.synth.as_mut() {
             s.note_off(self.channel, i32::from(pitch.min(127)));
         }
+        if let Some(i) = self.other.as_mut() {
+            i.note_off(pitch.min(127));
+        }
     }
 
     /// A live controller change: `number` 0-127 is a MIDI controller with a 7-bit `value`
     /// (1 is the modulation wheel, 64 the sustain pedal), [`PITCH_BEND_CONTROL`] is the pitch
     /// bend with a 14-bit `value` (8192 is the centre). Allocation free.
     pub fn control(&mut self, number: u8, value: u16) {
+        if let Some(i) = self.other.as_mut() {
+            i.control(number, value);
+        }
         // Deepwater takes the pitch bend; the Sampler, Electric Piano and Drum Machine ignore
         // controllers, and only a SoundFont player takes the rest.
         if number == PITCH_BEND_CONTROL {
@@ -309,10 +386,16 @@ impl SfPlayer {
         if let Some(s) = self.synth.as_mut() {
             s.note_off_all(false);
         }
+        if let Some(i) = self.other.as_mut() {
+            i.all_notes_off();
+        }
     }
 
     /// One frame of the instrument's output, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
+        if let Some(i) = self.other.as_mut() {
+            return i.render();
+        }
         if let Some(s) = self.sampler.as_mut() {
             return s.render();
         }
