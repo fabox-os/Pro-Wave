@@ -353,6 +353,7 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .open(&mut open)
         .resizable(false)
         .default_width(380.0)
+        .default_pos([440.0, 110.0])
         .show(ctx, |ui| window(ui, &mut s.stems));
     if !open {
         s.stems.job = None;
