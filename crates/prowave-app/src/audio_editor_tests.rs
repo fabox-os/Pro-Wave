@@ -1,6 +1,7 @@
 use super::*;
 use crate::audio_editor_wave::{add_marker, edit_transients, trim};
 use crate::editor_pane::Pane;
+use crate::scales::Scale;
 use crate::ui_test::Harness;
 use crate::Bottom;
 
@@ -176,4 +177,100 @@ fn dragging_a_trim_edge_in_the_waveform_trims() {
     let at = a.start_frame as f64 / a.file.sample_rate as f64;
     assert!((0.7..1.3).contains(&at), "trimmed at {at}");
     assert!(s.audio_editor.drag.is_none() && !s.flex.editor_dragging);
+}
+
+/// A sung line: notes with harmonics and a little vibrato, a bit out of tune and out of time.
+fn sing(path: &std::path::Path, notes: &[(f64, f64)]) {
+    const SR: u32 = 44_100;
+    let mut out = vec![0.0f32; SR as usize * 3 * 2];
+    for &(at, midi) in notes {
+        let mut phase = 0.0f64;
+        let length = 0.36;
+        for i in 0..(length * f64::from(SR)) as usize {
+            let t = i as f64 / f64::from(SR);
+            let vibrato = 0.15 * (std::f64::consts::TAU * 5.5 * t).sin();
+            let hz = 440.0 * 2f64.powf((midi + vibrato - 69.0) / 12.0);
+            phase += std::f64::consts::TAU * hz / f64::from(SR);
+            let env = (t / 0.008).min(1.0) * ((length - t) / 0.03).clamp(0.0, 1.0);
+            let v =
+                (phase.sin() + 0.5 * (2.0 * phase).sin() + 0.25 * (3.0 * phase).sin()) * 0.3 * env;
+            let k = ((at * f64::from(SR)) as usize + i) * 2;
+            if k + 1 < out.len() {
+                out[k] = v as f32;
+                out[k + 1] = v as f32;
+            }
+        }
+    }
+    prowave_engine::write_wav(path, &out, SR).unwrap();
+}
+
+/// The phase's definition of done: import a vocal, correct it to a scale with Flex Pitch,
+/// quantize it to a groove with Flex Time.
+#[test]
+fn a_vocal_is_put_on_a_scale_and_on_a_groove() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("vocal.wav");
+    // Sharp and flat around C E D G, each entry late or early.
+    sing(
+        &wav,
+        &[(0.55, 60.4), (1.05, 63.65), (1.53, 62.35), (2.03, 66.4)],
+    );
+    let (mut p, mut s, t) = project(&wav);
+    // The groove: a drum track whose notes on beats 2 and 4 are late.
+    let g = p.add_track(crate::model::TrackKind::Instrument);
+    let r = p.add_empty_region(g, 1.0).unwrap();
+    p.tracks[g].regions[r].notes = [1.0, 2.08, 3.0, 4.08]
+        .iter()
+        .map(|b| crate::model::Note {
+            start: *b,
+            len: 0.2,
+            pitch: 38,
+            vel: 100,
+        })
+        .collect();
+    crate::groove::set_groove_track(&mut p, Some(g));
+    s.tracks.select_only(t, 0);
+
+    // Flex Pitch: onto C major.
+    set_view(&mut p, &mut s, (t, 0), View::FlexPitch);
+    let scale = Command::ScalePitch {
+        root: 0,
+        scale: Scale::Major,
+        amount: 100,
+    };
+    flex_edit::start(&p, &mut s, t, 0, scale);
+    settle(&mut p, &mut s);
+    let moved = audio(&p, t).flex.as_ref().unwrap().pitch.len();
+    assert_eq!(moved, 4, "every note was out of tune");
+
+    // Flex Time: onto the groove.
+    set_view(&mut p, &mut s, (t, 0), View::FlexTime);
+    flex_edit::set_mode(&mut p, t, 0, FlexMode::Monophonic);
+    flex_edit::start(&p, &mut s, t, 0, Command::QuantizeGroove(None));
+    settle(&mut p, &mut s);
+
+    let a = audio(&p, t);
+    let found = a.file.analyze().unwrap().onsets;
+    // Beats 1, 2.08, 3 and 4.08 at 120 BPM.
+    for want in [0.5, 1.04, 1.5, 2.04] {
+        assert!(
+            found.iter().any(|x| (x - want).abs() < 0.015),
+            "on the groove at {want}: {found:?}"
+        );
+    }
+    let stereo = a.file.read_stereo().unwrap();
+    let mono: Vec<f32> = stereo.chunks_exact(2).map(|f| f[0]).collect();
+    let track = prowave_engine::pitch_track(&mono, a.file.sample_rate);
+    for (at, want) in [(0.5, 60.0), (1.04, 64.0), (1.5, 62.0), (2.04, 67.0)] {
+        // The median pitch in the middle of the note (100 frames a second).
+        let from = ((at + 0.08) * 100.0) as usize;
+        let mut pitches: Vec<f32> = track[from..from + 18]
+            .iter()
+            .flatten()
+            .map(|hz| prowave_engine::hz_to_midi(*hz))
+            .collect();
+        pitches.sort_by(f32::total_cmp);
+        let got = pitches[pitches.len() / 2];
+        assert!((got - want).abs() < 0.2, "note at {at}: {got}, not {want}");
+    }
 }

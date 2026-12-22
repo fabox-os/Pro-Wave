@@ -15,6 +15,9 @@ pub const STRENGTH_RATE: f64 = RATE;
 /// The slowest and fastest tempo looked for.
 pub const MIN_BPM: f64 = 60.0;
 pub const MAX_BPM: f64 = 200.0;
+/// Blocks the energy is taken over (20 ms): longer than a period of a low voice, so that the
+/// swing of a held note's energy within one period is not heard as hits.
+const WINDOW: usize = 8;
 /// The smallest rise of the log energy that is an onset.
 const MIN_RISE: f32 = 0.3;
 /// No onset closer than this to the one before it, in seconds.
@@ -150,6 +153,8 @@ pub struct Analyzer {
     filled: usize,
     energy: f64,
     last: f32,
+    /// Energy and samples of the last [`WINDOW`] blocks.
+    window: [(f64, usize); WINDOW],
     envelope: Vec<f32>,
 }
 
@@ -162,6 +167,7 @@ impl Analyzer {
             filled: 0,
             energy: 0.0,
             last: 0.0,
+            window: [(0.0, 0); WINDOW],
             envelope: Vec::new(),
         }
     }
@@ -181,7 +187,12 @@ impl Analyzer {
         self.samples += 1;
         let edge = ((self.envelope.len() + 1) as f64 * self.block).round() as u64;
         if self.samples >= edge {
-            let rms = (self.energy / self.filled as f64).sqrt();
+            self.window[self.envelope.len() % WINDOW] = (self.energy, self.filled);
+            let (energy, count) = self
+                .window
+                .iter()
+                .fold((0.0, 0), |(e, n), w| (e + w.0, n + w.1));
+            let rms = (energy / count.max(1) as f64).sqrt();
             self.envelope.push((1.0 + 1000.0 * rms).ln() as f32);
             self.filled = 0;
             self.energy = 0.0;
@@ -440,6 +451,24 @@ mod tests {
             let expected = 0.25 + i as f64 * 0.5;
             assert!((t - expected).abs() < 0.03, "{i}: {t} vs {expected}");
         }
+    }
+
+    #[test]
+    fn a_held_note_with_vibrato_is_one_onset() {
+        let sr = 44_100u32;
+        let mut a = Analyzer::new(sr);
+        let mut phase = 0.0f64;
+        for i in 0..sr * 2 {
+            let t = f64::from(i) / f64::from(sr);
+            let midi = 60.0 + 0.3 * (std::f64::consts::TAU * 5.5 * t).sin();
+            let hz = 440.0 * 2f64.powf((midi - 69.0) / 12.0);
+            phase += std::f64::consts::TAU * hz / f64::from(sr);
+            let env = ((t - 0.5) / 0.008).clamp(0.0, 1.0);
+            a.push(((phase.sin() + 0.5 * (2.0 * phase).sin()) * 0.3 * env) as f32);
+        }
+        let found = a.finish().onsets;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!((found[0] - 0.5).abs() < 0.008, "{found:?}");
     }
 
     #[test]
