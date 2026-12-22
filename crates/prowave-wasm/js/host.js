@@ -29,7 +29,10 @@ export function audioStart(stateLength) {
   audio = { queue: [], node: null, context: null, shared, last: null, error: "" };
   const a = audio;
   const run = async () => {
-    a.context = new AudioContext({ latencyHint: "interactive" });
+    // `?latency=low` asks for the smallest buffer the browser has: less delay, and clicks
+    // when the machine cannot keep up with it.
+    const low = new URLSearchParams(location.search).get("latency") === "low";
+    a.context = new AudioContext({ latencyHint: low ? 0 : "interactive" });
     // Browsers start audio only after the user touches the page.
     const resume = () => {
       if (a.context.state !== "running") a.context.resume();
