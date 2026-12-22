@@ -95,6 +95,32 @@ impl EngineCore {
             }
         }
         self.latency.total = total;
+        self.delay_side_chains();
+    }
+
+    /// A key bus that fills before the effect that listens to it hears its own strip waits.
+    fn delay_side_chains(&mut self) {
+        let (complex, fed) = (self.complex.len(), self.fed.len());
+        for k in 0..complex + fed + self.aux.len() {
+            let t = if k < complex {
+                self.complex[k]
+            } else if k < complex + fed {
+                self.fed[k - complex]
+            } else {
+                self.aux[k - complex - fed]
+            } as usize;
+            let slots = self.chains[t].as_ref().map_or(0, |c| c.fx.len());
+            for slot in 0..slots {
+                let Some(bus) = self.chains[t].as_ref().and_then(|c| c.fx[slot].key_bus()) else {
+                    continue;
+                };
+                let filled = self.latency.bus.get(bus - 1).copied().unwrap_or(0);
+                let wait = self.delay_to_effect(t, slot).saturating_sub(filled);
+                if let Some(chain) = self.chains[t].as_mut() {
+                    chain.fx[slot].key_delay.set(wait);
+                }
+            }
+        }
     }
 
     /// Notes when strip `t`, whose fader is `fader` samples late, reaches the buses it plays
@@ -135,8 +161,16 @@ impl EngineCore {
     pub(super) fn delay_to_effect(&self, t: usize, slot: usize) -> u32 {
         let from_bus = self.latency.input[t];
         let instrument = self.sf[t].as_ref().map_or(0, |p| p.latency_samples());
+        let chain = self.chains[t].as_ref();
+        // A strip with a side chain waits ahead of its effects (see `run_strip`).
+        let waited = if chain.is_some_and(|c| c.has_side_chain()) {
+            self.pdc[t].as_ref().map_or(0, |p| p.lengths().0)
+        } else {
+            0
+        };
         let before: usize = instrument
-            + self.chains[t].as_ref().map_or(0, |c| {
+            + waited
+            + chain.map_or(0, |c| {
                 c.fx.iter()
                     .take(slot)
                     .map(|f| f.latency_samples())

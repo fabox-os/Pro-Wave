@@ -38,6 +38,7 @@ pub mod hornet;
 pub mod hydrogen;
 pub mod ir_file;
 pub mod kestrel_eq;
+mod key_delay;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
 mod lookout;

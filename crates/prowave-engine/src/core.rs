@@ -1729,11 +1729,19 @@ impl EngineCore {
         }
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
+        // With a side chain, the strip waits ahead of its effects, so that they hear it at
+        // the time of the buses they listen to.
+        let keyed = self.chains[t].as_ref().is_some_and(|c| c.has_side_chain());
+        if keyed {
+            if let Some(pdc) = self.pdc[t].as_mut() {
+                (xl, xr) = pdc.delay_before(xl, xr);
+            }
+        }
         if let Some(chain) = self.chains[t].as_mut() {
             let tap = self.fx_tap.as_deref_mut().filter(|a| a.track as usize == t);
             (xl, xr) = run_chain(chain, tap, (xl, xr), &self.key_l, &self.key_r);
         }
-        if let Some(pdc) = self.pdc[t].as_mut() {
+        if let Some(pdc) = self.pdc[t].as_mut().filter(|_| !keyed) {
             (xl, xr) = pdc.delay_before(xl, xr);
         }
         self.pre_pk_l[t] = self.pre_pk_l[t].max(xl.abs());

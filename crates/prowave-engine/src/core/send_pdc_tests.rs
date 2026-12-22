@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::drum_machine::{default_kit, DrumMachine, PadSend};
+use crate::fx::{Chain, Fx, FxKind};
 use crate::{Pdc, SendDelays, SendTap};
 use std::sync::Arc;
 
@@ -285,4 +286,60 @@ fn a_send_is_taken_where_its_tap_says_and_can_have_its_own_pan() {
     near(heard(false, fader_only), 0.125, 0.125);
     near(heard(false, right), 0.0, 0.125 * up);
     near(heard(true, right), 0.0, 0.25 * up);
+}
+
+#[test]
+fn a_side_chain_is_heard_in_time_with_the_strip_it_compresses() {
+    // What the Stereo Out hears of track 1, compressed by the burst track 0 keys bus 1 with,
+    // when track 1 waits `keyed` samples and track 0 `source` samples before their faders.
+    let run = |keyed: usize, source: usize| {
+        let mut rig = Rig::new(3);
+        rig.route(
+            0,
+            Route {
+                output: 1,
+                ..Route::default()
+            },
+        );
+        rig.pdc(0, Pdc::new(source, 0));
+        let mut params = FxKind::Compressor.defaults();
+        params[0] = -30.0;
+        let key = FxKind::Compressor.ext().and_then(|k| k.key_param());
+        params[key.expect("a side chain")] = 1.0;
+        let comp = Fx::new(FxKind::Compressor, params, false, 48_000.0);
+        rig.send(Command::SetInserts {
+            track: 1,
+            chain: Box::new(Chain::new(vec![comp])),
+        });
+        rig.pdc(1, Pdc::new(keyed, 0));
+        rig.core.drain_commands();
+        rig.core.measure_latency();
+        let core = &mut rig.core;
+        (0..1_000)
+            .map(|frame| {
+                let burst = if (100..300).contains(&frame) {
+                    0.8
+                } else {
+                    0.0
+                };
+                for (t, x) in [(0, burst), (1, 0.25)] {
+                    core.in_l[t] = x;
+                    core.in_r[t] = x;
+                    core.touched[t] = true;
+                    core.dirty.push(t as u16);
+                }
+                assert_no_alloc::assert_no_alloc(|| core.mix_strips().0) as f32
+            })
+            .collect::<Vec<_>>()
+    };
+    let same_but_late = |late: &[f32], by: usize, dry: &[f32]| {
+        dry.iter()
+            .zip(&late[by..])
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    };
+    let dry = run(0, 0);
+    assert!(dry[299] < dry[99] * 0.5, "the burst ducks the strip");
+    assert!(same_but_late(&run(100, 100), 100, &dry));
+    // The bus fills well before the strip is heard: the key waits for it.
+    assert!(same_but_late(&run(200, 50), 200, &dry));
 }
