@@ -72,6 +72,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::consolidate::FEATURE,
     &crate::rename_project::FEATURE,
     &crate::sound_library::FEATURE,
+    &crate::bounce_dialog::FEATURE,
     &crate::export_tracks::FEATURE,
     &crate::bounce_tracks::FEATURE,
     &crate::share_song::FEATURE,

@@ -2,11 +2,13 @@
 //! each the track alone with its channel strip and sends, all from the start of the song to the
 //! end of its last region so they line up in another program. The master channel strip is left
 //! out, as in Logic. Muted tracks are not exported.
+use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Project, TrackKind};
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
+use prowave_export::{Dither, Normalize, Resolution};
 use std::path::Path;
 
 const LABELS: &[&str] = &["All Tracks as Audio Files…"];
@@ -30,7 +32,8 @@ impl State {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
-    pub flac: bool,
+    /// The file type, resolution, dither and Normalize of every file.
+    pub output: Output,
     pub bypass_effects: bool,
     pub automation: bool,
 }
@@ -38,7 +41,13 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            flac: false,
+            output: Output {
+                kind: FileKind::Wave,
+                resolution: Resolution::Int24,
+                dither: Dither::Tpdf,
+                normalize: Normalize::Off,
+                split: false,
+            },
             bypass_effects: false,
             automation: true,
         }
@@ -89,7 +98,7 @@ pub(crate) fn alone(p: &Project, track: usize, options: Options) -> Project {
 /// One job per track, into `folder`; no file there is overwritten.
 fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
     let end_beat = render_queue::song_end(p);
-    let extension = if options.flac { "flac" } else { "wav" };
+    let extension = options.output.kind.extension();
     let mut taken = Vec::new();
     tracks(p)
         .into_iter()
@@ -105,6 +114,7 @@ fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
                 project: alone(p, i, options),
                 start_beat: 0.0,
                 end_beat,
+                output: options.output,
                 path,
             }
         })
@@ -145,15 +155,16 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let (mut go, mut cancel) = (false, false);
     let count = tracks(p).len();
     let modal = egui::Modal::new(egui::Id::unique("export-tracks")).show(ctx, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(440.0);
         ui.heading(tr("All Tracks as Audio Files"));
         ui.label(trf("{} tracks will be exported.", &[&count]));
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(tr("Format"));
-            ui.radio_value(&mut options.flac, false, "WAV");
-            ui.radio_value(&mut options.flac, true, "FLAC");
-        });
+        egui::Grid::new("export-options")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                crate::output_ui::rows(ui, &mut options.output, false);
+            });
         ui.checkbox(&mut options.bypass_effects, tr("Bypass effect plug-ins"));
         ui.checkbox(&mut options.automation, tr("Include volume/pan automation"));
         ui.add_space(10.0);
@@ -186,7 +197,7 @@ pub(crate) const FEATURE: Feature = Feature {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::{Note, Region, RegionParams};
 
@@ -266,10 +277,8 @@ mod tests {
     fn flac_is_written_as_flac_and_files_are_not_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let p = two_tracks();
-        let options = Options {
-            flac: true,
-            ..Options::default()
-        };
+        let mut options = Options::default();
+        options.output.kind = FileKind::Flac;
         let first = jobs(&p, options, dir.path());
         std::fs::write(&first[1].path, b"mine").unwrap();
         let second = jobs(&p, options, dir.path());

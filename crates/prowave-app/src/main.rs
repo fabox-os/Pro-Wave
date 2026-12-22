@@ -28,6 +28,9 @@ mod automation_menu;
 mod automation_select;
 mod bench;
 mod bounce;
+mod bounce_dialog;
+mod bounce_output;
+mod bounce_tail;
 mod bounce_tracks;
 mod capstone_ui;
 mod channel_eq_graph;
@@ -157,6 +160,7 @@ mod print_arrange;
 mod print_project;
 mod print_score;
 mod project_assets;
+mod output_ui;
 mod project_io;
 mod project_settings;
 mod prompts;
@@ -378,13 +382,11 @@ pub struct UiState {
     pub show_undo_history: bool,
     /// File > Import > Audio File… picked this frame.
     pub import_audio_cmd: bool,
-    /// File > Export > Track as Audio File… picked this frame.
-    pub export_track_cmd: bool,
     /// File > Bounce > Regions in Place… (and Record > Bounce In Place) picked this frame.
     pub bounce_region_cmd: bool,
     /// Edit > Bounce and Join picked this frame.
     pub bounce_join_cmd: bool,
-    /// File > Bounce picked this frame; run by `App` (which owns the engine).
+    /// The Bounce window left a request this frame; run by `App` (which owns the engine).
     pub bounce_cmd: bool,
     /// A bounce is running (greys the Bounce entry).
     pub bouncing: bool,
@@ -570,7 +572,6 @@ impl UiState {
             import_cmd: None,
             show_undo_history: false,
             import_audio_cmd: false,
-            export_track_cmd: false,
             bounce_region_cmd: false,
             bounce_join_cmd: false,
             bounce_cmd: false,
@@ -970,39 +971,25 @@ impl App {
         }
     }
 
-    /// File > Bounce > Project or Section…: asks where to write and starts the bounce.
+    /// Starts the bounce the Bounce window asked for (File > Bounce, Export Track as Audio
+    /// File).
     fn start_bounce(&mut self) {
-        let (start, end) = if self.project.cycle {
-            (self.project.cycle_start, self.project.cycle_end)
-        } else {
-            let end = self
-                .project
-                .tracks
-                .iter()
-                .flat_map(|t| t.regions.iter())
-                .map(|r| self.project.region_end_beats(r))
-                .fold(0.0, f64::max);
-            (0.0, end)
+        let Some(request) = self.ui.file_menu.bounce.take_request() else {
+            return;
         };
-        if end <= start || self.bounce.is_some() {
+        if self.bounce.is_some() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav", "WAV"])
-            .add_filter("FLAC", &["flac", "FLAC"])
-            .set_file_name(format!("{}.wav", self.project.name))
-            .save_file()
-        else {
-            return;
-        };
-        // A name with no extension is a WAV file.
-        let path = if path.extension().is_none() {
-            path.with_extension("wav")
-        } else {
-            path
-        };
         let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        match bounce::Bounce::start(engine, &mut self.project, start, end, path) {
+        match bounce::Bounce::start_as(
+            engine,
+            &mut self.project,
+            request.track,
+            request.start_beat,
+            request.end_beat,
+            request.path,
+            request.settings,
+        ) {
             Ok(running) => self.begun_bounce(running, None),
             Err(e) => self.ui.status = Some(e),
         }
@@ -1057,41 +1044,6 @@ impl App {
                 // The whole import is one undo step.
                 self.history.record(&self.project);
             }
-            Err(e) => self.ui.status = Some(e),
-        }
-    }
-
-    /// File > Export > Track as Audio File…: bounces the selected track alone to a WAV, with its
-    /// effects and sends (the other tracks are soloed off while it runs, then put back).
-    fn export_track(&mut self) {
-        let track = self.project.selected_track;
-        let Some(selected) = self.project.tracks.get(track) else {
-            return;
-        };
-        if selected.regions.is_empty() || self.bounce.is_some() {
-            return;
-        }
-        let name = selected.name.clone();
-        let end = self
-            .project
-            .tracks
-            .iter()
-            .flat_map(|t| t.regions.iter())
-            .map(|r| self.project.region_end_beats(r))
-            .fold(0.0, f64::max);
-        if end <= 0.0 {
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav", "WAV"])
-            .set_file_name(format!("{name}.wav"))
-            .save_file()
-        else {
-            return;
-        };
-        let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        match bounce::Bounce::start_track(engine, &mut self.project, track, 0.0, end, path) {
-            Ok(running) => self.begun_bounce(running, None),
             Err(e) => self.ui.status = Some(e),
         }
     }
@@ -1966,9 +1918,6 @@ impl eframe::App for App {
         }
         if std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
-        }
-        if std::mem::take(&mut self.ui.export_track_cmd) {
-            self.export_track();
         }
         if std::mem::take(&mut self.ui.bounce_region_cmd) {
             self.bounce_region_in_place();

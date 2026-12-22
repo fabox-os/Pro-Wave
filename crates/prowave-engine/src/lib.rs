@@ -107,7 +107,7 @@ pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{
     ring_blocks_for, AudioError, AudioFile, DiskThread, FileSpan, RING_BLOCKS, RING_BLOCKS_MAX,
 };
-pub use crate::flac::{encode_flac, write_flac};
+pub use crate::flac::{encode_flac, write_flac, write_flac_int};
 pub use crate::flex::{
     detect_notes, hz_to_midi, pitch_track, shift_pitch, shift_pitch_keeping, warp, write_wav,
     DetectedNote, FlexMode, PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,

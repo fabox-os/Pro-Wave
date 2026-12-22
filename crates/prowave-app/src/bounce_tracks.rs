@@ -121,9 +121,9 @@ fn printed(p: &Project, track: usize, options: &Options) -> Project {
         p,
         track,
         export_tracks::Options {
-            flac: false,
             bypass_effects: options.bypass_effects,
             automation: options.automation,
+            ..export_tracks::Options::default()
         },
     );
     if let Some(t) = copy.tracks.get_mut(track) {
@@ -158,6 +158,7 @@ fn start(p: &Project, s: &mut UiState, options: Options, folder: &Path) {
             project: printed(p, i, &options),
             start_beat,
             end_beat,
+            output: crate::bounce_output::Output::for_path(&path),
             path,
         });
         tracks.push(Planned {

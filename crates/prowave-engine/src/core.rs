@@ -993,6 +993,9 @@ pub struct EngineCore {
     /// Offline rendering: not in real time, so clips and plug-ins wait for their data (see
     /// [`EngineCore::set_offline`]).
     offline: bool,
+    /// The largest sample the output may have: full scale, except in an offline render that
+    /// keeps what is over it for a bounce's Normalize (see [`EngineCore::keep_overs`]).
+    ceiling: f32,
     monitors: [MonitorTrack; MAX_MONITORS],
     monitor_count: usize,
     track_gain_l: Vec<f32>,
@@ -1179,6 +1182,7 @@ impl EngineCore {
             tide_tap: None,
             fx_tap: None,
             offline: false,
+            ceiling: 1.0,
             monitors: [MonitorTrack::default(); MAX_MONITORS],
             monitor_count: 0,
             track_gain_l: vec![1.0; MAX_TRACKS],
@@ -1263,6 +1267,11 @@ impl EngineCore {
         for player in self.sf.iter_mut().flatten() {
             player.set_offline(offline);
         }
+    }
+
+    /// The output is no longer clipped at full scale. For a bounce that sets the level itself.
+    pub fn keep_overs(&mut self) {
+        self.ceiling = f32::MAX;
     }
 
     /// Tells every hosted plug-in where the song is at the first frame of this buffer: the
@@ -2805,8 +2814,8 @@ impl EngineCore {
             pre_r = pre_r.max(finite_or_zero(r as f32).abs());
             let master = self.master.next() as f64;
             // `clamp` lets NaN through, so a non-finite sum becomes silence first.
-            let l = finite_or_zero((l * master) as f32).clamp(-1.0, 1.0);
-            let r = finite_or_zero((r * master) as f32).clamp(-1.0, 1.0);
+            let l = finite_or_zero((l * master) as f32).clamp(-self.ceiling, self.ceiling);
+            let r = finite_or_zero((r * master) as f32).clamp(-self.ceiling, self.ceiling);
             pk_l = pk_l.max(l.abs());
             pk_r = pk_r.max(r.abs());
             frame[0] = l;

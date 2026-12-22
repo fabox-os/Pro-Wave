@@ -13,6 +13,8 @@ pub(crate) struct Job {
     pub start_beat: f64,
     pub end_beat: f64,
     pub path: PathBuf,
+    /// How the file is written.
+    pub output: crate::bounce_output::Output,
 }
 
 pub(crate) struct RenderQueue {
@@ -65,6 +67,7 @@ impl RenderQueue {
             job.start_beat,
             job.end_beat,
             job.path,
+            job.output,
         ) {
             Ok(bounce) => self.running = Some((bounce, job.project)),
             Err(e) => return Some(End::Failed(e)),

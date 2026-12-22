@@ -16,7 +16,7 @@
 //! the project at the end: a region or track that was edited, moved, deleted or reordered meanwhile
 //! is not replaced (or exported) with audio it does not match.
 
-use prowave_engine::{write_flac, write_wav, CaptureSink, Command, Engine};
+use prowave_engine::{CaptureSink, Command, Engine};
 use rtrb::{Consumer, RingBuffer};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,6 +24,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+pub(crate) use crate::bounce_output::Output;
+use crate::bounce_tail::{cut_after, Tail};
 use crate::engine_sync::EngineSync;
 use crate::i18n::tr;
 use crate::model::{Control, Note, Project, Region, RegionParams, Track};
@@ -157,6 +159,29 @@ impl Target {
     }
 }
 
+/// How a bounce is made and written, beyond what it covers.
+#[derive(Clone, Copy)]
+pub(crate) struct Settings {
+    pub output: Output,
+    /// Include Audio Tail (offline only).
+    pub tail: bool,
+    /// The sample rate of an offline bounce; `None`: the audio device's.
+    pub rate: Option<u32>,
+    pub realtime: bool,
+}
+
+impl Settings {
+    /// The settings of a bounce nobody was asked about, written to `path`.
+    pub(crate) fn plain(path: &Path) -> Self {
+        Self {
+            output: Output::for_path(path),
+            tail: false,
+            rate: None,
+            realtime: realtime_requested(),
+        }
+    }
+}
+
 /// A finished bounce: the file, and whether its region can take its place (`placeable` is
 /// false when the region changed during the bounce; the file is kept either way).
 pub struct Finished {
@@ -171,12 +196,13 @@ pub enum Bounce {
 }
 
 /// Whether `PROWAVE_BOUNCE_REALTIME=1` asks for the real-time bounce.
-fn realtime_requested() -> bool {
+pub(crate) fn realtime_requested() -> bool {
     std::env::var_os("PROWAVE_BOUNCE_REALTIME").is_some_and(|v| v == "1")
 }
 
 impl Bounce {
     /// Bounces `start_beat` to `end_beat` (the whole mix) into `path`.
+    #[cfg(test)]
     pub fn start(
         engine: Option<&mut Engine>,
         project: &mut Project,
@@ -189,14 +215,36 @@ impl Bounce {
             project,
             start_beat,
             end_beat,
-            path,
+            path.clone(),
             Target::Project,
             None,
+            Settings::plain(&path),
+        )
+    }
+
+    /// Bounces `start_beat` to `end_beat` as `settings` ask: the whole mix, or one track alone
+    /// (the File > Bounce and Export Track as Audio File windows).
+    pub(crate) fn start_as(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        track: Option<usize>,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let target = match track {
+            Some(track) => Target::track(project, track)?,
+            None => Target::Project,
+        };
+        Self::begin(
+            engine, project, start_beat, end_beat, path, target, track, settings,
         )
     }
 
     /// Bounces one track: the other tracks are soloed off for the bounce, so only this track —
     /// with its effects, sends and their returns — reaches the master.
+    #[cfg(test)]
     pub fn start_track(
         engine: Option<&mut Engine>,
         project: &mut Project,
@@ -211,9 +259,10 @@ impl Bounce {
             project,
             start_beat,
             end_beat,
-            path,
+            path.clone(),
             target,
             Some(track),
+            Settings::plain(&path),
         )
     }
 
@@ -234,9 +283,10 @@ impl Bounce {
             project,
             start_beat,
             end_beat,
-            path,
+            path.clone(),
             target,
             Some(track),
+            Settings::plain(&path),
         )
     }
 
@@ -248,7 +298,12 @@ impl Bounce {
         start_beat: f64,
         end_beat: f64,
         path: PathBuf,
+        output: Output,
     ) -> Result<Self, String> {
+        let settings = Settings {
+            output,
+            ..Settings::plain(&path)
+        };
         Offline::begin(
             sample_rate,
             project,
@@ -257,6 +312,7 @@ impl Bounce {
             path,
             Target::Project,
             None,
+            settings,
         )
         .map(Self::Offline)
     }
@@ -271,14 +327,21 @@ impl Bounce {
         path: PathBuf,
         target: Target,
         solo: Option<usize>,
+        settings: Settings,
     ) -> Result<Self, String> {
-        if realtime_requested() {
+        if settings.realtime {
             let engine =
                 engine.ok_or_else(|| tr("cannot bounce: there is no audio output").to_string())?;
-            return RealTime::begin(engine, project, start_beat, end_beat, path, target, solo)
-                .map(Self::RealTime);
+            return RealTime::begin(engine, project, start_beat, end_beat, path, target, solo).map(
+                |mut running| {
+                    running.output = settings.output;
+                    Self::RealTime(running)
+                },
+            );
         }
-        let sample_rate = engine.map_or(OFFLINE_RATE, |e| e.sample_rate());
+        let sample_rate = settings
+            .rate
+            .unwrap_or_else(|| engine.map_or(OFFLINE_RATE, |e| e.sample_rate()));
         Offline::begin(
             sample_rate,
             project,
@@ -287,6 +350,7 @@ impl Bounce {
             path,
             target,
             solo,
+            settings,
         )
         .map(Self::Offline)
     }
@@ -360,6 +424,7 @@ pub struct Offline {
     pub end_beat: f64,
     path: PathBuf,
     sample_rate: u32,
+    output: Output,
     placeable: bool,
     stage: Stage,
 }
@@ -380,9 +445,13 @@ impl Offline {
         path: PathBuf,
         target: Target,
         solo: Option<usize>,
+        settings: Settings,
     ) -> Result<Self, String> {
         let mut copy = project.clone();
         play_once(&mut copy, start_beat);
+        if settings.tail {
+            cut_after(&mut copy, end_beat);
+        }
         if let Some(track) = solo {
             solo_only(&mut copy.tracks, track);
         }
@@ -394,7 +463,9 @@ impl Offline {
             let rendered = Arc::clone(&rendered);
             thread::Builder::new()
                 .name("prowave-offline-bounce".into())
-                .spawn(move || render(copy, sample_rate, total, &rendered, &cancel))
+                .spawn(move || {
+                    render(copy, sample_rate, total, settings.tail, &rendered, &cancel)
+                })
                 .map_err(|e| format!("cannot start the bounce: {e}"))?
         };
         Ok(Self {
@@ -405,6 +476,7 @@ impl Offline {
             end_beat,
             path,
             sample_rate,
+            output: settings.output,
             placeable: false,
             stage: Stage::Rendering(thread),
         })
@@ -427,15 +499,11 @@ impl Offline {
                     } else {
                         let path = self.path.clone();
                         let rate = self.sample_rate;
+                        let output = self.output;
                         match thread::Builder::new()
                             .name("prowave-bounce-write".into())
-                            .spawn(move || {
-                                if is_flac(&path) {
-                                    write_flac(&path, &samples, rate)
-                                } else {
-                                    write_wav(&path, &samples, rate)
-                                }
-                            }) {
+                            .spawn(move || output.write(&path, samples, rate))
+                        {
                             Ok(writer) => Stage::Writing(writer),
                             Err(e) => Stage::Done(Err(format!("cannot write the bounce: {e}"))),
                         }
@@ -448,7 +516,8 @@ impl Offline {
             Stage::Writing(thread) if !thread.is_finished() => Stage::Writing(thread),
             Stage::Writing(thread) => Stage::Done(match thread.join() {
                 Ok(Ok(())) => Ok(Some(Finished {
-                    path: self.path.clone(),
+                    // Of a split pair, the left file.
+                    path: self.output.paths(&self.path).swap_remove(0),
                     placeable: self.placeable,
                 })),
                 Ok(Err(e)) => Err(format!("{}: {e}", self.path.display())),
@@ -525,7 +594,12 @@ pub(crate) fn offline_mix(
 ) -> Result<Option<Vec<f32>>, String> {
     play_once(&mut copy, start_beat);
     let total = frames_between(&copy, start_beat, end_beat, sample_rate);
-    render(copy, sample_rate, total, rendered, cancel)
+    let mix = render(copy, sample_rate, total, false, rendered, cancel)?;
+    // As heard: the output stops at full scale.
+    Ok(mix.map(|mut mix| {
+        mix.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
+        mix
+    }))
 }
 
 /// How many frames the bounce from `start_beat` to `end_beat` is at `sample_rate`, by the tempo map
@@ -536,18 +610,21 @@ fn frames_between(project: &Project, start_beat: f64, end_beat: f64, sample_rate
     (seconds * f64::from(sample_rate)).round().max(0.0) as u64
 }
 
-/// Renders `project` (a bounce's copy, its transport at the start) for `total` frames and returns
-/// the interleaved stereo frames, or `None` when `cancel` was set. Runs on the bounce's own thread.
+/// Renders `project` (a bounce's copy, its transport at the start) for `total` frames, and with
+/// `tail` on until it is silent. Returns the interleaved stereo frames, not clipped at full scale,
+/// or `None` when `cancel` was set. Runs on the bounce's own thread.
 fn render(
     mut project: Project,
     sample_rate: u32,
     total: u64,
+    tail: bool,
     rendered: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<Option<Vec<f32>>, String> {
     // The live engine plays the loaded plug-ins meanwhile: this one gets copies.
     let _own_plugins = crate::hosted_plugins::private_instances();
-    let engine = Engine::offline(sample_rate).map_err(|e| e.to_string())?;
+    let mut engine = Engine::offline(sample_rate).map_err(|e| e.to_string())?;
+    engine.keep_overs();
     let mut sync = EngineSync::new(engine, &project);
     let mut block = vec![0f32; RENDER_BLOCK * 2];
     // Everything the engine needs is applied while the transport stands still.
@@ -572,6 +649,22 @@ fn render(
         samples.extend_from_slice(out);
         done += frames as u64;
         rendered.store(done, Ordering::Relaxed);
+    }
+    if tail {
+        let mut tail = Tail::new(sample_rate);
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            sync.engine
+                .render_offline(&mut block)
+                .map_err(|e| e.to_string())?;
+            samples.extend_from_slice(&block);
+            if !tail.goes_on(&block) {
+                break;
+            }
+        }
+        samples.truncate((total + tail.kept_frames()) as usize * 2);
     }
     Ok(Some(samples))
 }
@@ -623,6 +716,7 @@ pub struct RealTime {
     was_solos: Vec<(String, bool)>,
     path: PathBuf,
     sample_rate: u32,
+    output: Output,
 }
 
 impl RealTime {
@@ -669,6 +763,7 @@ impl RealTime {
             was_cycle: project.cycle,
             was_metronome: project.metronome,
             was_solos,
+            output: Output::for_path(&path),
             path,
             sample_rate: engine.sample_rate(),
         };
@@ -747,14 +842,11 @@ impl RealTime {
                     .to_string(),
             );
         }
-        let written = if is_flac(&self.path) {
-            write_flac(&self.path, &samples, self.sample_rate)
-        } else {
-            write_wav(&self.path, &samples, self.sample_rate)
-        };
-        written.map_err(|e| format!("{}: {e}", self.path.display()))?;
+        self.output
+            .write(&self.path, samples, self.sample_rate)
+            .map_err(|e| format!("{}: {e}", self.path.display()))?;
         Ok(Some(Finished {
-            path: self.path.clone(),
+            path: self.output.paths(&self.path).swap_remove(0),
             placeable,
         }))
     }
@@ -857,6 +949,7 @@ mod tests {
             was_solos: Vec::new(),
             path: PathBuf::from("bounce.wav"),
             sample_rate: 48_000,
+            output: Output::for_path(Path::new("bounce.wav")),
         }
     }
 
@@ -1208,7 +1301,7 @@ mod tests {
         let copy = p.clone();
         let cancel = AtomicBool::new(false);
         let rendered = AtomicU64::new(0);
-        render(copy, OFFLINE_RATE, total, &rendered, &cancel)
+        render(copy, OFFLINE_RATE, total, false, &rendered, &cancel)
             .expect("the render works")
             .expect("it was not cancelled")
     }
@@ -1251,7 +1344,7 @@ mod tests {
         let total = frames_between(&p, 0.0, 2.0, OFFLINE_RATE);
         let cancel = AtomicBool::new(true);
         let rendered = AtomicU64::new(0);
-        let out = render(p.clone(), OFFLINE_RATE, total, &rendered, &cancel);
+        let out = render(p.clone(), OFFLINE_RATE, total, false, &rendered, &cancel);
         assert!(matches!(out, Ok(None)), "cancelled before any frame");
         assert_eq!(rendered.load(Ordering::Relaxed), 0);
     }

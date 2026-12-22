@@ -546,6 +546,14 @@ impl Engine {
         Ok(())
     }
 
+    /// On an [`Engine::offline`] engine, the frames are no longer clipped at full scale, so
+    /// that a bounce can set its level afterwards. Does nothing on a device's engine.
+    pub fn keep_overs(&mut self) {
+        if let Some(core) = self.offline.as_mut() {
+            core.keep_overs();
+        }
+    }
+
     /// Starts on the ASIO host (Windows builds with the `asio` feature only).
     /// Use this to avoid shared-mode WASAPI buffering when a native ASIO driver is available.
     #[cfg(all(windows, feature = "asio"))]

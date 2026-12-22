@@ -44,6 +44,7 @@ human-panic = "2.0.8"
 prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
+prowave-export = { version = "0.1.0", path = "../prowave-export" }
 prowave-garageband-import = { version = "0.1.0", path = "../prowave-garageband-import" }
 prowave-guitarpro = { version = "0.1.0", path = "../prowave-guitarpro" }
 prowave-hydrogen-import = { version = "0.1.0", path = "../prowave-hydrogen-import" }
