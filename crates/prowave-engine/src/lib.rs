@@ -99,8 +99,8 @@ pub use crate::convolver::{
 };
 pub use crate::core::{
     dsp_load, AudioClip, CaptureSink, ClipEdit, Command, ControlEvent, EngineCore, EngineState,
-    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Shared, Song, StateReader, TrackMix,
-    MASTER_TRACK, MAX_TRACKS,
+    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Preview, Shared, Song, StateReader,
+    TrackMix, MASTER_TRACK, MAX_TRACKS,
 };
 pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{
