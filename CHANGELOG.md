@@ -12,6 +12,15 @@ being released into the GitHub Release notes, so keep one `## <version>` heading
 ✅ **Sampler imports more of EXS and SFZ:** EXS instruments saved by Logic now open, with their groups' volume, pan and switching, filter, envelopes, LFOs and modulation matrix; SFZ pitch and filter envelopes and LFOs are read, and `<global>` settings reach their regions. The Sampler gained a third LFO, a third envelope and zones switched by a controller. Not done: the values of EXS knobs have not been compared with Logic, and release triggers and articulation switching are not imported.
 
 ✅ **Quick Sampler recordings are kept:** a recording is now saved inside the project (before, saving did not keep it and it was removed when Pro Wave closed).
+✅ **Bounce options:** **File > Bounce > Project or Section…** and **Export > Track as Audio File…** open a window: WAVE, AIFF, CAF or FLAC; 16, 24 or 32-bit float; dither (triangular or noise shaped); interleaved or split; **Normalize** Off, Overload Protection Only or On. A bounce from the window now starts at 24-bit with dither and Overload Protection (before: 32-bit float).
+
+✅ **ADM BWF and AAF export:** **File > Export > Project as ADM BWF…** writes a stereo bed, or two objects per track, described as ITU-R BS.2076 has it. **Project as AAF File…** writes the audio tracks' clips at their places. Not done: surround, moving objects and Dolby's own metadata; the AAF file has no volume, pan or MIDI and has not been opened in Pro Tools.
+
+✅ **Signed projects:** **File > Project Signature…** signs a saved project (Ed25519), shows who signed the one that is open and whether it changed since, and remembers the keys you trust.
+
+✅ **Faster reverb, effects and clipper:** the convolution reverb is 3 to 4 times faster, and Breakwater about twice as fast.
+
+✅ **MusicXML export keeps overlapping notes:** notes that overlap on a track are written as voices instead of being left out.
 
 ✅ **MIDI 2.0, MPE and Articulation IDs:** File > Import and Export read and write MIDI 2.0 Clip Files (`.midi2`) as well as Standard MIDI Files, with all controllers, lyrics, key signatures and MPE. **Record menu > MPE Input** takes an MPE controller's member channels; notes keep their channel and Articulation ID, which the Piano Roll can set. Not done: per-note expression is stored and sent to External MIDI, but does not sound on Pro Wave's own instruments, and hardware input and output are MIDI 1.0.
 

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 const PROJECT: &str = "Project or Section…";
 const TRACK: &str = "Track as Audio File…";
-const LABELS: &[&str] = &[PROJECT, TRACK];
+const LABELS: &[&str] = &["Project or Section…", "Track as Audio File…"];
 
 /// The sample rates offered for an offline bounce.
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -234,7 +234,6 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled,
     apply: |label, p, s| open(p, s, (label == TRACK).then_some(p.selected_track)),
-    // Logic's Bounce is ⌘B; the key command window maps it from the menu entry.
     show,
     ..Feature::NONE
 };
