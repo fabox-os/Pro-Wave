@@ -51,6 +51,13 @@ const META_DICTIONARY: ClassId = auid(
     [0x06, 0x0E, 0x2B, 0x34, 0x02, 0x06, 0x01, 0x01],
 );
 
+const CLASS_DEFINITION: ClassId = auid(
+    0x0D01_0101,
+    0x0201,
+    0x0000,
+    [0x06, 0x0E, 0x2B, 0x34, 0x02, 0x06, 0x01, 0x01],
+);
+
 const SEQUENCE: u8 = 0x0F;
 const FILLER: u8 = 0x09;
 const SOURCE_CLIP: u8 = 0x11;
@@ -324,7 +331,23 @@ fn dictionary() -> Object {
     )
 }
 
-/// The root object: the meta dictionary (empty: only classes of the specification are used)
+/// The definition of InterchangeObject, the root of every class (its own parent), without its
+/// optional properties. The LibAAF library, which Ardour reads AAF files with, takes a meta
+/// dictionary with no class in it for a broken file.
+fn root_class_definition() -> (Vec<u8>, Object) {
+    let id = class(0x01);
+    let definition = Object::new(CLASS_DEFINITION)
+        .data(0x0005, id)
+        .data(0x0006, text("InterchangeObject"))
+        // Table 1: MetaDictionary / ClassDefinitions.
+        .with(0x0008, Value::Weak(1, 0x0005, id.to_vec()))
+        .with(0x0009, Value::Set("Properties-9", 0x0005, Vec::new()))
+        // Not concrete: no object is just this.
+        .data(0x000A, [0]);
+    (id.to_vec(), definition)
+}
+
+/// The root object: the meta dictionary (only classes of the specification are used)
 /// and the header.
 pub(super) fn root(session: &Session) -> Object {
     let identification = Object::new(class(IDENTIFICATION_CLASS))
@@ -353,7 +376,10 @@ pub(super) fn root(session: &Session) -> Object {
         )
         .data(0x3B07, 1u32.to_le_bytes());
     let meta = Object::new(META_DICTIONARY)
-        .with(0x0003, Value::Set("ClassDefinitions-3", 0x0005, Vec::new()))
+        .with(
+            0x0003,
+            Value::Set("ClassDefinitions-3", 0x0005, vec![root_class_definition()]),
+        )
         .with(0x0004, Value::Set("TypeDefinitions-4", 0x0005, Vec::new()));
     Object::new(ROOT_CLASS)
         .with(0x0001, Value::Strong("MetaDictionary-1", Box::new(meta)))
@@ -362,11 +388,13 @@ pub(super) fn root(session: &Session) -> Object {
 
 /// The `referenced properties` stream: the property paths weak references point into.
 pub(super) fn referenced_properties() -> Vec<u8> {
-    let path = [HEADER, DICTIONARY, DATA_DEFINITIONS, 0];
+    // Table 0 holds the data definitions, table 1 the classes of the meta dictionary. Each
+    // path goes from the root and ends with a zero.
+    let ids = [HEADER, DICTIONARY, DATA_DEFINITIONS, 0, 1, 3, 0];
     let mut out = vec![0x4C];
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&(path.len() as u32).to_le_bytes());
-    out.extend(path.iter().flat_map(|n| n.to_le_bytes()));
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+    out.extend(ids.iter().flat_map(|n| n.to_le_bytes()));
     out
 }
 

@@ -3,8 +3,8 @@
 //!
 //! The layout follows the AAF Object Specification and Stored Format Specification: one
 //! composition mob with a slot for each track and a timecode slot, a master mob and a source mob
-//! for each clip, mono PCM essence. There is no volume, pan or effect information, and the meta
-//! dictionary is empty (only classes of the specification are used).
+//! for each clip, mono PCM essence. There is no volume, pan or effect information. Only classes of
+//! the specification are used, and the meta dictionary defines just the root one.
 //!
 //! Clips are written as they are added, so only one is held in memory at a time.
 mod cfb;
@@ -230,6 +230,12 @@ mod tests {
         let root = (directory[0] as usize + 1) * 4096;
         assert_eq!(&bytes[root..root + 6], &[b'R', 0, b'o', 0, b'o', 0]);
         assert!(!dir.path().join("a.aaf.part").exists());
+        // LibAAF refuses a file whose meta dictionary has no class definition.
+        let name: Vec<u8> = "InterchangeObject"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(bytes.windows(name.len()).any(|w| w == name));
     }
 
     #[test]
