@@ -183,6 +183,7 @@ mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
+mod signal_flow;
 mod signature_track;
 mod skimmer_ui;
 mod smart_controls;
