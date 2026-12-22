@@ -3,6 +3,8 @@
 
 use egui::{pos2, vec2, Painter, Rect, Ui};
 
+use crate::groove::Saved;
+use crate::groove_quantize::{in_range, quantize, Shape};
 use crate::i18n::tr;
 use crate::inspector::{checkbox, drag_value, label, popup, ROW_H};
 use crate::model::Note;
@@ -74,6 +76,11 @@ pub struct MidiParams {
     pub clip_length: bool,
     /// The region is shown in the score.
     pub score: bool,
+    /// Quantize to this groove template of the project instead of to a grid.
+    pub groove: Option<u16>,
+    /// How far notes take the groove's velocities and lengths, -100 to 100 percent.
+    pub q_velocity: i8,
+    pub q_length: i8,
 }
 
 impl Default for MidiParams {
@@ -87,6 +94,9 @@ impl Default for MidiParams {
             gate: Gate::Percent(100),
             clip_length: false,
             score: true,
+            groove: None,
+            q_velocity: 0,
+            q_length: 0,
         }
     }
 }
@@ -113,6 +123,9 @@ impl MidiParams {
             },
             clip_length: self.clip_length,
             score: self.score,
+            groove: self.groove,
+            q_velocity: self.q_velocity,
+            q_length: self.q_length,
         })
     }
 
@@ -138,6 +151,9 @@ impl MidiParams {
             },
             clip_length: d.clip_length,
             score: d.score,
+            groove: d.groove,
+            q_velocity: d.q_velocity.clamp(-100, 100),
+            q_length: d.q_length.clamp(-100, 100),
         }
     }
 
@@ -151,8 +167,7 @@ impl MidiParams {
             .min_by(|a, b| (a - start).abs().total_cmp(&(b - start).abs()))
             .unwrap_or(start);
         let away = (target - start).abs() * TICKS;
-        let range = f32::from(self.q_range);
-        if (range > 0.0 && away > range) || (range < 0.0 && away <= -range) {
+        if !in_range(f64::from(away), self.q_range) {
             return start;
         }
         start + (target - start) * f32::from(self.q_strength) / 100.0
@@ -169,11 +184,22 @@ impl MidiParams {
         }
     }
 
-    /// `notes` as the region plays them: quantized to `grid` (none: off), then flam, Gate Time
-    /// and Dynamics. Their order is kept.
-    pub fn play(&self, notes: &[Note], grid: Option<f32>) -> Vec<Note> {
+    /// `notes` as the region plays them: quantized to the region's groove or else to `grid`
+    /// (none: off), then flam, Gate Time and Dynamics. Their order is kept.
+    pub fn play(&self, notes: &[Note], grid: Option<f32>, grooves: &[Saved]) -> Vec<Note> {
         let mut out: Vec<Note> = notes.to_vec();
-        if let Some(q) = grid.filter(|q| *q > 0.0) {
+        let groove = self.groove.and_then(|i| grooves.get(usize::from(i)));
+        if let Some(groove) = groove {
+            let shape = Shape {
+                strength: self.q_strength,
+                range: self.q_range,
+                velocity: self.q_velocity,
+                length: self.q_length,
+            };
+            for n in &mut out {
+                quantize(n, &groove.template, shape);
+            }
+        } else if let Some(q) = grid.filter(|q| *q > 0.0) {
             for n in &mut out {
                 n.start = self.quantized(n.start, q);
             }
@@ -330,8 +356,8 @@ fn choice<T: Copy + PartialEq>(
     *y += ROW_H;
 }
 
-/// The rows under More. Q-Velocity and Q-Length shape what a groove template gives; a
-/// region's Quantize here is a plain grid, so they stay dim.
+/// The rows under More. Q-Velocity and Q-Length shape what a groove template gives, so they
+/// stay dim until the region is quantized to one.
 pub(crate) fn more_rows(
     ui: &Ui,
     g: &Painter,
@@ -364,9 +390,14 @@ pub(crate) fn more_rows(
         }
         *y += ROW_H;
     }
-    for name in [tr("Q-Velocity:"), tr("Q-Length:")] {
-        label(g, c.left, *y, name, false);
-        *y += ROW_H;
+    let grooved = enabled && m.groove.is_some();
+    for (row, value) in [
+        ((tr("Q-Velocity:"), "region_q_velocity"), &mut m.q_velocity),
+        ((tr("Q-Length:"), "region_q_length"), &mut m.q_length),
+    ] {
+        let text = format!("{value}%");
+        let now = i32::from(*value);
+        *value = number(ui, g, c, y, row, now, (-100, 100), 0, text, grooved) as i8;
     }
     let ticks = |v: i16| {
         if v > 0 {
@@ -413,21 +444,21 @@ mod tests {
     fn swing_strength_and_range_move_notes_to_the_grid() {
         let notes = [note(0.1, 0.25, 60, 100), note(0.55, 0.25, 60, 100)];
         let mut m = MidiParams::default();
-        assert_eq!(starts(&m.play(&notes, Some(0.5))), [0.0, 0.5]);
-        assert_eq!(starts(&m.play(&notes, None)), [0.1, 0.55]);
+        assert_eq!(starts(&m.play(&notes, Some(0.5), &[])), [0.0, 0.5]);
+        assert_eq!(starts(&m.play(&notes, None, &[])), [0.1, 0.55]);
         // Off-beats at two thirds of the pair.
         m.q_swing = 66;
-        assert_eq!(starts(&m.play(&notes, Some(0.5))), [0.0, 0.66]);
+        assert_eq!(starts(&m.play(&notes, Some(0.5), &[])), [0.0, 0.66]);
         m.q_swing = 50;
         m.q_strength = 50;
-        let half = starts(&m.play(&notes, Some(0.5)));
+        let half = starts(&m.play(&notes, Some(0.5), &[]));
         assert!((half[0] - 0.05).abs() < 1e-6 && (half[1] - 0.525).abs() < 1e-6);
         m.q_strength = 100;
         // 0.1 of a quarter is 96 ticks, 0.05 is 48.
         m.q_range = 60;
-        assert_eq!(starts(&m.play(&notes, Some(0.5))), [0.1, 0.5]);
+        assert_eq!(starts(&m.play(&notes, Some(0.5), &[])), [0.1, 0.5]);
         m.q_range = -60;
-        assert_eq!(starts(&m.play(&notes, Some(0.5))), [0.0, 0.55]);
+        assert_eq!(starts(&m.play(&notes, Some(0.5), &[])), [0.0, 0.55]);
     }
 
     #[test]
@@ -437,9 +468,9 @@ mod tests {
             q_flam: 96,
             ..MidiParams::default()
         };
-        assert_eq!(starts(&m.play(&chord, None)), [1.1, 1.0]);
+        assert_eq!(starts(&m.play(&chord, None, &[])), [1.1, 1.0]);
         m.q_flam = -96;
-        assert_eq!(starts(&m.play(&chord, None)), [1.0, 1.1]);
+        assert_eq!(starts(&m.play(&chord, None, &[])), [1.0, 1.1]);
     }
 
     #[test]
@@ -451,7 +482,7 @@ mod tests {
                 dynamics,
                 ..MidiParams::default()
             };
-            let out = m.play(&notes, None);
+            let out = m.play(&notes, None, &[]);
             (
                 out.iter().map(|n| n.len).collect::<Vec<_>>(),
                 out.iter().map(|n| n.vel).collect::<Vec<_>>(),
@@ -515,6 +546,9 @@ mod tests {
             gate: Gate::Legato,
             clip_length: true,
             score: false,
+            groove: Some(2),
+            q_velocity: -40,
+            q_length: 100,
         };
         assert_eq!(MidiParams::from_doc(m.to_doc().as_ref()), m);
         let odd = prowave_project::RegionMidiDoc {
@@ -526,8 +560,12 @@ mod tests {
             gate: 9000,
             clip_length: false,
             score: true,
+            groove: None,
+            q_velocity: i8::MIN,
+            q_length: i8::MAX,
         };
         let m = MidiParams::from_doc(Some(&odd));
+        assert_eq!((m.q_velocity, m.q_length), (-100, 100));
         assert_eq!(
             (m.q_swing, m.q_strength, m.q_range, m.q_flam),
             (75, 100, -960, 960)

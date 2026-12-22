@@ -63,7 +63,13 @@ pub fn note_setups(
         };
         for (origin, play) in first.chain(p.loop_repeats(r)) {
             let until = if play.is_finite() { origin + play } else { end };
-            for (event, note) in crate::engine_sync::region_notes_with_source(t, r, origin, track) {
+            for (event, note) in crate::engine_sync::region_notes_with_source(
+                t,
+                r,
+                origin,
+                track,
+                &p.groove_templates,
+            ) {
                 if event.start_beat < until - 1e-9 {
                     events.push(event);
                     sources.push(note);

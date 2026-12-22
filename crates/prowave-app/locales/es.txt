@@ -2024,3 +2024,6 @@ signed by {} (your key) = firmado por {} (tu clave)
 signed by {} (a key you trust) = firmado por {} (una clave en la que confías)
 signed by {} (a key you have not trusted: see File > Project Signature) = firmado por {} (una clave en la que no has confiado: consulta Archivo > Firma del proyecto)
 Select = Seleccionar
+Q-Range = Rango Q
+Q-Velocity = Velocidad Q
+Q-Length = Duración Q

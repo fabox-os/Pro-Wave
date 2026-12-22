@@ -593,6 +593,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
     let mut y = panel.top() - s.inspector.scroll_y;
     let mut changed_song = false;
+    let mut make_groove = false;
 
     // ---------------- Region
     let sel = s
@@ -644,10 +645,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         }
         y += ROW_H;
         label(&g, left, y, tr("Quantize:"), midi);
-        let q_text = QUANTIZE
-            .iter()
-            .find(|(_, q)| *q == params.quantize)
-            .map_or(tr("Off"), |(t, _)| tr(t));
+        let grid = QUANTIZE.iter().find(|(_, q)| *q == params.quantize);
+        let q_text = crate::groove_quantize::chosen(&p.groove_templates, params.midi.groove)
+            .unwrap_or_else(|| grid.map_or(tr("Off"), |(t, _)| tr(t)));
         if let Some(resp) = popup(
             ui,
             &g,
@@ -658,11 +658,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         ) {
             egui::Popup::menu(&resp).show(|ui| {
                 for (t, q) in QUANTIZE {
-                    if ui.selectable_label(params.quantize == q, tr(t)).clicked() {
-                        params.quantize = q;
+                    let on = params.midi.groove.is_none() && params.quantize == q;
+                    if ui.selectable_label(on, tr(t)).clicked() {
+                        (params.quantize, params.midi.groove) = (q, None);
                         ui.close();
                     }
                 }
+                make_groove |= crate::groove_quantize::region_menu(
+                    ui,
+                    &p.groove_templates,
+                    &mut params.quantize,
+                    &mut params.midi.groove,
+                );
             });
         }
         y += ROW_H;
@@ -831,6 +838,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             if p.tracks[t].regions[r].params != params {
                 p.tracks[t].regions[r].params = params;
                 changed_song = true;
+            }
+            if make_groove {
+                s.status = Some(match crate::groove_quantize::make_from_region(p, t, r) {
+                    Some(name) => crate::i18n::trf("Groove template saved: {}", &[&name]),
+                    None => tr("no hits found to quantize").into(),
+                });
             }
         }
         y += 4.0;

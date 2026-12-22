@@ -74,7 +74,7 @@ pub fn fx_notes(p: &Project, ti: usize, ri: usize) -> Vec<FxNote> {
         return Vec::new();
     }
     let origin = p.region_start_beats(r);
-    let plain = crate::engine_sync::region_notes(t, r, origin, 0);
+    let plain = crate::engine_sync::region_notes(t, r, origin, 0, &p.groove_templates);
     crate::midi_fx::apply(&t.midi_fx, plain)
         .into_iter()
         .take(MOST_PREVIEWED * 4)

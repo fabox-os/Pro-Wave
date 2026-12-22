@@ -183,6 +183,11 @@ pub struct RegionMidiDoc {
     pub gate: u16,
     pub clip_length: bool,
     pub score: bool,
+    /// The groove template (its place in the project's list) the region is quantized to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groove: Option<u16>,
+    pub q_velocity: i8,
+    pub q_length: i8,
 }
 
 impl Default for RegionMidiDoc {
@@ -196,6 +201,9 @@ impl Default for RegionMidiDoc {
             gate: 100,
             clip_length: false,
             score: true,
+            groove: None,
+            q_velocity: 0,
+            q_length: 0,
         }
     }
 }
@@ -325,6 +333,11 @@ impl Default for NoteShapeDoc {
 pub struct GrooveDoc {
     pub name: String,
     pub slots: Vec<f64>,
+    /// Velocity and length (beats) at each sixteenth; 0 where there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vels: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lens: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

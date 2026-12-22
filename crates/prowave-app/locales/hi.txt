@@ -2024,3 +2024,6 @@ signed by {} (your key) = {} द्वारा हस्ताक्षरि�
 signed by {} (a key you trust) = {} द्वारा हस्ताक्षरित (भरोसेमंद कुंजी)
 signed by {} (a key you have not trusted: see File > Project Signature) = {} द्वारा हस्ताक्षरित (ऐसी कुंजी जिस पर आपने भरोसा नहीं किया: फ़ाइल > प्रोजेक्ट हस्ताक्षर देखें)
 Select = चुनें
+Q-Range = Q-रेंज
+Q-Velocity = Q-वेलोसिटी
+Q-Length = Q-लंबाई

@@ -81,7 +81,7 @@ impl Feed {
         };
         let notes = match clips::audio_key(loop_cell) {
             Some(_) => Vec::new(),
-            None => clips::notes(track, loop_cell),
+            None => clips::notes(track, loop_cell, &p.groove_templates),
         };
         let signature = clips::signature(loop_cell, &notes);
         let content = match clips::audio_key(loop_cell) {
@@ -108,7 +108,7 @@ fn wanted(p: &Project, row: usize, state: Row) -> Option<(u8, Option<u64>)> {
     };
     let signature = cell(p, row, scene).map(|c| {
         let notes = match (clips::audio_key(c), p.tracks.get(row)) {
-            (None, Some(track)) => clips::notes(track, c),
+            (None, Some(track)) => clips::notes(track, c, &p.groove_templates),
             _ => Vec::new(),
         };
         clips::signature(c, &notes)

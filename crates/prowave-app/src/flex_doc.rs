@@ -2,13 +2,12 @@
 //! finite times inside the limits, in order; the sound is made again after the project opens.
 use crate::flex_edit::{markers_from, FlexEdit};
 use crate::groove::{Saved, Template, MAX_SLOTS};
+use crate::groove_quantize::MAX_GROOVES;
 use prowave_engine::{AudioFile, FlexMode, FlexParams, NoteShape, PitchShift};
 use prowave_project::{FlexDoc, FlexParamsDoc, FlexPitchDoc, GrooveDoc, NoteShapeDoc};
 
 /// Most Flex markers, pitch moves and transients a region keeps from a file.
 const MAX_POINTS: usize = prowave_engine::MAX_FLEX_POINTS;
-/// Most groove templates a project keeps from a file.
-const MAX_GROOVES: usize = 64;
 
 pub fn to_doc(f: &FlexEdit) -> FlexDoc {
     let p = f.params;
@@ -142,12 +141,24 @@ pub fn from_doc(d: &FlexDoc, original: AudioFile) -> FlexEdit {
     }
 }
 
+/// A file's velocities or lengths, kept only when there is one sensible value per sixteenth.
+fn per_slot(values: &[f64], slots: usize, most: f64) -> Vec<f64> {
+    let fits = values.len() == slots && values.iter().all(|x| (0.0..=most).contains(x));
+    if fits {
+        values.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 pub fn grooves_to_doc(grooves: &[Saved]) -> Vec<GrooveDoc> {
     grooves
         .iter()
         .map(|g| GrooveDoc {
             name: g.name.clone(),
             slots: g.template.slots.clone(),
+            vels: g.template.vels.clone(),
+            lens: g.template.lens.clone(),
         })
         .collect()
 }
@@ -164,6 +175,8 @@ pub fn grooves_from_doc(docs: &[GrooveDoc]) -> Vec<Saved> {
             name: g.name.chars().take(128).collect(),
             template: Template {
                 slots: g.slots.clone(),
+                vels: per_slot(&g.vels, g.slots.len(), 127.0),
+                lens: per_slot(&g.lens, g.slots.len(), 4096.0),
             },
         })
         .collect()
@@ -238,14 +251,17 @@ mod tests {
             GrooveDoc {
                 name: "ok".into(),
                 slots: vec![0.01; 16],
+                ..Default::default()
             },
             GrooveDoc {
                 name: "nan".into(),
                 slots: vec![f64::NAN],
+                ..Default::default()
             },
             GrooveDoc {
                 name: "long".into(),
                 slots: vec![0.0; 10_000],
+                ..Default::default()
             },
         ]);
         assert_eq!(grooves.len(), 1);

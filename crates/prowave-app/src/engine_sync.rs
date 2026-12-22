@@ -385,12 +385,18 @@ fn mixes(p: &Project) -> Vec<Mix> {
 /// Notes of one MIDI region as the engine should play them, with the Region Inspector
 /// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
 /// velocity limits) applied non-destructively, as Logic does on playback.
-pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
+pub(crate) fn region_notes(
+    t: &Track,
+    r: &Region,
+    origin: f64,
+    track: u16,
+    grooves: &[crate::groove::Saved],
+) -> Vec<NoteEvent> {
     // An Aria track's notes are sung (its regions' sound plays); they are not played.
     if t.kind == TrackKind::Aria {
         return Vec::new();
     }
-    region_notes_with_source(t, r, origin, track)
+    region_notes_with_source(t, r, origin, track, grooves)
         .map(|(event, _)| event)
         .collect()
 }
@@ -401,9 +407,10 @@ pub(crate) fn region_notes_with_source(
     r: &Region,
     origin: f64,
     track: u16,
+    grooves: &[crate::groove::Saved],
 ) -> impl Iterator<Item = (NoteEvent, crate::model::Note)> {
     let (rp, tp) = (r.params, t.params);
-    let played = rp.midi.play(&r.notes, rp.quantize);
+    let played = rp.midi.play(&r.notes, rp.quantize, grooves);
     played.into_iter().filter_map(move |n| {
         let start = n.start;
         let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
@@ -552,12 +559,13 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
                 .enumerate()
                 .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
                 .flat_map(|(_, r)| {
-                    let mut notes = region_notes(t, r, p.region_start_beats(r), track);
+                    let mut notes =
+                        region_notes(t, r, p.region_start_beats(r), track, &p.groove_templates);
                     clip_length(p, r, &mut notes);
                     // The repeats of a looped region; the last one stops where the loop ends.
                     for (origin, play) in p.loop_repeats(r) {
                         notes.extend(
-                            region_notes(t, r, origin, track)
+                            region_notes(t, r, origin, track, &p.groove_templates)
                                 .into_iter()
                                 .filter(|n| n.start_beat < origin + play - 1e-9),
                         );
@@ -2059,7 +2067,7 @@ mod tests {
             ..RegionParams::default()
         };
         t.params.transpose = -2;
-        let out = region_notes(&t, &t.regions[0], 4.0, 3);
+        let out = region_notes(&t, &t.regions[0], 4.0, 3, &[]);
         assert_eq!(out.len(), 1);
         assert!(
             (out[0].start_beat - 5.0).abs() < 1e-6,
@@ -2078,7 +2086,7 @@ mod tests {
         ]);
         t.params.key_limit = (48, 72);
         t.params.vel_limit = (30, 127);
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
+        let out = region_notes(&t, &t.regions[0], 0.0, 0, &[]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].pitch, 60);
         assert!((out[0].start_beat - 1.0).abs() < 1e-6);
@@ -2089,7 +2097,7 @@ mod tests {
         let mut t = track(vec![note(0.0, 120, 120), note(1.0, 60, 120)]);
         t.regions[0].params.transpose = 12;
         t.regions[0].params.velocity = 50;
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
+        let out = region_notes(&t, &t.regions[0], 0.0, 0, &[]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].pitch, out[0].vel), (72, 127));
     }

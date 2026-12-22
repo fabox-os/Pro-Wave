@@ -49,8 +49,8 @@ pub fn read(key: &AudioKey) -> Result<Arc<[[f32; 2]]>, String> {
 
 /// The notes a cell of `track` plays, in beats from the start of the loop: the region's
 /// settings and the track's MIDI FX applied, as in the Tracks area.
-pub fn notes(track: &Track, cell: &LiveCell) -> Vec<Note> {
-    let mut events = crate::engine_sync::region_notes(track, &cell.region, 0.0, 0);
+pub fn notes(track: &Track, cell: &LiveCell, grooves: &[crate::groove::Saved]) -> Vec<Note> {
+    let mut events = crate::engine_sync::region_notes(track, &cell.region, 0.0, 0, grooves);
     if track.midi_fx.iter().any(|s| s.on) {
         events = crate::midi_fx::apply(&track.midi_fx, events);
     }

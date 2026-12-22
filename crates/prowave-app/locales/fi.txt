@@ -2024,3 +2024,6 @@ signed by {} (your key) = allekirjoittaja {} (sinun avaimesi)
 signed by {} (a key you trust) = allekirjoittaja {} (avain, johon luotat)
 signed by {} (a key you have not trusted: see File > Project Signature) = allekirjoittaja {} (avain, johon et ole luottanut: katso Arkisto > Projektin allekirjoitus)
 Select = Valitse
+Q-Range = Q-alue
+Q-Velocity = Q-voimakkuus
+Q-Length = Q-pituus

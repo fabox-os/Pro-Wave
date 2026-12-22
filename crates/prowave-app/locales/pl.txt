@@ -2024,3 +2024,6 @@ signed by {} (your key) = podpis: {} (twój klucz)
 signed by {} (a key you trust) = podpis: {} (zaufany klucz)
 signed by {} (a key you have not trusted: see File > Project Signature) = podpis: {} (niezaufany klucz: zobacz Plik > Podpis projektu)
 Select = Zaznacz
+Q-Range = Zakres Q
+Q-Velocity = Siła Q
+Q-Length = Długość Q

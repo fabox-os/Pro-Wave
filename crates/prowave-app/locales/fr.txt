@@ -2024,3 +2024,6 @@ signed by {} (your key) = signé par {} (votre clé)
 signed by {} (a key you trust) = signé par {} (une clé approuvée)
 signed by {} (a key you have not trusted: see File > Project Signature) = signé par {} (une clé non approuvée : voir Fichier > Signature du projet)
 Select = Sélectionner
+Q-Range = Plage Q
+Q-Velocity = Vélocité Q
+Q-Length = Durée Q

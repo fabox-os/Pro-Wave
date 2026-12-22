@@ -21,16 +21,22 @@ pub const MAX_SLOTS: usize = 128;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Template {
     pub slots: Vec<f64>,
+    /// The velocity and length (beats) at each sixteenth, when the groove was taken from
+    /// notes; 0 where it has none, empty for a groove taken from audio.
+    pub vels: Vec<f64>,
+    pub lens: Vec<f64>,
 }
 
 impl Template {
     /// The distance from the grid the groove has at the sixteenth `grid` (beats).
     fn offset(&self, grid: f64) -> f64 {
-        if self.slots.is_empty() {
-            return 0.0;
-        }
-        let slot = ((grid * 4.0).round() as i64).rem_euclid(self.slots.len() as i64) as usize;
-        self.slots[slot]
+        self.slot(grid).map_or(0.0, |i| self.slots[i])
+    }
+
+    /// Which of the groove's sixteenths `grid` (beats) falls on.
+    pub fn slot(&self, grid: f64) -> Option<usize> {
+        let n = self.slots.len() as i64;
+        (n > 0).then(|| ((grid * 4.0).round() as i64).rem_euclid(n) as usize)
     }
 
     /// Where the groove puts something played at `beat`: its nearest sixteenth, moved as the
@@ -136,7 +142,10 @@ pub fn template_of(hits: &[f64], bar: f64) -> Option<Template> {
             }
         })
         .collect();
-    Some(Template { slots })
+    Some(Template {
+        slots,
+        ..Default::default()
+    })
 }
 
 /// Moves notes near a sixteenth to the groove's place for it.
@@ -339,6 +348,7 @@ mod tests {
     fn following_notes_take_the_groove() {
         let t = Template {
             slots: vec![0.0, 0.0, 0.08, -0.02],
+            ..Default::default()
         };
         let mut notes = vec![note(1.0), note(1.5), note(1.51), note(1.75), note(1.125)];
         apply(&mut notes, &t);
@@ -363,6 +373,7 @@ mod tests {
             &mut first,
             &Template {
                 slots: vec![-0.05, 0.0, 0.0, 0.0],
+                ..Default::default()
             },
         );
         assert_eq!(first[0].start_beat, 0.0);

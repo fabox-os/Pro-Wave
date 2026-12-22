@@ -2024,3 +2024,6 @@ signed by {} (your key) = signerat av {} (din nyckel)
 signed by {} (a key you trust) = signerat av {} (en nyckel du litar på)
 signed by {} (a key you have not trusted: see File > Project Signature) = signerat av {} (en nyckel du inte har litat på: se Arkiv > Projektsignatur)
 Select = Markera
+Q-Range = Q-område
+Q-Velocity = Q-anslag
+Q-Length = Q-längd

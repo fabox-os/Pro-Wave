@@ -2024,3 +2024,6 @@ signed by {} (your key) = підписано: {} (ваш ключ)
 signed by {} (a key you trust) = підписано: {} (довірений ключ)
 signed by {} (a key you have not trusted: see File > Project Signature) = підписано: {} (ключ, якому ви не довіряли: див. Файл > Підпис проєкту)
 Select = Вибрати
+Q-Range = Q-Діапазон
+Q-Velocity = Q-Гучність удару
+Q-Length = Q-Довжина
