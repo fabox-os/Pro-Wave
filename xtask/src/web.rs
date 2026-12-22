@@ -13,7 +13,7 @@ const PORT: u16 = 8080;
 /// `getrandom` 0.3 wants there.
 pub fn rustflags() -> String {
     let set = std::env::var("RUSTFLAGS").unwrap_or_default();
-    format!("{set} --cfg getrandom_backend=\"wasm_js\" -C target-feature=+simd128")
+    format!("{set} --cfg getrandom_backend=\"wasm_js\"")
         .trim()
         .to_string()
 }

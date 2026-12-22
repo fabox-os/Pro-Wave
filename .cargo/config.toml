@@ -1,8 +1,7 @@
 [alias]
 xtask = "run --quiet --package xtask --"
 
-# getrandom 0.3 takes its randomness from the browser there, and the audio code is compiled to
-# vector instructions, which every browser with AudioWorklet and WebGL 2 runs. (`RUSTFLAGS`,
-# when set, replaces this; `cargo xtask` adds the flags itself.)
+# getrandom 0.3 takes its randomness from the browser there. (`RUSTFLAGS`, when set, replaces
+# this; `cargo xtask` adds the flag itself.)
 [target.wasm32-unknown-unknown]
-rustflags = ["--cfg", "getrandom_backend=\"wasm_js\"", "-C", "target-feature=+simd128"]
+rustflags = ["--cfg", "getrandom_backend=\"wasm_js\""]

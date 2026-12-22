@@ -294,7 +294,8 @@ pub(crate) fn open(app: &mut App, path: &Path) {
         // A dropped project has no place in the storage yet: Save asks for one.
         replace_with(app, &bytes, &name, None, ctx);
     } else {
-        app.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &"not found"]));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        app.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &missing]));
     }
 }
 
