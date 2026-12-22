@@ -58,6 +58,7 @@ mod logicx_import;
 mod lookalike;
 mod lookout_ui;
 mod marker_track;
+mod mastering_assistant;
 mod menu_features;
 mod menus;
 mod midi_file;
@@ -306,6 +307,8 @@ pub struct UiState {
     pub can_redo: bool,
     /// Mix > Edit Groups… window is open.
     pub show_groups: bool,
+    /// Mix > Mastering.
+    pub mastering: mastering_assistant::Mastering,
     /// Mix > Pre-Fader Metering.
     pub pre_fader_metering: bool,
     /// Track or region automation drawn over the tracks.
@@ -434,6 +437,7 @@ impl UiState {
             show_groups: false,
             auto_lanes: Default::default(),
             pre_fader_metering: false,
+            mastering: Default::default(),
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),

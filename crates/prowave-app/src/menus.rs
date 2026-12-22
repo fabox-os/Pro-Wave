@@ -1447,7 +1447,8 @@ mod tests {
                             s.skimmer.open,
                             s.crest.open,
                             s.auto_lanes.shown,
-                            s.pre_fader_metering
+                            s.pre_fader_metering,
+                            s.mastering.open
                         )
                     )
                 ),
