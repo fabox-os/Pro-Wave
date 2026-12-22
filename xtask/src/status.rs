@@ -1,6 +1,9 @@
 //! `cargo xtask status`: how far Pro Wave has come, for the README. Counts the menu entries
 //! that work (what `menus::enabled` turns on) and the ROADMAP.md checkboxes of the phases, draws
 //! `docs/status.svg` and rewrites the block between the status markers in README.md.
+mod menus;
+
+use menus::{handled_sources, menu_groups, menu_sources};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -60,71 +63,6 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
     };
     let rest = &text[at..];
     rest.find(to).map_or("", |end| &rest[..end])
-}
-
-/// The quoted entries that a source file other than `menus.rs` runs: the File commands, the
-/// Project Settings tabs, and the `LABELS` list of a module (`menu_features.rs`).
-fn handled_in(source: &str) -> String {
-    [
-        between(source, "pub fn from_menu", "\n}"),
-        between(
-            source,
-            "pub fn from_menu(label: &str) -> Option<Self>",
-            "fn title",
-        ),
-        between(source, "const LABELS: &[&str] = &[", "];"),
-    ]
-    .concat()
-}
-
-/// Each menu of `menus.rs` with its entries, submenus opened. A menu entry that opens the list
-/// of languages or of recent projects is left out: it says nothing about the work done.
-fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
-    let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
-    let works = |label: &str| quoted(enabled).contains(&label) || quoted(handled).contains(&label);
-    let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
-    // A submenu's entries are written in place or named by a constant list.
-    let children = |title: &str| -> Option<Vec<&str>> {
-        let entry = submenus
-            .split("\n    (")
-            .find(|e| quoted(e).first() == Some(&title))?;
-        let inline = quoted(entry);
-        if inline.len() > 1 {
-            return Some(inline[1..].to_vec());
-        }
-        let name = entry.split_once(", ")?.1.split(')').next()?.trim();
-        let list = quoted(between(menus, &format!("const {name}: &[&str]"), "\n];"));
-        (!list.is_empty()).then_some(list)
-    };
-    let table = between(menus, "pub(crate) const MENUS", "];");
-    let mut groups = Vec::new();
-    for line in table.lines() {
-        let Some((name, constant)) = line.trim().strip_prefix("(\"").and_then(|l| {
-            let (name, rest) = l.split_once("\", ")?;
-            Some((name, rest.trim_end_matches("),")))
-        }) else {
-            continue;
-        };
-        let block = between(menus, &format!("const {constant}: &[&str]"), "\n];");
-        let mut items = Vec::new();
-        for label in quoted(block) {
-            if matches!(label, "-" | "Open Recent" | "Language") {
-                continue;
-            }
-            match children(label) {
-                Some(list) => items.extend(list.into_iter().map(works)),
-                None => items.push(works(label)),
-            }
-        }
-        groups.push(Group {
-            name: name.to_string(),
-            items: items
-                .into_iter()
-                .map(|on| if on { State::Done } else { State::Todo })
-                .collect(),
-        });
-    }
-    groups
 }
 
 /// A phase's short name: `### Phase 2: MIDI & Sequencer (Weeks 11-18)` is `2 MIDI & Sequencer`.
@@ -414,10 +352,7 @@ pub fn run(root: &Path) -> Result<(), String> {
             .map(|t| t.replace("\r\n", "\n"))
             .map_err(|e| format!("{path}: {e}"))
     };
-    let menus = menu_groups(
-        &read("crates/prowave-app/src/menus.rs")?,
-        &handled_sources(root)?,
-    );
+    let menus = menu_groups(&menu_sources(root)?, &handled_sources(root)?);
     let roadmap = roadmap_groups(&read("ROADMAP.md")?);
     if total(&menus) == 0 || total(&roadmap) == 0 {
         return Err("no menu entries or roadmap items found".into());
@@ -440,29 +375,10 @@ pub fn run(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// [`handled_in`] every source file of the app, in its folders too.
-fn handled_sources(root: &Path) -> Result<String, String> {
-    let mut folders = vec![root.join("crates/prowave-app/src")];
-    let mut handled = String::new();
-    while let Some(dir) = folders.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        for entry in entries {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|x| x == "rs") {
-                let source = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                handled.push_str(&handled_in(&source));
-            }
-        }
-    }
-    Ok(handled)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::menus::handled_in;
     use super::*;
 
     const MENUS: &str = r#"
@@ -531,10 +447,11 @@ impl Ends {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("the workspace");
-        let menus = std::fs::read_to_string(root.join("crates/prowave-app/src/menus.rs"))
-            .expect("menus.rs");
+        let menus = menu_sources(root).expect("menus.rs");
         let handled = handled_sources(root).expect("the sources");
         for group in menu_groups(&menus, &handled) {
+            // A list the counter cannot find would pass for a menu with nothing to do.
+            assert!(!group.items.is_empty(), "{} has no entries", group.name);
             assert_eq!(
                 group.count(State::Todo),
                 0,
