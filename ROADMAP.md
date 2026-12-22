@@ -632,7 +632,7 @@ test of all the features above on Windows and macOS.
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
 - [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
 - [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Pult EQ, Kestrel EQ, Compressor, Hornet Compressor, Vortex Pulse, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
-- [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done): Track vs Region, Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
+- [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done; Track and Region automation with lanes on the tracks and conversion between them: done): Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
 
@@ -653,7 +653,7 @@ test of all the features above on Windows and macOS.
 - [ ] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity)
 - [x] Guitar and bass amp emulation (tester request, 2026-10-30; done 2026-11-03): *Amp Designer* in the Audio FX slots. Five amplifier models (Clean Combo, Tweed, British Crunch, Plexi Lead, Bass Amp), four valve stages with asymmetric soft clipping at twice the sample rate, a tone stack (Gain, Bass, Mid, Treble, Presence, Master), three speaker cabinets (1x12 Combo, 4x12 British, 4x10 Bass) or none, and a microphone position from the edge of the cone to its centre. Every setting is automatable; a *Guitar Amp* set of Library patches loads it. Pending: a pedal board, impulse-response cabinets, and listening on real guitar recordings.
 - [~] FX full suite: Space Designer (convolution reverb: window, six built-in IRs, envelopes, filter, length and master-bus use done 2026-11-09; loading the user's own IR files not done), Multi-Band Compressor (done 2026-11-09), ChromaVerb (14 models), Delay Designer (visual tap editor, 26 taps, pitch/filter per tap), Tape Delay, Echo, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Overdrive, Pedalboard (35 pedals), Amp Designer (amps + cabs + mics), Match EQ, Multipressor, Exciter, SubBass, Voice Transformer, etc.
-- [ ] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS, analyze using `ebur128` crate
+- [x] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS (done: Mix > Mastering, measured with Pro Wave's own BS.1770 meter instead of the `ebur128` crate)
 - **DoD:** A/B test Channel EQ curve vs Logic (within 0.5dB), Space Designer IR load
 
 ### Phase 7: Plugin Hosting & Sandboxing (Weeks 51-56)
@@ -732,12 +732,13 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
   (done since 0.3.0: Create Track Stack and Release Track Stack, which need two or more selected
   tracks)
 - Navigate: Go to Position
-- Record: New Take, Delete Take (done since 0.2.2: Record / Record Repeat, Record Toggle,
-  Record Enable, Bounce In Place, Record Project Settings)
-- Mix: Create / Convert Automation, Group, Pre-Fader Metering, Create Mastering Track,
-  Stem Splitter (done since 0.2.2: Show and Delete Automation, Edit Groups, Space Designer and the
-  master-bus effects for mastering)
-- View: all automation entries, Advanced Tools, Smart Controls, Score Editor, Step Sequencer,
+- Record: all done (since 0.2.2: Record / Record Repeat, Record Toggle, Record Enable, Bounce In
+  Place, Record Project Settings; next release: New Take, Delete Take)
+- Mix: all of the automation, group, metering and mastering entries are done (next release:
+  Create / Convert Automation, Group, Pre-Fader Metering, Create Mastering Track, Mastering, Stem
+  Splitter with classic signal processing; since 0.2.2: Show and Delete Automation, Edit Groups,
+  Space Designer and the master-bus effects for mastering)
+- View: Advanced Tools, Smart Controls, Score Editor, Step Sequencer,
   Session Player, Flex Editor, Performers, Movie, Customize Toolbar, Track Header, Ruler, Global
   Tracks, Colors, Markers, Grid, Smart Tempo, Enter Full Screen
 - Window: Minimize, Zoom, Score Editor, Step Sequencer, Smart Tempo, Video, Bring All to Front
