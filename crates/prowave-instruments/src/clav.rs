@@ -3,10 +3,11 @@
 //! bridge) through the rocker switches.
 use crate::delay::Delay;
 use crate::dsp::{db_gain, drive, note_hz, Noise};
+use crate::expression::Tilt;
 use crate::filter::{OnePole, Svf, SvfCoefs};
 use crate::param::{amount, choice, knob, params, toggle, ParamSpec, Settings};
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument};
+use crate::{Clock, Instrument, NoteExpression};
 
 pub const PICKUPS: &[&str] = &["Neck", "Bridge", "Both In Phase", "Both Out of Phase"];
 
@@ -49,6 +50,9 @@ struct Voice {
     click: f32,
     level: f32,
     active: bool,
+    note: u8,
+    expr: NoteExpression,
+    tilt: Tilt,
 }
 
 impl Voice {
@@ -65,6 +69,9 @@ impl Voice {
             click: 0.0,
             level: 0.0,
             active: false,
+            note: 0,
+            expr: NoteExpression::default(),
+            tilt: Tilt::default(),
         }
     }
 }
@@ -163,6 +170,9 @@ impl Instrument for Clav {
         v.damping = false;
         v.active = true;
         v.level = 1.0;
+        v.note = pitch;
+        v.expr = NoteExpression::default();
+        v.tilt = Tilt::default();
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -181,6 +191,14 @@ impl Instrument for Clav {
         if let Some(down) = self.perf.take(number, value) {
             for i in each(self.keys.pedal(down)) {
                 self.release(i);
+            }
+        }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self.voices.iter_mut() {
+            if v.note == pitch && v.active {
+                v.expr = e;
             }
         }
     }
@@ -204,7 +222,7 @@ impl Instrument for Clav {
             if !v.active {
                 continue;
             }
-            let period = v.period * bend;
+            let period = v.period * bend * (-v.expr.bend / 12.0).exp2();
             let mut x = 0.0;
             if v.strike > 0 {
                 let t = 1.0 - v.strike as f32 / v.strike_len as f32;
@@ -233,7 +251,7 @@ impl Instrument for Clav {
                 v.active = false;
                 self.keys.free(i);
             }
-            mix += out;
+            mix += v.tilt.tick(out, v.expr, self.sr) * v.expr.gain();
         }
         let y = self.tone(mix * 0.45);
         let y = drive(y, self.s.get(DRIVE)) * db_gain(self.s.get(VOLUME));

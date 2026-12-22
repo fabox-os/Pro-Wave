@@ -3,6 +3,7 @@ use super::params::*;
 use super::router::{Frame, Mod};
 use crate::dsp::{db_gain, pulse, saw, sine, soft_clip, triangle, wrap, Noise};
 use crate::env::{Adsr, AdsrTimes};
+use crate::expression::NoteExpression;
 use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 
@@ -18,6 +19,8 @@ pub struct Voice {
     /// Seconds since the note started (the vector envelope's clock).
     pub age: f32,
     pub vector_released: f32,
+    /// This note's own bend, pressure and timbre.
+    pub expr: NoteExpression,
 }
 
 impl Voice {
@@ -32,12 +35,14 @@ impl Voice {
             filters: Default::default(),
             age: 0.0,
             vector_released: 0.0,
+            expr: NoteExpression::default(),
         }
     }
 
     pub fn start(&mut self, note: u8, velocity: f32, retrigger: bool) {
         self.note = note;
         self.velocity = velocity;
+        self.expr = NoteExpression::default();
         if retrigger {
             self.age = 0.0;
             self.vector_released = 0.0;
@@ -128,8 +133,9 @@ pub fn prepare(s: &Settings, voice: &Voice, f: &Frame, amounts: &[f32]) -> Mod {
         }
     }
     let env2 = voice.env[1].level;
-    let c1 = s.get(CUTOFF1) * (env2 * s.get(ENV_TO_CUTOFF) * 6.0 + d(12) * 5.0).exp2();
-    let c2 = s.get(CUTOFF2) * (d(14) * 5.0).exp2();
+    let own = voice.expr.cutoff();
+    let c1 = s.get(CUTOFF1) * (env2 * s.get(ENV_TO_CUTOFF) * 6.0 + d(12) * 5.0).exp2() * own;
+    let c2 = s.get(CUTOFF2) * (d(14) * 5.0).exp2() * own;
     Mod {
         dt,
         pw,
@@ -137,7 +143,7 @@ pub fn prepare(s: &Settings, voice: &Voice, f: &Frame, amounts: &[f32]) -> Mod {
         fm: (s.get(FM) + d(8)).clamp(0.0, 1.0),
         filter1: SvfCoefs::new(c1, s.get(RESO1) + d(13), f.sample_rate),
         filter2: SvfCoefs::new(c2, s.get(RESO2), f.sample_rate),
-        volume: db_gain(s.get(VOLUME)) * (1.0 + d(16)).clamp(0.0, 2.0),
+        volume: db_gain(s.get(VOLUME)) * (1.0 + d(16)).clamp(0.0, 2.0) * voice.expr.gain(),
     }
 }
 

@@ -13,7 +13,7 @@ use crate::env::{Adsr, AdsrTimes};
 use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument};
+use crate::{Clock, Instrument, NoteExpression};
 
 const VOICES: usize = 12;
 const STACK: usize = 5;
@@ -34,6 +34,7 @@ struct Voice {
     /// Cycles per sample of each unison copy.
     dt: [f32; STACK],
     shape: f32,
+    expr: NoteExpression,
 }
 
 pub struct Retro {
@@ -108,7 +109,7 @@ impl Retro {
         let spread = self.s.get(SPREAD) / 100.0;
         for v in self.voices.iter_mut().filter(|v| v.amp.active()) {
             v.pitch += (f32::from(v.note) - v.pitch) * coeff;
-            let note = v.pitch + bend + vibrato;
+            let note = v.pitch + bend + vibrato + v.expr.bend;
             for (i, dt) in v.dt.iter_mut().enumerate().take(unison) {
                 let off = if unison == 1 {
                     0.0
@@ -135,7 +136,8 @@ impl Retro {
             let lfo = self.lfo_value * self.s.get(LFO_FILTER) * 3.0;
             let cutoff = self.s.get(CUTOFF)
                 * (env * self.s.get(FILTER_ENV) * 6.0 + track + lfo + self.perf.pressure * 2.0)
-                    .exp2();
+                    .exp2()
+                * v.expr.cutoff();
             v.coefs = SvfCoefs::new(cutoff, self.s.get(RESO), self.sr);
         }
     }
@@ -218,6 +220,7 @@ impl Instrument for Retro {
         let v = &mut self.voices[i];
         v.note = pitch;
         v.pitch = from;
+        v.expr = NoteExpression::default();
         v.velocity = f32::from(vel.clamp(1, 127)) / 127.0;
         v.amp.start();
         v.fenv.start();
@@ -245,6 +248,15 @@ impl Instrument for Retro {
                 self.voices[i].fenv.release();
             }
         }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self.voices.iter_mut() {
+            if v.note == pitch && v.amp.active() {
+                v.expr = e;
+            }
+        }
+        self.countdown = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -280,7 +292,7 @@ impl Instrument for Retro {
                 2 => first.high,
                 _ => first.band,
             };
-            mix += y * a * (0.3 + 0.7 * v.velocity);
+            mix += y * a * (0.3 + 0.7 * v.velocity) * v.expr.gain();
             if !v.amp.active() {
                 self.keys.free(i);
             }

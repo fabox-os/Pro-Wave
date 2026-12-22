@@ -13,7 +13,7 @@ use crate::dsp::{db_gain, Noise};
 use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument, ARTICULATION_CONTROL, CHANNEL_CONTROL};
+use crate::{Clock, Instrument, NoteExpression, ARTICULATION_CONTROL, CHANNEL_CONTROL};
 use articulation::{Set, Trigger, MAX_ARTICULATIONS};
 use voice::{Ensemble, Voice, MAX_PLAYERS};
 
@@ -237,6 +237,15 @@ impl Instrument for Orchestra {
                 self.release_voice(i);
             }
         }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self.voices.iter_mut() {
+            if v.note == pitch && v.env.active() {
+                v.expr = e;
+            }
+        }
+        self.countdown = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
