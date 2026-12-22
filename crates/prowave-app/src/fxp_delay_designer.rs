@@ -310,4 +310,31 @@ mod tests {
         };
         assert_eq!(span_ms(&[late]), 5_000.0);
     }
+
+    #[test]
+    fn clicking_the_display_adds_a_tap_and_a_right_click_removes_it() {
+        use crate::model::{Insert, Track};
+        let mut insert = Insert::new(prowave_engine::FxKind::DelayDesigner);
+        let track = Track::new("t", crate::model::TrackKind::Audio);
+        let count = |insert: &Insert| taps(&crate::fx_banks::of(insert.kind, insert.bank)).count();
+        let before = count(&insert);
+        let mut h = crate::ui_test::Harness::new(900.0, 600.0);
+        let mut run = |ui: &mut Ui| {
+            let mut ctl = Ctl::new(&mut insert, &track, 0, 0.0, Color32::WHITE);
+            body(ui, &mut ctl);
+            insert = ctl.insert;
+        };
+        h.settle(&mut run);
+        let spot = pos2(700.0, 100.0);
+        h.click(spot, &mut run);
+        h.right_click(pos2(5.0, 590.0), &mut run);
+        assert_eq!(count(&insert), before + 1);
+        let mut run = |ui: &mut Ui| {
+            let mut ctl = Ctl::new(&mut insert, &track, 0, 0.0, Color32::WHITE);
+            body(ui, &mut ctl);
+            insert = ctl.insert;
+        };
+        h.right_click(spot, &mut run);
+        assert_eq!(count(&insert), before);
+    }
 }

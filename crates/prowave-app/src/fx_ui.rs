@@ -2167,22 +2167,7 @@ mod tests {
     #[test]
     fn every_effect_window_draws_without_changing_its_insert() {
         use crate::model::Insert;
-        let kinds = [
-            FxKind::ChannelEq,
-            FxKind::MultiEq,
-            FxKind::Compressor,
-            FxKind::MultiComp,
-            FxKind::Delay,
-            FxKind::Chorus,
-            FxKind::Phaser,
-            FxKind::Overdrive,
-            FxKind::Filter,
-            FxKind::Gate,
-            FxKind::Limiter,
-            FxKind::Amp,
-            FxKind::Reverb,
-            FxKind::Plumbline,
-        ];
+        let kinds = FxKind::ALL;
         let mut p = Project::empty();
         p.tracks[0].inserts = kinds.iter().copied().map(Insert::new).collect();
         let mut s = UiState::new();

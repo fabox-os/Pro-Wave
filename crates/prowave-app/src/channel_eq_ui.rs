@@ -786,4 +786,48 @@ mod tests {
         assert!(levels[loudest].abs() < 1.5, "{}", levels[loudest]);
         assert!(spectrum(&[], 48_000.0, 10).iter().all(|v| *v == FLOOR_DB));
     }
+
+    #[test]
+    fn a_band_switch_turns_its_band_off() {
+        let track = Track::new("t", crate::model::TrackKind::Audio);
+        let mut insert = Insert::new(prowave_engine::FxKind::ChannelEq);
+        let mut tap = Tap::default();
+        let on = index(3, ON);
+        assert!(insert.params[on] >= 0.5);
+        let mut h = crate::ui_test::Harness::new(1_100.0, 800.0);
+        // Where the fourth band's switch is, seen from the screen.
+        let mut origin = Pos2::ZERO;
+        for click in [false, false, true] {
+            let mut run = |ui: &mut Ui| {
+                let out = window(
+                    ui.ctx(),
+                    &insert,
+                    &track,
+                    0,
+                    0,
+                    0.0,
+                    "t",
+                    "Channel EQ",
+                    &mut tap,
+                );
+                insert = out.edited;
+                for e in out.edits {
+                    insert.params[e.param] = e.value;
+                }
+            };
+            if click {
+                let x = COLUMN_X + 3.5 * COLUMN_W;
+                h.click(at(origin, x, 760.0), &mut run);
+            } else {
+                h.settle(&mut run);
+                let id = egui::Id::unique(("channel_eq_window", 0usize, 0usize));
+                origin = h
+                    .ctx
+                    .memory(|m| m.area_rect(id))
+                    .map_or(Pos2::ZERO, |r| r.min);
+            }
+        }
+        assert!(insert.params[on] < 0.5);
+        assert!(insert.params[index(2, ON)] >= 0.5, "only that one");
+    }
 }
