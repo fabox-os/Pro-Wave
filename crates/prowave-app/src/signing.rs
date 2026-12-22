@@ -8,7 +8,7 @@ use crate::UiState;
 use prowave_project::signature::{self, Fault, Identity, Status};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 const LABELS: &[&str] = &["Project Signature…"];
 /// Most keys remembered as trusted.

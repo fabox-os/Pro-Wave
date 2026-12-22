@@ -207,10 +207,9 @@ impl Library {
         let (descriptors, plugins) = {
             // SAFETY: `ladspa_descriptor` is the LADSPA entry point; the symbol type matches its
             // documented signature.
-            let descriptor: dl::Symbol<
-                unsafe extern "C" fn(c_ulong) -> *const RawDescriptor,
-            > = unsafe { library.get(b"ladspa_descriptor\0") }
-                .map_err(|error| Error::Load(format!("{}: {error}", path.display())))?;
+            let descriptor: dl::Symbol<unsafe extern "C" fn(c_ulong) -> *const RawDescriptor> =
+                unsafe { library.get(b"ladspa_descriptor\0") }
+                    .map_err(|error| Error::Load(format!("{}: {error}", path.display())))?;
             let mut descriptors = Vec::new();
             let mut plugins = Vec::new();
             for index in 0..MAX_PLUGINS {

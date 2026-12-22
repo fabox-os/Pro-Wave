@@ -120,7 +120,6 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
-mod jobs;
 mod key_focus;
 mod keys;
 mod lantern;
