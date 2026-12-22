@@ -107,7 +107,7 @@ fn new_token() -> String {
         .map(|k| {
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();
             h.write_u128(nanos);
-            h.write_u32(std::process::id());
+            h.write_u32(crate::host::process_id());
             h.write_u32(k);
             format!("{:016x}", h.finish())
         })

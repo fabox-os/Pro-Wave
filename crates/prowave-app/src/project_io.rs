@@ -1505,7 +1505,7 @@ fn port_name(name: &Option<String>) -> Option<String> {
 
 /// Root of all extracted project media.
 pub fn media_root() -> PathBuf {
-    std::env::temp_dir().join("prowave-media")
+    crate::host::temp_dir().join("prowave-media")
 }
 
 /// Where this session's audio recordings go until the project is saved.
@@ -1537,7 +1537,7 @@ fn input_source(channel: u16, stereo: bool, bus: u16, none: bool) -> InputSource
 
 /// This process's media folder (`<temp>/prowave-media/<pid>`), removed on exit.
 pub fn session_media_dir() -> PathBuf {
-    media_root().join(std::process::id().to_string())
+    media_root().join(crate::host::process_id().to_string())
 }
 
 /// Folder the media of an opened project is extracted to (unique per open).

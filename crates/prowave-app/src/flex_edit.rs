@@ -83,7 +83,7 @@ impl FlexEdit {
         mix(std::fs::metadata(&self.original.path)
             .and_then(|m| m.modified())
             .ok()
-            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs()));
         for b in self.mode.name().bytes() {
             mix(u64::from(b));
@@ -942,7 +942,7 @@ fn cache_dir() -> PathBuf {
     crate::recent_files::config_dir()
         .map(|d| d.join("flex-cache"))
         .unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("prowave-flex-{}", std::process::id()))
+            crate::host::temp_dir().join(format!("prowave-flex-{}", crate::host::process_id()))
         })
 }
 

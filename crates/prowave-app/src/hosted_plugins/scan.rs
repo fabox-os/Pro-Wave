@@ -122,7 +122,7 @@ fn stamp(path: &Path) -> u64 {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
             .ok()
-            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs())
     };
     let inner = path.join("Contents");
@@ -235,7 +235,7 @@ pub fn scan(again: bool) {
         rack().scan = Scan::Done;
     }
     #[cfg(not(test))]
-    crate::jobs::spawn(move || run_scan(again));
+    crate::host::spawn(move || run_scan(again));
 }
 
 /// The scan on its thread: the plug-in files on disk that are new or changed since the cache was

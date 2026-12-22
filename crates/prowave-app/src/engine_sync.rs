@@ -1353,7 +1353,7 @@ impl EngineSync {
             let (tx, rx) = std::sync::mpsc::channel();
             let kit = want.clone();
             let sr = self.engine.sample_rate() as f32;
-            let spawned = crate::jobs::Builder::new()
+            let spawned = crate::host::Builder::new()
                 .name("drum-kit-load".into())
                 .spawn(move || {
                     let mut machine = crate::drum_kit::build_machine(&kit, sr);
@@ -1448,7 +1448,7 @@ impl EngineSync {
                 params: prowave_engine::deepwater::params_from(&want.params),
             };
             let rate = self.engine.sample_rate();
-            let spawned = crate::jobs::Builder::new()
+            let spawned = crate::host::Builder::new()
                 .name("deepwater-build".into())
                 .spawn(move || {
                     let (voice, problems) = prowave_engine::deepwater::Deepwater::new(&spec, rate);
@@ -1542,7 +1542,7 @@ impl EngineSync {
             let (source, edit, params) = (want.source.clone(), want.edit.clone(), want.params);
             let settings = want.settings;
             let sr = self.engine.sample_rate() as f32;
-            let spawned = crate::jobs::Builder::new()
+            let spawned = crate::host::Builder::new()
                 .name("sampler-load".into())
                 .spawn(move || {
                     let loaded =
@@ -1702,7 +1702,7 @@ impl EngineSync {
             if job.running.is_none() {
                 if let Some((params, file)) = job.next.take() {
                     let (tx, rx) = std::sync::mpsc::channel();
-                    let spawned = crate::jobs::Builder::new()
+                    let spawned = crate::host::Builder::new()
                         .name("space-designer-ir".into())
                         .spawn(move || {
                             // An impulse-response file is read and resampled here, off the UI

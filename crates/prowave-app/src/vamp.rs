@@ -418,7 +418,7 @@ pub fn ensure_scanned() {
         }
         s.catalog.scanning = true;
     }
-    crate::jobs::spawn(scan_now);
+    crate::host::spawn(scan_now);
 }
 
 /// Scans again (the Plug-in Manager's Rescan); `retry_quarantined` releases blocked files.
@@ -437,7 +437,7 @@ pub fn rescan(retry_quarantined: bool) {
         }
         let _ = q.save(&quarantine_file());
     }
-    crate::jobs::spawn(scan_now);
+    crate::host::spawn(scan_now);
 }
 
 fn scan_now() {

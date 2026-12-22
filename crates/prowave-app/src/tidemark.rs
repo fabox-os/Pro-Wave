@@ -50,7 +50,7 @@ pub fn root() -> PathBuf {
         return std::env::temp_dir().join(format!("prowave-tidemark-test-{}", std::process::id()));
     }
     crate::recent_files::config_dir().map_or_else(
-        || std::env::temp_dir().join("prowave-tidemark"),
+        || crate::host::temp_dir().join("prowave-tidemark"),
         |d| d.join("tidemark"),
     )
 }
@@ -132,7 +132,7 @@ impl Session {
     /// Makes a new folder in `root` and locks it.
     fn start(root: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(root)?;
-        let base = format!("{}-{}", unix_secs(SystemTime::now()), std::process::id());
+        let base = format!("{}-{}", unix_secs(SystemTime::now()), crate::host::process_id());
         let mut n = 0;
         loop {
             let name = if n == 0 {

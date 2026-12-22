@@ -41,6 +41,7 @@ pub fn ring_blocks_for(clips: usize) -> usize {
 }
 const BLOCKS_PER_SERVICE: usize = 8;
 /// How long a clip with nothing to read lets a memory-mapped file go for.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const RELEASE_AFTER: Duration = Duration::from_secs(1);
 // Imports must not drain an unbounded queue before active clips get a refill.
 const MESSAGES_PER_SERVICE: usize = 8;
@@ -431,6 +432,7 @@ impl Source {
     /// Lets go of the map while nothing reads from it. A mapped file cannot be changed or
     /// deleted by other programs on Windows, so a project does not hold its audio files that
     /// way while it sits still.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn release(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &self.kind {

@@ -1,12 +1,31 @@
-//! Background work. On the desktop these are `std::thread`'s own `Builder` and `spawn`. A
-//! browser has no threads here, so there a job runs at once on the caller: only give it work
-//! that does not wait for the caller (its channel must be unbounded).
+//! What the desktop has and a browser has not: threads, a temporary folder and a process id.
+//!
+//! On the desktop `Builder` and `spawn` are `std::thread`'s own. A browser has no threads
+//! here, so there a job runs at once on the caller: only give it work that does not wait for
+//! the caller (its channel must be unbounded).
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use std::thread::{spawn, Builder};
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use inline::{spawn, Builder};
+
+/// The folder for temporary files. In a browser it is a name in memory (the standard library's
+/// call panics there).
+pub(crate) fn temp_dir() -> std::path::PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::env::temp_dir();
+    #[cfg(target_arch = "wasm32")]
+    return "/web/tmp".into();
+}
+
+/// The process id, or 0 in a browser (the standard library's call panics there).
+pub(crate) fn process_id() -> u32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::process::id();
+    #[cfg(target_arch = "wasm32")]
+    return 0;
+}
 
 /// A waveform overview for drawing. The audio worklet draws nothing, so it skips them.
 pub(crate) fn overview(job: impl FnOnce() + Send + 'static) {

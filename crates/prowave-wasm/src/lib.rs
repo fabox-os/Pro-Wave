@@ -4,6 +4,8 @@
 //!
 //! The web build is `cargo xtask web`; see `docs/WEB.md`.
 mod dialogs;
+#[cfg(target_arch = "wasm32")]
+pub mod host;
 pub mod dl;
 
 pub use dialogs::{take_asked as take_dialog_asked, FileDialog};
