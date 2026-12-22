@@ -410,8 +410,8 @@ pub(crate) mod tests {
                 add(it);
             }
         }
-        for t in crate::tracks_area::TOOLS {
-            add(t);
+        for t in crate::tracks_area::TrackTool::MENU {
+            add(t.name());
         }
         for (_, t, _, _) in crate::inspector::SAMPLER_ROWS {
             add(t);

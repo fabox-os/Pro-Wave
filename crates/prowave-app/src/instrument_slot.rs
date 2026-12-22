@@ -1,0 +1,164 @@
+//! The instrument slot of a software instrument strip (Logic: the green Instrument slot). Its
+//! menu lists only instruments Pro Wave really plays, and "No Instrument", which silences the
+//! track.
+use crate::i18n::tr;
+use crate::model::{DeepwaterUse, EPianoUse, Track};
+use crate::native_popup::Item;
+
+/// One line of the instrument menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instrument {
+    /// The track plays nothing.
+    None,
+    /// The built-in synth patch a new track plays.
+    Synth,
+    ElectricPiano,
+    Deepwater,
+    DrumMachine,
+    /// A Sampler, loaded from the Inspector.
+    Sampler,
+    /// A SoundFont, loaded from the Inspector.
+    SoundFont,
+}
+
+impl Instrument {
+    fn name(self) -> &'static str {
+        match self {
+            Self::None => tr("No Instrument"),
+            Self::Synth => tr("Synth"),
+            Self::ElectricPiano => tr("Electric Piano"),
+            Self::Deepwater => "Deepwater",
+            Self::DrumMachine => tr("Drum Machine"),
+            Self::Sampler => tr("Sampler"),
+            Self::SoundFont => "SoundFont",
+        }
+    }
+}
+
+/// What the track plays, in the order the engine gives the instruments.
+pub fn current(t: &Track) -> Instrument {
+    if t.drums.is_some() {
+        Instrument::DrumMachine
+    } else if t.deepwater.is_some() {
+        Instrument::Deepwater
+    } else if t.sampler.is_some() {
+        Instrument::Sampler
+    } else if t.epiano.is_some() {
+        Instrument::ElectricPiano
+    } else if t.soundfont.is_some() {
+        Instrument::SoundFont
+    } else if t.no_instrument {
+        Instrument::None
+    } else {
+        Instrument::Synth
+    }
+}
+
+/// The name the slot shows; `None` for an empty slot. A track with a named built-in sound (a
+/// drum kit) shows that name.
+pub fn label(t: &Track) -> Option<&'static str> {
+    match current(t) {
+        Instrument::None => None,
+        Instrument::Synth => Some(t.instrument.unwrap_or_else(|| Instrument::Synth.name())),
+        other => Some(other.name()),
+    }
+}
+
+/// The menu's lines. The Sampler and the SoundFont need a file, so they are only listed while
+/// the track has one.
+pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
+    let line = |i: Instrument| Item::checked(i.name(), current == i, i);
+    let mut items = vec![line(Instrument::None), Item::Separator];
+    items.extend(
+        [
+            Instrument::Synth,
+            Instrument::ElectricPiano,
+            Instrument::Deepwater,
+            Instrument::DrumMachine,
+        ]
+        .map(line),
+    );
+    if matches!(current, Instrument::Sampler | Instrument::SoundFont) {
+        items.push(line(current));
+    }
+    items
+}
+
+/// Makes the track play `pick`, taking away the instrument it played before.
+pub fn pick(t: &mut Track, pick: Instrument) {
+    if current(t) == pick {
+        return;
+    }
+    t.epiano = None;
+    t.deepwater = None;
+    t.drums = None;
+    t.sampler = None;
+    t.soundfont = None;
+    t.no_instrument = pick == Instrument::None;
+    match pick {
+        Instrument::ElectricPiano => t.epiano = Some(EPianoUse::default()),
+        Instrument::Deepwater => t.deepwater = Some(DeepwaterUse::default()),
+        Instrument::DrumMachine => t.drums = Some(crate::drum_kit::DrumsUse::new()),
+        Instrument::None | Instrument::Synth | Instrument::Sampler | Instrument::SoundFont => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::TrackKind;
+
+    fn keys() -> Track {
+        Track::new("Keys", TrackKind::Instrument)
+    }
+
+    #[test]
+    fn a_new_track_plays_the_synth() {
+        let t = keys();
+        assert_eq!(current(&t), Instrument::Synth);
+        assert_eq!(label(&t), Some("Synth"));
+    }
+
+    #[test]
+    fn no_instrument_empties_the_slot_and_picking_again_brings_sound_back() {
+        let mut t = keys();
+        pick(&mut t, Instrument::None);
+        assert!(t.no_instrument);
+        assert_eq!(label(&t), None);
+        pick(&mut t, Instrument::Synth);
+        assert!(!t.no_instrument);
+    }
+
+    #[test]
+    fn one_instrument_replaces_the_other() {
+        let mut t = keys();
+        pick(&mut t, Instrument::ElectricPiano);
+        assert!(t.epiano.is_some());
+        pick(&mut t, Instrument::DrumMachine);
+        assert!(t.drums.is_some() && t.epiano.is_none());
+        pick(&mut t, Instrument::Deepwater);
+        assert!(t.deepwater.is_some() && t.drums.is_none());
+    }
+
+    #[test]
+    fn a_loaded_file_instrument_is_listed_and_kept_when_picked_again() {
+        let mut t = keys();
+        t.soundfont = Some(crate::model::SoundFontUse {
+            path: "GM.sf2".into(),
+            bank: 0,
+            program: 0,
+        });
+        let now = current(&t);
+        assert_eq!(now, Instrument::SoundFont);
+        assert!(items(now).iter().any(|i| matches!(
+            i,
+            Item::Action {
+                checked: true,
+                action: Instrument::SoundFont,
+                ..
+            }
+        )));
+        pick(&mut t, Instrument::SoundFont);
+        assert!(t.soundfont.is_some());
+    }
+}

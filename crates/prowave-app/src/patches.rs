@@ -404,13 +404,18 @@ fn by_icon(kind: IconKind, name: &str) -> SynthPatch {
 }
 
 /// The synth patch a track should play: its Library category if a patch was loaded, else the
-/// instrument family implied by its name and icon.
+/// instrument family implied by its name and icon. A track set to No Instrument plays nothing:
+/// its patch has no gain.
 pub fn synth_patch(t: &Track) -> SynthPatch {
     let p = match t.category {
         Some(cat) => by_category(cat, &t.name),
         None => by_icon(icon_kind(t), &t.name),
     };
-    vary(p, hash(&t.name))
+    let mut p = vary(p, hash(&t.name));
+    if t.no_instrument {
+        p.gain = 0.0;
+    }
+    p
 }
 
 #[cfg(test)]
@@ -441,13 +446,22 @@ mod tests {
         assert!(bad.is_empty(), "non-finite audio from: {bad:#?}");
     }
     use crate::library::CATEGORIES;
-    use crate::model::Project;
+    use crate::model::{Project, TrackKind};
 
     fn track_with(category: &'static str, name: &str) -> Track {
         let mut t = Project::demo().tracks.remove(0);
         t.category = Some(category);
         t.name = name.to_string();
         t
+    }
+
+    #[test]
+    fn no_instrument_is_silent_and_an_instrument_plays() {
+        let mut t = track_with("Synthesizer", "Bright Saw Lead");
+        t.kind = TrackKind::Instrument;
+        assert!(synth_patch(&t).gain > 0.0);
+        t.no_instrument = true;
+        assert_eq!(synth_patch(&t).gain, 0.0);
     }
 
     #[test]

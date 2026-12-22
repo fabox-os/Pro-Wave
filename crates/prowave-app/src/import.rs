@@ -73,6 +73,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         pan: 0.0,
         inserts: vec![],
         instrument: None,
+        no_instrument: false,
         regions: vec![Region {
             name,
             start_bar: start_bar as f32,
