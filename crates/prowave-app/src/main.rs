@@ -154,6 +154,8 @@ mod smart_layout;
 mod smart_mapping;
 mod smart_targets;
 mod smart_tempo;
+mod smart_tempo_beats;
+mod smart_tempo_canvas;
 mod smart_tempo_editor;
 mod smart_tempo_pane;
 mod sound_library;

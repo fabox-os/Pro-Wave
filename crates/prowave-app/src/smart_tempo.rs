@@ -9,7 +9,7 @@
 //! the bars that now fall under them, as in Logic, so the recordings still play together.
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TempoPoint, MAX_BPM, MIN_BPM};
-use crate::smart_tempo_editor::Beats;
+use crate::smart_tempo_beats::Beats;
 pub use crate::smart_tempo_editor::{contents, show, Editor};
 use crate::UiState;
 use prowave_engine::{Analysis, AudioFile, STRENGTH_RATE};
