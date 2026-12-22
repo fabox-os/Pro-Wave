@@ -29,10 +29,14 @@ fn effect_matches(mode: &str) {
     assert_eq!(there.params().len(), here.params().len());
     here.set_param(0, 0.1);
     there.set_param(0, 0.1);
+    // The other process takes the value in its own time: ask it something, so that it has
+    // answered, and so applied the value, before the first block.
+    let _ = there.param_text(0);
     let (mut a, mut b) = (here.processor(), there.processor());
     b.set_offline(true);
     let mut worst = 0.0f32;
     let mut loudest = 0.0f32;
+    let mut first_differs = None;
     for block in 0..50 {
         let mut al: [f32; BLOCK] =
             std::array::from_fn(|i| 0.5 * ((block * BLOCK + i) as f32 * 0.3).sin());
@@ -40,11 +44,17 @@ fn effect_matches(mode: &str) {
         a.process(&mut al, &mut ar);
         b.process(&mut bl, &mut br);
         for (x, y) in al.iter().zip(&bl) {
+            if (x - y).abs() > 1e-5 {
+                first_differs.get_or_insert((block, *x, *y));
+            }
             worst = worst.max((x - y).abs());
             loudest = loudest.max(x.abs());
         }
     }
-    println!("{mode}: loudest {loudest}, largest difference {worst}");
+    println!(
+        "{mode}: loudest {loudest}, largest difference {worst}, first difference (block, here, \
+         there) {first_differs:?}"
+    );
     assert!(loudest > 0.001 && worst < 1e-5, "{mode}: the same sound");
     assert!(!there.crashed(), "{mode}");
     let state = there.save_state().expect("a state crosses");
