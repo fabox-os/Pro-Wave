@@ -206,8 +206,7 @@ fn a_software_instrument_loop_follows_the_key_and_stays_editable() {
         saved_region
     );
     // Opened again, it is in the project key and can be edited as any MIDI region.
-    let mut opened = reopen(&p);
-    settle(&mut opened, &mut s);
+    let opened = reopen(&p);
     let region = &opened.tracks[tracks].regions[0];
     assert_eq!(region.params.loop_shift, -4);
     assert_eq!(region.notes, p.tracks[tracks].regions[0].notes);

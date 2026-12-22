@@ -46,7 +46,7 @@ pub fn read(file: &MidiFile, tags: &LoopTags) -> Option<LoopNotes> {
         .filter_map(|n| {
             let start = n.start as f64 / ppq;
             let len = (n.len as f64 / ppq).min(limit - start);
-            (start < limit - 1e-9).then(|| Note {
+            (start < limit - 1e-9).then_some(Note {
                 start: start as f32,
                 len: len.max(1.0 / 960.0) as f32,
                 pitch: n.pitch.min(127),
@@ -68,7 +68,7 @@ pub fn read(file: &MidiFile, tags: &LoopTags) -> Option<LoopNotes> {
         .filter_map(|c| {
             let start = c.tick as f64 / ppq;
             (start < limit - 1e-9)
-                .then(|| Control {
+                .then_some(Control {
                     start: start as f32,
                     num: c.num,
                     val: c.val,

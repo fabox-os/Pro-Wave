@@ -102,7 +102,8 @@ fn header(ui: &mut egui::Ui, v: &mut FilesPane, gain: &mut f32) {
         ui.add_space(8.0);
         ui.strong(tr("All Files"));
     });
-    ui.horizontal_wrapped(|ui| {
+    // Two rows, so that long translations do not wrap unevenly.
+    ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui
             .add_enabled(!v.history.is_empty(), egui::Button::new(tr("Back")))
@@ -121,6 +122,9 @@ fn header(ui: &mut egui::Ui, v: &mut FilesPane, gain: &mut f32) {
                 v.go(parent.to_path_buf());
             }
         }
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
         if ui.button(tr("Home")).clicked() {
             if let Some(home) = super::home() {
                 v.go(home);

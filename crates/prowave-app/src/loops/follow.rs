@@ -34,7 +34,7 @@ impl FollowState {
 }
 
 /// Transposes the software-instrument loops to the project key. Says whether one moved.
-fn shift_notes(p: &mut Project) -> bool {
+pub(crate) fn shift_notes(p: &mut Project) -> bool {
     let key = p.key;
     let mut moved = false;
     for region in p.tracks.iter_mut().flat_map(|t| &mut t.regions) {

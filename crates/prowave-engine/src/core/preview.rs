@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_song_loops_the_preview_and_a_new_one_replaces_it_without_allocating() {
+    fn looping_and_replacing_a_preview_does_not_allocate() {
         let (mut tx, mut core) = engine();
         let loop_of =
             |gain| Command::Preview(Some(Box::new(Preview::new(ramp(), SR, Some(1.0), gain))));

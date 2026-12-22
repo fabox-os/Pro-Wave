@@ -935,6 +935,7 @@ pub fn from_doc_by(
     // Consolidated assets are inside the project file.
     let doc = &crate::project_assets::resolve(doc, resolve);
     let (mut p, mut warnings) = project_of(doc, resolve, ctx);
+    crate::loops::shift_notes(&mut p);
     let slots = doc
         .alternatives
         .iter()
@@ -944,6 +945,7 @@ pub fn from_doc_by(
             stored: a.doc.as_ref().map(|d| {
                 // An alternative's own list is ignored: there is one list.
                 let (mut other, missing) = project_of(d, resolve, ctx);
+                crate::loops::shift_notes(&mut other);
                 other.name.clone_from(&p.name);
                 warnings.extend(missing);
                 std::sync::Arc::new(other)
