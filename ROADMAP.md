@@ -751,8 +751,8 @@ test of all the features above on Windows and macOS.
     under a virtual display. Not ticked: no real Apple Loop was available, so the tags, the MIDI chunk
     (undocumented in AIFF, where it is searched for) and the fit of real loops are unverified.
     Also not done: the instrument and effect settings inside a green loop are not read; a looped
-    region keeps its first pass's stretch across a tempo change; the browser build does not
-    stretch or transpose audio loops; no key or scale filter or favorites in the Loop Browser.
+    region keeps its first pass's stretch across a tempo change; no key or scale filter or
+    favorites in the Loop Browser.
 - [x] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
   - Done (2026-12-22): File > Movie, a movie that follows the playhead in the Video window and
     the Movie pane with the movie's timecode, Track > Show Movie Track (pictures at their places
