@@ -1299,10 +1299,6 @@ impl EngineCore {
         }
     }
 
-    /// Offline rendering: the core is driven faster than real time, not by a sound card. A
-    /// streamed region then waits for its disk thread instead of playing silence, and a plug-in
-    /// in its own process waits for every block instead of letting a late one pass dry. Set it
-    /// before the first block; chains installed later get it too.
     /// Whether this core renders offline, waiting for late audio files.
     pub(crate) fn waits_for_disk(&self) -> bool {
         self.offline
@@ -1313,6 +1309,10 @@ impl EngineCore {
         self.drain_commands();
     }
 
+    /// Offline rendering: the core is driven faster than real time, not by a sound card. A
+    /// streamed region then waits for its disk thread instead of playing silence, and a plug-in
+    /// in its own process waits for every block instead of letting a late one pass dry. Set it
+    /// before the first block; chains installed later get it too.
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
         if let Some(chain) = self.master_chain.as_mut() {
