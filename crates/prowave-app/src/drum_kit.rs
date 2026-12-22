@@ -100,9 +100,11 @@ impl DrumsUse {
             .enumerate()
             .flat_map(|(i, p)| {
                 p.inserts.iter().take(MAX_PAD_INSERTS).map(move |x| {
-                    let ir = x.ir_file.filter(|_| x.kind == FxKind::Reverb);
+                    // A Space Designer's response is made while the kit is built.
+                    let reverb = x.kind == FxKind::Reverb;
+                    let ir = x.ir_file.filter(|_| reverb);
                     let shape = (x.kind, x.plugin, x.hosted, ir, x.bank);
-                    let ir_params = ir.map(|_| {
+                    let ir_params = reverb.then(|| {
                         prowave_engine::IR_PARAMS
                             .map(|n| x.params[n].to_bits())
                             .to_vec()
@@ -301,6 +303,29 @@ mod tests {
         );
         assert!(error(&file).is_none());
         assert!(check_sample(&file).is_ok());
+    }
+
+    #[test]
+    fn a_kit_is_built_again_only_for_what_a_running_chain_cannot_change() {
+        let mut kit = DrumsUse::new();
+        kit.pads[3].inserts = vec![Insert::new(FxKind::Gate), Insert::new(FxKind::Reverb)];
+        let shape = kit.insert_shape();
+        let mut moved = kit.clone();
+        moved.pads[3].inserts[0].params[0] += 1.0;
+        moved.pads[3].inserts[0].bypass = true;
+        assert_eq!(moved.insert_shape(), shape, "a setting moves live");
+        moved.pads[3].inserts[1].params[prowave_engine::IR_PARAMS[0]] += 1.0;
+        assert_ne!(moved.insert_shape(), shape, "a new response");
+        let mut swapped = kit.clone();
+        swapped.pads[3].inserts[0] = Insert::new(FxKind::Delay);
+        assert_ne!(swapped.insert_shape(), shape);
+        // As many effects on a pad as on a track, and they all run.
+        kit.pads[0].inserts = vec![Insert::new(FxKind::Gate); MAX_PAD_INSERTS + 3];
+        assert_eq!(MAX_PAD_INSERTS, 15);
+        assert_eq!(kit.insert_shape().len(), MAX_PAD_INSERTS + 2);
+        let mut machine = build_machine(&kit, 48_000.0);
+        machine.note_on(36, 127);
+        assert!((0..4_800).any(|_| machine.render().0.abs() > 0.001));
     }
 
     #[test]
