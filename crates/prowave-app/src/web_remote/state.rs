@@ -15,9 +15,7 @@ const FADER_DB: std::ops::RangeInclusive<f64> = -60.0..=6.0;
 fn sends(p: &Project, t: &Track) -> Value {
     let name = |bus: u16| {
         (0..p.tracks.len())
-            .find(|&i| {
-                p.tracks[i].kind == crate::model::TrackKind::Aux && p.aux_bus_of(i) == bus
-            })
+            .find(|&i| p.tracks[i].kind == crate::model::TrackKind::Aux && p.aux_bus_of(i) == bus)
             .map(|i| p.tracks[i].name.clone())
     };
     t.sends
@@ -243,11 +241,19 @@ mod tests {
             (sent[0]["bus"].clone(), sent[0]["name"].clone()),
             (json!(bus), json!("Reverb"))
         );
-        assert_eq!((sent[1]["name"].clone(), sent[1]["pre"].clone()), (json!(null), json!(true)));
+        assert_eq!(
+            (sent[1]["name"].clone(), sent[1]["pre"].clone()),
+            (json!(null), json!(true))
+        );
         // Knob at the middle is half of unity gain.
         assert!((sent[0]["db"].as_f64().unwrap() + 6.02).abs() < 0.01);
 
-        call(&mut p, "send.set", json!({"track": 1, "bus": bus, "level": 0.25})).unwrap();
+        call(
+            &mut p,
+            "send.set",
+            json!({"track": 1, "bus": bus, "level": 0.25}),
+        )
+        .unwrap();
         assert_eq!(p.tracks[0].sends[0].level, 0.25);
         for bad in [
             json!({"track": 1, "bus": bus, "level": 1.5}),

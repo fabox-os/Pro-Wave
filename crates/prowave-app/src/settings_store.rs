@@ -22,10 +22,7 @@ pub(crate) fn file(name: &str) -> Option<PathBuf> {
 pub(crate) fn read(path: &Path, most: u64) -> io::Result<String> {
     let text = read_text(path, most)?;
     if text.len() as u64 > most {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "file too large",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
     Ok(text)
 }
@@ -77,7 +74,10 @@ mod tests {
         write(&path, "fr\n").unwrap();
         write(&path, "de\n").unwrap();
         assert_eq!(read(&path, 16).unwrap(), "de\n");
-        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
         write(&path, &"x".repeat(17)).unwrap();
         assert!(read(&path, 16).is_err());
     }

@@ -123,7 +123,10 @@ mod tests {
         p.playing = true;
         assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
         p.recording = true;
-        assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Started(..)));
+        assert!(matches!(
+            update(&mut rec, &mut p, &[]),
+            Outcome::Started(..)
+        ));
         for beat in [0.5, 1.0] {
             p.position_beats = beat;
             assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
@@ -143,7 +146,10 @@ mod tests {
         p.counting_in = true;
         assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
         p.counting_in = false;
-        assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Started(..)));
+        assert!(matches!(
+            update(&mut rec, &mut p, &[]),
+            Outcome::Started(..)
+        ));
         for beat in [0.5, 1.0, 1.5] {
             p.position_beats = beat;
             assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
