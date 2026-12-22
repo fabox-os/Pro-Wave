@@ -44,6 +44,7 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
                 view.show_markers,
                 view.show_signatures
             ),
+            view.marquee.range,
         )
     );
     let windows = format!(

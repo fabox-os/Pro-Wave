@@ -131,6 +131,32 @@ fn create_points(p: &mut Project, s: &mut UiState, pairs: bool) {
     create_points_at(p, s, &regions, pairs);
 }
 
+/// Points at `start` and `end` on the lane track `ti` shows, one each or a pair each.
+pub(crate) fn points_at_borders(p: &mut Project, ti: usize, (start, end): (f64, f64), pairs: bool) {
+    let Some(track) = p.tracks.get(ti) else {
+        return;
+    };
+    let target = track.auto.shown;
+    let base = static_value(track, target);
+    let lane = track.auto.lane(target).to_vec();
+    let at = |beat: f64| lane_value(&lane, beat).unwrap_or(base);
+    let mut new: Vec<(f64, f32)> = vec![(start, at(start)), (end, at(end))];
+    if pairs {
+        if start >= PAIR_GAP {
+            new.push((start - PAIR_GAP, at(start - PAIR_GAP)));
+        }
+        new.push((end + PAIR_GAP, at(end + PAIR_GAP)));
+    }
+    let t = &mut p.tracks[ti];
+    let points = t.auto.lane_mut(target);
+    for (beat, value) in new {
+        put_point(points, beat, value);
+    }
+    if t.auto.mode == AutoMode::Off {
+        t.auto.mode = AutoMode::Read;
+    }
+}
+
 /// Create Automation Points at the borders of `regions`.
 pub(crate) fn create_points_at(
     p: &mut Project,
@@ -143,25 +169,7 @@ pub(crate) fn create_points_at(
             continue;
         };
         let (start, end) = (p.region_start_beats(r), p.region_end_beats(r));
-        let target = p.tracks[ti].auto.shown;
-        let base = static_value(&p.tracks[ti], target);
-        let lane = p.tracks[ti].auto.lane(target).to_vec();
-        let at = |beat: f64| lane_value(&lane, beat).unwrap_or(base);
-        let mut new: Vec<(f64, f32)> = vec![(start, at(start)), (end, at(end))];
-        if pairs {
-            if start >= PAIR_GAP {
-                new.push((start - PAIR_GAP, at(start - PAIR_GAP)));
-            }
-            new.push((end + PAIR_GAP, at(end + PAIR_GAP)));
-        }
-        let t = &mut p.tracks[ti];
-        let points = t.auto.lane_mut(target);
-        for (beat, value) in new {
-            put_point(points, beat, value);
-        }
-        if t.auto.mode == AutoMode::Off {
-            t.auto.mode = AutoMode::Read;
-        }
+        points_at_borders(p, ti, (start, end), pairs);
     }
     // The points are on the track's lanes: show them.
     s.auto_lanes.shown = Some(LaneKind::Track);

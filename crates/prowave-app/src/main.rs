@@ -141,6 +141,7 @@ mod lookout_ui;
 mod loops;
 mod low_latency;
 mod marker_track;
+mod marquee_ops;
 mod mastering_assistant;
 mod menu_features;
 mod menus;

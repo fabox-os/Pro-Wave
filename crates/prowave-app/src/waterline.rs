@@ -127,7 +127,7 @@ fn inside(p: &Project, t: usize, a: f64, b: f64) -> Vec<usize> {
 
 /// Cuts every region of track `t` that crosses `a` or `b` there (where it can be cut). A cut
 /// appends its right piece to the track, so the regions still to look at keep their indexes.
-fn cut_at_edges(p: &mut Project, t: usize, a: f64, b: f64) {
+pub(crate) fn cut_at_edges(p: &mut Project, t: usize, a: f64, b: f64) {
     for ri in 0..p.tracks[t].regions.len() {
         if crate::region_edit::can_split_at_beat(p, t, ri, b) {
             crate::region_edit::split_region(p, t, ri, b);

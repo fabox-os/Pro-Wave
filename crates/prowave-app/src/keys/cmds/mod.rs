@@ -12,6 +12,7 @@ mod drum_pads;
 mod events;
 mod live;
 pub(crate) mod markers;
+mod marquee;
 pub(crate) mod memory;
 mod mixer;
 pub(crate) mod naming;
@@ -158,6 +159,7 @@ impl<'a> Reg<'a> {
 pub(super) fn all(out: &mut Vec<Command>) {
     transport::add(out);
     markers::add(out);
+    marquee::add(out);
     nudge::add(out);
     regions::add(out);
     takes::add(out);
