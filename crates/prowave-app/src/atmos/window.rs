@@ -54,6 +54,8 @@ fn settings(ctx: &egui::Context, p: &mut Project, s: &mut State) {
         .id(egui::Id::unique("atmos_window"))
         .open(&mut open)
         .collapsible(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
         .default_width(420.0)
         .show(ctx, |ui| {
             ui.checkbox(&mut p.atmos.on, tr("Dolby Atmos"));

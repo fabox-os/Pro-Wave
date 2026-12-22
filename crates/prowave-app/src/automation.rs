@@ -233,6 +233,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .width(190.0)
                     .show_ui(ui, |ui| {
                         let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
+                        choices.extend(crate::atmos::lane_choices(t).map(|c| c.1));
                         for (slot, ins) in t.inserts.iter().enumerate() {
                             // A lane names its parameter in one byte: a hosted plug-in's
                             // first 256 can be automated.

@@ -43,6 +43,14 @@ pub(crate) fn set_axis(t: &mut Track, axis: u8, value: f32) {
     }
 }
 
+/// The position lanes a placed track's automation can show.
+pub(crate) fn lane_choices(t: &Track) -> impl Iterator<Item = (&'static str, AutoTarget)> {
+    let placed = t.params.spatial.role != prowave_engine::spatial::Role::Stereo;
+    (0..3u8)
+        .filter(move |_| placed)
+        .map(|axis| (axis_label(axis), AutoTarget::Position { axis }))
+}
+
 /// The puck was moved to `position`. In Touch and Latch it is now held: the track stops
 /// playing its three lanes and writes them.
 pub(crate) fn move_puck(t: &mut Track, position: [f32; 3]) {
@@ -110,5 +118,16 @@ mod tests {
         assert_eq!(axis_text(1, 1.0), "F 100");
         assert_eq!(axis_text(2, 0.25), "25 %");
         assert_eq!(axis_text(1, 0.0), "0");
+    }
+
+    #[test]
+    fn a_placed_track_offers_its_position_lanes() {
+        let mut p = Project::demo();
+        let t = &mut p.tracks[0];
+        assert_eq!(lane_choices(t).count(), 0);
+        t.params.spatial.role = prowave_engine::spatial::Role::Object;
+        let got: Vec<_> = lane_choices(t).map(|c| c.1).collect();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[2], AutoTarget::Position { axis: 2 });
     }
 }

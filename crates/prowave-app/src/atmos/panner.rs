@@ -159,6 +159,8 @@ pub(super) fn window(ctx: &egui::Context, p: &mut Project, i: usize) -> bool {
         .id(Id::unique("atmos_panner"))
         .open(&mut open)
         .collapsible(false)
+        .pivot(egui::Align2::RIGHT_TOP)
+        .default_pos(ctx.content_rect().right_top() + vec2(-24.0, 90.0))
         .default_width(280.0)
         .show(ctx, |ui| {
             if !on {
