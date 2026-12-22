@@ -59,3 +59,18 @@ pub struct AudioBackup {
     pub start_frame: u64,
     pub len_frames: Option<u64>,
 }
+
+impl Region {
+    /// A region with nothing in it yet, recorded at bar `bar`.
+    pub(crate) fn recorded_at(bar: f32) -> Self {
+        let mut region = Self::default();
+        region.extra.recorded_bar = Some(bar);
+        region
+    }
+
+    /// Puts a region just recorded at bar `bar`, which it remembers.
+    pub(crate) fn place_recorded(&mut self, bar: f32) {
+        self.start_bar = bar;
+        self.extra.recorded_bar = Some(bar);
+    }
+}

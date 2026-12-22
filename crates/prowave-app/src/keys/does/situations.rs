@@ -62,6 +62,8 @@ fn arrangement(p: &mut Project, s: &mut UiState) {
         note(1.0, 0.5, 64, 100),
         note(2.0, 0.25, 67, 40),
         note(5.3, 0.5, 72, 110),
+        // Ends at the playhead.
+        note(0.8, 0.5, 55, 60),
     ];
     region.controls = vec![
         control(0.0, 7, 90),
@@ -98,6 +100,11 @@ fn arrangement(p: &mut Project, s: &mut UiState) {
     (p.cycle_start, p.cycle_end, p.cycle) = (start + 0.5, start + 3.5, false);
     s.tracks.select_only(1, r);
     s.tracks.bar_w = 37.0;
+    (s.tracks.scroll_x, s.tracks.scroll_y) = (500.0, 120.0);
+    s.key_commands.memory.snapshots = vec![[20.0, 60.0, 0.0, 0.0], [80.0, 60.0, 10.0, 0.0]];
+    s.key_commands.memory.snapshot_at = Some(0);
+    s.arrangement.selected = Some(1);
+    p.tracks[1].regions[r].extra.recorded_bar = Some(9.0);
     s.piano.selected = vec![1, 3];
     s.lists.selected = vec![((1, r), Source::Note(1)), ((1, r), Source::Note(3))];
     s.piano.beat_px = 61.0;

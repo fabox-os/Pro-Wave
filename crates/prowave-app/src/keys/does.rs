@@ -74,6 +74,12 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
                 )
             },
             s.chords.shown,
+            (s.arrangement.selected, s.library.focus_search),
+            (
+                &s.key_commands.memory.snapshots,
+                s.key_commands.memory.snapshot_at,
+                s.tracks.scroll_y,
+            ),
         )
     );
     let lists = format!(

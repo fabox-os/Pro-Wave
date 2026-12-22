@@ -30,6 +30,9 @@ pub(crate) struct Memory {
     pub copied_screenset: Option<crate::model::Layout>,
     /// The pad a Drum Machine command is playing, and until when (none before the next frame).
     pub pad_preview: Option<(u8, Option<f64>)>,
+    /// The stored views of the Tracks area, and the one gone to last.
+    pub snapshots: Vec<super::navigate::Snapshot>,
+    pub snapshot_at: Option<usize>,
     /// The window asking for a name or a number.
     pub naming: Option<super::naming::Naming>,
 }

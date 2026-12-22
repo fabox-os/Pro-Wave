@@ -333,7 +333,7 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
         len_bars: bars as f32,
         notes,
         controls,
-        ..Default::default()
+        ..Region::recorded_at(bar as f32 + 1.0)
     });
     let r = track.regions.len() - 1;
     p.selected_track = t;
@@ -388,7 +388,7 @@ fn start(rec: &mut Recorder, p: &mut Project, pedal: u8) -> Outcome {
             val: u16::from(pedal),
             chan: 0,
         }],
-        ..Default::default()
+        ..Region::recorded_at(start_bar)
     });
     let r = p.tracks[t].regions.len() - 1;
     *rec = Recorder {

@@ -214,7 +214,13 @@ fn fresh_path(dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Writes frames `from..to` of `source` as a WAV file in `dir`.
-fn write_part(source: &Path, dir: &Path, stem: &str, from: u64, to: u64) -> Option<AudioFile> {
+pub(crate) fn write_part(
+    source: &Path,
+    dir: &Path,
+    stem: &str,
+    from: u64,
+    to: u64,
+) -> Option<AudioFile> {
     let file = AudioFile::open(source).ok()?;
     if file.duration_secs() > MAX_SECONDS {
         return None;

@@ -242,7 +242,7 @@ fn cycle_takes(
     let len_bars = p.beats_to_bar(end) as f32 - start_bar;
     let region = &mut p.tracks[take.track].regions[take.region];
     region.name = name;
-    region.start_bar = start_bar + 1.0;
+    region.place_recorded(start_bar + 1.0);
     region.len_bars = len_bars;
     let mut folder = crate::audio_takes::folder(files, (end - start) as f32);
     region.audio = folder.takes.last().and_then(|t| t.audio.clone());
@@ -294,7 +294,7 @@ fn apply_punch(
     let name = p.tracks[take.track].name.clone();
     let region = &mut p.tracks[take.track].regions[take.region];
     region.name = name;
-    region.start_bar = start_bar + 1.0;
+    region.place_recorded(start_bar + 1.0);
     region.len_bars = len_bars;
     let mut audio = crate::import::audio_region(file, ctx);
     audio.start_frame = first;

@@ -15,6 +15,8 @@ pub(crate) enum Request {
     CopyConvert,
     ImportInfo,
     ExportInfo,
+    /// Shows the first selected file in the file manager.
+    Reveal,
 }
 
 /// What the window shows and has selected.
@@ -42,6 +44,13 @@ const LABELS: &[&str] = &["Project Audio"];
 fn answer(p: &mut Project, s: &mut UiState, request: Request) {
     let dialog = rfd::FileDialog::new();
     match request {
+        Request::Reveal => {
+            if let Some(path) = s.browser.project_audio.selected.first().cloned() {
+                if let Err(e) = crate::file_commands::reveal(&path) {
+                    s.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
+                }
+            }
+        }
         Request::Add => {
             let sounds = [
                 "wav", "wave", "aif", "aiff", "flac", "mp3", "caf", "ogg", "m4a",
