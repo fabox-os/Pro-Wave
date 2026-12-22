@@ -287,6 +287,7 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .id(egui::Id::unique("step_lanes"))
         .open(&mut open)
         .default_width(640.0)
+        .default_pos(pos2(320.0, 90.0))
         .show(ctx, |ui| match region {
             Some((ti, ri)) => {
                 if body(ui, p, &mut s.step_lanes, ti, ri) {
