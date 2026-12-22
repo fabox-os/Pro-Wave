@@ -307,6 +307,7 @@ const VIEW: &[&str] = &[
     "Show Project Notes",
     "Show Movie",
     "Show Media Browser",
+    "Show Live Loops",
     "-",
     "Color Regions by Track Color",
     "Show Toolbar",
@@ -1458,6 +1459,7 @@ mod tests {
                     s.step_lanes.open,
                     s.mixer_window.open,
                     s.aria.open,
+                    s.live.open,
                 ),
             )
         )

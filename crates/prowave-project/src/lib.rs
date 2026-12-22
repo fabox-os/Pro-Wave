@@ -13,6 +13,8 @@
 use serde::{Deserialize, Serialize};
 mod instruments;
 pub use instruments::*;
+mod live;
+pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
 pub use patch::*;
 
@@ -530,6 +532,9 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The loops of the track's row in Live Loops.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<LiveCellDoc>,
     /// The Smart Controls mapping the user made; none is the automatic one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smart: Option<SmartDoc>,
@@ -773,6 +778,7 @@ impl Default for TrackDoc {
             groove: false,
             follow_groove: false,
             regions: Vec::new(),
+            live: Vec::new(),
             smart: None,
         }
     }
@@ -873,6 +879,9 @@ pub struct ProjectDoc {
     pub master_smart: Option<SmartDoc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movie: Option<MovieDoc>,
+    /// Live Loops settings; absent for the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveDoc>,
     /// Groove templates made from regions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groove_templates: Vec<GrooveDoc>,
@@ -976,6 +985,7 @@ impl Default for ProjectDoc {
             header_hidden: Vec::new(),
             master_smart: None,
             movie: None,
+            live: None,
             groove_templates: Vec::new(),
         }
     }

@@ -63,6 +63,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::audio_editor::FEATURE,
     &crate::mixer_window::FEATURE,
     &crate::movie::FEATURE,
+    &crate::live::FEATURE,
     &crate::aria_window::FEATURE,
     &crate::close_window::FEATURE,
     &crate::templates::FEATURE,

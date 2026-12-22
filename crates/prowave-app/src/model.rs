@@ -846,6 +846,8 @@ pub struct Track {
     /// No Instrument was chosen in the Instrument slot: the track's synth patch is silent.
     pub no_instrument: bool,
     pub regions: Vec<Region>,
+    /// The loops of the track's row in Live Loops, by scene.
+    pub live: crate::live::Cells,
     pub params: TrackParams,
     /// Sends to buses, in slot order (up to [`MAX_SENDS`]; an emptied slot is removed).
     pub sends: Vec<SendSlot>,
@@ -1014,6 +1016,7 @@ impl Track {
             instrument,
             no_instrument: false,
             regions: vec![],
+            live: Vec::new(),
             params: TrackParams::default(),
             sends: Vec::new(),
             auto: Automation::default(),
@@ -1137,6 +1140,8 @@ pub struct Project {
     pub alternatives: crate::alternatives::Alternatives,
     /// File > Page Setup….
     pub page: crate::page_setup::PageSetup,
+    /// The settings of the Live Loops grid.
+    pub live: crate::live::Settings,
     /// Tempo at the start of the song (the first point of the Tempo track).
     pub tempo: f32,
     /// Whether the start tempo ramps to the first of `tempo_changes` (a tempo curve).
@@ -1274,6 +1279,7 @@ impl Project {
             instrument: None,
             no_instrument: false,
             regions: vec![],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1352,6 +1358,7 @@ impl Project {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1451,6 +1458,7 @@ impl Project {
             name: "Untitled".into(),
             alternatives: Default::default(),
             page: Default::default(),
+            live: Default::default(),
             tempo: 120.0,
             sig: (4, 4),
             key: "Cmaj",

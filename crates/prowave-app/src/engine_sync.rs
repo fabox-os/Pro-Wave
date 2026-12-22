@@ -1840,6 +1840,7 @@ mod tests {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),

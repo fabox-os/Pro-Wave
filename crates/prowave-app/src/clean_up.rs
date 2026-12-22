@@ -94,6 +94,8 @@ impl InUse {
             .filter_map(|s| s.stored.as_ref());
         for project in std::iter::once(p).chain(others.map(|o| &**o)) {
             used.add_regions(project.tracks.iter().flat_map(|t| &t.regions));
+            let cells = project.tracks.iter().flat_map(|t| t.live.iter().flatten());
+            used.add_regions(cells.map(|c| &c.region));
         }
         used.add_regions(clipboard);
         used

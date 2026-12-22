@@ -23,7 +23,7 @@ pub struct Job {
 }
 
 /// Where the changed copies go until the project is saved.
-fn loops_dir() -> PathBuf {
+pub(crate) fn loops_dir() -> PathBuf {
     crate::project_io::session_media_dir().join("loops")
 }
 

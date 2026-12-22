@@ -491,6 +491,9 @@ pub(crate) mod tests {
             add(c.title);
             add(c.group);
         }
+        for t in crate::live::all_texts() {
+            add(t);
+        }
         for c in crate::library::CATEGORIES {
             add(c.name);
         }

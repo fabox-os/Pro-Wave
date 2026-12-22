@@ -94,6 +94,7 @@ mod ir_files;
 mod keys;
 mod lantern;
 mod library;
+mod live;
 mod logicx;
 mod logicx_import;
 mod lookalike;
@@ -402,6 +403,7 @@ pub struct UiState {
     pub smart: smart_controls::SmartState,
     /// The movie's decoder, pictures and window.
     pub movie: movie_view::MovieState,
+    pub live: live::control::State,
     /// True while the pointer is over the Piano Roll (it owns Delete/Cmd+R then).
     pub piano_focus: bool,
     /// Live notes from the Piano Roll, forwarded to the engine every frame.
@@ -538,6 +540,7 @@ impl UiState {
             editors: editor_pane::Windows::default(),
             smart: smart_controls::SmartState::default(),
             movie: movie_view::MovieState::default(),
+            live: Default::default(),
             show_midi_fx: false,
             settings_tab: None,
             track_dialog: None,
@@ -652,6 +655,7 @@ impl UiState {
         self.editors = editor_pane::Windows::default();
         self.smart = smart_controls::SmartState::default();
         self.movie = movie_view::MovieState::default();
+        self.live.reset();
         self.library.forget_project();
         self.file_menu.close_all();
     }
@@ -747,6 +751,7 @@ impl App {
         self.midi_out = start_midi_out(&mut sync);
         // Dropping the old engine stops its stream.
         let _ = self.sync.replace(sync);
+        self.ui.live.engine_changed();
         // The monitoring feed of an open input went to the old engine: the input is opened again.
         self.ui.audio_rec.forget_input();
         self.ui.audio_info = self.sync.as_mut().map(|s| s.audio_info());
@@ -1883,6 +1888,11 @@ impl eframe::App for App {
             let target = loops::Target { track: None, bar };
             loops::add(&self.project, &mut self.ui, &path, target);
         }
+        live::drive(
+            &mut self.project,
+            &mut self.ui,
+            self.sync.as_mut().map(|s| &mut s.engine),
+        );
         let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
         if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
             self.history.record(&self.project);

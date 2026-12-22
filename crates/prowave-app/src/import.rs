@@ -97,6 +97,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         instrument: None,
         no_instrument: false,
         regions: vec![region_at(p, file, start_bar, name, ctx)],
+        live: Vec::new(),
         params: TrackParams::default(),
         category: None,
         sends: Vec::new(),

@@ -550,137 +550,9 @@ fn doc_of(
             regions: t
                 .regions
                 .iter()
-                .map(|r| RegionDoc {
-                    name: r.name.clone(),
-                    start_bar: r.start_bar,
-                    len_bars: r.len_bars,
-                    notes: r
-                        .notes
-                        .iter()
-                        .map(|n| NoteDoc {
-                            start: n.start,
-                            len: n.len,
-                            pitch: n.pitch,
-                            vel: n.vel,
-                            art: n.art,
-                            chan: n.chan,
-                        })
-                        .collect(),
-                    controls: r
-                        .controls
-                        .iter()
-                        .map(|c| ControlDoc {
-                            start: c.start,
-                            num: c.num,
-                            val: c.val,
-                            chan: c.chan,
-                        })
-                        .collect(),
-                    takes: r.folder.as_ref().map_or_else(Vec::new, |f| {
-                        f.takes
-                            .iter()
-                            .map(|t| TakeDoc {
-                                notes: t
-                                    .notes
-                                    .iter()
-                                    .map(|n| NoteDoc {
-                                        start: n.start,
-                                        len: n.len,
-                                        pitch: n.pitch,
-                                        vel: n.vel,
-                                        art: n.art,
-                                        chan: n.chan,
-                                    })
-                                    .collect(),
-                                controls: t
-                                    .controls
-                                    .iter()
-                                    .map(|c| ControlDoc {
-                                        start: c.start,
-                                        num: c.num,
-                                        val: c.val,
-                                        chan: c.chan,
-                                    })
-                                    .collect(),
-                                audio: t.audio.as_ref().map(|a| {
-                                    by_source
-                                        .entry(a.file.path.clone())
-                                        .or_insert_with(|| {
-                                            let zip_path = media_path(media.len(), &a.file.path);
-                                            media.push(MediaFile {
-                                                zip_path: zip_path.clone(),
-                                                source: a.file.path.clone(),
-                                            });
-                                            zip_path
-                                        })
-                                        .clone()
-                                }),
-                            })
-                            .collect()
-                    }),
-                    comp: r.folder.as_ref().map_or_else(Vec::new, |f| {
-                        f.comp
-                            .iter()
-                            .map(|s| CompDoc {
-                                start: s.start,
-                                end: s.end,
-                                take: s.take as u32,
-                            })
-                            .collect()
-                    }),
-                    // A Flex edit is saved as the recording plus the edit, never the sound
-                    // made from it.
-                    // An Aria region's sound is made from its notes and words, so only those
-                    // are saved.
-                    audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
-                        let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
-                        by_source
-                            .entry(file.path.clone())
-                            .or_insert_with(|| {
-                                let zip_path = media_path(media.len(), &file.path);
-                                media.push(MediaFile {
-                                    zip_path: zip_path.clone(),
-                                    source: file.path.clone(),
-                                });
-                                zip_path
-                            })
-                            .clone()
-                    }),
-                    flex: r
-                        .audio
-                        .as_ref()
-                        .and_then(|a| a.flex.as_ref())
-                        .map(crate::flex_doc::to_doc),
-                    aria: r.aria.as_ref().map(aria_to_doc),
-                    automation: r.auto.to_doc(),
-                    audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
-                    audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
-                    mute: r.params.mute,
-                    quantize: r.params.quantize,
-                    transpose: r.params.transpose,
-                    velocity: r.params.velocity,
-                    gain_db: r.params.gain_db,
-                    fade_in: r.params.fade_in,
-                    fade_out: r.params.fade_out,
-                    fade_curve: curve_name(r.params.fade_curve).into(),
-                    reverse: r.params.reverse,
-                    crossfade: r.params.crossfade,
-
-                    color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
-
-                    loop_beats: r.params.loop_beats,
-                    midi_params: r.params.midi.to_doc(),
-
-                    pattern: match r.generated.as_ref().map(|g| &g.source) {
-                        Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
-                        _ => None,
-                    },
-                    drummer: match r.generated.as_ref().map(|g| &g.source) {
-                        Some(Generator::Drummer(d)) => Some(drummer_to_doc(d)),
-                        _ => None,
-                    },
-                })
+                .map(|r| region_doc(r, media, by_source))
                 .collect(),
+            live: crate::live::doc::cells_to_doc(&t.live, media, by_source),
         })
         .collect();
     ProjectDoc {
@@ -738,6 +610,7 @@ fn doc_of(
         show_master_track: p.show_master_track,
         master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
         movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
+        live: crate::live::doc::settings_to_doc(&p.live),
         groove_templates: crate::flex_doc::grooves_to_doc(&p.groove_templates),
         header_hidden: p
             .header_hidden
@@ -784,6 +657,144 @@ fn doc_of(
             })
             .collect(),
         ..ProjectDoc::default()
+    }
+}
+
+/// The document of one region, adding its audio file to `media`.
+pub(crate) fn region_doc(
+    r: &Region,
+    media: &mut Vec<MediaFile>,
+    by_source: &mut HashMap<PathBuf, String>,
+) -> RegionDoc {
+    RegionDoc {
+        name: r.name.clone(),
+        start_bar: r.start_bar,
+        len_bars: r.len_bars,
+        notes: r
+            .notes
+            .iter()
+            .map(|n| NoteDoc {
+                start: n.start,
+                len: n.len,
+                pitch: n.pitch,
+                vel: n.vel,
+                art: n.art,
+                chan: n.chan,
+            })
+            .collect(),
+        controls: r
+            .controls
+            .iter()
+            .map(|c| ControlDoc {
+                start: c.start,
+                num: c.num,
+                val: c.val,
+                chan: c.chan,
+            })
+            .collect(),
+        takes: r.folder.as_ref().map_or_else(Vec::new, |f| {
+            f.takes
+                .iter()
+                .map(|t| TakeDoc {
+                    notes: t
+                        .notes
+                        .iter()
+                        .map(|n| NoteDoc {
+                            start: n.start,
+                            len: n.len,
+                            pitch: n.pitch,
+                            vel: n.vel,
+                            art: n.art,
+                            chan: n.chan,
+                        })
+                        .collect(),
+                    controls: t
+                        .controls
+                        .iter()
+                        .map(|c| ControlDoc {
+                            start: c.start,
+                            num: c.num,
+                            val: c.val,
+                            chan: c.chan,
+                        })
+                        .collect(),
+                    audio: t.audio.as_ref().map(|a| {
+                        by_source
+                            .entry(a.file.path.clone())
+                            .or_insert_with(|| {
+                                let zip_path = media_path(media.len(), &a.file.path);
+                                media.push(MediaFile {
+                                    zip_path: zip_path.clone(),
+                                    source: a.file.path.clone(),
+                                });
+                                zip_path
+                            })
+                            .clone()
+                    }),
+                })
+                .collect()
+        }),
+        comp: r.folder.as_ref().map_or_else(Vec::new, |f| {
+            f.comp
+                .iter()
+                .map(|s| CompDoc {
+                    start: s.start,
+                    end: s.end,
+                    take: s.take as u32,
+                })
+                .collect()
+        }),
+        // A Flex edit is saved as the recording plus the edit, never the sound
+        // made from it.
+        // An Aria region's sound is made from its notes and words, so only those
+        // are saved.
+        audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
+            let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
+            by_source
+                .entry(file.path.clone())
+                .or_insert_with(|| {
+                    let zip_path = media_path(media.len(), &file.path);
+                    media.push(MediaFile {
+                        zip_path: zip_path.clone(),
+                        source: file.path.clone(),
+                    });
+                    zip_path
+                })
+                .clone()
+        }),
+        flex: r
+            .audio
+            .as_ref()
+            .and_then(|a| a.flex.as_ref())
+            .map(crate::flex_doc::to_doc),
+        aria: r.aria.as_ref().map(aria_to_doc),
+        automation: r.auto.to_doc(),
+        audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
+        audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
+        mute: r.params.mute,
+        quantize: r.params.quantize,
+        transpose: r.params.transpose,
+        velocity: r.params.velocity,
+        gain_db: r.params.gain_db,
+        fade_in: r.params.fade_in,
+        fade_out: r.params.fade_out,
+        fade_curve: curve_name(r.params.fade_curve).into(),
+        reverse: r.params.reverse,
+        crossfade: r.params.crossfade,
+
+        color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
+
+        loop_beats: r.params.loop_beats,
+        midi_params: r.params.midi.to_doc(),
+
+        pattern: match r.generated.as_ref().map(|g| &g.source) {
+            Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
+            _ => None,
+        },
+        drummer: match r.generated.as_ref().map(|g| &g.source) {
+            Some(Generator::Drummer(d)) => Some(drummer_to_doc(d)),
+            _ => None,
+        },
     }
 }
 
@@ -925,6 +936,123 @@ pub fn from_doc_by(
     (p, warnings)
 }
 
+/// The region a document describes; `None` (with a warning) when its audio cannot be opened.
+fn region_of(
+    r: &RegionDoc,
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+    opened: &mut HashMap<String, Option<AudioFile>>,
+    warnings: &mut Vec<String>,
+) -> Option<Region> {
+    let audio = match &r.audio {
+        None => None,
+        Some(zip_path) if !prowave_project::is_media_path(zip_path) => {
+            // Never follow a path out of the project's media (e.g. `C:\…`, `../…`).
+            warnings.push(format!("{zip_path}: not a media path in the project"));
+            return None;
+        }
+        Some(zip_path) => {
+            let file = opened.entry(zip_path.clone()).or_insert_with(|| {
+                match AudioFile::open(resolve(zip_path)) {
+                    Ok(f) => Some(f),
+                    Err(e) => {
+                        warnings.push(format!("{}: {e}", zip_path));
+                        None
+                    }
+                }
+            });
+            match file {
+                Some(f) => {
+                    let mut a = audio_region(f.clone(), ctx);
+                    a.flex = r
+                        .flex
+                        .as_ref()
+                        .map(|d| crate::flex_doc::from_doc(d, f.clone()));
+                    // A region cut from its file plays the part it was saved with.
+                    a.start_frame = r.audio_start;
+                    a.len_frames = r.audio_frames;
+                    Some(a)
+                }
+                None => return None,
+            }
+        }
+    };
+    let folder = folder_from_doc(r, &mut |zip_path| {
+        if !prowave_project::is_media_path(zip_path) {
+            warnings.push(format!("{zip_path}: not a media path in the project"));
+            return None;
+        }
+        match AudioFile::open(resolve(zip_path)) {
+            Ok(f) => Some(audio_region(f, ctx)),
+            Err(e) => {
+                warnings.push(format!("{zip_path}: {e}"));
+                None
+            }
+        }
+    });
+    let mut region = Region {
+        name: r.name.clone(),
+        start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
+        len_bars: finite_in(r.len_bars, 1.0 / 64.0, MAX_BARS, 1.0),
+        notes: r
+            .notes
+            .iter()
+            .map(|n| Note {
+                start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
+                len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
+                pitch: n.pitch.min(127),
+                vel: n.vel.clamp(1, 127),
+                art: n.art.min(prowave_midi::MAX_ARTICULATION),
+                chan: n.chan.min(15),
+            })
+            .collect(),
+        controls: r
+            .controls
+            .iter()
+            .filter_map(|c| {
+                let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
+                Control {
+                    start,
+                    num: c.num,
+                    val: c.val,
+                    chan: c.chan,
+                }
+                .repaired()
+            })
+            .collect(),
+        folder: None,
+        generated: generated_from_doc(r),
+        aria: r.aria.as_ref().map(aria_from_doc),
+        auto: crate::region_automation::RegionAuto::from_doc(&r.automation),
+        audio,
+        params: RegionParams {
+            mute: r.mute,
+            quantize: r.quantize.filter(|q| q.is_finite() && *q > 0.0),
+            transpose: r.transpose,
+            velocity: r.velocity,
+            gain_db: finite_in(r.gain_db, MIN_REGION_GAIN, MAX_REGION_GAIN, 0.0),
+            fade_in: finite_in(r.fade_in, 0.0, MAX_FADE, 0.0),
+            fade_out: finite_in(r.fade_out, 0.0, MAX_FADE, 0.0),
+            fade_curve: curve_from_name(&r.fade_curve),
+            reverse: r.reverse,
+            crossfade: r.crossfade,
+
+            color: r
+                .color
+                .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
+
+            loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
+            midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
+        },
+    };
+    // A take folder's notes are what its comp plays.
+    if let Some(folder) = folder {
+        folder.apply(&mut region.notes, &mut region.controls);
+        region.folder = Some(folder);
+    }
+    Some(region)
+}
+
 /// One alternative of a document, without the list of the others.
 fn project_of(
     doc: &ProjectDoc,
@@ -938,114 +1066,13 @@ fn project_of(
         let t = &*crate::fx_upgrade::track(t);
         let mut regions = Vec::new();
         for r in &t.regions {
-            let audio = match &r.audio {
-                None => None,
-                Some(zip_path) if !prowave_project::is_media_path(zip_path) => {
-                    // Never follow a path out of the project's media (e.g. `C:\…`, `../…`).
-                    warnings.push(format!("{zip_path}: not a media path in the project"));
-                    continue;
-                }
-                Some(zip_path) => {
-                    let file = opened.entry(zip_path.clone()).or_insert_with(|| {
-                        match AudioFile::open(resolve(zip_path)) {
-                            Ok(f) => Some(f),
-                            Err(e) => {
-                                warnings.push(format!("{}: {e}", zip_path));
-                                None
-                            }
-                        }
-                    });
-                    match file {
-                        Some(f) => {
-                            let mut a = audio_region(f.clone(), ctx);
-                            a.flex = r
-                                .flex
-                                .as_ref()
-                                .map(|d| crate::flex_doc::from_doc(d, f.clone()));
-                            // A region cut from its file plays the part it was saved with.
-                            a.start_frame = r.audio_start;
-                            a.len_frames = r.audio_frames;
-                            Some(a)
-                        }
-                        None => continue,
-                    }
-                }
-            };
-            let folder = folder_from_doc(r, &mut |zip_path| {
-                if !prowave_project::is_media_path(zip_path) {
-                    warnings.push(format!("{zip_path}: not a media path in the project"));
-                    return None;
-                }
-                match AudioFile::open(resolve(zip_path)) {
-                    Ok(f) => Some(audio_region(f, ctx)),
-                    Err(e) => {
-                        warnings.push(format!("{zip_path}: {e}"));
-                        None
-                    }
-                }
-            });
-            let mut region = Region {
-                name: r.name.clone(),
-                start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
-                len_bars: finite_in(r.len_bars, 1.0 / 64.0, MAX_BARS, 1.0),
-                notes: r
-                    .notes
-                    .iter()
-                    .map(|n| Note {
-                        start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
-                        len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
-                        pitch: n.pitch.min(127),
-                        vel: n.vel.clamp(1, 127),
-                        art: n.art.min(prowave_midi::MAX_ARTICULATION),
-                        chan: n.chan.min(15),
-                    })
-                    .collect(),
-                controls: r
-                    .controls
-                    .iter()
-                    .filter_map(|c| {
-                        let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
-                        Control {
-                            start,
-                            num: c.num,
-                            val: c.val,
-                            chan: c.chan,
-                        }
-                        .repaired()
-                    })
-                    .collect(),
-                folder: None,
-                generated: generated_from_doc(r),
-                aria: r.aria.as_ref().map(aria_from_doc),
-                auto: crate::region_automation::RegionAuto::from_doc(&r.automation),
-                audio,
-                params: RegionParams {
-                    mute: r.mute,
-                    quantize: r.quantize.filter(|q| q.is_finite() && *q > 0.0),
-                    transpose: r.transpose,
-                    velocity: r.velocity,
-                    gain_db: finite_in(r.gain_db, MIN_REGION_GAIN, MAX_REGION_GAIN, 0.0),
-                    fade_in: finite_in(r.fade_in, 0.0, MAX_FADE, 0.0),
-                    fade_out: finite_in(r.fade_out, 0.0, MAX_FADE, 0.0),
-                    fade_curve: curve_from_name(&r.fade_curve),
-                    reverse: r.reverse,
-                    crossfade: r.crossfade,
-
-                    color: r
-                        .color
-                        .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
-
-                    loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
-                    midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
-                },
-            };
-            // A take folder's notes are what its comp plays.
-            if let Some(folder) = folder {
-                folder.apply(&mut region.notes, &mut region.controls);
-                region.folder = Some(folder);
+            if let Some(region) = region_of(r, resolve, ctx, &mut opened, &mut warnings) {
+                regions.push(region);
             }
-            regions.push(region);
         }
+        let live = crate::live::doc::cells_of(&t.live, |r| {
+            region_of(r, resolve, ctx, &mut opened, &mut warnings)
+        });
         tracks.push(Track {
             name: t.name.clone(),
             kind: kind_from_doc(t.kind),
@@ -1065,6 +1092,7 @@ fn project_of(
                 .and_then(|d| crate::hosted_plugins::docs::from_doc(d, true))
                 .unwrap_or(0),
             regions,
+            live,
             params: TrackParams {
                 transpose: t.transpose,
                 velocity: t.velocity,
@@ -1253,6 +1281,7 @@ fn project_of(
         .take(crate::side_panes::MAX_NOTES)
         .collect();
     p.page = crate::page_setup::PageSetup::from_doc(doc.page_setup.as_ref());
+    p.live = crate::live::doc::settings_of(doc.live.as_ref());
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
     p.master_inserts = inserts_from_fx_docs(&doc.master_fx);
     p.groups = doc

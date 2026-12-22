@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// What is being dragged.
 #[derive(Clone)]
-struct Dragged(PathBuf);
+pub(crate) struct Dragged(pub PathBuf);
 
 /// Makes the row `response` of the file `path` draggable.
 pub fn drag_source(ui: &Ui, response: &Response, path: &Path) -> Response {
