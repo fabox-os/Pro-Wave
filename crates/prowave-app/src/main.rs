@@ -162,6 +162,7 @@ mod recording_delay;
 mod redraw;
 mod region_automation;
 mod region_edit;
+mod region_midi;
 mod rename_project;
 mod render_queue;
 mod rex_import;

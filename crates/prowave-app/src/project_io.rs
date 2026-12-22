@@ -656,6 +656,7 @@ fn doc_of(
                     color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
 
                     loop_beats: r.params.loop_beats,
+                    midi_params: r.params.midi.to_doc(),
 
                     pattern: match r.generated.as_ref().map(|g| &g.source) {
                         Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
@@ -1022,6 +1023,7 @@ fn project_of(
                         .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
 
                     loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
+                    midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
                 },
             };
             // A take folder's notes are what its comp plays.

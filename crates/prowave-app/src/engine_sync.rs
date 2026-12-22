@@ -389,19 +389,17 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
         .collect()
 }
 
-/// [`region_notes`], each event with the note of the region it comes from.
-pub(crate) fn region_notes_with_source<'a>(
-    t: &'a Track,
-    r: &'a Region,
+/// [`region_notes`], each event with the note it comes from, as the region plays it.
+pub(crate) fn region_notes_with_source(
+    t: &Track,
+    r: &Region,
     origin: f64,
     track: u16,
-) -> impl Iterator<Item = (NoteEvent, &'a crate::model::Note)> {
+) -> impl Iterator<Item = (NoteEvent, crate::model::Note)> {
     let (rp, tp) = (r.params, t.params);
-    r.notes.iter().filter_map(move |n| {
-        let start = match rp.quantize {
-            Some(q) if q > 0.0 => (n.start / q).round() * q,
-            _ => n.start,
-        };
+    let played = rp.midi.play(&r.notes, rp.quantize);
+    played.into_iter().filter_map(move |n| {
+        let start = n.start;
         let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
         let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
         let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
@@ -417,6 +415,17 @@ pub(crate) fn region_notes_with_source<'a>(
             n,
         ))
     })
+}
+
+/// Region Inspector > Clip Length: the region's own notes end where it ends.
+pub(crate) fn clip_length(p: &Project, r: &Region, notes: &mut Vec<NoteEvent>) {
+    if r.params.midi.clip_length {
+        let end = p.region_end_beats(r);
+        notes.retain(|n| n.start_beat < end - 1e-9);
+        notes
+            .iter_mut()
+            .for_each(|n| n.end_beat = n.end_beat.min(end));
+    }
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -539,6 +548,7 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
                 .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
                 .flat_map(|(_, r)| {
                     let mut notes = region_notes(t, r, p.region_start_beats(r), track);
+                    clip_length(p, r, &mut notes);
                     // The repeats of a looped region; the last one stops where the loop ends.
                     for (origin, play) in p.loop_repeats(r) {
                         notes.extend(

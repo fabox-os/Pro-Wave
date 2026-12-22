@@ -237,6 +237,9 @@ pub struct RegionParams {
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
     /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
     pub loop_beats: f32,
+
+    /// MIDI regions: the Region Inspector's playback parameters (see `region_midi.rs`).
+    pub midi: crate::region_midi::MidiParams,
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the

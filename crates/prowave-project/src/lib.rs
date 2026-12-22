@@ -146,6 +146,10 @@ pub struct RegionDoc {
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
     pub loop_beats: f32,
 
+    /// The Region Inspector's MIDI parameters, when any is changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_params: Option<RegionMidiDoc>,
+
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
@@ -157,6 +161,37 @@ pub struct RegionDoc {
     /// Automation kept in the region (older files have none).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<RegionLaneDoc>,
+}
+
+/// Q-Swing (percent), Q-Strength (percent), Q-Range and Q-Flam (ticks of 1/960 quarter),
+/// Dynamics (percent; 0: Fixed), Gate Time (percent; 0: Fixed, 65535: Legato), Clip Length
+/// and Score.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct RegionMidiDoc {
+    pub q_swing: u8,
+    pub q_strength: u8,
+    pub q_range: i16,
+    pub q_flam: i16,
+    pub dynamics: u16,
+    pub gate: u16,
+    pub clip_length: bool,
+    pub score: bool,
+}
+
+impl Default for RegionMidiDoc {
+    fn default() -> Self {
+        Self {
+            q_swing: 50,
+            q_strength: 100,
+            q_range: 0,
+            q_flam: 0,
+            dynamics: 100,
+            gate: 100,
+            clip_length: false,
+            score: true,
+        }
+    }
 }
 
 /// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
