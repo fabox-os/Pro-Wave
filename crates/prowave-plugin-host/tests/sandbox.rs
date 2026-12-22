@@ -1,8 +1,10 @@
 //! A plug-in in a process of its own: the same answers as in-process, and a plug-in that
 //! crashes or hangs while playing costs its slot, not the host.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
-use prowave_plugin_host::{load_sandboxed, scan_file, Format, Instance, SongPosition};
+use prowave_plugin_host::{
+    load_sandboxed, scan_file, Format, Instance, Processor, Revival, SongPosition,
+};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -14,6 +16,13 @@ fn fixture() -> Option<Instance> {
         .remove(0);
     let program = Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
     Some(load_sandboxed(&info, 48_000.0, 64, program).expect("the process starts"))
+}
+
+/// What one block of `level` sounds like after the plug-in.
+fn heard(processor: &mut Processor, level: f32) -> f32 {
+    let (mut l, mut r) = ([level; 64], [level; 64]);
+    processor.process(&mut l, &mut r);
+    l[63]
 }
 
 /// Waits until `done` is true (the other process answers within a few ticks).
@@ -30,7 +39,7 @@ fn a_plug_in_in_its_own_process_answers_like_one_in_ours() {
     let Some(instance) = fixture() else {
         return;
     };
-    assert_eq!(instance.params().len(), 4);
+    assert_eq!(instance.params().len(), 5);
     assert_eq!(instance.params()[0].name, "Gain");
     assert_eq!(instance.param(0), 0.5);
     assert_eq!(instance.param_text(0), "loud");
@@ -180,4 +189,164 @@ fn the_song_position_crosses_the_process_boundary() {
             && (l[8], l[9]) == (8.0, 16.0)
             && (l[7] as u32 & 16) != 0
     });
+}
+
+#[test]
+fn a_crashed_plug_in_is_started_again_with_its_state() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    instance.set_param(0, 0.0);
+    eventually("the plug-in is silencing the sound", || {
+        heard(&mut processor, 1.0) == 0.0
+    });
+    let state = instance.save_state().expect("a state");
+    assert_eq!(instance.revive(Some(state.clone())), Revival::NotNeeded);
+    // "Crash" past half.
+    processor.set_param_norm(1, 1.0);
+    heard(&mut processor, 1.0);
+    eventually("the crash is noticed", || instance.crashed());
+    assert_eq!(heard(&mut processor, 1.0), 1.0, "dry while it is down");
+
+    assert_eq!(instance.revive(Some(state.clone())), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    // The same processor the engine holds plays the new process, with the state put back.
+    eventually("the gain is back to nothing", || {
+        heard(&mut processor, 1.0) == 0.0
+    });
+    eventually("and the position is known", || instance.param(0) == 0.0);
+    assert!(!instance.crashed());
+}
+
+#[test]
+fn a_plug_in_that_keeps_crashing_is_left_off() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    for round in 0..4 {
+        processor.set_param_norm(1, 1.0);
+        heard(&mut processor, 1.0);
+        eventually("the crash is noticed", || instance.crashed());
+        let revival = instance.revive(None);
+        if round < 3 {
+            assert_eq!(revival, Revival::Starting, "round {round}");
+            eventually("it runs again", || !instance.crashed());
+        } else {
+            assert_eq!(revival, Revival::GaveUp);
+        }
+    }
+    assert!(instance.crashed());
+    assert_eq!(heard(&mut processor, 0.5), 0.5);
+}
+
+#[test]
+fn a_crash_on_the_main_thread_side_is_survived_too() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    // Loading the state 666 makes the fixture abort.
+    assert!(!instance.load_state(&666.0f64.to_ne_bytes()));
+    eventually("the crash is noticed", || instance.crashed());
+    assert_eq!(instance.save_state(), None);
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    assert_eq!(instance.param_text(0), "loud");
+}
+
+#[test]
+fn a_hung_plug_in_is_ended_and_can_be_started_again() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    heard(&mut processor, 1.0);
+    processor.set_param_norm(2, 1.0);
+    heard(&mut processor, 1.0);
+    let started = Instant::now();
+    while !instance.crashed() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never ended");
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(started.elapsed() >= Duration::from_secs(4), "not too soon");
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    eventually("it answers", || {
+        processor.set_param_norm(0, 0.0);
+        heard(&mut processor, 1.0) == 0.0
+    });
+}
+
+#[test]
+fn a_crash_while_loading_is_an_error_not_a_crash() {
+    let Some(good) = option_env!("CLAP_FIXTURE") else {
+        return;
+    };
+    let Some(bad) = option_env!("CLAP_FIXTURE_CRASH") else {
+        return;
+    };
+    let mut info = scan_file(Format::Clap, Path::new(good))
+        .expect("scan")
+        .remove(0);
+    info.path = bad.into();
+    let program = Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
+    assert!(load_sandboxed(&info, 48_000.0, 64, program).is_err());
+}
+
+#[test]
+fn a_plug_ins_process_may_not_reach_what_it_has_no_need_of() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    // "Reach" makes the fixture try what a restricted process is refused.
+    processor.set_param_norm(4, 1.0);
+    let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
+    processor.process(&mut l, &mut r);
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        (l[0], l[1], l[2]),
+        (-1.0, 1.0, -1.0),
+        "no network socket, local sockets still, no signals to others"
+    );
+    // Wine takes the job's one-process limit and does not enforce it: only Windows can show it.
+    #[cfg(windows)]
+    if !under_wine() {
+        assert_eq!(l[0], -1.0, "no new process");
+    }
+}
+
+#[cfg(windows)]
+fn under_wine() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
+        fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
+    }
+    // SAFETY: NUL-terminated names; `ntdll` is loaded in every process.
+    unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll".as_ptr().cast());
+        !GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_null()
+    }
+}
+
+/// On Windows the fixture has a window of its own; it goes in the host's window.
+#[cfg(windows)]
+#[test]
+fn the_plug_ins_window_opens_and_closes() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    assert!(instance.has_editor());
+    instance.open_editor("Track 1", false);
+    eventually("the window is on screen", || instance.editor_open());
+    // Time to look at it (the screenshot check of this test sets it).
+    let hold = std::env::var("PROWAVE_TEST_EDITOR_SECONDS").unwrap_or_default();
+    std::thread::sleep(Duration::from_secs(hold.parse().unwrap_or(0)));
+    instance.close_editor();
+    eventually("the window is gone", || !instance.editor_open());
+    instance.open_editor("Track 1", true);
+    eventually("and can be opened again", || instance.editor_open());
 }

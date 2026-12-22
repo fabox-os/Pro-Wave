@@ -83,6 +83,7 @@ impl Rack {
     fn rebuild(&mut self) {
         let mut catalog = self.audio_units.clone();
         catalog.extend(self.files.iter().flat_map(|f| f.plugins.iter().cloned()));
+        catalog.retain(|info| !info.instrument);
         sort(&mut catalog);
         if catalog != self.catalog {
             self.catalog = catalog;
@@ -498,6 +499,7 @@ fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<PluginIn
         name: parts.next()?.to_string(),
         vendor: parts.next().unwrap_or_default().to_string(),
         path: path.to_path_buf(),
+        instrument: false,
     })
 }
 
@@ -812,6 +814,7 @@ mod tests {
             name: name.to_string(),
             vendor: "Test\tVendor".to_string(),
             path: PathBuf::from("/plug-ins/test.clap"),
+            instrument: false,
         }
     }
 

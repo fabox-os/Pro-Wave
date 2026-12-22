@@ -360,6 +360,7 @@ fn inserts_of(
                     name: slot.name.clone(),
                     vendor,
                     path: PathBuf::new(),
+                    instrument: false,
                 });
                 if slot.state.as_ref().is_some_and(|s| !s.is_empty()) {
                     report.with_settings += 1;
@@ -801,6 +802,7 @@ mod tests {
             name: "Pro-Q 4".into(),
             vendor: "FabFilter".into(),
             path: PathBuf::new(),
+            instrument: false,
         })
     }
 

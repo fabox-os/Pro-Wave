@@ -222,6 +222,7 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
             name: d.name.clone(),
             vendor: d.vendor.clone(),
             path: std::path::PathBuf::from(&d.path),
+            instrument: false,
         }
     });
     let state = unhex(&d.state).filter(|state| !state.is_empty());
@@ -3012,6 +3013,7 @@ pub(crate) mod tests {
             name: "Far Away EQ".into(),
             vendor: "Somebody".into(),
             path: std::path::PathBuf::from("/nonexistent/Far Away EQ.vst3"),
+            instrument: false,
         };
         use prowave_engine::FxKind;
         let here = (Path::new("."), egui::Context::default());
