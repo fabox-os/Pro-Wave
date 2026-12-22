@@ -205,7 +205,12 @@ pub fn all_texts() -> Vec<&'static str> {
     for kind in Kind::ALL {
         for p in params(kind) {
             let mut add = |t: &'static str| {
-                if !t.is_empty() && !out.contains(&t) {
+                // Codes such as "V1", "1/8T" or "LFO" read the same in every language.
+                let words = t
+                    .as_bytes()
+                    .windows(2)
+                    .any(|w| w.iter().all(u8::is_ascii_lowercase));
+                if words && !out.contains(&t) {
                     out.push(t);
                 }
             };

@@ -4,6 +4,8 @@
 use crate::i18n::tr;
 use crate::model::{DeepwaterUse, EPianoUse, Track};
 use crate::native_popup::Item;
+use crate::synth_use::SynthUse;
+use prowave_instruments::Kind;
 
 /// One line of the instrument menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,10 @@ pub enum Instrument {
     Sampler,
     /// A SoundFont, loaded from the Inspector.
     SoundFont,
+    /// One of the software instruments of `prowave_instruments`.
+    Plugin(Kind),
+    /// Not an instrument: the menu line that opens the window of the one in the slot.
+    Window,
 }
 
 impl Instrument {
@@ -31,6 +37,9 @@ impl Instrument {
             Self::DrumMachine => tr("Drum Machine"),
             Self::Sampler => tr("Sampler"),
             Self::SoundFont => "SoundFont",
+            // Instrument names are not translated, as in Logic.
+            Self::Plugin(kind) => kind.name(),
+            Self::Window => tr("Open Instrument Window"),
         }
     }
 }
@@ -47,6 +56,8 @@ pub fn current(t: &Track) -> Instrument {
         Instrument::ElectricPiano
     } else if t.soundfont.is_some() {
         Instrument::SoundFont
+    } else if let Some(synth) = &t.synth {
+        Instrument::Plugin(synth.kind)
     } else if t.no_instrument {
         Instrument::None
     } else {
@@ -81,12 +92,26 @@ pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
     if matches!(current, Instrument::Sampler | Instrument::SoundFont) {
         items.push(line(current));
     }
+    items.push(Item::Separator);
+    items.extend(Kind::ALL.map(Instrument::Plugin).map(line));
+    if has_window(current) {
+        items.push(Item::Separator);
+        items.push(Item::action(Instrument::Window.name(), Instrument::Window));
+    }
     items
+}
+
+/// Whether `instrument` has a window of its own (`synth_window.rs`).
+pub fn has_window(instrument: Instrument) -> bool {
+    matches!(
+        instrument,
+        Instrument::Plugin(_) | Instrument::ElectricPiano
+    )
 }
 
 /// Makes the track play `pick`, taking away the instrument it played before.
 pub fn pick(t: &mut Track, pick: Instrument) {
-    if current(t) == pick {
+    if current(t) == pick || pick == Instrument::Window {
         return;
     }
     t.epiano = None;
@@ -94,12 +119,18 @@ pub fn pick(t: &mut Track, pick: Instrument) {
     t.drums = None;
     t.sampler = None;
     t.soundfont = None;
+    t.synth = None;
     t.no_instrument = pick == Instrument::None;
     match pick {
         Instrument::ElectricPiano => t.epiano = Some(EPianoUse::default()),
         Instrument::Deepwater => t.deepwater = Some(DeepwaterUse::default()),
         Instrument::DrumMachine => t.drums = Some(crate::drum_kit::DrumsUse::new()),
-        Instrument::None | Instrument::Synth | Instrument::Sampler | Instrument::SoundFont => {}
+        Instrument::Plugin(kind) => t.synth = Some(SynthUse::new(kind)),
+        Instrument::None
+        | Instrument::Synth
+        | Instrument::Sampler
+        | Instrument::SoundFont
+        | Instrument::Window => {}
     }
 }
 
@@ -138,6 +169,26 @@ mod tests {
         assert!(t.drums.is_some() && t.epiano.is_none());
         pick(&mut t, Instrument::Deepwater);
         assert!(t.deepwater.is_some() && t.drums.is_none());
+    }
+
+    #[test]
+    fn every_software_instrument_can_be_chosen_and_offers_its_window() {
+        let mut t = keys();
+        for kind in Kind::ALL {
+            pick(&mut t, Instrument::Plugin(kind));
+            assert_eq!(current(&t), Instrument::Plugin(kind));
+            assert_eq!(label(&t), Some(kind.name()));
+            let listed = |a: Instrument| {
+                items(current(&t))
+                    .iter()
+                    .any(|i| matches!(i, Item::Action { action, .. } if *action == a))
+            };
+            assert!(listed(Instrument::Plugin(kind)) && listed(Instrument::Window));
+        }
+        pick(&mut t, Instrument::Window);
+        assert!(t.synth.is_some(), "opening the window changes nothing");
+        pick(&mut t, Instrument::ElectricPiano);
+        assert!(t.synth.is_none() && t.epiano.is_some());
     }
 
     #[test]

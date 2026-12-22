@@ -92,6 +92,7 @@ fn use_soundfont_file(p: &mut Project, ti: usize, path: String) {
     p.tracks[ti].sampler = None;
     p.tracks[ti].drums = None;
     p.tracks[ti].deepwater = None;
+    p.tracks[ti].synth = None;
 }
 
 /// The Sampler's dials as inspector rows: dial, name, drag steps per unit and range in steps.
@@ -145,6 +146,7 @@ fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerS
     p.tracks[ti].epiano = None;
     p.tracks[ti].drums = None;
     p.tracks[ti].deepwater = None;
+    p.tracks[ti].synth = None;
 }
 
 /// The Sampler's rows under the instrument row: its three dials, and for a single audio file its
@@ -264,7 +266,7 @@ pub(crate) const PIANO_ROWS: [PianoRow; prowave_engine::epiano::PARAMS] = [
 ];
 
 /// The text of an Electric Piano dial at `steps` (see [`PIANO_ROWS`]).
-fn piano_text(dial: usize, steps: i32) -> String {
+pub(crate) fn piano_text(dial: usize, steps: i32) -> String {
     use prowave_engine::epiano::dial as d;
     match dial {
         d::TREMOLO_RATE => format!("{:.1} Hz", steps as f32 / 10.0),
@@ -1020,7 +1022,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                         format!("{} · {}", tr("Sampler"), name)
                     }
                     (_, Some(_)) => tr("Electric Piano").to_string(),
-                    (None, None) => tr("None").to_string(),
+                    (None, None) => crate::synth_window::shown(&p.tracks[ti]),
                     (Some(sf), None) => soundfont_label(sf),
                 };
                 let rect = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
@@ -1054,14 +1056,17 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                         }
                         if ui.button(tr("Electric Piano")).clicked() {
                             p.tracks[ti].epiano = Some(crate::model::EPianoUse::default());
+                            p.tracks[ti].synth = None;
                             p.tracks[ti].soundfont = None;
                             p.tracks[ti].sampler = None;
                             p.tracks[ti].drums = None;
                             p.tracks[ti].deepwater = None;
+                            p.tracks[ti].synth = None;
                             ui.close();
                         }
                         if ui.button("Deepwater").clicked() {
                             p.tracks[ti].deepwater = Some(crate::model::DeepwaterUse::default());
+                            p.tracks[ti].synth = None;
                             p.tracks[ti].epiano = None;
                             p.tracks[ti].soundfont = None;
                             p.tracks[ti].sampler = None;
@@ -1076,13 +1081,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                             }
                             if ui.button(tr("Remove Deepwater")).clicked() {
                                 p.tracks[ti].deepwater = None;
+                                p.tracks[ti].synth = None;
                                 ui.close();
                             }
                         }
                         ui.separator();
                         if ui.button(tr("Drum Machine")).clicked() {
                             p.tracks[ti].drums = Some(crate::drum_kit::DrumsUse::new());
+                            p.tracks[ti].synth = None;
                             p.tracks[ti].deepwater = None;
+                            p.tracks[ti].synth = None;
                             p.tracks[ti].sampler = None;
                             p.tracks[ti].epiano = None;
                             p.tracks[ti].soundfont = None;
@@ -1099,6 +1107,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                                 ui.close();
                             }
                         }
+                        ui.separator();
+                        crate::synth_window::inspector_menu(ui, &mut p.tracks[ti], ti);
                         ui.separator();
                         ui.menu_button(tr("Sampler"), |ui| {
                             use crate::sampler_load::SamplerSource;

@@ -51,6 +51,9 @@ fn visit(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
         if let Some(deepwater) = &mut t.deepwater {
             f(AssetKind::DrumSample, &mut deepwater.sample);
         }
+        if let Some(synth) = &mut t.synth {
+            f(AssetKind::DrumSample, &mut synth.sample);
+        }
         for path in t.fx.iter_mut().filter_map(|i| i.ir_file.as_mut()) {
             f(AssetKind::ImpulseResponse, path);
         }

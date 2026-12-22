@@ -813,6 +813,9 @@ pub struct Track {
     /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
     /// SoundFont).
     pub deepwater: Option<DeepwaterUse>,
+    /// A software instrument of `prowave-instruments` (ES2, Vintage B3, Alchemy…); every other
+    /// instrument above and below wins over it.
+    pub synth: Option<crate::synth_use::SynthUse>,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
@@ -938,6 +941,7 @@ impl Track {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
             icon: None,
             midi_channel: 1,
@@ -1183,6 +1187,7 @@ impl Project {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
             icon: None,
             summing_stack: false,
@@ -1256,6 +1261,7 @@ impl Project {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
             icon: None,
             summing_stack: false,

@@ -101,6 +101,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         sampler: None,
         epiano: None,
         deepwater: None,
+        synth: None,
         drums: None,
         icon: None,
         midi_channel: 1,

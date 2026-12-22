@@ -73,6 +73,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::share_song::FEATURE,
     &crate::page_setup::FEATURE,
     &crate::print_project::FEATURE,
+    &crate::synth_window::FEATURE,
 ];
 
 /// The module that runs `label`.

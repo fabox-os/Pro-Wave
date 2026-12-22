@@ -92,6 +92,9 @@ fn for_each_asset(p: &mut Project, f: &mut dyn FnMut(AssetKind, &Path) -> Option
         if let Some(path) = t.deepwater.as_mut().and_then(|d| d.sample.as_mut()) {
             string(AssetKind::DrumSample, path, f);
         }
+        if let Some(path) = t.synth.as_mut().and_then(|s| s.sample.as_mut()) {
+            string(AssetKind::DrumSample, path, f);
+        }
         for insert in &mut t.inserts {
             ir(insert, f);
         }

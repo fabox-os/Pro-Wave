@@ -3557,6 +3557,7 @@ dependencies = [
  "prowave-garageband-import",
  "prowave-guitarpro",
  "prowave-hydrogen-import",
+ "prowave-instruments",
  "prowave-ladspa",
  "prowave-logicx-import",
  "prowave-musicxml",

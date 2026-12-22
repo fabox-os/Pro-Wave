@@ -67,6 +67,8 @@ pub struct EngineSync {
     deepwater_jobs: std::collections::HashMap<usize, DeepwaterJob>,
     /// The Electric Piano dials each track was last given (`None`: no Electric Piano), by track.
     pianos: Vec<Option<[f32; prowave_engine::epiano::PARAMS]>>,
+    /// The software instruments of `prowave_instruments` the engine has.
+    synths: crate::synth_sync::SynthSync,
     /// Which tracks the engine was told are external, by track.
     externals: Vec<bool>,
     /// The controller changes the engine has.
@@ -728,6 +730,7 @@ impl EngineSync {
             samplers: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
             pianos: Vec::new(),
+            synths: Default::default(),
             externals: Vec::new(),
             controls: Vec::new(),
             mtc: None,
@@ -899,12 +902,39 @@ impl EngineSync {
         let sample_rate = self.engine.sample_rate() as f32;
         for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
             let external = t.kind == TrackKind::ExternalMidi;
+            let synth = t.synth.as_ref().filter(|_| !external);
+            if let Some(synth) = synth.filter(|_| !crate::synth_use::overridden(t)) {
+                if !self
+                    .synths
+                    .sync(&mut self.engine, i, synth, &mut self.retry)
+                {
+                    break;
+                }
+                // Whatever played here is replaced; it is sent again if it comes back.
+                if let Some(slot) = self.drum_kits.get_mut(i) {
+                    *slot = None;
+                }
+                self.drum_jobs.remove(&i);
+                self.forget_deepwater(i);
+                if let Some(slot) = self.samplers.get_mut(i) {
+                    *slot = None;
+                }
+                self.sampler_jobs.remove(&i);
+                if let Some(slot) = self.soundfonts.get_mut(i) {
+                    *slot = None;
+                }
+                if let Some(slot) = self.pianos.get_mut(i) {
+                    *slot = None;
+                }
+                continue;
+            }
             // A Drum Machine wins over a Sampler, an Electric Piano and a SoundFont; its sample
             // pads are read in the background, and its pad settings move while it plays.
             if let Some(drums) = t.drums.as_ref().filter(|_| !external) {
                 if !self.sync_drums(i, drums) {
                     break;
                 }
+                self.synths.forget(i);
                 self.forget_deepwater(i);
                 if let Some(slot) = self.pianos.get_mut(i) {
                     *slot = None;
@@ -917,6 +947,7 @@ impl EngineSync {
                 if !self.sync_deepwater(i, deep) {
                     break;
                 }
+                self.synths.forget(i);
                 if let Some(slot) = self.pianos.get_mut(i) {
                     *slot = None;
                 }
@@ -926,6 +957,7 @@ impl EngineSync {
                 if !self.sync_sampler(i, sampler) {
                     break;
                 }
+                self.synths.forget(i);
                 self.forget_deepwater(i);
                 if let Some(slot) = self.pianos.get_mut(i) {
                     *slot = None;
@@ -941,9 +973,11 @@ impl EngineSync {
                 .is_some_and(|d| d.take().is_some());
             self.drum_jobs.remove(&i);
             let deep_were = self.forget_deepwater(i);
+            let synth_were = self.synths.forget(i);
             let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some())
                 || drums_were
-                || deep_were;
+                || deep_were
+                || synth_were;
             self.sampler_jobs.remove(&i);
             let want = if external { None } else { t.soundfont.as_ref() };
             let want_piano = if external {
@@ -1728,6 +1762,7 @@ mod tests {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
             summing_stack: false,
             smart: None,

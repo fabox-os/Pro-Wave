@@ -14,7 +14,7 @@ pub const FOOTAGES: [&str; DRAWBARS] = [
 ];
 
 const fn bar(default: f32) -> ParamSpec {
-    int("Drawbar", "Drawbars", 0.0, 8.0, default, "")
+    int("Drawbars", "Drawbars", 0.0, 8.0, default, "")
 }
 
 params! {

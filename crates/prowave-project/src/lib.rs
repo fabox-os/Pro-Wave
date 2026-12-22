@@ -336,6 +336,10 @@ pub struct TrackDoc {
     pub drums: Option<DrumsDoc>,
     /// The Deepwater sub bass the track plays (none: not Deepwater).
     pub deepwater: Option<DeepwaterDoc>,
+    /// The software instrument of `prowave-instruments` the track plays (none: not one). Files
+    /// from before them have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synth: Option<InstrumentDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
@@ -464,6 +468,16 @@ pub struct SamplerDoc {
 pub struct DeepwaterDoc {
     pub sample: String,
     pub params: Vec<f32>,
+}
+
+/// A track's software instrument in a project file: its short name, its settings in the order
+/// of `prowave_instruments::params` and the audio file it plays (empty: none).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct InstrumentDoc {
+    pub kind: String,
+    pub params: Vec<f32>,
+    pub sample: String,
 }
 
 /// A track's Drum Machine in a project file: its sixteen pads.
@@ -607,6 +621,7 @@ impl Default for TrackDoc {
             epiano: None,
             drums: None,
             deepwater: None,
+            synth: None,
             icon: None,
             input: 0,
             input_stereo: false,

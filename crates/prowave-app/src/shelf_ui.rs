@@ -143,6 +143,7 @@ pub fn load_kit(p: &mut Project, ti: usize, listing: &Listing) -> (usize, usize)
         track.sampler = None;
         track.epiano = None;
         track.soundfont = None;
+        track.synth = None;
         p.song_rev += 1;
     }
     (put, failed)

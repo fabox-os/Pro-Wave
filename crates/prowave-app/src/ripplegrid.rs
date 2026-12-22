@@ -159,6 +159,7 @@ fn no_drum_machine(ui: &mut egui::Ui, p: &mut Project, ti: usize) {
         if ui.button(tr("Drum Machine")).clicked() {
             if let Some(t) = p.tracks.get_mut(ti) {
                 t.drums = Some(DrumsUse::new());
+                t.synth = None;
                 t.sampler = None;
                 t.epiano = None;
                 t.soundfont = None;

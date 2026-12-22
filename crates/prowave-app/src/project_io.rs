@@ -544,6 +544,7 @@ fn doc_of(
                 sample: d.sample.clone().unwrap_or_default(),
                 params: d.params.to_vec(),
             }),
+            synth: t.synth.as_ref().map(crate::synth_use::SynthUse::to_doc),
             icon: t.icon.map(|k| k.name().to_string()),
             input: match t.input {
                 InputSource::Mono(c) | InputSource::Stereo(c) => c,
@@ -1065,6 +1066,10 @@ fn project_of(
                 sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
                 params: prowave_engine::deepwater::clamp(&d.params),
             }),
+            synth: t
+                .synth
+                .as_ref()
+                .and_then(crate::synth_use::SynthUse::from_doc),
             icon: t
                 .icon
                 .as_deref()
@@ -3266,6 +3271,36 @@ mod stack_io_tests {
                 ("E".to_string(), 0, false, 0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_software_instrument_is_saved_in_the_project_file_and_old_files_have_none() {
+        use crate::synth_use::SynthUse;
+        use prowave_instruments::{ultrabeat, Kind};
+        let mut p = Project::demo();
+        let mut beat = SynthUse::new(Kind::Ultrabeat);
+        beat.set(ultrabeat::SEQ_ON, 1.0);
+        beat.set(ultrabeat::step_param(3, 7), 99.0);
+        p.tracks[0].synth = Some(beat.clone());
+        let mut alchemy = SynthUse::new(Kind::Alchemy);
+        alchemy.sample = Some("choir.wav".into());
+        p.tracks[1].synth = Some(alchemy.clone());
+        let (doc, _) = to_doc(&p);
+        let dir = tempfile::tempdir().unwrap();
+        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        assert_eq!(q.tracks[0].synth, Some(beat));
+        assert_eq!(q.tracks[1].synth, Some(alchemy));
+
+        // Through the JSON of the file, and a file written before there were instruments.
+        let json = serde_json::to_string(&doc).unwrap();
+        let back: prowave_project::ProjectDoc = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tracks[0].synth, doc.tracks[0].synth);
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for t in old["tracks"].as_array_mut().unwrap() {
+            t.as_object_mut().unwrap().remove("synth");
+        }
+        let old: prowave_project::ProjectDoc = serde_json::from_value(old).unwrap();
+        assert!(old.tracks.iter().all(|t| t.synth.is_none()));
     }
 
     #[test]
