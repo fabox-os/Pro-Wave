@@ -948,6 +948,9 @@ pub struct EngineCore {
     /// The highest bus number any strip's route names: the buses past it stay silent and are
     /// not cleared at every sample.
     bus_top: usize,
+    /// What the buses held at the previous sample: the signal the side chains listen to.
+    key_l: [f32; MAX_BUSES],
+    key_r: [f32; MAX_BUSES],
     automation: Vec<AutoLane>,
     /// The value the automation gives each strip right now (None: its fader or knob rules).
     auto_vol: Vec<Option<f32>>,
@@ -1096,6 +1099,8 @@ impl EngineCore {
             bus_l: [0.0; MAX_BUSES],
             bus_r: [0.0; MAX_BUSES],
             bus_top: 0,
+            key_l: [0.0; MAX_BUSES],
+            key_r: [0.0; MAX_BUSES],
             auto_any: false,
             automation: Vec::new(),
             auto_vol: vec![None; MAX_TRACKS],
@@ -1550,7 +1555,7 @@ impl EngineCore {
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
         if let Some(chain) = self.chains[t].as_mut() {
-            (xl, xr) = chain.process(xl, xr);
+            (xl, xr) = chain.process_keyed(xl, xr, &self.key_l, &self.key_r);
         }
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
@@ -1685,6 +1690,12 @@ impl EngineCore {
             self.run_strip(self.aux[k] as usize, &mut out);
         }
         if !self.aux.is_empty() || !self.fed.is_empty() || !self.complex.is_empty() {
+            for (key, bus) in self.key_l.iter_mut().zip(&self.bus_l[..self.bus_top]) {
+                *key = *bus as f32;
+            }
+            for (key, bus) in self.key_r.iter_mut().zip(&self.bus_r[..self.bus_top]) {
+                *key = *bus as f32;
+            }
             self.bus_l[..self.bus_top].fill(0.0);
             self.bus_r[..self.bus_top].fill(0.0);
         }
@@ -2022,6 +2033,9 @@ impl EngineCore {
                     if t < MAX_TRACKS {
                         self.routes[t] = route.sanitized();
                         self.bus_top = self.routes.iter().map(Route::top_bus).max().unwrap_or(0);
+                        // A bus that nothing feeds any more must not keep its last sample.
+                        self.key_l = [0.0; MAX_BUSES];
+                        self.key_r = [0.0; MAX_BUSES];
                         self.sort_strips();
                         self.rebuild_mix(true, Some(t));
                     }
@@ -2577,8 +2591,12 @@ impl EngineCore {
             // The master effects: the whole mix goes through them, before the master fader.
             if let Some(chain) = self.master_chain.as_mut() {
                 (l, r) = {
-                    let (cl, cr) =
-                        chain.process(finite_or_zero(l as f32), finite_or_zero(r as f32));
+                    let (cl, cr) = chain.process_keyed(
+                        finite_or_zero(l as f32),
+                        finite_or_zero(r as f32),
+                        &self.key_l,
+                        &self.key_r,
+                    );
                     (f64::from(cl), f64::from(cr))
                 };
             }
@@ -4584,6 +4602,33 @@ mod tests {
         Box::new(Chain::new(vec![crate::fx::Fx::new(
             kind, p, false, 48_000.0,
         )]))
+    }
+
+    #[test]
+    fn a_side_chain_ducks_one_strip_with_another() {
+        use crate::fx::FxKind;
+        // Strip 0 holds a long note; strip 1 sends a loud one to bus 3, which keys strip 0's
+        // compressor.
+        let play = |bus: f32| {
+            let (mut e, mut tx, _s) = rig();
+            let notes = vec![strip_note(0, 2.0), strip_note(1, 2.0)];
+            assert!(tx.push(Command::SetSong(two_tracks_song(notes))).is_ok());
+            let chain = effect(
+                FxKind::Compressor,
+                &[(0, -50.0), (1, 20.0), (2, 0.1), (8, bus)],
+            );
+            assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
+            let mut route = Route::default();
+            route.output = 3;
+            assert!(tx.push(Command::SetRoute { track: 1, route }).is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            let mut buf = vec![0.0f32; 48_000];
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            energy(&buf, 0.2, 0.5)
+        };
+        // Bus 4 is fed by nothing, so it never pushes the compressor over its threshold.
+        let (ducked, quiet_key) = (play(3.0), play(4.0));
+        assert!(ducked < quiet_key * 0.25, "{ducked} {quiet_key}");
     }
 
     #[test]

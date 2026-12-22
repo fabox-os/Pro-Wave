@@ -20,10 +20,11 @@ pub enum Kind {
     MatchEq,
     AmpDesigner,
     ChannelEq,
+    Compressor,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Ensemble,
         Kind::Flanger,
         Kind::Tremolo,
@@ -41,6 +42,7 @@ impl Kind {
         Kind::MatchEq,
         Kind::AmpDesigner,
         Kind::ChannelEq,
+        Kind::Compressor,
     ];
 
     /// Names, ranges and defaults of the parameters.
@@ -63,6 +65,7 @@ impl Kind {
             Kind::MatchEq => &crate::match_eq::PARAMS,
             Kind::AmpDesigner => &crate::amp::PARAMS,
             Kind::ChannelEq => &crate::channel_eq::PARAMS,
+            Kind::Compressor => &crate::compressor::PARAMS,
         }
     }
 
@@ -107,6 +110,26 @@ impl Kind {
             (Kind::ChannelEq, crate::channel_eq::PROCESSING) => {
                 Some(&crate::channel_eq::PROCESSINGS)
             }
+            (Kind::Compressor, crate::compressor::idx::MODEL) => Some(&crate::compressor::MODELS),
+            (Kind::Compressor, crate::compressor::idx::AUTO_GAIN) => {
+                Some(&crate::compressor::AUTO_GAINS)
+            }
+            (Kind::Compressor, crate::compressor::idx::DETECTOR) => {
+                Some(&crate::compressor::DETECTORS)
+            }
+            (Kind::Compressor, crate::compressor::idx::DISTORTION) => {
+                Some(&crate::compressor::DISTORTIONS)
+            }
+            (Kind::Compressor, crate::compressor::idx::LIMITER) => Some(&OFF_ON),
+            _ => None,
+        }
+    }
+
+    /// The parameter that names the side-chain bus, if the effect has a side chain.
+    pub fn key_param(self) -> Option<usize> {
+        match self {
+            Kind::Compressor => Some(crate::compressor::idx::SIDE_CHAIN),
+            Kind::MatchEq => Some(crate::match_eq::idx::SIDE_CHAIN),
             _ => None,
         }
     }
@@ -142,6 +165,7 @@ impl Kind {
             Kind::MatchEq => Box::new(crate::match_eq::MatchEq::new(sr)),
             Kind::AmpDesigner => Box::new(crate::amp::AmpDesigner::new(sr)),
             Kind::ChannelEq => Box::new(crate::channel_eq::ChannelEq::new(sr)),
+            Kind::Compressor => Box::new(crate::compressor::Compressor::new(sr)),
         }
     }
 
@@ -222,7 +246,8 @@ mod tests {
                     }
                     fx.reset();
                 });
-                assert!(peak < 200.0, "{k:?} {peak}");
+                // An EQ with every band at its top legitimately adds far more than that.
+                assert!(k == Kind::ChannelEq || peak < 200.0, "{k:?} {peak}");
             }
         }
     }

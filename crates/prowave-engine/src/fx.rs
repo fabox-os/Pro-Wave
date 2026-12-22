@@ -91,13 +91,6 @@ pub enum FxKind {
     MatchEq,
 }
 
-const COMP_PARAMS: [ParamInfo; 5] = [
-    p("Threshold", -60.0, 0.0, -18.0, "dB"),
-    p("Ratio", 1.0, 20.0, 3.0, ":1"),
-    pl("Attack", 0.1, 100.0, 10.0, "ms"),
-    pl("Release", 10.0, 1000.0, 120.0, "ms"),
-    p("Make-up", 0.0, 24.0, 0.0, "dB"),
-];
 /// The Multi-Band Compressor: three bands with their own threshold, ratio and make-up gain,
 /// the two crossovers between them, and one attack and release for all three.
 const MULTICOMP_PARAMS: [ParamInfo; 13] = [
@@ -180,12 +173,15 @@ const FILTER_PARAMS: [ParamInfo; 3] = [
     pl("Resonance", 0.5, 10.0, 0.7, ""),
     p("Mode", 0.0, 2.0, 0.0, ""),
 ];
-const GATE_PARAMS: [ParamInfo; 5] = [
+/// Where the gate keeps the bus of its side chain.
+const GATE_SIDE_CHAIN: usize = 5;
+const GATE_PARAMS: [ParamInfo; 6] = [
     p("Threshold", -80.0, 0.0, -50.0, "dB"),
     p("Range", -80.0, 0.0, -60.0, "dB"),
     pl("Attack", 0.1, 50.0, 1.0, "ms"),
     p("Hold", 0.0, 500.0, 50.0, "ms"),
     pl("Release", 5.0, 1000.0, 150.0, "ms"),
+    p("Side Chain", 0.0, 256.0, 0.0, ""),
 ];
 const LIMIT_PARAMS: [ParamInfo; 3] = [
     p("Gain", 0.0, 24.0, 0.0, "dB"),
@@ -456,6 +452,7 @@ impl FxKind {
             FxKind::MatchEq => K::MatchEq,
             FxKind::Amp => K::AmpDesigner,
             FxKind::ChannelEq => K::ChannelEq,
+            FxKind::Compressor => K::Compressor,
             _ => return None,
         })
     }
@@ -580,7 +577,6 @@ impl FxKind {
     /// Names, ranges and defaults of the parameters.
     pub fn params(self) -> &'static [ParamInfo] {
         match self {
-            FxKind::Compressor => &COMP_PARAMS,
             FxKind::MultiComp => &MULTICOMP_PARAMS,
             FxKind::Reverb => &REVERB_PARAMS,
             FxKind::Delay => &DELAY_PARAMS,
@@ -619,7 +615,8 @@ impl FxKind {
             | FxKind::Pedalboard
             | FxKind::MatchEq
             | FxKind::Amp
-            | FxKind::ChannelEq => self.ext().map_or(&[], prowave_fx::Kind::params),
+            | FxKind::ChannelEq
+            | FxKind::Compressor => self.ext().map_or(&[], prowave_fx::Kind::params),
         }
     }
 
@@ -757,12 +754,6 @@ impl SpaceState {
     }
 }
 
-#[derive(Clone, Debug)]
-struct CompState {
-    /// The smoothed gain reduction, in dB (0 or more).
-    reduction: f32,
-}
-
 /// The Multi-Band Compressor's filters and one gain reduction per band. Each crossover is
 /// Linkwitz-Riley 4th order (two Butterworth sections), so the three bands add back to the
 /// input when no band compresses.
@@ -897,7 +888,6 @@ enum State {
     MultiEq([[Biquad; 6]; 2]),
     Gate(GateState),
     Limiter(Box<LimiterState>),
-    Comp(CompState),
     MultiComp(Box<MultiCompState>),
     Reverb(Box<SpaceState>),
     Delay(Box<DelayState>),
@@ -941,7 +931,6 @@ impl Fx {
             48_000.0
         };
         let state = match kind {
-            FxKind::Compressor => State::Comp(CompState { reduction: 0.0 }),
             FxKind::MultiComp => State::MultiComp(Box::new(MultiCompState::new())),
             FxKind::Reverb => {
                 State::Reverb(Box::new(SpaceState::new(sr, &kind.clamp_params(params))))
@@ -1008,7 +997,8 @@ impl Fx {
             | FxKind::Pedalboard
             | FxKind::MatchEq
             | FxKind::Amp
-            | FxKind::ChannelEq => State::Ext(
+            | FxKind::ChannelEq
+            | FxKind::Compressor => State::Ext(
                 kind.ext()
                     .map_or_else(|| prowave_fx::Kind::Echo.make(sr), |k| k.make(sr)),
             ),
@@ -1204,7 +1194,6 @@ impl Fx {
     pub fn reduction_db(&self) -> f32 {
         let db = |g: f32| (-20.0 * g.max(1e-6).log10()).max(0.0);
         match &self.state {
-            State::Comp(c) if !self.bypass => c.reduction,
             State::MultiComp(c) if !self.bypass => c.reduction.iter().fold(0.0, |m, r| m.max(*r)),
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
@@ -1226,24 +1215,31 @@ impl Fx {
     }
 
     /// One stereo sample through the effect.
+    /// The bus this effect's side chain listens to, if it has one and one is chosen.
+    #[inline]
+    pub fn key_bus(&self) -> Option<usize> {
+        let param = match self.kind {
+            FxKind::Gate => Some(GATE_SIDE_CHAIN),
+            kind => kind.ext().and_then(prowave_fx::Kind::key_param),
+        }?;
+        let bus = self.params[param].round();
+        (bus >= 1.0).then_some(bus as usize)
+    }
+
     #[inline]
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        self.process_keyed(l, r, None)
+    }
+
+    /// [`Self::process`] with the side chain's signal, for the effects that listen to one.
+    #[inline]
+    pub fn process_keyed(&mut self, l: f32, r: f32, key: Option<(f32, f32)>) -> (f32, f32) {
         if self.bypass {
             return (l, r);
         }
         let pr = self.params;
         let sr = self.sr;
         let (ol, or) = match &mut self.state {
-            State::Comp(c) => {
-                let level = l.abs().max(r.abs()).max(1e-6);
-                let target = compression_reduction(20.0 * level.log10(), pr[0], pr[1]);
-                // Attack when the reduction grows, release when it falls.
-                let ms = if target > c.reduction { pr[2] } else { pr[3] };
-                let k = 1.0 - (-1.0 / (ms * 0.001 * sr)).exp();
-                c.reduction += (target - c.reduction) * k;
-                let g = 10f32.powf((pr[4] - c.reduction) / 20.0);
-                (l * g, r * g)
-            }
             State::MultiComp(s) => {
                 let [ll, lr] = &mut s.low;
                 let [ml, mr] = &mut s.mid;
@@ -1409,7 +1405,7 @@ impl Fx {
             State::Rip(s) => s.process(l, r),
             State::Clip(s) => s.process(l, r),
             State::Cap(s) => s.process(l, r),
-            State::Ext(p) => p.process(l, r, None),
+            State::Ext(p) => p.process(l, r, key),
             State::MultiEq(f) => {
                 let [left, right] = f;
                 let a = left.iter_mut().fold(l, |x, filter| filter.tick(x));
@@ -1419,7 +1415,13 @@ impl Fx {
             State::Gate(s) => {
                 // About 5 ms of memory in the level, so one low sample of a wave does not
                 // close the gate.
-                s.env = l.abs().max(r.abs()).max(s.env * (1.0 - 200.0 / sr));
+                // The side chain opens the gate when there is one.
+                let heard = key.unwrap_or((l, r));
+                s.env = heard
+                    .0
+                    .abs()
+                    .max(heard.1.abs())
+                    .max(s.env * (1.0 - 200.0 / sr));
                 let open_at = 10f32.powf(pr[0] / 20.0);
                 if s.env > open_at {
                     s.open = true;
@@ -1495,7 +1497,6 @@ impl Fx {
                 g.gain = 0.0;
             }
             State::Limiter(l) => **l = LimiterState::new(sr),
-            State::Comp(c) => c.reduction = 0.0,
             State::MultiComp(c) => {
                 c.reduction = [0.0; 3];
                 for b in c
@@ -1578,9 +1579,25 @@ impl Chain {
     }
 
     #[inline]
-    pub fn process(&mut self, mut l: f32, mut r: f32) -> (f32, f32) {
+    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        self.process_keyed(l, r, &[], &[])
+    }
+
+    /// [`Self::process`] where the side chains listen to the buses `keys_l` and `keys_r`
+    /// (bus 1 first).
+    #[inline]
+    pub fn process_keyed(
+        &mut self,
+        mut l: f32,
+        mut r: f32,
+        keys_l: &[f32],
+        keys_r: &[f32],
+    ) -> (f32, f32) {
         for f in self.fx.iter_mut() {
-            (l, r) = f.process(l, r);
+            let key = f
+                .key_bus()
+                .and_then(|b| Some((*keys_l.get(b - 1)?, *keys_r.get(b - 1)?)));
+            (l, r) = f.process_keyed(l, r, key);
         }
         (l, r)
     }

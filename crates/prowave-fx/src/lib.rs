@@ -13,6 +13,7 @@ pub mod amp;
 pub mod autofilter;
 pub mod channel_eq;
 pub mod chromaverb;
+pub mod compressor;
 pub mod delay_designer;
 pub mod distortion;
 pub mod echo;

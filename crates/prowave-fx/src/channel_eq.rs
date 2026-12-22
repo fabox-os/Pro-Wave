@@ -78,7 +78,7 @@ pub const PARAMS: [ParamInfo; COUNT] = [
     on("Low Shelf On", 1.0),
     freq("Low Shelf Freq", 120.0),
     gain("Low Shelf Gain"),
-    q("Low Shelf Q", 0.7),
+    pl("Low Shelf Q", 0.1, 2.0, 0.7, ""),
     on("Peak 1 On", 1.0),
     freq("Peak 1 Freq", 250.0),
     gain("Peak 1 Gain"),
@@ -98,7 +98,7 @@ pub const PARAMS: [ParamInfo; COUNT] = [
     on("High Shelf On", 1.0),
     freq("High Shelf Freq", 8_000.0),
     gain("High Shelf Gain"),
-    q("High Shelf Q", 0.7),
+    pl("High Shelf Q", 0.1, 2.0, 0.7, ""),
     on("High Cut On", 0.0),
     freq("High Cut Freq", 16_000.0),
     slope("High Cut Slope"),
@@ -171,7 +171,7 @@ fn design(v: &[f32], band: usize, sr: f32) -> ([Biquad; SECTIONS], usize) {
             }
             for (i, section) in qs.iter().enumerate() {
                 let user = if i + 1 == qs.len() { q / 0.707_1 } else { 1.0 };
-                out[n] = Biquad::make(shape, hz, section * user, 0.0, sr);
+                out[n] = Biquad::make(shape, hz, (section * user).min(20.0), 0.0, sr);
                 n += 1;
             }
             (out, n)
@@ -387,6 +387,17 @@ mod tests {
             .map(|x| eq.process(x, -x, None).0)
             .collect();
         assert!((rms(&side[4_800..]) - 0.25 / 2f32.sqrt()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_wildest_settings_still_die_away() {
+        let mut eq = ChannelEq::new(48_000.0);
+        eq.set(&PARAMS.map(|p| p.max));
+        // The maximum of "Processing" is Side: feed it a side signal.
+        eq.process(1.0, -1.0, None);
+        let tail: Vec<f32> = (0..192_000).map(|_| eq.process(0.0, 0.0, None).0).collect();
+        let (early, late) = (rms(&tail[..4_800]), rms(&tail[187_200..]));
+        assert!(late.is_finite() && late < early * 1e-3, "{early} {late}");
     }
 
     #[test]
