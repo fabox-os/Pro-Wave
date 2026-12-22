@@ -795,7 +795,7 @@ test of all the features above on Windows and macOS.
 - [x] Release build in CI (x86_64)
 - [x] Packages: tarball, `.deb`, `.rpm`, AppImage and Flatpak, install-checked in the release workflow
 - [x] Starts under a virtual display with software OpenGL in the release workflow
-- [x] Audio thread asks for real-time priority
+- [x] Audio thread asks for real-time priority (not on a Linux ALSA device that is a plug-in, such as the default one over PipeWire: the audio library leaves that thread alone on purpose, as a real-time thread there can get the program killed. At 256 frames choose the PipeWire or JACK output.)
 - [~] Runs on real machines: testers use it on Ubuntu. The graphics fallbacks for NVIDIA (Vulkan, then X11 under Wayland, then software OpenGL) are written but not confirmed by the tester who reported the crash
 - [x] Wayland: the window's app id matches the menu entry (`prowave-studio`, the Flatpak id in a Flatpak)
 - [x] Opens Ogg Vorbis, M4A/MP4 (AAC, ALAC) and ADPCM files besides WAV, AIFF, FLAC, MP3 and CAF
