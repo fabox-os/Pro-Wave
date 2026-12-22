@@ -1,5 +1,9 @@
 //! Device-independent engine core. `EngineCore::process` is the audio-thread entry point:
 //! no allocation, no locks, no syscalls. Unit-testable without an audio device.
+mod live;
+#[cfg(test)]
+mod live_tests;
+
 use crate::clock::{song_position, tick_index, ClockMessage};
 use crate::disk::{Block, ClipShared};
 use crate::fx::{Chain, Pdc, MAX_FX_PARAMS};
@@ -365,6 +369,8 @@ impl AudioClip {
 /// UI -> engine messages. Heap payloads are boxed so the queue slot stays small; the old
 /// payload travels back through the garbage queue so it is freed off the audio thread.
 pub enum Command {
+    /// Live Loops and the Remix FX.
+    Live(prowave_live::Command),
     Play,
     /// Clicks `clicks` times, `beats_per_click` quarter notes apart, then plays from where
     /// the playhead is (Logic: Count-in). Pause or Stop cancels it.
@@ -669,6 +675,8 @@ pub enum Garbage {
     Capture(Box<CaptureSink>),
     Bank(Box<[f32]>),
     FxTap(Box<FxTap>),
+    /// A loop of Live Loops that is no longer played.
+    LiveClip(Box<prowave_live::Clip>),
 }
 
 /// Where [`Command::SetFxTap`] listens.
@@ -969,6 +977,8 @@ pub struct EngineCore {
     tuning_hz: f32,
     /// The tempo at the start of the block being processed, for the instruments.
     host_bpm: f32,
+    /// Live Loops and the Remix FX.
+    live: Option<Box<live::Live>>,
     /// A count-in is running: the clicks left, the frames to the next one, the frames
     /// between clicks and how many clicks it has.
     counting: bool,
@@ -1159,6 +1169,7 @@ impl EngineCore {
             click_accent: true,
             tuning_hz: 440.0,
             host_bpm: 120.0,
+            live: Some(live::Live::new(sample_rate as f32)),
             counting: false,
             count_left: 0,
             count_wait: 0,
@@ -1864,6 +1875,7 @@ impl EngineCore {
             let Ok(cmd) = self.rx.pop() else { break };
             owed = retires.then_some(self.trash.pushed);
             match cmd {
+                Command::Live(command) => self.live_command(command),
                 Command::CountIn {
                     clicks,
                     beats_per_click,
@@ -2518,6 +2530,7 @@ impl EngineCore {
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
         self.drain_commands();
+        self.live_retire();
         self.tell_plugins_the_song_position();
         self.host_bpm = self.tempo_map.tempo_at(self.beat);
         let frame_secs = 1.0 / self.sr as f64;
@@ -2567,14 +2580,17 @@ impl EngineCore {
                         break;
                     }
                     self.next_note += 1;
-                    if n.end_beat > self.beat {
+                    if n.end_beat > self.beat && !self.live_owns(n.track) {
                         self.trigger(n);
                     }
                 }
-                for c in self.song.clips.iter_mut() {
+                for i in 0..self.song.clips.len() {
+                    let owned = self.live_owns(self.song.clips[i].track);
+                    let c = &mut self.song.clips[i];
+                    // A clip of a row that plays loops is read on, unheard, to stay in time.
                     if let Some((cl, cr)) = c.tick(self.offline) {
                         let t = (c.track as usize).min(MAX_TRACKS - 1);
-                        if self.track_audible[t] {
+                        if self.track_audible[t] && !owned {
                             let edit_gain = c.envelope(sample_beat, c.end_beat);
                             self.in_l[t] += (cl * edit_gain) as f64;
                             self.in_r[t] += (cr * edit_gain) as f64;
@@ -2585,6 +2601,7 @@ impl EngineCore {
                         }
                     }
                 }
+                self.live_tick(frame_secs);
             }
             if !self.ext_notes.is_empty() {
                 self.release_ext_notes(false);
@@ -2783,6 +2800,7 @@ impl EngineCore {
                     (f64::from(cl), f64::from(cr))
                 };
             }
+            (l, r) = self.live_remix(l, r);
             pre_l = pre_l.max(finite_or_zero(l as f32).abs());
             pre_r = pre_r.max(finite_or_zero(r as f32).abs());
             let master = self.master.next() as f64;

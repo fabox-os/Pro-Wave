@@ -26,6 +26,8 @@ prowave-stretch = { version = "0.1.0", path = "../prowave-stretch" }
 prowave-drumkit = { version = "0.1.0", path = "../prowave-drumkit" }
 # Pro Wave's effects in their own crate, and the DSP primitives it shares with the engine.
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
+# Live Loops: the launcher and the Remix FX (pure DSP).
+prowave-live = { version = "0.1.0", path = "../prowave-live" }
 
 # Memory-mapped PCM sources (not in the browser build).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

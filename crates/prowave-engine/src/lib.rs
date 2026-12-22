@@ -82,6 +82,9 @@ pub mod vortex_pulse;
 mod wasapi;
 pub mod whitecap;
 
+/// Live Loops and the Remix FX: what [`Command::Live`] takes.
+pub use prowave_live as live;
+
 pub use crate::analysis::{
     tempo_curve, transients, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE,
 };

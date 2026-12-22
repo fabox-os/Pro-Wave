@@ -1,0 +1,8 @@
+[package]
+name = "prowave-live"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave's Live Loops: the real-time cell launcher and the Remix FX (pure DSP)"
+license = "GPL-3.0-or-later"
+
+[dependencies]
