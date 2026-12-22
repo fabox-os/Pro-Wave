@@ -3553,6 +3553,7 @@ dependencies = [
  "muda",
  "prowave-cantor",
  "prowave-engine",
+ "prowave-export",
  "prowave-exs",
  "prowave-fx",
  "prowave-garageband-import",
@@ -3639,6 +3640,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "prowave-export"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -3742,6 +3750,7 @@ dependencies = [
 name = "prowave-project"
 version = "0.1.0"
 dependencies = [
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

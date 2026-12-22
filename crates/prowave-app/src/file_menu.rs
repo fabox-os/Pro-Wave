@@ -10,9 +10,13 @@ pub(crate) struct FileMenu {
     pub consolidate: crate::consolidate::State,
     pub rename: crate::rename_project::State,
     pub library: crate::sound_library::State,
+    pub aaf: crate::aaf_export::State,
+    pub adm: crate::adm_export::State,
+    pub bounce: crate::bounce_dialog::State,
     pub export: crate::export_tracks::State,
     pub in_place: crate::bounce_tracks::State,
     pub share: crate::share_song::State,
+    pub signing: crate::signing::State,
     pub page: crate::page_setup::State,
     pub print: crate::print_project::State,
 }
@@ -25,7 +29,11 @@ impl FileMenu {
 
     /// Whether tracks or the song are being rendered to files.
     pub(crate) fn rendering(&self) -> bool {
-        self.export.running() || self.in_place.running() || self.share.running()
+        self.export.running()
+            || self.in_place.running()
+            || self.share.running()
+            || self.adm.running()
+            || self.aaf.running()
     }
 
     /// Which windows are open, one letter each, so a test can see that an entry did something.
@@ -38,9 +46,13 @@ impl FileMenu {
             self.consolidate.is_open(),
             self.rename.is_open(),
             self.library.is_open(),
+            self.aaf.is_open(),
+            self.adm.is_open(),
+            self.bounce.is_open(),
             self.export.is_open(),
             self.in_place.is_open(),
             self.share.is_open(),
+            self.signing.is_open(),
             self.page.is_open(),
             self.print.is_open(),
         ]

@@ -1,4 +1,4 @@
-//! FLAC writing: a lossless, 24-bit stereo FLAC encoder in plain Rust (Logic Pro: Bounce with
+//! FLAC writing: a lossless, 16 or 24 bit stereo FLAC encoder in plain Rust (Logic Pro: Bounce with
 //! the FLAC file type).
 //!
 //! Each channel of a 4096-frame block is stored as the cheapest of three forms: a constant
@@ -13,6 +13,7 @@ use std::path::Path;
 const BLOCK: usize = 4096;
 /// The largest Rice parameter of a 4-bit partition.
 const MAX_RICE: u32 = 14;
+/// The resolution [`encode_flac`] writes.
 const BITS: u32 = 24;
 
 /// Collects bits, most significant first.
@@ -145,20 +146,20 @@ fn best_rice(res: &[i64]) -> (u32, u64) {
     best
 }
 
-/// Writes one channel's subframe for `x` (24-bit samples).
-fn subframe(w: &mut BitWriter, x: &[i32]) {
+/// Writes one channel's subframe for `x` (samples of `depth` bits).
+fn subframe(w: &mut BitWriter, x: &[i32], depth: u32) {
     let first = x.first().copied().unwrap_or(0);
     if x.iter().all(|&v| v == first) {
         w.put(0, 8); // zero pad, CONSTANT, no wasted bits
-        w.put(first as u32 as u64, BITS);
+        w.put(first as u32 as u64, depth);
         return;
     }
-    let verbatim_bits = x.len() as u64 * u64::from(BITS);
+    let verbatim_bits = x.len() as u64 * u64::from(depth);
     let mut best: Option<(usize, u32, u64, Vec<i64>)> = None;
     for order in 0..=4usize.min(x.len().saturating_sub(1)) {
         let res = residual(x, order);
         let (k, bits) = best_rice(&res);
-        let total = bits + order as u64 * u64::from(BITS);
+        let total = bits + order as u64 * u64::from(depth);
         if best.as_ref().is_none_or(|b| total < b.2) {
             best = Some((order, k, total, res));
         }
@@ -169,7 +170,7 @@ fn subframe(w: &mut BitWriter, x: &[i32]) {
             w.put(0b001000 | order as u64, 6);
             w.put(0, 1);
             for &v in &x[..order] {
-                w.put(v as u32 as u64, BITS);
+                w.put(v as u32 as u64, depth);
             }
             w.put(0, 2); // 4-bit Rice parameters
             w.put(0, 4); // one partition
@@ -183,27 +184,32 @@ fn subframe(w: &mut BitWriter, x: &[i32]) {
         _ => {
             w.put(0b0000_0010, 8); // zero pad, VERBATIM, no wasted bits
             for &v in x {
-                w.put(v as u32 as u64, BITS);
+                w.put(v as u32 as u64, depth);
             }
         }
     }
 }
 
 /// One frame holding the channels `left` and `right` as block number `number`.
-fn frame(number: u64, left: &[i32], right: &[i32]) -> Vec<u8> {
+fn frame(number: u64, left: &[i32], right: &[i32], depth: u32) -> Vec<u8> {
     let n = left.len();
     let mut head = vec![0xFF, 0xF8];
     let size_code = if n == BLOCK { 12 } else { 7 };
     head.push(size_code << 4); // sample rate: from STREAMINFO
-    head.push(0b0001_1100); // two independent channels, 24 bits
+                               // Two independent channels, then the sample size code: 16 or 24 bits.
+    head.push(if depth == 16 {
+        0b0001_1000
+    } else {
+        0b0001_1100
+    });
     head.extend(utf8_number(number));
     if size_code == 7 {
         head.extend(((n - 1) as u16).to_be_bytes());
     }
     head.push(crc8(&head));
     let mut w = BitWriter::new();
-    subframe(&mut w, left);
-    subframe(&mut w, right);
+    subframe(&mut w, left, depth);
+    subframe(&mut w, right, depth);
     w.align();
     let mut out = head;
     out.extend(w.bytes);
@@ -214,7 +220,6 @@ fn frame(number: u64, left: &[i32], right: &[i32]) -> Vec<u8> {
 
 /// The bytes of a 24-bit stereo FLAC file for the interleaved `stereo` samples.
 pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
-    let frames = stereo.len() / 2;
     let to_int = |s: f32| -> i32 {
         let v = if s.is_finite() {
             s.clamp(-1.0, 1.0)
@@ -230,11 +235,35 @@ pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
         .step_by(2)
         .map(|&s| to_int(s))
         .collect();
+    encode(&left, &right, sample_rate, BITS)
+}
+
+/// Writes samples already reduced to `depth` bits (16 or 24) as a stereo FLAC file: for a
+/// bounce that dithers them itself.
+pub fn write_flac_int(
+    path: &Path,
+    left: &[i32],
+    right: &[i32],
+    sample_rate: u32,
+    depth: u32,
+) -> std::io::Result<()> {
+    if !matches!(depth, 16 | 24) || left.len() != right.len() {
+        return Err(std::io::Error::other(
+            "FLAC is written in 16 or 24 bits here",
+        ));
+    }
+    check_rate(sample_rate)?;
+    save(path, &encode(left, right, sample_rate, depth))
+}
+
+/// The bytes of a stereo FLAC file of `depth`-bit samples.
+fn encode(left: &[i32], right: &[i32], sample_rate: u32, depth: u32) -> Vec<u8> {
+    let frames = left.len().min(right.len());
     let mut frames_out = Vec::new();
     let (mut min_size, mut max_size) = (u32::MAX, 0u32);
     for (i, start) in (0..frames).step_by(BLOCK).enumerate() {
         let end = (start + BLOCK).min(frames);
-        let f = frame(i as u64, &left[start..end], &right[start..end]);
+        let f = frame(i as u64, &left[start..end], &right[start..end], depth);
         min_size = min_size.min(f.len() as u32);
         max_size = max_size.max(f.len() as u32);
         frames_out.extend(f);
@@ -250,7 +279,7 @@ pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
     info.put(u64::from(max_size), 24);
     info.put(u64::from(sample_rate), 20);
     info.put(1, 3); // two channels
-    info.put(u64::from(BITS - 1), 5);
+    info.put(u64::from(depth - 1), 5);
     info.put(frames as u64 >> 32, 4);
     info.put(frames as u64 & 0xFFFF_FFFF, 32);
     let mut out = b"fLaC".to_vec();
@@ -263,12 +292,20 @@ pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
 
 /// Writes interleaved stereo as a 24-bit FLAC file (the counterpart of `write_wav`).
 pub fn write_flac(path: &Path, stereo: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    check_rate(sample_rate)?;
+    save(path, &encode_flac(stereo, sample_rate))
+}
+
+fn check_rate(sample_rate: u32) -> std::io::Result<()> {
     if !(1..=655_350).contains(&sample_rate) {
         return Err(std::io::Error::other("sample rate out of range for FLAC"));
     }
-    let bytes = encode_flac(stereo, sample_rate);
+    Ok(())
+}
+
+fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("flac.part");
-    std::fs::File::create(&tmp)?.write_all(&bytes)?;
+    std::fs::File::create(&tmp)?.write_all(bytes)?;
     std::fs::rename(&tmp, path)
 }
 

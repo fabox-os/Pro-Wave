@@ -16,25 +16,23 @@
 //! the project at the end: a region or track that was edited, moved, deleted or reordered meanwhile
 //! is not replaced (or exported) with audio it does not match.
 
-use prowave_engine::{write_flac, write_wav, CaptureSink, Command, Engine};
-use rtrb::{Consumer, RingBuffer};
+use prowave_engine::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+pub(crate) use crate::bounce_output::Output;
+use crate::bounce_tail::{cut_after, Tail};
 use crate::engine_sync::EngineSync;
 use crate::i18n::tr;
 use crate::model::{Control, Note, Project, Region, RegionParams, Track};
 
-/// The engine's ring holds about 1.4 s at 48 kHz. A collector thread empties it every couple
-/// of milliseconds, so the ring only fills if that thread is starved for that long; if it
-/// does, the engine counts the frames it lost and the bounce is refused.
-const RING_FRAMES: usize = 65_536;
-
-/// How long the collector sleeps when the ring is empty.
-const COLLECT_EVERY: Duration = Duration::from_millis(2);
+mod realtime;
+#[cfg(test)]
+use realtime::collect;
+pub use realtime::RealTime;
 
 /// Frames an offline bounce renders per call to the engine.
 const RENDER_BLOCK: usize = 512;
@@ -157,6 +155,29 @@ impl Target {
     }
 }
 
+/// How a bounce is made and written, beyond what it covers.
+#[derive(Clone, Copy)]
+pub(crate) struct Settings {
+    pub output: Output,
+    /// Include Audio Tail (offline only).
+    pub tail: bool,
+    /// The sample rate of an offline bounce; `None`: the audio device's.
+    pub rate: Option<u32>,
+    pub realtime: bool,
+}
+
+impl Settings {
+    /// The settings of a bounce nobody was asked about, written to `path`.
+    pub(crate) fn plain(path: &Path) -> Self {
+        Self {
+            output: Output::for_path(path),
+            tail: false,
+            rate: None,
+            realtime: realtime_requested(),
+        }
+    }
+}
+
 /// A finished bounce: the file, and whether its region can take its place (`placeable` is
 /// false when the region changed during the bounce; the file is kept either way).
 pub struct Finished {
@@ -171,12 +192,13 @@ pub enum Bounce {
 }
 
 /// Whether `PROWAVE_BOUNCE_REALTIME=1` asks for the real-time bounce.
-fn realtime_requested() -> bool {
+pub(crate) fn realtime_requested() -> bool {
     std::env::var_os("PROWAVE_BOUNCE_REALTIME").is_some_and(|v| v == "1")
 }
 
 impl Bounce {
     /// Bounces `start_beat` to `end_beat` (the whole mix) into `path`.
+    #[cfg(test)]
     pub fn start(
         engine: Option<&mut Engine>,
         project: &mut Project,
@@ -187,16 +209,43 @@ impl Bounce {
         Self::begin(
             engine,
             project,
-            start_beat,
-            end_beat,
-            path,
+            (start_beat, end_beat),
+            path.clone(),
             Target::Project,
             None,
+            Settings::plain(&path),
+        )
+    }
+
+    /// Bounces `start_beat` to `end_beat` as `settings` ask: the whole mix, or one track alone
+    /// (the File > Bounce and Export Track as Audio File windows).
+    pub(crate) fn start_as(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        track: Option<usize>,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let target = match track {
+            Some(track) => Target::track(project, track)?,
+            None => Target::Project,
+        };
+        Self::begin(
+            engine,
+            project,
+            (start_beat, end_beat),
+            path,
+            target,
+            track,
+            settings,
         )
     }
 
     /// Bounces one track: the other tracks are soloed off for the bounce, so only this track —
     /// with its effects, sends and their returns — reaches the master.
+    #[cfg(test)]
     pub fn start_track(
         engine: Option<&mut Engine>,
         project: &mut Project,
@@ -209,11 +258,11 @@ impl Bounce {
         Self::begin(
             engine,
             project,
-            start_beat,
-            end_beat,
-            path,
+            (start_beat, end_beat),
+            path.clone(),
             target,
             Some(track),
+            Settings::plain(&path),
         )
     }
 
@@ -232,11 +281,11 @@ impl Bounce {
         Self::begin(
             engine,
             project,
-            start_beat,
-            end_beat,
-            path,
+            (start_beat, end_beat),
+            path.clone(),
             target,
             Some(track),
+            Settings::plain(&path),
         )
     }
 
@@ -248,15 +297,20 @@ impl Bounce {
         start_beat: f64,
         end_beat: f64,
         path: PathBuf,
+        output: Output,
     ) -> Result<Self, String> {
+        let settings = Settings {
+            output,
+            ..Settings::plain(&path)
+        };
         Offline::begin(
             sample_rate,
             project,
-            start_beat,
-            end_beat,
+            (start_beat, end_beat),
             path,
             Target::Project,
             None,
+            settings,
         )
         .map(Self::Offline)
     }
@@ -266,27 +320,34 @@ impl Bounce {
     fn begin(
         engine: Option<&mut Engine>,
         project: &mut Project,
-        start_beat: f64,
-        end_beat: f64,
+        span: (f64, f64),
         path: PathBuf,
         target: Target,
         solo: Option<usize>,
+        settings: Settings,
     ) -> Result<Self, String> {
-        if realtime_requested() {
+        let (start_beat, end_beat) = span;
+        if settings.realtime {
             let engine =
                 engine.ok_or_else(|| tr("cannot bounce: there is no audio output").to_string())?;
-            return RealTime::begin(engine, project, start_beat, end_beat, path, target, solo)
-                .map(Self::RealTime);
+            return RealTime::begin(engine, project, start_beat, end_beat, path, target, solo).map(
+                |mut running| {
+                    running.output = settings.output;
+                    Self::RealTime(running)
+                },
+            );
         }
-        let sample_rate = engine.map_or(OFFLINE_RATE, |e| e.sample_rate());
+        let sample_rate = settings
+            .rate
+            .unwrap_or_else(|| engine.map_or(OFFLINE_RATE, |e| e.sample_rate()));
         Offline::begin(
             sample_rate,
             project,
-            start_beat,
-            end_beat,
+            (start_beat, end_beat),
             path,
             target,
             solo,
+            settings,
         )
         .map(Self::Offline)
     }
@@ -360,6 +421,7 @@ pub struct Offline {
     pub end_beat: f64,
     path: PathBuf,
     sample_rate: u32,
+    output: Output,
     placeable: bool,
     stage: Stage,
 }
@@ -375,14 +437,18 @@ impl Offline {
     fn begin(
         sample_rate: u32,
         project: &Project,
-        start_beat: f64,
-        end_beat: f64,
+        span: (f64, f64),
         path: PathBuf,
         target: Target,
         solo: Option<usize>,
+        settings: Settings,
     ) -> Result<Self, String> {
+        let (start_beat, end_beat) = span;
         let mut copy = project.clone();
         play_once(&mut copy, start_beat);
+        if settings.tail {
+            cut_after(&mut copy, end_beat);
+        }
         if let Some(track) = solo {
             solo_only(&mut copy.tracks, track);
         }
@@ -394,7 +460,7 @@ impl Offline {
             let rendered = Arc::clone(&rendered);
             thread::Builder::new()
                 .name("prowave-offline-bounce".into())
-                .spawn(move || render(copy, sample_rate, total, &rendered, &cancel))
+                .spawn(move || render(copy, sample_rate, total, settings.tail, &rendered, &cancel))
                 .map_err(|e| format!("cannot start the bounce: {e}"))?
         };
         Ok(Self {
@@ -405,6 +471,7 @@ impl Offline {
             end_beat,
             path,
             sample_rate,
+            output: settings.output,
             placeable: false,
             stage: Stage::Rendering(thread),
         })
@@ -427,15 +494,11 @@ impl Offline {
                     } else {
                         let path = self.path.clone();
                         let rate = self.sample_rate;
+                        let output = self.output;
                         match thread::Builder::new()
                             .name("prowave-bounce-write".into())
-                            .spawn(move || {
-                                if is_flac(&path) {
-                                    write_flac(&path, &samples, rate)
-                                } else {
-                                    write_wav(&path, &samples, rate)
-                                }
-                            }) {
+                            .spawn(move || output.write(&path, samples, rate))
+                        {
                             Ok(writer) => Stage::Writing(writer),
                             Err(e) => Stage::Done(Err(format!("cannot write the bounce: {e}"))),
                         }
@@ -448,7 +511,8 @@ impl Offline {
             Stage::Writing(thread) if !thread.is_finished() => Stage::Writing(thread),
             Stage::Writing(thread) => Stage::Done(match thread.join() {
                 Ok(Ok(())) => Ok(Some(Finished {
-                    path: self.path.clone(),
+                    // Of a split pair, the left file.
+                    path: self.output.paths(&self.path).swap_remove(0),
                     placeable: self.placeable,
                 })),
                 Ok(Err(e)) => Err(format!("{}: {e}", self.path.display())),
@@ -525,7 +589,12 @@ pub(crate) fn offline_mix(
 ) -> Result<Option<Vec<f32>>, String> {
     play_once(&mut copy, start_beat);
     let total = frames_between(&copy, start_beat, end_beat, sample_rate);
-    render(copy, sample_rate, total, rendered, cancel)
+    let mix = render(copy, sample_rate, total, false, rendered, cancel)?;
+    // As heard: the output stops at full scale.
+    Ok(mix.map(|mut mix| {
+        mix.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
+        mix
+    }))
 }
 
 /// How many frames the bounce from `start_beat` to `end_beat` is at `sample_rate`, by the tempo map
@@ -536,18 +605,21 @@ fn frames_between(project: &Project, start_beat: f64, end_beat: f64, sample_rate
     (seconds * f64::from(sample_rate)).round().max(0.0) as u64
 }
 
-/// Renders `project` (a bounce's copy, its transport at the start) for `total` frames and returns
-/// the interleaved stereo frames, or `None` when `cancel` was set. Runs on the bounce's own thread.
+/// Renders `project` (a bounce's copy, its transport at the start) for `total` frames, and with
+/// `tail` on until it is silent. Returns the interleaved stereo frames, not clipped at full scale,
+/// or `None` when `cancel` was set. Runs on the bounce's own thread.
 fn render(
     mut project: Project,
     sample_rate: u32,
     total: u64,
+    tail: bool,
     rendered: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<Option<Vec<f32>>, String> {
     // The live engine plays the loaded plug-ins meanwhile: this one gets copies.
     let _own_plugins = crate::hosted_plugins::private_instances();
-    let engine = Engine::offline(sample_rate).map_err(|e| e.to_string())?;
+    let mut engine = Engine::offline(sample_rate).map_err(|e| e.to_string())?;
+    engine.keep_overs();
     let mut sync = EngineSync::new(engine, &project);
     let mut block = vec![0f32; RENDER_BLOCK * 2];
     // Everything the engine needs is applied while the transport stands still.
@@ -572,6 +644,22 @@ fn render(
         samples.extend_from_slice(out);
         done += frames as u64;
         rendered.store(done, Ordering::Relaxed);
+    }
+    if tail {
+        let mut tail = Tail::new(sample_rate);
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            sync.engine
+                .render_offline(&mut block)
+                .map_err(|e| e.to_string())?;
+            samples.extend_from_slice(&block);
+            if !tail.goes_on(&block) {
+                break;
+            }
+        }
+        samples.truncate((total + tail.kept_frames()) as usize * 2);
     }
     Ok(Some(samples))
 }
@@ -601,190 +689,6 @@ fn settle(
         thread::sleep(SETTLE_STEP);
     }
     Ok(true)
-}
-
-/// The real-time bounce: the song plays through the sound card, and the engine hands over what
-/// is heard (`Command::SetCapture`).
-pub struct RealTime {
-    /// Gathers the engine's frames; returns them when stopped.
-    collector: Option<JoinHandle<Vec<f32>>>,
-    stop: Arc<AtomicBool>,
-    /// Frames the engine's ring had no room for, shared with the engine.
-    dropped: Arc<AtomicU64>,
-    target: Target,
-    pub start_beat: f64,
-    pub end_beat: f64,
-    /// The playhead's place, the cycle, the metronome and the solos before the bounce, put
-    /// back when it ends.
-    was_at: f64,
-    was_cycle: bool,
-    was_metronome: bool,
-    /// Each track's name and solo state before a track bounce (empty for a project bounce).
-    was_solos: Vec<(String, bool)>,
-    path: PathBuf,
-    sample_rate: u32,
-}
-
-impl RealTime {
-    fn begin(
-        engine: &mut Engine,
-        project: &mut Project,
-        start_beat: f64,
-        end_beat: f64,
-        path: PathBuf,
-        target: Target,
-        solo: Option<usize>,
-    ) -> Result<Self, String> {
-        let (frames, received) = RingBuffer::<[f32; 2]>::new(RING_FRAMES);
-        let stop = Arc::new(AtomicBool::new(false));
-        let dropped = Arc::new(AtomicU64::new(0));
-        let collector = {
-            let stop = stop.clone();
-            thread::Builder::new()
-                .name("prowave-bounce".into())
-                .spawn(move || collect(received, &stop))
-                .map_err(|e| format!("cannot start the bounce: {e}"))?
-        };
-        let sink = CaptureSink {
-            frames,
-            dropped: dropped.clone(),
-        };
-        if !engine.send(Command::SetCapture(Some(sink))) {
-            stop.store(true, Ordering::Release);
-            let _ = collector.join();
-            return Err("the engine is busy; try the bounce again".to_string());
-        }
-        let was_solos = match solo {
-            Some(track) => solo_only(&mut project.tracks, track),
-            None => Vec::new(),
-        };
-        let bounce = Self {
-            collector: Some(collector),
-            stop,
-            dropped,
-            target,
-            start_beat,
-            end_beat,
-            was_at: project.position_beats,
-            was_cycle: project.cycle,
-            was_metronome: project.metronome,
-            was_solos,
-            path,
-            sample_rate: engine.sample_rate(),
-        };
-        // A bounce plays once through, from its start, without the metronome's clicks (they
-        // are mixed before the master fader, so they would be in the file).
-        bounce.take_transport(project);
-        Ok(bounce)
-    }
-
-    /// Takes the transport for the bounce: no cycle, no metronome, playing from the start.
-    fn take_transport(&self, project: &mut Project) {
-        project.cycle = false;
-        project.metronome = false;
-        project.position_beats = self.start_beat;
-        project.playing = true;
-    }
-
-    /// Puts the transport back the way it was before the bounce.
-    fn restore_transport(&self, project: &mut Project) {
-        project.playing = false;
-        project.cycle = self.was_cycle;
-        project.metronome = self.was_metronome;
-        project.position_beats = self.was_at;
-        restore_solos(&mut project.tracks, &self.was_solos);
-    }
-
-    /// Whether the bounce is still running: the transport plays and has not reached the end.
-    pub fn poll(&self, project: &Project) -> bool {
-        project.playing && project.position_beats < self.end_beat
-    }
-
-    /// The share of the section that has been played, 0 to 1.
-    pub fn progress(&self, project: &Project) -> f32 {
-        let span = self.end_beat - self.start_beat;
-        if span <= 0.0 {
-            return 1.0;
-        }
-        (((project.position_beats - self.start_beat) / span) as f32).clamp(0.0, 1.0)
-    }
-
-    /// Stops the bounce and puts the transport back. With `reached_end`, the frames gathered
-    /// are written to the file; without it (the user stopped) nothing is written.
-    ///
-    /// Errors (no file is written): the engine did not take the stop command, the capture ring
-    /// lost frames, or the track being bounced changed while it ran.
-    fn finish(
-        mut self,
-        engine: &mut Engine,
-        project: &mut Project,
-        reached_end: bool,
-    ) -> Result<Option<Finished>, String> {
-        let stopped = engine.send(Command::SetCapture(None));
-        self.restore_transport(project);
-        self.stop.store(true, Ordering::Release);
-        let samples = match self.collector.take().map(JoinHandle::join) {
-            Some(Ok(samples)) => samples,
-            Some(Err(_)) => return Err("the bounce stopped unexpectedly".to_string()),
-            None => Vec::new(),
-        };
-        if !reached_end {
-            return Ok(None);
-        }
-        if !stopped {
-            return Err("the engine did not stop the bounce; no file was written".to_string());
-        }
-        let lost = self.dropped.load(Ordering::Relaxed);
-        if lost > 0 {
-            return Err(format!(
-                "the bounce lost {lost} frames while the app was busy, so no file was written; bounce again"
-            ));
-        }
-        let placeable = self.target.still_there(project);
-        if matches!(self.target, Target::Track { .. }) && !placeable {
-            return Err(
-                "the track changed during the bounce, so no file was written; bounce again"
-                    .to_string(),
-            );
-        }
-        let written = if is_flac(&self.path) {
-            write_flac(&self.path, &samples, self.sample_rate)
-        } else {
-            write_wav(&self.path, &samples, self.sample_rate)
-        };
-        written.map_err(|e| format!("{}: {e}", self.path.display()))?;
-        Ok(Some(Finished {
-            path: self.path.clone(),
-            placeable,
-        }))
-    }
-}
-
-impl Drop for RealTime {
-    /// A bounce that is dropped without `finish` still stops its collector thread.
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.collector.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-/// Gathers the frames the engine writes until `stop` is set (every frame written before the
-/// stop is read: the stop flag is read before each drain).
-fn collect(mut received: Consumer<[f32; 2]>, stop: &AtomicBool) -> Vec<f32> {
-    let mut samples = Vec::new();
-    loop {
-        let stopping = stop.load(Ordering::Acquire);
-        while let Ok(frame) = received.pop() {
-            samples.push(frame[0]);
-            samples.push(frame[1]);
-        }
-        if stopping {
-            return samples;
-        }
-        thread::sleep(COLLECT_EVERY);
-    }
 }
 
 /// Solos `track` and mutes the solo of every other track. Returns each track's name and solo
@@ -841,6 +745,7 @@ pub fn free_path(dir: &Path, stem: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use rtrb::RingBuffer;
 
     /// A bounce with no engine behind it: its state maths is what the tests check.
     fn bounced(start_beat: f64, end_beat: f64) -> RealTime {
@@ -857,6 +762,7 @@ mod tests {
             was_solos: Vec::new(),
             path: PathBuf::from("bounce.wav"),
             sample_rate: 48_000,
+            output: Output::for_path(Path::new("bounce.wav")),
         }
     }
 
@@ -1208,7 +1114,7 @@ mod tests {
         let copy = p.clone();
         let cancel = AtomicBool::new(false);
         let rendered = AtomicU64::new(0);
-        render(copy, OFFLINE_RATE, total, &rendered, &cancel)
+        render(copy, OFFLINE_RATE, total, false, &rendered, &cancel)
             .expect("the render works")
             .expect("it was not cancelled")
     }
@@ -1251,7 +1157,7 @@ mod tests {
         let total = frames_between(&p, 0.0, 2.0, OFFLINE_RATE);
         let cancel = AtomicBool::new(true);
         let rendered = AtomicU64::new(0);
-        let out = render(p.clone(), OFFLINE_RATE, total, &rendered, &cancel);
+        let out = render(p.clone(), OFFLINE_RATE, total, false, &rendered, &cancel);
         assert!(matches!(out, Ok(None)), "cancelled before any frame");
         assert_eq!(rendered.load(Ordering::Relaxed), 0);
     }

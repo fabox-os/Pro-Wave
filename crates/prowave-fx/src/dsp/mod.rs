@@ -3,6 +3,7 @@ mod biquad;
 mod delay;
 mod fft;
 mod halfband;
+pub mod kernels;
 mod level;
 mod lfo;
 mod pitch;

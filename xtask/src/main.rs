@@ -6,6 +6,8 @@
 //! - `rt-check`: the no-allocation tests for the audio thread (debug build, assert_no_alloc)
 //! - `bench`: release build checked against the lightweight targets (startup, memory, binary
 //!   size, 24-track DSP load); see bench.rs
+//! - `dsp-bench`: release timings of the engine rendering 16 tracks and of the DSP loops that
+//!   use SIMD; compare two builds on the same idle machine
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
 mod status;
@@ -132,6 +134,28 @@ fn wasm_steps() -> Vec<Step<'static>> {
             )
         })
         .collect()
+}
+
+fn dsp_bench_steps() -> Vec<Step<'static>> {
+    let example = |name, example| {
+        step(
+            name,
+            "cargo",
+            &[
+                "run",
+                "--release",
+                "-q",
+                "-p",
+                "prowave-engine",
+                "--example",
+                example,
+            ],
+        )
+    };
+    vec![
+        example("engine render", "dsp_bench"),
+        example("DSP kernels", "kernel_bench"),
+    ]
 }
 
 fn rt_step() -> Step<'static> {
@@ -264,6 +288,7 @@ fn main() -> ExitCode {
         "wasm-check" => wasm_steps().iter().all(run),
         "rt-check" => run(&rt_step()),
         "bench" => bench::bench(&root()),
+        "dsp-bench" => dsp_bench_steps().iter().all(run),
         "status" => match status::run(&root()) {
             Ok(()) => true,
             Err(e) => {
@@ -272,7 +297,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|status>");
+            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|status>");
             false
         }
     };

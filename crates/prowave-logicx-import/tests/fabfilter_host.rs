@@ -59,6 +59,7 @@ fn the_project_state_loads_into_pro_q_4() {
         name: "Pro-Q 4".to_string(),
         vendor: "FabFilter".to_string(),
         path: Default::default(),
+        instrument: false,
     };
     let fresh =
         prowave_plugin_host::load(&info, 48_000.0, 512).expect("Pro-Q 4 loads: is it installed?");

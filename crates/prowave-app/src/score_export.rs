@@ -3,7 +3,8 @@
 //! print or edit them.
 //!
 //! One `<part>` per track that has notes. Notes are split at bar lines and tied across them,
-//! rests fill the gaps, and notes that start together are written as chords. Durations are exact
+//! rests fill the gaps, notes that start and end together are written as chords, and notes that
+//! overlap otherwise are written in further voices. Durations are exact
 //! in ticks (`divisions` per quarter note); the display-only `<type>` is left out.
 
 use crate::model::{Project, Track};
@@ -163,11 +164,11 @@ fn time_signature(measure: &Measure) -> String {
 /// A measure's contents: the notes that sound in it, split at its ends and tied, with rests
 /// filling what is left.
 fn write_measure(out: &mut String, notes: &[(i64, i64, u8)], measure: &Measure) {
-    let first = notes.partition_point(|n| n.1 <= measure.start);
+    // The notes are in the order they start, not the order they end.
     let last = notes.partition_point(|n| n.0 < measure.end);
-    // (start in the measure, end in the measure, the note's own start and end, pitch)
-    let mut segments: Vec<(i64, i64, i64, i64, u8)> = notes[first..last]
+    let mut segments: Vec<Segment> = notes[..last]
         .iter()
+        .filter(|n| n.1 > measure.start)
         .map(|&(start, end, pitch)| {
             (
                 start.max(measure.start) - measure.start,
@@ -178,45 +179,67 @@ fn write_measure(out: &mut String, notes: &[(i64, i64, u8)], measure: &Measure) 
             )
         })
         .collect();
-    // Chords: notes that start together. The last note of a chord is the one that moves time
-    // on in MusicXML, so the shortest go first.
+    // A chord is notes that start and end together. Notes that overlap otherwise go to further
+    // voices, so that none is lost.
     segments.sort_by_key(|s| (s.0, s.1, s.4));
-    let mut at = 0i64;
-    let mut k = 0usize;
-    while k < segments.len() {
-        let onset = segments[k].0;
-        let mut group = Vec::new();
-        while k < segments.len() && segments[k].0 == onset {
-            group.push(segments[k]);
-            k += 1;
+    let length = measure.end - measure.start;
+    // Each voice: how far it is filled, and its chords.
+    let mut voices: Vec<(i64, Vec<&[Segment]>)> = Vec::new();
+    for chord in segments.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let (onset, end) = (chord[0].0, chord[0].1.max(chord[0].0 + 1));
+        match voices.iter_mut().find(|(filled, _)| *filled <= onset) {
+            Some((filled, chords)) => {
+                *filled = end;
+                chords.push(chord);
+            }
+            None => voices.push((end, vec![chord])),
         }
-        if onset < at {
-            // It starts before the note that sounds now: it is dropped rather than summed.
-            continue;
-        }
-        if onset > at {
-            write_rest(out, onset - at);
-            at = onset;
-        }
-        // A chord lasts as long as its longest note.
-        let longest = group.iter().map(|g| g.1).max().unwrap_or(onset);
-        let length = (longest - onset).max(1);
-        for (i, &(_, end, start, abs_end, pitch)) in group.iter().enumerate() {
-            let duration = end.max(onset + 1) - onset;
-            write_note(
-                out,
-                pitch,
-                duration,
-                i > 0,
-                start < measure.start,
-                abs_end > measure.end,
-            );
-        }
-        at += length;
     }
-    let left = (measure.end - measure.start) - at;
-    if left > 0 {
-        write_rest(out, left);
+    if voices.is_empty() {
+        write_rest(out, length);
+    }
+    for (number, (_, chords)) in voices.iter().enumerate() {
+        let voice = number + 1;
+        if number > 0 {
+            let _ = writeln!(out, "      <backup><duration>{length}</duration></backup>");
+        }
+        let mut at = 0i64;
+        for chord in chords {
+            let onset = chord[0].0;
+            if onset > at {
+                skip(out, onset - at, voice);
+            }
+            let duration = chord[0].1.max(onset + 1) - onset;
+            for (i, &(_, _, start, abs_end, pitch)) in chord.iter().enumerate() {
+                write_note(
+                    out,
+                    pitch,
+                    (voice, duration),
+                    i > 0,
+                    start < measure.start,
+                    abs_end > measure.end,
+                );
+            }
+            at = onset + duration;
+        }
+        if length > at {
+            skip(out, length - at, voice);
+        }
+    }
+}
+
+/// (start in the measure, end in the measure, the note's own start and end, pitch)
+type Segment = (i64, i64, i64, i64, u8);
+
+/// Time without notes: a rest in the first voice, unwritten in the others.
+fn skip(out: &mut String, duration: i64, voice: usize) {
+    if voice == 1 {
+        write_rest(out, duration);
+    } else {
+        let _ = writeln!(
+            out,
+            "      <forward><duration>{duration}</duration><voice>{voice}</voice></forward>"
+        );
     }
 }
 
@@ -230,7 +253,7 @@ fn write_rest(out: &mut String, duration: i64) {
 fn write_note(
     out: &mut String,
     pitch: u8,
-    duration: i64,
+    (voice, duration): (usize, i64),
     chord: bool,
     tie_stop: bool,
     tie_start: bool,
@@ -261,7 +284,7 @@ fn write_note(
     };
     let _ = writeln!(
         out,
-        "      <note>{chord}<pitch><step>{step}</step>{alter}<octave>{octave}</octave></pitch><duration>{duration}</duration><voice>1</voice>{ties}{notations}</note>",
+        "      <note>{chord}<pitch><step>{step}</step>{alter}<octave>{octave}</octave></pitch><duration>{duration}</duration>{ties}<voice>{voice}</voice>{notations}</note>",
         chord = if chord { "<chord/>" } else { "" },
     );
 }
@@ -359,6 +382,58 @@ mod tests {
         assert!(xml.contains("<fifths>-6</fifths>"), "{xml}");
         assert!(xml.contains("<alter>1</alter>"), "C sharp: {xml}");
         assert!(score_xml(&Project::empty()).is_err());
+    }
+
+    #[test]
+    fn overlapping_notes_go_to_further_voices_and_none_is_lost() {
+        // A long C, an E held shorter from the same start, and a G that begins inside both.
+        let project = with_notes(vec![
+            note(0.0, 3.0, 60),
+            note(0.0, 1.0, 64),
+            note(0.5, 1.0, 67),
+        ]);
+        let xml = score(&project);
+        assert_eq!(xml.matches("<pitch>").count(), 3, "{xml}");
+        assert!(xml.contains("<voice>2</voice>") && xml.contains("<voice>3</voice>"));
+        // Two returns to the start of the bar, none of them as a chord of unequal notes.
+        assert_eq!(
+            xml.matches("<backup><duration>1920</duration></backup>")
+                .count(),
+            2
+        );
+        assert!(!xml.contains("<chord/>"), "{xml}");
+    }
+
+    #[test]
+    fn our_own_reader_gets_every_overlapping_note_back() {
+        let notes = [
+            (0.0, 3.0, 60),
+            (0.0, 1.0, 64),
+            (0.5, 1.0, 67),
+            (3.5, 1.0, 72),
+            (3.75, 0.25, 48),
+        ];
+        let project = with_notes(notes.iter().map(|n| note(n.0, n.1, n.2)).collect());
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("overlaps.musicxml");
+        export(&project, &path).unwrap_or_else(|e| panic!("{e}"));
+        let mut read = Project::empty();
+        crate::score_import::import_musicxml(&mut read, &path).unwrap_or_else(|e| panic!("{e}"));
+        let mut back: Vec<(f32, f32, u8)> = read
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .flat_map(|r| {
+                let origin = read.region_start_beats(r) as f32;
+                r.notes
+                    .iter()
+                    .map(move |n| (origin + n.start, n.len, n.pitch))
+            })
+            .collect();
+        back.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        let mut wrote = notes.map(|n| (n.0, n.1, n.2)).to_vec();
+        wrote.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        assert_eq!(back, wrote);
     }
 
     #[test]
