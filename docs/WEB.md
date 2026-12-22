@@ -44,6 +44,7 @@ The engine runs on one thread there, and a page has no access to most of the sys
 
 - no recording, and no MIDI keyboards or controllers
 - no third-party plug-ins
+- no project signature (File > Project Signature is greyed)
 - no file dialogs: bounce, export, MIDI, MusicXML and Logic imports, loading samples from disk
   and the other commands that choose a file say so and do nothing
 - no update check, and no control by other programs

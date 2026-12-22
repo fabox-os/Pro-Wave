@@ -414,6 +414,8 @@ mod tests {
     #[test]
     fn the_search_finds_by_name_section_and_key() {
         let ctx = Context::default();
+        // Key names need the fonts on macOS, which exist after a first frame.
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         let map = Keymap::default();
         let ids = |needle: &str| -> Vec<&str> {
             listed(&ctx, &map, needle)

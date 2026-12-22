@@ -170,6 +170,7 @@ fn rt_step() -> Step<'static> {
         &[
             "test",
             "--workspace",
+            "--no-fail-fast",
             "--",
             "does_not_allocate",
             "--nocapture",
@@ -195,7 +196,7 @@ fn check() -> bool {
         step(
             "test",
             "cargo",
-            &["test", "--workspace", "--", "--nocapture"],
+            &["test", "--workspace", "--no-fail-fast", "--", "--nocapture"],
         ),
         rt_step(),
     ];

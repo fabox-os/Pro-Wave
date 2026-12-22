@@ -358,6 +358,7 @@ fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     state.dialog = (!close && !modal.should_close()).then_some(prefs);
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| {
