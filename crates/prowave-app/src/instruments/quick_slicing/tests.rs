@@ -43,11 +43,11 @@ fn slices_go_onto_this_pad_and_the_next_ones_and_play() {
     assert_eq!(part(&kit, 1), (0, 16_000));
     assert_eq!(part(&kit, 2), (16_000, 32_000));
     assert_eq!(part(&kit, 3), (32_000, 0), "the end of the file is 0");
-    for pad in 1..4 {
-        let q = kit.pads[pad].quick().expect("a Quick Sampler");
+    for (pad, made) in kit.pads.iter().enumerate().take(4).skip(1) {
+        let q = made.quick().expect("a Quick Sampler");
         assert_eq!((q.mode, q.root), (QuickMode::OneShot, key_of(pad)));
         assert!(q.slices.is_empty());
-        let sampler = kit.pads[pad].sampler.as_ref().expect("its sampler");
+        let sampler = made.sampler.as_ref().expect("its sampler");
         assert!(sampler.settings.filter.on, "with the filter");
     }
     assert_eq!(kit.pads[4].sample(), None);
