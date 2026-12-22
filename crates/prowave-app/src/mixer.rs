@@ -359,13 +359,15 @@ fn eq_thumb(
 }
 
 /// What a fader or knob did this frame.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct Moved {
     /// The new value, when it was dragged or double-clicked.
     value: Option<f32>,
     /// The gesture began / ended (a double click is both).
     started: bool,
     stopped: bool,
+    /// What egui saw of the control, for its right-click menu.
+    response: Option<egui::Response>,
 }
 
 /// The pan knob at `c` showing `value` (-1..1); drag it, or double-click for the centre. Not
@@ -385,8 +387,14 @@ fn pan_knob(
     let mut out = Moved::default();
     // The value the knob is dragged to, when it is being dragged.
     let mut dragging = None;
+    let sense = if editable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let resp = ui.interact(r, id, sense);
+    out.response = Some(resp.clone());
     if editable {
-        let resp = ui.interact(r, id, Sense::click_and_drag());
         if resp.dragged() {
             out.value = Some((value - resp.drag_delta().y * 0.01).clamp(-1.0, 1.0));
         }
@@ -1776,7 +1784,19 @@ pub fn channel_strip(
             let editable = crate::automation::editable(t, AutoTarget::Pan);
             // The Inspector's knob also prints its value over its face while it is dragged.
             let in_knob = name_style == NameStyle::Plain;
-            let m = pan_knob(ui, g, pan_c, id(ns, (key, "pan")), shown, editable, in_knob);
+            let knob_id = id(ns, (key, "pan"));
+            let width = t.stereo_width;
+            // The ring of Stereo Pan lies under the knob, which wins where they overlap.
+            let new_width =
+                width.and_then(|w| crate::pan_puck::width_ring(ui, g, pan_c, knob_id, shown, w));
+            let m = pan_knob(ui, g, pan_c, knob_id, shown, editable, in_knob);
+            if let Some(w) = new_width {
+                p.tracks[i].stereo_width = Some(w);
+            }
+            let knob = m.response.as_ref();
+            if let Some(mode) = knob.and_then(|r| crate::pan_puck::mode_menu(r, width)) {
+                p.tracks[i].stereo_width = mode;
+            }
             if let Some(value) = m.value {
                 let delta = value - shown;
                 crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);

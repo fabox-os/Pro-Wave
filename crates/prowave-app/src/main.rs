@@ -124,6 +124,7 @@ mod native_popup;
 mod new_track_dialog;
 mod note_edit;
 mod page_setup;
+mod pan_puck;
 mod patches;
 mod pattern;
 mod pdc;

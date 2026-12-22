@@ -2355,6 +2355,7 @@ pub(crate) mod tests {
         ];
         p.tracks[1].auto.mode = AutoMode::Touch;
         p.tracks[1].auto.trim = true;
+        p.tracks[1].stereo_width = Some(-0.5);
         p.tracks[1].auto.set_point(AutoTarget::Volume, 4.0, -12.0);
         p.tracks[1].auto.set_point(AutoTarget::Volume, 1.0, -3.0);
         p.tracks[1].auto.set_point(AutoTarget::Pan, 2.0, 0.5);
@@ -2377,6 +2378,7 @@ pub(crate) mod tests {
         assert_eq!(t.sends, p.tracks[1].sends);
         assert_eq!(t.auto.mode, AutoMode::Touch);
         assert!(t.auto.trim);
+        assert_eq!(t.stereo_width, Some(-0.5));
         assert_eq!(t.auto.volume.len(), 2);
         assert_eq!(
             (

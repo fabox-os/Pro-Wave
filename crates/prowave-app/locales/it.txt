@@ -1751,3 +1751,6 @@ Instrument = Strumento
 The plug-in stopped working. The track is silent. = Il plug-in ha smesso di funzionare. La traccia è muta.
 Trim = Trim
 Shift-drag a diamond for two curve handles = Maiuscole-trascina un rombo per due maniglie di curva
+Balance = Bilanciamento
+Stereo Pan = Pan stereo
+Stereo width {} = Ampiezza stereo {}

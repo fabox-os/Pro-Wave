@@ -1803,3 +1803,6 @@ Instrument = Instrument
 The plug-in stopped working. The track is silent. = Pluginen sluttet å virke. Sporet er stille.
 Trim = Trim
 Shift-drag a diamond for two curve handles = Skift-dra en rombe for to kurvehåndtak
+Balance = Balanse
+Stereo Pan = Stereopanorering
+Stereo width {} = Stereobredde {}

@@ -1803,3 +1803,6 @@ Instrument = Soitin
 The plug-in stopped working. The track is silent. = Liitännäinen lakkasi toimimasta. Raita on hiljaa.
 Trim = Trim
 Shift-drag a diamond for two curve handles = Vaihto-raahaus vinoneliöstä tekee kaksi käyräkahvaa
+Balance = Balanssi
+Stereo Pan = Stereopanorointi
+Stereo width {} = Stereoleveys {}

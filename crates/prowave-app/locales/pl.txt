@@ -1803,3 +1803,6 @@ Instrument = Instrument
 The plug-in stopped working. The track is silent. = Wtyczka przestała działać. Ścieżka milczy.
 Trim = Trim
 Shift-drag a diamond for two curve handles = Przeciągnij romb z Shiftem, aby uzyskać dwa uchwyty krzywej
+Balance = Balans
+Stereo Pan = Panorama stereo
+Stereo width {} = Szerokość stereo {}

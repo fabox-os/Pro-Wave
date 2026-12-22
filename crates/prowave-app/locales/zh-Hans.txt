@@ -1803,3 +1803,6 @@ Instrument = 乐器
 The plug-in stopped working. The track is silent. = 插件已停止工作。此轨道没有声音。
 Trim = 微调
 Shift-drag a diamond for two curve handles = 按住 Shift 拖动菱形可生成两个曲线手柄
+Balance = 平衡
+Stereo Pan = 立体声声像
+Stereo width {} = 立体声宽度 {}
