@@ -15,6 +15,7 @@ pub mod breakwater;
 pub mod capstone;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+#[cfg(not(target_arch = "wasm32"))]
 mod capture_config;
 mod clock;
 mod convolver;
@@ -40,6 +41,8 @@ pub mod kestrel_eq;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
 mod lookout;
+#[cfg(not(target_arch = "wasm32"))]
+mod loopback;
 #[cfg(not(target_arch = "wasm32"))]
 mod mapped;
 pub mod mastering;
@@ -115,6 +118,8 @@ pub use crate::lookout::{
     ink, lookout, Canvas, Fft, InkSettings, LookoutMap, PitchScale, INK_FFT, INK_HOP,
     MAX_INK_SECONDS,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::loopback::{measure_loopback, LoopbackError, Measurement};
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{
     full_frame, quarter_frame_data, rate_code, rate_of_code, MtcDecoder, MtcEvent, MtcGenerator,

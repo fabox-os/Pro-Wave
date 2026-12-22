@@ -203,7 +203,7 @@ pub fn output_devices() -> Vec<OutputDevice> {
 }
 
 /// The default audio system's output device with this id, if it is still there.
-fn find_output(id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_output(id: &str) -> Option<cpal::Device> {
     let host = cpal::default_host();
     host.output_devices()
         .ok()?

@@ -630,7 +630,7 @@ pub fn input_devices() -> Vec<InputInfo> {
 }
 
 /// `id`'s device, else the default input, with the audio system it belongs to.
-fn find_device(id: Option<&str>) -> Option<cpal::Device> {
+pub(crate) fn find_device(id: Option<&str>) -> Option<cpal::Device> {
     let hosts = hosts();
     if let Some(wanted) = id {
         for host in &hosts {

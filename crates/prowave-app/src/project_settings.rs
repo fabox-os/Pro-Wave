@@ -76,6 +76,7 @@ const MAX_NAME_CHARS: usize = 128;
 /// Draws the window when a tab is chosen. A change bumps nothing itself: the settings are read
 /// by the engine sync on the next frame.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    crate::recording_delay::window(ctx, p, s);
     let Some(mut tab) = s.settings_tab else {
         s.audio_tab_open = false;
         return;
@@ -250,6 +251,10 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
                     s.low_latency.save();
                 }
             });
+            ui.end_row();
+
+            row_label(ui, tr("Recording Delay"));
+            crate::recording_delay::row(ui, s);
             ui.end_row();
 
             row_label(ui, tr("Resulting Latency"));

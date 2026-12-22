@@ -157,6 +157,7 @@ mod punch;
 mod quick_access;
 mod recent_files;
 mod recorder;
+mod recording_delay;
 mod redraw;
 mod region_automation;
 mod region_edit;
@@ -325,6 +326,7 @@ pub struct UiState {
     pub audio_prefs: audio_prefs::AudioPrefs,
     /// Low Latency Mode, as the control bar and Project Settings set it.
     pub low_latency: low_latency::LowLatency,
+    pub recording_delay: recording_delay::RecordingDelay,
     /// The controller of Mix > Automation Quick Access.
     pub(crate) quick_access: quick_access::QuickAccess,
     /// A new output choice from Project Settings > Audio, carried out by `App` after the window.
@@ -530,6 +532,7 @@ impl UiState {
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
             low_latency: low_latency::LowLatency::default(),
+            recording_delay: recording_delay::RecordingDelay::default(),
             quick_access: quick_access::QuickAccess::default(),
             audio_request: None,
             audio_devices: Vec::new(),
@@ -1535,6 +1538,11 @@ impl App {
             .as_mut()
             .map_or(0, |sync| sync.engine.state().output_latency_us)
             .saturating_add(pdc_us);
+        let rate = self
+            .sync
+            .as_ref()
+            .map_or(48_000, |s| s.engine.sample_rate());
+        let latency_us = self.ui.recording_delay.compensation_us(latency_us, rate);
         let s = &mut self.ui;
         match s
             .audio_rec
@@ -2557,6 +2565,7 @@ fn main() -> eframe::Result {
                 ui: UiState {
                     audio_prefs: prefs,
                     low_latency: low_latency::LowLatency::load(),
+                    recording_delay: recording_delay::RecordingDelay::load(),
                     quick_access: quick_access::QuickAccess::load(),
                     ..UiState::new()
                 },
