@@ -1,4 +1,4 @@
-1163 crates/prowave-app/src/audio_rec.rs
+1130 crates/prowave-app/src/audio_rec.rs
 727 crates/prowave-app/src/automation.rs
 682 crates/prowave-app/src/bounce.rs
 689 crates/prowave-app/src/capstone_ui.rs
