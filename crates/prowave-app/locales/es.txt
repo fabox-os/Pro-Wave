@@ -1779,3 +1779,6 @@ All Controllers = Todos los controladores
 Click to add or select a note, right-click a note to delete it = Clic para añadir o seleccionar una nota, clic derecho para borrarla
 Add a note at the playhead = Añadir una nota en el cabezal
 Select a MIDI region first = Selecciona primero un pasaje MIDI
+Step Editor = Editor de pasos
+Add Lane = Añadir línea
+Click or drag to set a step, right-click to clear it = Haz clic o arrastra para fijar un paso, clic derecho para borrarlo

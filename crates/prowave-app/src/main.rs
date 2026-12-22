@@ -188,6 +188,7 @@ mod stack_dialog;
 mod start_screen;
 mod stem_splitter;
 mod step_editor;
+mod step_lanes;
 mod step_pane;
 mod swell;
 mod sync_menu;
@@ -437,6 +438,7 @@ pub struct UiState {
 
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
+    pub step_lanes: step_lanes::StepLanes,
     /// What the View menu shows of the Tracks area.
     pub view: view_options::ViewOptions,
     pub chords: chord_track::ChordTrack,
@@ -575,6 +577,7 @@ impl UiState {
             ripple: ripplegrid::RippleState::default(),
 
             show_colors: false,
+            step_lanes: Default::default(),
             view: view_options::ViewOptions::default(),
             chords: chord_track::ChordTrack::default(),
             arrangement: arrangement_track::ArrangementTrack::default(),

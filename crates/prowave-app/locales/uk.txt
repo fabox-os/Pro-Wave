@@ -1779,3 +1779,6 @@ All Controllers = Усі контролери
 Click to add or select a note, right-click a note to delete it = Клацніть, щоб додати або вибрати ноту; правою кнопкою, щоб видалити
 Add a note at the playhead = Додати ноту в позиції відтворення
 Select a MIDI region first = Спочатку виберіть MIDI-регіон
+Step Editor = Покроковий редактор
+Add Lane = Додати смугу
+Click or drag to set a step, right-click to clear it = Клацніть або перетягніть, щоб задати крок; правою кнопкою — очистити

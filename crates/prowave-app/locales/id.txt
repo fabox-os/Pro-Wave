@@ -1779,3 +1779,6 @@ All Controllers = Semua pengontrol
 Click to add or select a note, right-click a note to delete it = Klik untuk menambah atau memilih not, klik kanan untuk menghapus
 Add a note at the playhead = Tambahkan not di playhead
 Select a MIDI region first = Pilih region MIDI terlebih dahulu
+Step Editor = Editor Step
+Add Lane = Tambah jalur
+Click or drag to set a step, right-click to clear it = Klik atau seret untuk mengatur step, klik kanan untuk menghapus

@@ -1779,3 +1779,6 @@ All Controllers = Todos os controladores
 Click to add or select a note, right-click a note to delete it = Clique para adicionar ou selecionar uma nota, clique direito para excluir
 Add a note at the playhead = Adicionar uma nota no cursor de reprodução
 Select a MIDI region first = Selecione primeiro uma região MIDI
+Step Editor = Editor de passos
+Add Lane = Adicionar pista
+Click or drag to set a step, right-click to clear it = Clique ou arraste para definir um passo, clique direito para limpar

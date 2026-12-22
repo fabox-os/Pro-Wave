@@ -1779,3 +1779,6 @@ All Controllers = Alle kontrollere
 Click to add or select a note, right-click a note to delete it = Klikk for å legge til eller velge en note, høyreklikk for å slette
 Add a note at the playhead = Legg til en note ved spillehodet
 Select a MIDI region first = Velg en MIDI-region først
+Step Editor = Stegredigerer
+Add Lane = Legg til bane
+Click or drag to set a step, right-click to clear it = Klikk eller dra for å sette et steg, høyreklikk for å slette

@@ -56,6 +56,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::smart_controls::FEATURE,
     &crate::score_pane::FEATURE,
     &crate::step_pane::FEATURE,
+    &crate::step_lanes::FEATURE,
     &crate::session_player::FEATURE,
     &crate::performers::FEATURE,
     &crate::smart_tempo_pane::FEATURE,

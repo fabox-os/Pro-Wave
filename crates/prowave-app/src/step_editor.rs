@@ -111,7 +111,7 @@ pub fn is_drum_track(t: &Track) -> bool {
 
 /// The name of a pattern row: a Drum Machine's own pad (a sample pad shows its file), else a
 /// General MIDI drum on a drum track, else the note.
-fn row_label(pitch: u8, drums: bool, kit: Option<&crate::drum_kit::DrumsUse>) -> String {
+pub(crate) fn row_label(pitch: u8, drums: bool, kit: Option<&crate::drum_kit::DrumsUse>) -> String {
     if let Some(pad) = kit.and_then(|_| prowave_engine::drum_machine::pad_of(pitch)) {
         if let Some(kit) = kit {
             return kit.pad_label(pad);

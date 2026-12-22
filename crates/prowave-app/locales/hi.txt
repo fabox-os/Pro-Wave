@@ -1779,3 +1779,6 @@ All Controllers = सभी कंट्रोलर
 Click to add or select a note, right-click a note to delete it = नोट जोड़ने या चुनने के लिए क्लिक करें, हटाने के लिए राइट-क्लिक करें
 Add a note at the playhead = प्लेहेड पर एक नोट जोड़ें
 Select a MIDI region first = पहले एक MIDI रीजन चुनें
+Step Editor = स्टेप एडिटर
+Add Lane = लेन जोड़ें
+Click or drag to set a step, right-click to clear it = स्टेप सेट करने के लिए क्लिक या ड्रैग करें, हटाने के लिए राइट-क्लिक करें
