@@ -840,6 +840,8 @@ pub struct Track {
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
+    /// The Drum Kit Designer's acoustic kit, when the track plays one.
+    pub acoustic: Option<prowave_engine::drumkit::KitSettings>,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -850,12 +852,16 @@ pub struct Track {
     pub smart: Option<Box<crate::smart_layout::Layout>>,
 }
 
-/// The Sampler on a track: where its sounds come from, and its dials (see
-/// `prowave_engine::sampler::dial`).
+/// The Sampler on a track: where its sounds come from, its dials (see
+/// `prowave_engine::sampler::dial`), its filter and modulation, and the edited zones if the
+/// zone editor changed them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SamplerUse {
     pub source: crate::sampler_load::SamplerSource,
     pub params: [f32; prowave_engine::sampler::PARAMS],
+    pub settings: prowave_engine::sampler::SamplerSettings,
+    /// Groups and zones as edited; `None` plays what `source` describes.
+    pub edit: Option<std::sync::Arc<crate::instruments::mapping::Mapping>>,
 }
 
 impl SamplerUse {
@@ -864,6 +870,8 @@ impl SamplerUse {
         Self {
             source,
             params: prowave_engine::sampler::defaults(),
+            settings: Default::default(),
+            edit: None,
         }
     }
 }
@@ -964,6 +972,7 @@ impl Track {
             deepwater: None,
             synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             midi_channel: 1,
             midi_program: None,
@@ -1212,6 +1221,7 @@ impl Project {
             deepwater: None,
             synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1286,6 +1296,7 @@ impl Project {
             deepwater: None,
             synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1972,6 +1983,7 @@ impl Project {
         // A drum track: a Drummer track, a Drum Machine, or a Library drum kit.
         let drums = track.kind == TrackKind::Drummer
             || track.drums.is_some()
+            || track.acoustic.is_some()
             || track.category.is_some_and(|c| c.contains("Drum"));
         let (name, source) = if drummer {
             (

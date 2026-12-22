@@ -105,6 +105,7 @@ enum Gesture {
 pub fn is_drum_track(t: &Track) -> bool {
     t.kind == TrackKind::Drummer
         || t.drums.is_some()
+        || t.acoustic.is_some()
         || t.instrument.is_some_and(|i| i.contains("Drum"))
 }
 
@@ -1378,7 +1379,7 @@ mod tests {
         kit.pads[1].sample = Some("/kits/snap.wav".into());
         assert_eq!(row_label(37, true, Some(&kit)), "snap.wav");
         // Outside the pads it falls back to the General MIDI name, then the note.
-        assert_eq!(row_label(60, true, Some(&kit)), "C3");
+        assert_eq!(row_label(84, true, Some(&kit)), "C5");
         assert_eq!(row_label(36, true, None), "Kick");
     }
 }

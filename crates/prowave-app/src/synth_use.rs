@@ -60,6 +60,7 @@ pub fn overridden(t: &Track) -> bool {
         || t.sampler.is_some()
         || t.epiano.is_some()
         || t.soundfont.is_some()
+        || t.acoustic.is_some()
 }
 
 #[cfg(test)]

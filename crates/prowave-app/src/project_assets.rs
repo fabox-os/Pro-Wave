@@ -41,7 +41,16 @@ fn visit(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
             f(AssetKind::SoundFont, path);
         }
         if let Some(sampler) = &mut t.sampler {
-            f(AssetKind::Sampler, &mut sampler.path);
+            // A Quick Sampler's file is one sound, not an instrument with samples of its own.
+            let kind = if sampler.kind == "quick" {
+                AssetKind::DrumSample
+            } else {
+                AssetKind::Sampler
+            };
+            f(kind, &mut sampler.path);
+            for zone in sampler.mapping.iter_mut().flat_map(|m| &mut m.zones) {
+                f(AssetKind::DrumSample, &mut zone.path);
+            }
         }
         if let Some(drums) = &mut t.drums {
             for path in drums.pads.iter_mut().filter_map(|p| p.sample.as_mut()) {

@@ -31,6 +31,11 @@ struct Mix {
     pan: f32,
 }
 
+mod forget;
+mod kit;
+
+use forget::Playing;
+
 /// Mirrors what the engine has accepted. Each field changes only when `Engine::send`
 /// returns `true`, so a command rejected because the queue was full is retried on the next
 /// `sync`. `None` means nothing has been accepted yet.
@@ -61,6 +66,8 @@ pub struct EngineSync {
     samplers: Vec<Option<SamplerUse>>,
     /// Samplers being loaded off the UI thread, by track.
     sampler_jobs: std::collections::HashMap<usize, SamplerJob>,
+    /// The acoustic drum kits the tracks play, as last sent or being built (see `kit.rs`).
+    kits: kit::Kits,
     /// The Deepwater each track was last given, by track (`None`: none).
     deepwaters: Vec<Option<crate::model::DeepwaterUse>>,
     /// Deepwaters being built off the UI thread, by track.
@@ -129,6 +136,7 @@ struct DeepwaterJob {
 /// A Sampler being loaded on a background thread.
 struct SamplerJob {
     source: crate::sampler_load::SamplerSource,
+    edit: Edit,
     /// The dials it was built with.
     params: [f32; prowave_engine::sampler::PARAMS],
     rx: Option<std::sync::mpsc::Receiver<Result<prowave_engine::sampler::Sampler, String>>>,
@@ -136,6 +144,9 @@ struct SamplerJob {
     /// It could not be loaded: not tried again until the source changes.
     failed: bool,
 }
+
+/// The edited zones of a Sampler, if it has any.
+type Edit = Option<std::sync::Arc<crate::instruments::mapping::Mapping>>;
 
 /// A Space Designer response being made on a background thread. Settings that change while it
 /// runs wait in `next`; only the newest is made after it, so dragging a control does not queue
@@ -221,7 +232,7 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
 }
 
 /// The effects as a chain the audio thread can run (made here, off that thread).
-fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
+pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
     Box::new(Chain::new(
         inserts
             .iter()
@@ -747,6 +758,7 @@ impl EngineSync {
             deepwater_jobs: std::collections::HashMap::new(),
             samplers: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
+            kits: Default::default(),
             pianos: Vec::new(),
             synths: Default::default(),
             externals: Vec::new(),
@@ -928,35 +940,24 @@ impl EngineSync {
                 {
                     break;
                 }
-                // Whatever played here is replaced; it is sent again if it comes back.
-                if let Some(slot) = self.drum_kits.get_mut(i) {
-                    *slot = None;
-                }
-                self.drum_jobs.remove(&i);
-                self.forget_deepwater(i);
-                if let Some(slot) = self.samplers.get_mut(i) {
-                    *slot = None;
-                }
-                self.sampler_jobs.remove(&i);
-                if let Some(slot) = self.soundfonts.get_mut(i) {
-                    *slot = None;
-                }
-                if let Some(slot) = self.pianos.get_mut(i) {
-                    *slot = None;
-                }
+                self.forget_others(i, Playing::Synth);
                 continue;
             }
-            // A Drum Machine wins over a Sampler, an Electric Piano and a SoundFont; its sample
-            // pads are read in the background, and its pad settings move while it plays.
+            // An acoustic kit wins over everything; then a Drum Machine wins over a Sampler, an
+            // Electric Piano and a SoundFont. Its sample pads are read in the background, and
+            // its pad settings move while it plays.
+            if let Some(acoustic) = t.acoustic.as_ref().filter(|_| !external) {
+                if !self.sync_kit(i, acoustic) {
+                    break;
+                }
+                self.forget_others(i, Playing::Kit);
+                continue;
+            }
             if let Some(drums) = t.drums.as_ref().filter(|_| !external) {
                 if !self.sync_drums(i, drums) {
                     break;
                 }
-                self.synths.forget(i);
-                self.forget_deepwater(i);
-                if let Some(slot) = self.pianos.get_mut(i) {
-                    *slot = None;
-                }
+                self.forget_others(i, Playing::Drums);
                 continue;
             }
             // A Sampler wins over an Electric Piano and a SoundFont: it is loaded in the
@@ -965,21 +966,14 @@ impl EngineSync {
                 if !self.sync_deepwater(i, deep) {
                     break;
                 }
-                self.synths.forget(i);
-                if let Some(slot) = self.pianos.get_mut(i) {
-                    *slot = None;
-                }
+                self.forget_others(i, Playing::Deepwater);
                 continue;
             }
             if let Some(sampler) = t.sampler.as_ref().filter(|_| !external) {
                 if !self.sync_sampler(i, sampler) {
                     break;
                 }
-                self.synths.forget(i);
-                self.forget_deepwater(i);
-                if let Some(slot) = self.pianos.get_mut(i) {
-                    *slot = None;
-                }
+                self.forget_others(i, Playing::Sampler);
                 continue;
             }
             // The Sampler was taken away: the engine still plays it, so what the track should
@@ -992,10 +986,12 @@ impl EngineSync {
             self.drum_jobs.remove(&i);
             let deep_were = self.forget_deepwater(i);
             let synth_were = self.synths.forget(i);
+            let kit_were = self.kits.forget(i);
             let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some())
                 || drums_were
                 || deep_were
-                || synth_were;
+                || synth_were
+                || kit_were;
             self.sampler_jobs.remove(&i);
             let want = if external { None } else { t.soundfont.as_ref() };
             let want_piano = if external {
@@ -1268,6 +1264,7 @@ impl EngineSync {
         }
         if let Some(sent) = self.drum_kits[i].clone() {
             if sent.sample_pads() == want.sample_pads()
+                && sent.insert_kinds() == want.insert_kinds()
                 && sent
                     .pads
                     .iter()
@@ -1288,6 +1285,23 @@ impl EngineSync {
                         if let Some(s) = self.drum_kits[i].as_mut() {
                             s.pads[pad].settings = b.settings;
                         }
+                    }
+                    for (slot, (x, y)) in a.inserts.iter().zip(&b.inserts).enumerate() {
+                        if (x.params, x.bypass) != (y.params, y.bypass) {
+                            let cmd = Command::SetPadFx {
+                                track: i as u16,
+                                pad: pad as u8,
+                                slot: slot as u8,
+                                params: y.params,
+                                bypass: y.bypass,
+                            };
+                            if !self.send(cmd) {
+                                return false;
+                            }
+                        }
+                    }
+                    if let Some(s) = self.drum_kits[i].as_mut() {
+                        s.pads[pad].inserts.clone_from(&b.inserts);
                     }
                 }
                 return true;
@@ -1446,9 +1460,10 @@ impl EngineSync {
             self.samplers.resize(i + 1, None);
         }
         if let Some(sent) = &self.samplers[i] {
-            if sent.source == want.source {
+            if sent.source == want.source && sent.edit == want.edit {
                 self.sampler_jobs.remove(&i);
-                if sent.params != want.params {
+                let (params, settings) = (sent.params, sent.settings);
+                if params != want.params {
                     let cmd = Command::SetSamplerParams {
                         track: i as u16,
                         params: want.params,
@@ -1456,30 +1471,48 @@ impl EngineSync {
                     if !self.send(cmd) {
                         return false;
                     }
-                    self.samplers[i] = Some(want.clone());
                 }
+                if settings != want.settings {
+                    let cmd = Command::SetSamplerSettings {
+                        track: i as u16,
+                        settings: want.settings,
+                    };
+                    if !self.send(cmd) {
+                        return false;
+                    }
+                }
+                self.samplers[i] = Some(want.clone());
                 return true;
             }
         }
+        // A load still running is waited for before the next one starts (an edit in progress
+        // would otherwise start one at every frame).
         if !self
             .sampler_jobs
             .get(&i)
-            .is_some_and(|j| j.source == want.source)
+            .is_some_and(|j| j.rx.is_some() || (j.source == want.source && j.edit == want.edit))
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let (source, params) = (want.source.clone(), want.params);
+            let (source, edit, params) = (want.source.clone(), want.edit.clone(), want.params);
+            let settings = want.settings;
             let sr = self.engine.sample_rate() as f32;
             let spawned = std::thread::Builder::new()
                 .name("sampler-load".into())
                 .spawn(move || {
-                    let loaded = crate::sampler_load::build_zones(&source)
-                        .map(|zones| prowave_engine::sampler::Sampler::new(zones, sr, params));
+                    let loaded =
+                        crate::sampler_load::build_edited(&source, edit.as_deref()).map(|zones| {
+                            let mut sampler =
+                                prowave_engine::sampler::Sampler::new(zones, sr, params);
+                            sampler.set_settings(settings);
+                            sampler
+                        });
                     let _ = tx.send(loaded);
                 });
             self.sampler_jobs.insert(
                 i,
                 SamplerJob {
                     source: want.source.clone(),
+                    edit: want.edit.clone(),
                     params: want.params,
                     rx: spawned.is_ok().then_some(rx),
                     ready: None,
@@ -1515,8 +1548,17 @@ impl EngineSync {
         let Some(job) = self.sampler_jobs.get_mut(&i) else {
             return true;
         };
-        if let Some(sampler) = job.ready.take() {
-            let (source, params) = (job.source.clone(), job.params);
+        if let Some(mut sampler) = job.ready.take() {
+            let (source, edit, params) = (job.source.clone(), job.edit.clone(), job.params);
+            // The settings and dials may have moved while it loaded.
+            sampler.set_params(want.params);
+            sampler.set_settings(want.settings);
+            let settings = want.settings;
+            let params = if edit == want.edit && source == want.source {
+                want.params
+            } else {
+                params
+            };
             let cmd = Command::SetTrackSoundFont {
                 track: i as u16,
                 player: Some(Box::new(SfPlayer::sampler(sampler))),
@@ -1527,7 +1569,12 @@ impl EngineSync {
                 self.sampler_jobs.remove(&i);
                 return false;
             }
-            self.samplers[i] = Some(SamplerUse { source, params });
+            self.samplers[i] = Some(SamplerUse {
+                source,
+                edit,
+                params,
+                settings,
+            });
             if self.soundfonts.len() <= i {
                 self.soundfonts.resize(i + 1, None);
             }
@@ -1782,6 +1829,7 @@ mod tests {
             deepwater: None,
             synth: None,
             drums: None,
+            acoustic: None,
             summing_stack: false,
             smart: None,
             midi_channel: 1,

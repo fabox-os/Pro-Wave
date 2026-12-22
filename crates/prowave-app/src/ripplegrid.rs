@@ -12,7 +12,7 @@ use crate::i18n::tr;
 use crate::model::{Note, Project, TrackKind};
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind};
-use prowave_engine::drum_machine::{FIRST_KEY, PADS};
+use prowave_engine::drum_machine::{BANK, FIRST_KEY, PADS};
 
 /// One step, in quarter notes (a sixteenth note).
 const STEP: f32 = 0.25;
@@ -33,6 +33,8 @@ pub struct RippleState {
     pub open: bool,
     /// Steps shown, one of [`STEP_COUNTS`].
     pub steps: usize,
+    /// The bank of 16 pads shown.
+    pub bank: usize,
     /// While the mouse is down on the grid: whether it is painting steps on (or off), and the
     /// last cell it did that to.
     paint: Option<(bool, (usize, usize))>,
@@ -45,6 +47,7 @@ impl Default for RippleState {
         Self {
             open: false,
             steps: 16,
+            bank: 0,
             paint: None,
             dirty: false,
         }
@@ -158,12 +161,8 @@ fn no_drum_machine(ui: &mut egui::Ui, p: &mut Project, ti: usize) {
     ui.add_enabled_ui(can, |ui| {
         if ui.button(tr("Drum Machine")).clicked() {
             if let Some(t) = p.tracks.get_mut(ti) {
+                crate::instruments::clear(t);
                 t.drums = Some(DrumsUse::new());
-                t.synth = None;
-                t.sampler = None;
-                t.epiano = None;
-                t.soundfont = None;
-                t.deepwater = None;
             }
         }
     });
@@ -183,7 +182,13 @@ fn grid(
         for n in STEP_COUNTS {
             ui.selectable_value(&mut s.ripple.steps, n, n.to_string());
         }
+        ui.separator();
+        for bank in 0..PADS / BANK {
+            let range = format!("{}–{}", bank * BANK + 1, (bank + 1) * BANK);
+            ui.selectable_value(&mut s.ripple.bank, bank, range);
+        }
     });
+    let first = s.ripple.bank.min(PADS / BANK - 1) * BANK;
     let steps = s.ripple.steps.clamp(16, 64);
     let region = find_region(p, ti, selected);
     let notes: Vec<Note> = region
@@ -201,22 +206,22 @@ fn grid(
     }
 
     let width = LABEL_W + steps_width(steps);
-    let height = PADS as f32 * (CELL_H + GAP);
+    let height = BANK as f32 * (CELL_H + GAP);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let g = ui.painter_at(rect);
     let cell_rect = |pad: usize, k: usize| {
         let x = rect.left() + LABEL_W + step_x(k);
-        let y = rect.top() + pad as f32 * (CELL_H + GAP);
+        let y = rect.top() + (pad - first) as f32 * (CELL_H + GAP);
         Rect::from_min_size(pos2(x, y), vec2(CELL_W, CELL_H))
     };
     let pointer = ui.input(|i| i.pointer.interact_pos());
     let hovered = pointer.and_then(|pos| {
-        (0..PADS)
+        (first..first + BANK)
             .flat_map(|pad| (0..steps).map(move |k| (pad, k)))
             .find(|&(pad, k)| cell_rect(pad, k).contains(pos))
     });
-    for pad in 0..PADS {
-        let y = rect.top() + pad as f32 * (CELL_H + GAP);
+    for pad in first..first + BANK {
+        let y = rect.top() + (pad - first) as f32 * (CELL_H + GAP);
         g.text(
             pos2(rect.left() + 4.0, y + CELL_H / 2.0),
             egui::Align2::LEFT_CENTER,

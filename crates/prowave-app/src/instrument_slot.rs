@@ -2,8 +2,10 @@
 //! menu lists only instruments Pro Wave really plays, and "No Instrument", which silences the
 //! track.
 use crate::i18n::tr;
-use crate::model::{DeepwaterUse, EPianoUse, Track};
+use crate::instruments::quick::QuickDef;
+use crate::model::{DeepwaterUse, EPianoUse, SamplerUse, Track};
 use crate::native_popup::Item;
+use crate::sampler_load::SamplerSource;
 use crate::synth_use::SynthUse;
 use prowave_instruments::Kind;
 
@@ -17,8 +19,10 @@ pub enum Instrument {
     ElectricPiano,
     Deepwater,
     DrumMachine,
-    /// A Sampler, loaded from the Inspector.
+    /// The synthesized acoustic kits.
+    DrumKit,
     Sampler,
+    QuickSampler,
     /// A SoundFont, loaded from the Inspector.
     SoundFont,
     /// One of the software instruments of `prowave_instruments`.
@@ -35,7 +39,9 @@ impl Instrument {
             Self::ElectricPiano => tr("Electric Piano"),
             Self::Deepwater => "Deepwater",
             Self::DrumMachine => tr("Drum Machine"),
+            Self::DrumKit => tr("Drum Kit Designer"),
             Self::Sampler => tr("Sampler"),
+            Self::QuickSampler => tr("Quick Sampler"),
             Self::SoundFont => "SoundFont",
             // Instrument names are not translated, as in Logic.
             Self::Plugin(kind) => kind.name(),
@@ -46,12 +52,17 @@ impl Instrument {
 
 /// What the track plays, in the order the engine gives the instruments.
 pub fn current(t: &Track) -> Instrument {
-    if t.drums.is_some() {
+    if t.acoustic.is_some() {
+        Instrument::DrumKit
+    } else if t.drums.is_some() {
         Instrument::DrumMachine
     } else if t.deepwater.is_some() {
         Instrument::Deepwater
-    } else if t.sampler.is_some() {
-        Instrument::Sampler
+    } else if let Some(sampler) = &t.sampler {
+        match sampler.source {
+            SamplerSource::Quick(_) => Instrument::QuickSampler,
+            _ => Instrument::Sampler,
+        }
     } else if t.epiano.is_some() {
         Instrument::ElectricPiano
     } else if t.soundfont.is_some() {
@@ -75,8 +86,8 @@ pub fn label(t: &Track) -> Option<&'static str> {
     }
 }
 
-/// The menu's lines. The Sampler and the SoundFont need a file, so they are only listed while
-/// the track has one.
+/// The menu's lines. The SoundFont needs a file, so it is only listed while the track has
+/// one.
 pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
     let line = |i: Instrument| Item::checked(i.name(), current == i, i);
     let mut items = Vec::new();
@@ -92,10 +103,13 @@ pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
             Instrument::ElectricPiano,
             Instrument::Deepwater,
             Instrument::DrumMachine,
+            Instrument::DrumKit,
+            Instrument::Sampler,
+            Instrument::QuickSampler,
         ]
         .map(line),
     );
-    if matches!(current, Instrument::Sampler | Instrument::SoundFont) {
+    if current == Instrument::SoundFont {
         items.push(line(current));
     }
     items.push(Item::Separator);
@@ -116,23 +130,22 @@ pub fn pick(t: &mut Track, pick: Instrument) {
     if current(t) == pick || pick == Instrument::Window {
         return;
     }
-    t.epiano = None;
-    t.deepwater = None;
-    t.drums = None;
-    t.sampler = None;
-    t.soundfont = None;
-    t.synth = None;
+    crate::instruments::clear(t);
     t.no_instrument = pick == Instrument::None;
     match pick {
         Instrument::ElectricPiano => t.epiano = Some(EPianoUse::default()),
         Instrument::Deepwater => t.deepwater = Some(DeepwaterUse::default()),
         Instrument::DrumMachine => t.drums = Some(crate::drum_kit::DrumsUse::new()),
         Instrument::Plugin(kind) => t.synth = Some(SynthUse::new(kind)),
-        Instrument::None
-        | Instrument::Synth
-        | Instrument::Sampler
-        | Instrument::SoundFont
-        | Instrument::Window => {}
+        Instrument::DrumKit => t.acoustic = Some(Default::default()),
+        Instrument::Sampler => {
+            t.sampler = Some(SamplerUse::new(SamplerSource::Custom("Sampler".into())));
+        }
+        Instrument::QuickSampler => {
+            let empty = SamplerSource::Quick(Box::new(QuickDef::new("")));
+            t.sampler = Some(SamplerUse::new(empty));
+        }
+        Instrument::None | Instrument::Synth | Instrument::SoundFont | Instrument::Window => {}
     }
 }
 
@@ -171,6 +184,17 @@ mod tests {
         assert!(t.drums.is_some() && t.epiano.is_none());
         pick(&mut t, Instrument::Deepwater);
         assert!(t.deepwater.is_some() && t.drums.is_none());
+        for i in [
+            Instrument::DrumKit,
+            Instrument::Sampler,
+            Instrument::QuickSampler,
+        ] {
+            pick(&mut t, i);
+            assert_eq!(current(&t), i);
+            assert!(t.deepwater.is_none() && label(&t).is_some());
+        }
+        pick(&mut t, Instrument::DrumMachine);
+        assert!(t.acoustic.is_none() && t.sampler.is_none());
     }
 
     #[test]

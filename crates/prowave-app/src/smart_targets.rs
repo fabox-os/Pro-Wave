@@ -54,7 +54,7 @@ impl Instrument {
 
     /// The instrument a track plays, when it has dials.
     pub(crate) fn of(t: &Track) -> Option<Self> {
-        if t.drums.is_some() {
+        if t.drums.is_some() || t.acoustic.is_some() {
             None
         } else if t.deepwater.is_some() {
             Some(Instrument::Deepwater)

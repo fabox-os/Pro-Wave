@@ -103,6 +103,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         deepwater: None,
         synth: None,
         drums: None,
+        acoustic: None,
         icon: None,
         midi_channel: 1,
         midi_program: None,

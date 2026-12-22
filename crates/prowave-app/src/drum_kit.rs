@@ -1,24 +1,29 @@
-//! The Drum Machine's kit as a track keeps it: the settings of its sixteen pads and, for a
-//! sample pad, the file it plays. Building the engine's drum machine from it reads the sample
-//! files, so it runs on a background thread (see `engine_sync.rs`).
+//! The Drum Machine's kit as a track keeps it: the settings of its 48 pads, for a sample pad
+//! the file it plays, and each pad's insert effects. Building the engine's drum machine from it
+//! reads the sample files, so it runs on a background thread (see `engine_sync.rs`).
 
 use prowave_engine::drum_machine::{default_kit, DrumMachine, PadKind, PadSettings, PADS};
 use prowave_engine::sample_file::{read_sample, SampleData};
+
+use crate::model::Insert;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The longest sample a drum pad takes, in seconds (a drum hit, not a loop).
 pub const MAX_PAD_SECONDS: f32 = 20.0;
+/// The most insert effects on one pad's strip.
+pub const MAX_PAD_INSERTS: usize = 4;
 
-/// One pad: its settings, and the sample file of a sample pad.
+/// One pad: its settings, the sample file of a sample pad, and its strip's insert effects.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PadUse {
     pub settings: PadSettings,
     pub sample: Option<PathBuf>,
+    pub inserts: Vec<Insert>,
 }
 
-/// A track's Drum Machine: sixteen pads on the keys 36 to 51.
+/// A track's Drum Machine: 48 pads on the keys 36 to 83.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrumsUse {
     pub pads: [PadUse; PADS],
@@ -38,6 +43,7 @@ impl DrumsUse {
             pads: std::array::from_fn(|i| PadUse {
                 settings: kit[i],
                 sample: None,
+                inserts: Vec::new(),
             }),
         }
     }
@@ -48,6 +54,7 @@ impl DrumsUse {
             Some(PadUse {
                 settings,
                 sample: Some(path),
+                ..
             }) if settings.kind == PadKind::Sample => path.file_name().map_or_else(
                 || PadKind::Sample.name().to_string(),
                 |n| n.to_string_lossy().into_owned(),
@@ -63,6 +70,7 @@ impl DrumsUse {
             Some(PadUse {
                 settings,
                 sample: Some(_),
+                ..
             }) if settings.kind == PadKind::Sample => self.pad_name(pad),
             Some(p) => crate::i18n::tr(p.settings.kind.name()).to_string(),
             None => String::new(),
@@ -79,6 +87,21 @@ impl DrumsUse {
             .filter_map(|(i, p)| p.sample.clone().map(|s| (i, s)))
             .collect()
     }
+
+    /// Which effects sit on which pad: two kits with the same list differ only in settings,
+    /// which move live.
+    pub fn insert_kinds(&self) -> Vec<(usize, prowave_engine::FxKind)> {
+        self.pads
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| {
+                p.inserts
+                    .iter()
+                    .take(MAX_PAD_INSERTS)
+                    .map(move |x| (i, x.kind))
+            })
+            .collect()
+    }
 }
 
 /// The engine's drum machine for `kit`: every sample pad's file is read (a pad whose file cannot
@@ -86,10 +109,10 @@ impl DrumsUse {
 pub fn build_machine(kit: &DrumsUse, sample_rate: f32) -> DrumMachine {
     let mut samples: [Option<Arc<SampleData>>; PADS] = std::array::from_fn(|_| None);
     for (pad, path) in kit.sample_pads() {
-        match read_sample(&path) {
+        match crate::sampler_load::load_sample(&path, false) {
             Ok(s) if s.seconds() <= MAX_PAD_SECONDS => {
                 set_error(&path, None);
-                samples[pad] = Some(Arc::new(s));
+                samples[pad] = Some(s);
             }
             Ok(_) => set_error(
                 &path,
@@ -104,7 +127,16 @@ pub fn build_machine(kit: &DrumsUse, sample_rate: f32) -> DrumMachine {
             }
         }
     }
-    DrumMachine::new(kit.pads.clone().map(|p| p.settings), samples, sample_rate)
+    let settings = std::array::from_fn(|i| kit.pads[i].settings);
+    let mut machine = DrumMachine::new(settings, samples, sample_rate);
+    for (i, pad) in kit.pads.iter().enumerate() {
+        if !pad.inserts.is_empty() {
+            let n = pad.inserts.len().min(MAX_PAD_INSERTS);
+            let chain = crate::engine_sync::chain_of(&pad.inserts[..n], sample_rate);
+            machine.set_chain(i, Some(chain));
+        }
+    }
+    machine
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -175,7 +207,7 @@ mod tests {
     #[test]
     fn the_starting_kit_is_the_general_midi_layout_named_after_its_drums() {
         let kit = DrumsUse::new();
-        assert_eq!(kit.pads.len(), 16);
+        assert_eq!(kit.pads.len(), 48);
         assert_eq!(kit.pad_name(0), "Kick");
         assert_eq!(kit.pad_name(6), "Closed Hi-Hat");
         assert_eq!(kit.pad_name(10), "Open Hi-Hat");

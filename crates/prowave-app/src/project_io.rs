@@ -179,7 +179,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// One effect as a file keeps it: Pro Wave's own with its settings, a LADSPA plug-in with its
 /// library and settings, a hosted plug-in with what finds it again and its state.
-fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
+pub(crate) fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
     let hosted = crate::hosted_plugins::info(s.hosted).map(|info| prowave_project::PluginDoc {
         format: info.format.name().into(),
         id: info.id,
@@ -227,7 +227,7 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
 }
 
 /// The effects of a detailed list in a file (a track's or the master bus's).
-fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
+pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
     fx.iter()
         .filter_map(|d| {
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
@@ -502,9 +502,13 @@ fn doc_of(
             soundfont: t.soundfont.as_ref().map(|s| s.path.clone()),
             soundfont_bank: t.soundfont.as_ref().map_or(0, |s| s.bank),
             soundfont_program: t.soundfont.as_ref().map_or(0, |s| s.program),
-            sampler: t.sampler.as_ref().map(sampler_doc),
+            sampler: t
+                .sampler
+                .as_ref()
+                .map(crate::instruments::docs::sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
-            drums: t.drums.as_ref().map(drums_doc),
+            drums: t.drums.as_ref().map(crate::instruments::docs::drums_doc),
+            acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_doc),
             deepwater: t.deepwater.as_ref().map(|d| prowave_project::DeepwaterDoc {
                 sample: d.sample.clone().unwrap_or_default(),
                 params: d.params.to_vec(),
@@ -1025,9 +1029,13 @@ fn project_of(
             midi_program: t.midi_program.map(|p| p.min(127)),
             midi_bank: t.midi_bank.map(|b| b.min(16383)),
             soundfont: soundfont_of(t),
-            sampler: sampler_of(t),
+            sampler: t
+                .sampler
+                .as_ref()
+                .and_then(crate::instruments::docs::sampler_of),
             epiano: epiano_of(t),
-            drums: drums_of(t),
+            drums: t.drums.as_ref().map(crate::instruments::docs::drums_of),
+            acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_of),
             deepwater: t.deepwater.as_ref().map(|d| crate::model::DeepwaterUse {
                 sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
                 params: prowave_engine::deepwater::clamp(&d.params),
@@ -1356,102 +1364,6 @@ fn soundfont_of(t: &TrackDoc) -> Option<crate::model::SoundFontUse> {
         path: path.to_string(),
         bank: t.soundfont_bank.min(128),
         program: t.soundfont_program.min(127),
-    })
-}
-
-/// A track's Drum Machine as the project file keeps it.
-fn drums_doc(d: &crate::drum_kit::DrumsUse) -> prowave_project::DrumsDoc {
-    prowave_project::DrumsDoc {
-        pads: d
-            .pads
-            .iter()
-            .map(|p| prowave_project::PadDoc {
-                kind: p.settings.kind.name().to_string(),
-                tune: p.settings.tune,
-                decay: p.settings.decay,
-                tone: p.settings.tone,
-                level_db: p.settings.level_db,
-                pan: p.settings.pan,
-                choke: p.settings.choke,
-                sample: p.sample.as_ref().map(|s| s.to_string_lossy().into_owned()),
-            })
-            .collect(),
-    }
-}
-
-/// The Drum Machine a saved track plays: pads that are missing from the file start as the
-/// starting kit's, an unknown drum is the starting kit's pad too, and every setting is put into
-/// range.
-fn drums_of(t: &TrackDoc) -> Option<crate::drum_kit::DrumsUse> {
-    use prowave_engine::drum_machine::{PadKind, PadSettings};
-    let d = t.drums.as_ref()?;
-    let mut kit = crate::drum_kit::DrumsUse::new();
-    for (pad, saved) in kit.pads.iter_mut().zip(&d.pads) {
-        let Some(kind) = PadKind::from_name(&saved.kind) else {
-            continue;
-        };
-        pad.settings = PadSettings {
-            kind,
-            tune: saved.tune,
-            decay: saved.decay,
-            tone: saved.tone,
-            level_db: saved.level_db,
-            pan: saved.pan,
-            choke: saved.choke,
-        }
-        .clamped();
-        pad.sample = saved
-            .sample
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && kind == PadKind::Sample)
-            .map(std::path::PathBuf::from);
-    }
-    Some(kit)
-}
-
-/// A track's Sampler as the project file keeps it.
-fn sampler_doc(s: &crate::model::SamplerUse) -> prowave_project::SamplerDoc {
-    use crate::sampler_load::SamplerSource;
-    let (root_key, looped) = match &s.source {
-        SamplerSource::Audio { root, looped, .. } => (*root, *looped),
-        _ => (60, false),
-    };
-    prowave_project::SamplerDoc {
-        kind: s.source.kind().to_string(),
-        path: s.source.path().to_string_lossy().into_owned(),
-        root_key,
-        looped,
-        params: s.params.to_vec(),
-    }
-}
-
-/// The Sampler a saved track plays: nothing for an unknown kind or an empty path; the dials are
-/// put into range (missing ones start at their defaults).
-fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
-    use crate::sampler_load::SamplerSource;
-    let d = t.sampler.as_ref()?;
-    let path = std::path::PathBuf::from(d.path.trim());
-    if d.path.trim().is_empty() {
-        return None;
-    }
-    let source = match d.kind.as_str() {
-        "sfz" => SamplerSource::Sfz(path),
-        "exs" => SamplerSource::Exs(path),
-        "audio" => SamplerSource::Audio {
-            path,
-            root: d.root_key.min(127),
-            looped: d.looped,
-        },
-        _ => return None,
-    };
-    let mut params = prowave_engine::sampler::defaults();
-    for (slot, v) in params.iter_mut().zip(&d.params) {
-        *slot = *v;
-    }
-    Some(crate::model::SamplerUse {
-        source,
-        params: prowave_engine::sampler::clamp(params),
     })
 }
 
@@ -2899,12 +2811,12 @@ pub(crate) mod tests {
         let mut dials = prowave_engine::sampler::defaults();
         dials[prowave_engine::sampler::dial::ATTACK] = 250.0;
         p.tracks[0].sampler = Some(SamplerUse {
-            source: SamplerSource::Audio {
+            params: dials,
+            ..SamplerUse::new(SamplerSource::Audio {
                 path: "/s/pad.wav".into(),
                 root: 48,
                 looped: true,
-            },
-            params: dials,
+            })
         });
         let (mut doc, _) = to_doc(&p);
         let saved = doc.tracks[0].sampler.clone().expect("saved");
@@ -2974,7 +2886,7 @@ pub(crate) mod tests {
         p.tracks[0].drums = Some(kit.clone());
         let (mut doc, _) = to_doc(&p);
         let saved = doc.tracks[0].drums.clone().expect("saved");
-        assert_eq!(saved.pads.len(), 16);
+        assert_eq!(saved.pads.len(), 48);
         assert_eq!(
             (saved.pads[1].kind.as_str(), saved.pads[1].sample.as_deref()),
             ("Sample", Some("/kits/snap.wav"))
@@ -2999,6 +2911,7 @@ pub(crate) mod tests {
                     pan: 5.0,
                     choke: 200,
                     sample: Some("/x.wav".into()),
+                    ..Default::default()
                 },
                 prowave_project::PadDoc {
                     kind: "Tuba".into(),

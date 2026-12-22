@@ -75,11 +75,26 @@ fn for_each_asset(p: &mut Project, f: &mut dyn FnMut(AssetKind, &Path) -> Option
             string(AssetKind::SoundFont, &mut sf.path, f);
         }
         if let Some(sampler) = &mut t.sampler {
-            let (SamplerSource::Sfz(path)
-            | SamplerSource::Exs(path)
-            | SamplerSource::Audio { path, .. }) = &mut sampler.source;
-            if let Some(new) = f(AssetKind::Sampler, path) {
-                *path = new;
+            let source = match &mut sampler.source {
+                SamplerSource::Sfz(path)
+                | SamplerSource::Exs(path)
+                | SamplerSource::Audio { path, .. } => Some((AssetKind::Sampler, path)),
+                // One audio file.
+                SamplerSource::Quick(q) => Some((AssetKind::DrumSample, &mut q.path)),
+                SamplerSource::Custom(_) => None,
+            };
+            if let Some((kind, path)) = source {
+                if let Some(new) = f(kind, path) {
+                    *path = new;
+                }
+            }
+            // The zones of an edited instrument name their own files.
+            if let Some(edit) = &mut sampler.edit {
+                for zone in &mut Arc::make_mut(edit).zones {
+                    if let Some(new) = f(AssetKind::DrumSample, &zone.path) {
+                        zone.path = new;
+                    }
+                }
             }
         }
         if let Some(drums) = &mut t.drums {

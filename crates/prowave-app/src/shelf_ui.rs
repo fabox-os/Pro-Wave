@@ -144,6 +144,7 @@ pub fn load_kit(p: &mut Project, ti: usize, listing: &Listing) -> (usize, usize)
         track.epiano = None;
         track.soundfont = None;
         track.synth = None;
+        track.acoustic = None;
         p.song_rev += 1;
     }
     (put, failed)

@@ -1,6 +1,7 @@
-//! The Drum Machine window (Logic: Drum Machine Designer): sixteen pads on the keys 36 to 51,
-//! played by clicking them, and below them the settings of the selected pad: which drum it
-//! plays (or a sample you load), Tune, Decay, Tone, Level, Pan and its Choke group.
+//! The Drum Machine window (Logic: Drum Machine Designer): 48 pads in three banks of sixteen
+//! on the keys 36 to 83, played by clicking them. Below them are the settings of the selected
+//! pad (which drum it plays or a sample you load, Tune, Decay, Tone, Level, Pan and Choke
+//! group); beside them its Quick Sampler section and channel strip (`drum_pad_ui.rs`).
 //!
 //! The kit lives in the track (`Track::drums`); the window edits it, and `engine_sync.rs` moves
 //! the changes into the engine while it plays.
@@ -10,7 +11,7 @@ use crate::i18n::tr;
 use crate::piano_roll::Audition;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
-use prowave_engine::drum_machine::{key_of, PadKind, MAX_CHOKE, PADS};
+use prowave_engine::drum_machine::{key_of, PadKind, PadSettings, BANK, MAX_CHOKE, PADS};
 
 const PAD_W: f32 = 104.0;
 const PAD_H: f32 = 58.0;
@@ -48,17 +49,88 @@ pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState)
         .open(&mut open)
         .resizable(false)
         .show(ctx, |ui| {
-            pads(ui, &edited, s, ti);
-            ui.separator();
-            editor(ui, &mut edited, s);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    banks(ui, s);
+                    pads(ui, &edited, s, ti);
+                    ui.separator();
+                    editor(ui, &mut edited, s);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_width(300.0);
+                    let pad = &mut edited.pads[s.drum_pad.min(PADS - 1)];
+                    crate::drum_pad_ui::sample(ui, s, pad);
+                    crate::drum_pad_ui::playback(ui, &mut pad.settings);
+                    ui.separator();
+                    crate::drum_pad_ui::strip(ui, pad);
+                });
+            });
         });
     if edited != kit {
+        make_sends_audible(p, &kit, &edited);
         p.tracks[ti].drums = Some(edited);
     }
     if !open {
         release(s);
         s.show_drum_machine = None;
     }
+}
+
+/// A bus a pad newly sends to gets an Aux strip to play it, as for a track's send.
+fn make_sends_audible(p: &mut crate::model::Project, before: &DrumsUse, after: &DrumsUse) {
+    for (was, now) in before.pads.iter().zip(&after.pads) {
+        for (a, b) in was.settings.sends.iter().zip(&now.settings.sends) {
+            if b.bus != 0 && a.bus != b.bus {
+                p.add_aux_for_bus(b.bus);
+            }
+        }
+    }
+}
+
+/// A sound file dropped while the window is open goes onto the selected pad.
+pub fn drop_sample(
+    p: &mut crate::model::Project,
+    s: &mut UiState,
+    ti: usize,
+    path: &std::path::Path,
+) -> bool {
+    let pad = s.drum_pad.min(PADS - 1);
+    let Some(kit) = p.tracks.get_mut(ti).and_then(|t| t.drums.as_mut()) else {
+        return false;
+    };
+    match crate::drum_kit::check_sample(path) {
+        Ok(()) => {
+            let selected = &mut kit.pads[pad];
+            if selected.settings.kind != PadKind::Sample {
+                selected.settings = PadKind::Sample.settings();
+            }
+            (selected.settings.start, selected.settings.end) = (0.0, 1.0);
+            selected.sample = Some(path.to_path_buf());
+            s.instruments.waves.forget(path);
+            s.drum_error = None;
+        }
+        Err(e) => s.drum_error = Some(e),
+    }
+    true
+}
+
+/// The three banks of sixteen pads.
+fn banks(ui: &mut Ui, s: &mut UiState) {
+    ui.horizontal(|ui| {
+        let shown = s.drum_pad.min(PADS - 1) / BANK;
+        for bank in 0..PADS / BANK {
+            let name = format!(
+                "{}–{}",
+                key_name(key_of(bank * BANK)),
+                key_name(key_of(bank * BANK + BANK - 1))
+            );
+            if ui.selectable_label(bank == shown, name).clicked() && bank != shown {
+                release(s);
+                s.drum_pad = bank * BANK + s.drum_pad % BANK;
+            }
+        }
+    });
 }
 
 /// Lets go of the pad being held, if any (its note off).
@@ -68,13 +140,14 @@ fn release(s: &mut UiState) {
     }
 }
 
-/// The 4 x 4 grid of pads: the bottom row is pads 1 to 4, as on a drum machine. Pressing a pad
+/// The 4 x 4 grid of the selected pad's bank: the bottom row is its first four pads, as on a
+/// drum machine. Pressing a pad
 /// selects it and plays it; letting go ends its note.
 fn pads(ui: &mut Ui, kit: &DrumsUse, s: &mut UiState, ti: usize) {
     for row in (0..4).rev() {
         ui.horizontal(|ui| {
             for col in 0..4 {
-                let pad = row * 4 + col;
+                let pad = s.drum_pad.min(PADS - 1) / BANK * BANK + row * 4 + col;
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(PAD_W, PAD_H), Sense::click_and_drag());
                 let down = resp.is_pointer_button_down_on();
@@ -162,7 +235,14 @@ fn editor(ui: &mut Ui, kit: &mut DrumsUse, s: &mut UiState) {
                         if ui.selectable_label(kind == old, tr(kind.name())).clicked()
                             && kind != old
                         {
-                            selected.settings = kind.settings();
+                            // The channel strip stays as it is.
+                            let strip = selected.settings;
+                            selected.settings = PadSettings {
+                                mute: strip.mute,
+                                solo: strip.solo,
+                                sends: strip.sends,
+                                ..kind.settings()
+                            };
                         }
                     }
                 });

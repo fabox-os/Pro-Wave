@@ -45,6 +45,7 @@ mod deepwater_ui;
 mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
+mod drum_pad_ui;
 mod ebbtide;
 mod eddy;
 mod editor_pane;
@@ -74,6 +75,7 @@ mod import;
 mod inkwave;
 mod inspector;
 mod instrument_slot;
+mod instruments;
 mod ir_files;
 mod lantern;
 mod library;
@@ -428,6 +430,8 @@ pub struct UiState {
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
+    /// The Sampler, Quick Sampler and Drum Kit Designer windows.
+    pub instruments: instruments::State,
     /// The text in the Plugin Manager's search field, and the manufacturer chosen in its list
     /// (`None`: Show All).
     pub plugin_manager_search: String,
@@ -559,6 +563,7 @@ impl UiState {
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
+            instruments: Default::default(),
             plugin_manager_search: String::new(),
             plugin_manager_vendor: None,
         }
@@ -1590,7 +1595,9 @@ impl eframe::App for App {
                 .collect()
         });
         for path in dropped {
-            self.import(&path, &ctx);
+            if !instruments::drop_file(&mut self.project, &mut self.ui, &path) {
+                self.import(&path, &ctx);
+            }
         }
         let panic = std::mem::take(&mut self.ui.midi_panic);
         if let Some(out) = self.midi_out.as_mut() {
@@ -1855,7 +1862,9 @@ impl eframe::App for App {
             .tracks
             .get(self.project.selected_track)
             .is_some_and(|t| {
-                t.drums.is_some() || t.soundfont.as_ref().is_some_and(|sf| sf.bank == 128)
+                t.drums.is_some()
+                    || t.acoustic.is_some()
+                    || t.soundfont.as_ref().is_some_and(|sf| sf.bank == 128)
             });
         self.ui.typing.follow_track(
             typed.as_ref().map(|_| self.project.selected_track),

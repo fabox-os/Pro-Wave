@@ -11,6 +11,9 @@
 //! the file stays human-readable and diffable. Every struct uses `#[serde(default)]`, so older
 //! files keep loading when fields are added; files from a newer format version are rejected.
 use serde::{Deserialize, Serialize};
+mod instruments;
+pub use instruments::*;
+
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -421,6 +424,9 @@ pub struct TrackDoc {
     /// from before them have none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub synth: Option<InstrumentDoc>,
+    /// The acoustic drum kit the track plays (none: not Drum Kit Designer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acoustic: Option<KitDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
@@ -527,21 +533,6 @@ pub struct PluginDoc {
     pub unique_id: u64,
 }
 
-/// A track's Sampler in a project file: where its sounds come from and its dials.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SamplerDoc {
-    /// `sfz`, `exs` or `audio`.
-    pub kind: String,
-    /// The instrument or audio file.
-    pub path: String,
-    /// For `audio`: the key the sample sounds at, and whether it loops.
-    pub root_key: u8,
-    pub looped: bool,
-    /// The dials (Level, Attack, Release).
-    pub params: Vec<f32>,
-}
-
 /// A track's Deepwater in a project file: the one-shot it plays (empty: the synthesized voice)
 /// and its dials in the order of `prowave_engine::deepwater::DEEPWATER_PARAMS`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -559,29 +550,6 @@ pub struct InstrumentDoc {
     pub kind: String,
     pub params: Vec<f32>,
     pub sample: String,
-}
-
-/// A track's Drum Machine in a project file: its sixteen pads.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct DrumsDoc {
-    pub pads: Vec<PadDoc>,
-}
-
-/// One drum pad in a project file.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct PadDoc {
-    /// The drum: `Kick`, `Snare`, `Sample`…
-    pub kind: String,
-    pub tune: f32,
-    pub decay: f32,
-    pub tone: f32,
-    pub level_db: f32,
-    pub pan: f32,
-    pub choke: u8,
-    /// The sample file of a `Sample` pad.
-    pub sample: Option<String>,
 }
 
 /// The automation lane of one effect parameter.
@@ -703,6 +671,7 @@ impl Default for TrackDoc {
             drums: None,
             deepwater: None,
             synth: None,
+            acoustic: None,
             icon: None,
             input: 0,
             input_stereo: false,
