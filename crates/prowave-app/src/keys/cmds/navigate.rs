@@ -45,19 +45,6 @@ pub(super) fn add(out: &mut Vec<Command>) {
         s.tracks.scroll_x += s.tracks.lanes_w;
     })
     .repeats();
-    reg.cmd("nav.track_zoom_in", "Individual Track Zoom In", |p, _| {
-        height(p, |h| h * 1.25)
-    })
-    .repeats();
-    reg.cmd("nav.track_zoom_out", "Individual Track Zoom Out", |p, _| {
-        height(p, |h| h / 1.25)
-    })
-    .repeats();
-    reg.cmd(
-        "nav.track_zoom_reset",
-        "Reset Individual Track Zoom",
-        |p, _| height(p, |_| 1.0),
-    );
     reg.cmd("nav.next_tool", "Set Next Tool", |_, s| tool(s, 1));
     reg.cmd("nav.previous_tool", "Set Previous Tool", |_, s| {
         tool(s, TrackTool::MENU.len() - 1);
@@ -129,13 +116,6 @@ fn travel(s: &mut UiState, forward: bool) {
     m.snapshot_at = Some(next);
     let t = &mut s.tracks;
     (t.bar_w, t.row_h, t.scroll_x, t.scroll_y) = (bar_w, row_h, x, y);
-}
-
-/// Changes the height of the selected track alone.
-fn height(p: &mut Project, change: impl Fn(f32) -> f32) {
-    if let Some(t) = p.tracks.get_mut(p.selected_track) {
-        t.height = change(t.height).clamp(Track::MIN_HEIGHT, Track::MAX_HEIGHT);
-    }
 }
 
 fn tool(s: &mut UiState, by: usize) {

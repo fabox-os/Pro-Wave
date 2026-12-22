@@ -11,6 +11,7 @@ use crate::model::{
     AutoMode, AutoPoint, AutoTarget, Control, Generator, Marker, Note, Project, Take, TakeFolder,
     TrackKind,
 };
+use crate::pattern::Direction;
 use crate::region_automation::RegionLane;
 use crate::step_editor::EditMode;
 use crate::tracks_area::{DragMode, Snap, TrackTool};
@@ -20,7 +21,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 17] = [
+pub(super) const SITUATIONS: [Situation; 18] = [
     |_, _| {},
     arrangement,
     changed,
@@ -38,6 +39,7 @@ pub(super) const SITUATIONS: [Situation; 17] = [
     selected_audio,
     drum_pads,
     smart_tempo,
+    pattern_changed,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -291,6 +293,28 @@ fn pattern(p: &mut Project, s: &mut UiState) {
         (row.loop_start, row.loop_end, row.subrows) = (1, 8, true);
         s.key_commands.memory.row = Some(params.rows[0].clone());
     }
+    // The notes the steps make, so that writing them again is no change of its own.
+    p.regenerate(t, r);
+}
+
+/// The pattern again with its settings away from their defaults: swung, played backwards, the
+/// cursor's row with its subrows closed, tied steps and a row without any.
+fn pattern_changed(p: &mut Project, s: &mut UiState) {
+    pattern(p, s);
+    let (t, r) = s.tracks.selection()[0];
+    if let Some(Generator::Pattern(params)) = p.tracks[t].regions[r]
+        .generated
+        .as_mut()
+        .map(|g| &mut g.source)
+    {
+        params.swing = 0.5;
+        params.direction = Direction::Backward;
+        let row = &mut params.rows[1];
+        row.opts.subrows = false;
+        (row.tie[2], row.tie[5]) = (true, true);
+        params.rows[2].steps.fill(0);
+    }
+    p.regenerate(t, r);
 }
 
 /// A note selected in the Score Editor.
@@ -298,6 +322,9 @@ fn score(p: &mut Project, s: &mut UiState) {
     arrangement(p, s);
     let at = s.tracks.selection()[0];
     s.score.selected = Some((at, 3));
+    // The Step Editor shows the region, with a lane copied and another one selected.
+    crate::step_lanes::ops::copy_lane(p, s);
+    s.step_lanes.selected = 1;
     // Another track has the focus, so there is somewhere to move the region to.
     p.selected_track = 0;
     p.tracks[at.0].regions[at.1].notes[3].len = 0.7;
