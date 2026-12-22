@@ -100,6 +100,18 @@ impl EngineCore {
 
     /// A key bus that fills before the effect that listens to it hears its own strip waits.
     fn delay_side_chains(&mut self) {
+        let mut heard = self.latency.total;
+        for slot in 0..self.master_chain.as_ref().map_or(0, |c| c.fx.len()) {
+            let Some(chain) = self.master_chain.as_mut() else {
+                break;
+            };
+            let fx = &mut chain.fx[slot];
+            if let Some(bus) = fx.key_bus() {
+                let filled = self.latency.bus.get(bus - 1).copied().unwrap_or(0);
+                fx.key_delay.set(heard.saturating_sub(filled));
+            }
+            heard = heard.saturating_add(fx.latency_samples() as u32);
+        }
         let (complex, fed) = (self.complex.len(), self.fed.len());
         for k in 0..complex + fed + self.aux.len() {
             let t = if k < complex {

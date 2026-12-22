@@ -343,3 +343,58 @@ fn a_side_chain_is_heard_in_time_with_the_strip_it_compresses() {
     // The bus fills well before the strip is heard: the key waits for it.
     assert!(same_but_late(&run(200, 50), 200, &dry));
 }
+
+#[test]
+fn a_side_chain_on_the_stereo_out_waits_for_the_mix() {
+    let run = |late: usize| {
+        let mut rig = Rig::new(3);
+        rig.route(
+            0,
+            Route {
+                output: 1,
+                ..Route::default()
+            },
+        );
+        let mut params = FxKind::Compressor.defaults();
+        params[0] = -30.0;
+        let key = FxKind::Compressor.ext().and_then(|k| k.key_param());
+        params[key.expect("a side chain")] = 1.0;
+        let comp = Fx::new(FxKind::Compressor, params, false, 48_000.0);
+        rig.send(Command::SetMasterInserts(Box::new(Chain::new(vec![comp]))));
+        // Every path to the Stereo Out is `late`; the key bus fills at once.
+        rig.pdc(1, Pdc::new(late, 0));
+        rig.core.drain_commands();
+        rig.core.measure_latency();
+        let core = &mut rig.core;
+        let mut heard = Vec::new();
+        for frame in 0..1_000 {
+            let burst = if (100..300).contains(&frame) {
+                0.8
+            } else {
+                0.0
+            };
+            for (t, x) in [(0, burst), (1, 0.25)] {
+                core.in_l[t] = x;
+                core.in_r[t] = x;
+                core.touched[t] = true;
+                core.dirty.push(t as u16);
+            }
+            let mix = assert_no_alloc::assert_no_alloc(|| core.mix_strips());
+            let mut out = [mix.0 as f32, 0.0];
+            if let Some(chain) = core.master_chain.as_mut() {
+                out[0] = chain
+                    .process_keyed(out[0], out[0], &core.key_l, &core.key_r)
+                    .0;
+            }
+            heard.push(out[0]);
+        }
+        heard
+    };
+    let dry = run(0);
+    assert!(dry[299] < dry[99] * 0.5, "the burst ducks the mix");
+    let late = run(150);
+    assert!(dry[..850]
+        .iter()
+        .zip(&late[150..])
+        .all(|(a, b)| (a - b).abs() < 1e-6));
+}
