@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+mod run_loop;
+
 /// The most plug-ins one file may list.
 const MAX_PLUGINS: u32 = 4096;
 /// The most audio ports of one direction, and channels of one port.
@@ -617,6 +619,8 @@ pub(crate) struct ClapBackend {
     /// What the plug-in asked of the host; the host's `data` points here.
     state: Box<HostState>,
     gui_ext: *const GuiExt,
+    timer_ext: *const run_loop::PluginTimers,
+    fd_ext: *const run_loop::PluginFds,
     /// The plug-in's view was made (`clap_plugin_gui.create`) and not destroyed yet.
     editor: AtomicBool,
     params_ext: *const ParamsExt,
@@ -634,6 +638,8 @@ struct HostState {
     /// It asked its window to take this size (width in the high half, height in the low; 0:
     /// nothing asked).
     resize: AtomicU64,
+    /// Its timers and descriptors.
+    run_loop: run_loop::RunLoop,
 }
 
 /// `clap_plugin_gui`: the plug-in's own view.
@@ -737,11 +743,31 @@ unsafe extern "C" fn host_refuse(_: *const Host) -> bool {
 unsafe extern "C" fn host_closed(_: *const Host, _: bool) {}
 
 unsafe extern "C" fn host_extension(_: *const Host, name: *const c_char) -> *const c_void {
+    if name.is_null() {
+        return std::ptr::null();
+    }
     // SAFETY: the plug-in passes a NUL-terminated extension id.
-    if !name.is_null() && unsafe { CStr::from_ptr(name) } == c"clap.gui" {
+    let name = unsafe { CStr::from_ptr(name) };
+    if name == c"clap.gui" {
         return std::ptr::from_ref(&HOST_GUI).cast();
     }
-    std::ptr::null()
+    run_loop::host_side(name).unwrap_or(std::ptr::null())
+}
+
+/// The host a plug-in is made with. It points at `state`, which must outlive the plug-in.
+fn host_for(state: &HostState) -> Box<Host> {
+    Box::new(Host {
+        version: VERSION,
+        data: std::ptr::from_ref::<HostState>(state).cast_mut().cast(),
+        name: c"Pro Wave".as_ptr(),
+        vendor: c"Pro Wave".as_ptr(),
+        url: c"https://github.com/fabox-os/Pro-Wave".as_ptr(),
+        host_version: c"0.1.0".as_ptr(),
+        get_extension: host_extension,
+        request_restart: host_ignore,
+        request_process: host_ignore,
+        request_callback: host_callback,
+    })
 }
 
 unsafe extern "C" fn host_ignore(_: *const Host) {}
@@ -833,19 +859,9 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
     let state = Box::new(HostState {
         callback: AtomicBool::new(false),
         resize: AtomicU64::new(0),
+        run_loop: Default::default(),
     });
-    let host = Box::new(Host {
-        version: VERSION,
-        data: std::ptr::from_ref::<HostState>(&state).cast_mut().cast(),
-        name: c"Pro Wave".as_ptr(),
-        vendor: c"Pro Wave".as_ptr(),
-        url: c"https://github.com/fabox-os/Pro-Wave".as_ptr(),
-        host_version: c"0.1.0".as_ptr(),
-        get_extension: host_extension,
-        request_restart: host_ignore,
-        request_process: host_ignore,
-        request_callback: host_callback,
-    });
+    let host = host_for(&state);
     let plugin = with_factory(path, |factory| match factory.create {
         // SAFETY: the factory's own function; `host` lives as long as the plug-in (it is kept
         // in the backend) and `c_id` for the call.
@@ -877,6 +893,8 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
     let latency_ext = extension(c"clap.latency").cast::<LatencyExt>();
     let state_ext = extension(c"clap.state").cast::<StateExt>();
     let gui_ext = extension(c"clap.gui").cast::<GuiExt>();
+    let timer_ext = extension(c"clap.timer-support").cast();
+    let fd_ext = extension(c"clap.posix-fd-support").cast();
     let ports_ext = extension(c"clap.audio-ports").cast::<AudioPortsExt>();
 
     let ins = ports(plugin, ports_ext, true);
@@ -991,6 +1009,8 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         _host: host,
         state,
         gui_ext,
+        timer_ext,
+        fd_ext,
         editor: AtomicBool::new(false),
         params_ext,
         latency_ext,
@@ -1097,6 +1117,13 @@ impl Backend for ClapBackend {
                 // SAFETY: the plug-in asked for this call, on the main thread.
                 unsafe { on_main(self.plugin) };
             }
+        }
+        // SAFETY: the plug-in and its extensions are live until `drop`; this is its main
+        // thread.
+        unsafe {
+            self.state
+                .run_loop
+                .pump(self.plugin, self.timer_ext, self.fd_ext);
         }
     }
 
