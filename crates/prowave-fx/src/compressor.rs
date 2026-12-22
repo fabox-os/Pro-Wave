@@ -141,10 +141,70 @@ pub fn auto_gain_db(v: &[f32]) -> f32 {
     reduction_for(at, v[idx::THRESHOLD], v[idx::RATIO], knee_db(v))
 }
 
+/// What [`Processor::set`] works out once from the settings, so that no sample does it again.
+#[derive(Clone, Copy, Debug)]
+struct Coeffs {
+    model: Model,
+    rms: bool,
+    threshold: f32,
+    ratio: f32,
+    knee: f32,
+    /// A linear level at or below this is under the knee for certain: it asks for no reduction,
+    /// and its level in dB need not be worked out. A thousandth of a dB below the knee, far
+    /// more than the rounding of the logarithm.
+    quiet: f32,
+    side_filter: bool,
+    rms_k: f32,
+    attack_k: f32,
+    release_k: f32,
+    slow_up_k: f32,
+    slow_down_k: f32,
+    distortion: i32,
+    limiter: bool,
+    ceiling: f32,
+    limit_k: f32,
+    mix: f32,
+}
+
+impl Coeffs {
+    fn new(v: &[f32; 15], sr: f32) -> Self {
+        let model = Model::from_param(v[idx::MODEL]);
+        let knee = knee_db(v);
+        let mut attack = v[idx::ATTACK] * model.attack_factor();
+        if model == Model::Opto {
+            attack = attack.max(10.0);
+        }
+        Self {
+            model,
+            rms: match model {
+                Model::Platinum => v[idx::DETECTOR] >= 0.5,
+                Model::StudioVca | Model::VintageVca | Model::Opto => true,
+                _ => false,
+            },
+            threshold: v[idx::THRESHOLD],
+            ratio: v[idx::RATIO],
+            knee,
+            quiet: db_to_gain(v[idx::THRESHOLD] - knee / 2.0 - 0.001),
+            side_filter: v[idx::SIDE_FILTER] > 20.5,
+            rms_k: one_pole(8.0, sr),
+            attack_k: one_pole(attack, sr),
+            release_k: one_pole(v[idx::RELEASE], sr),
+            slow_up_k: one_pole(400.0, sr),
+            slow_down_k: one_pole(v[idx::RELEASE] * 8.0, sr),
+            distortion: v[idx::DISTORTION].round() as i32,
+            limiter: v[idx::LIMITER] >= 0.5,
+            ceiling: db_to_gain(v[idx::LIMITER_THRESHOLD]),
+            limit_k: one_pole(50.0, sr),
+            mix: v[idx::MIX] / 100.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Compressor {
     sr: f32,
     v: [f32; 15],
+    c: Coeffs,
     /// Smoothed gain reduction in dB.
     reduction: f32,
     /// A slow second reduction for program-dependent release.
@@ -159,9 +219,11 @@ pub struct Compressor {
 
 impl Compressor {
     pub fn new(sr: f32) -> Self {
+        let v = std::array::from_fn(|i| PARAMS[i].default);
         let mut c = Self {
             sr,
-            v: std::array::from_fn(|i| PARAMS[i].default),
+            v,
+            c: Coeffs::new(&v, sr),
             reduction: 0.0,
             slow: 0.0,
             mean_square: 0.0,
@@ -177,27 +239,22 @@ impl Compressor {
         c
     }
 
-    /// The level the detector hears, in dB.
-    fn level_db(&mut self, x: [f32; 2], model: Model) -> f32 {
+    /// The level the detector hears, linear (the peak of a sine of that RMS).
+    #[inline]
+    fn level(&mut self, x: [f32; 2]) -> f32 {
         let mut s = x;
-        if self.v[idx::SIDE_FILTER] > 20.5 {
+        if self.c.side_filter {
             for ch in 0..2 {
                 s[ch] = self.side[ch].tick(s[ch]);
             }
         }
-        let peak = s[0].abs().max(s[1].abs());
-        let rms = match model {
-            Model::Platinum => self.v[idx::DETECTOR] >= 0.5,
-            Model::StudioVca | Model::VintageVca | Model::Opto => true,
-            _ => false,
-        };
-        if rms {
+        if self.c.rms {
             let square = 0.5 * (s[0] * s[0] + s[1] * s[1]);
-            self.mean_square += (square - self.mean_square) * one_pole(8.0, self.sr);
+            self.mean_square += (square - self.mean_square) * self.c.rms_k;
             // The RMS of a full-scale sine is -3 dB: report it as its peak would.
-            gain_to_db(self.mean_square.sqrt() * std::f32::consts::SQRT_2)
+            self.mean_square.sqrt() * std::f32::consts::SQRT_2
         } else {
-            gain_to_db(peak)
+            s[0].abs().max(s[1].abs())
         }
     }
 }
@@ -207,6 +264,7 @@ impl Processor for Compressor {
         for (slot, x) in self.v.iter_mut().zip(v) {
             *slot = *x;
         }
+        self.c = Coeffs::new(&self.v, self.sr);
         let hz = self.v[idx::SIDE_FILTER];
         for f in self.side.iter_mut() {
             *f = f.retuned(Biquad::make(Shape::High, hz, 0.707, 0.0, self.sr));
@@ -216,49 +274,50 @@ impl Processor for Compressor {
     }
 
     fn process(&mut self, l: f32, r: f32, key: Option<(f32, f32)>) -> (f32, f32) {
-        let v = self.v;
-        let model = Model::from_param(v[idx::MODEL]);
-        let feedback = model.feedback() && key.is_none();
+        let c = self.c;
+        let feedback = c.model.feedback() && key.is_none();
         let heard = match key {
             Some((a, b)) => [a, b],
             None if feedback => self.heard,
             None => [l, r],
         };
-        let level = self.level_db(heard, model);
-        let ratio = v[idx::RATIO];
-        // Listening to the output, the reduction per dB over the threshold must be ratio - 1
-        // to end on the same curve as listening to the input.
-        let target = if feedback {
-            let over = reduction_for(level, v[idx::THRESHOLD], f32::INFINITY, knee_db(&v));
-            over * (ratio - 1.0)
+        let level = self.level(heard);
+        let target = if level <= c.quiet {
+            0.0
+        } else if feedback {
+            // Listening to the output, the reduction per dB over the threshold must be
+            // ratio - 1 to end on the same curve as listening to the input.
+            let over = reduction_for(gain_to_db(level), c.threshold, f32::INFINITY, c.knee);
+            over * (c.ratio - 1.0)
         } else {
-            reduction_for(level, v[idx::THRESHOLD], ratio, knee_db(&v))
+            reduction_for(gain_to_db(level), c.threshold, c.ratio, c.knee)
         };
-        let mut attack = v[idx::ATTACK] * model.attack_factor();
-        if model == Model::Opto {
-            attack = attack.max(10.0);
-        }
         let rising = target > self.reduction;
-        let mut k = one_pole(if rising { attack } else { v[idx::RELEASE] }, self.sr);
+        let mut k = if rising { c.attack_k } else { c.release_k };
         if feedback {
             // The loop must stay calm however high the ratio.
-            k = k.min(0.5 / ratio.max(1.0));
+            k = k.min(0.5 / c.ratio.max(1.0));
         }
         self.reduction += (target - self.reduction) * k;
         self.reduction = self.reduction.clamp(0.0, 100.0);
         let mut reduction = self.reduction;
-        if matches!(model, Model::VintageVca | Model::Opto) {
+        if matches!(c.model, Model::VintageVca | Model::Opto) {
             // A long reduction lingers: part of it releases much more slowly.
             let up = self.reduction > self.slow;
-            let ms = if up { 400.0 } else { v[idx::RELEASE] * 8.0 };
-            self.slow += (self.reduction - self.slow) * one_pole(ms, self.sr);
+            let k = if up { c.slow_up_k } else { c.slow_down_k };
+            self.slow += (self.reduction - self.slow) * k;
             reduction = reduction.max(self.slow * 0.6);
         }
-        let gain = db_to_gain(-reduction) * self.make_up.next();
+        let cell = if reduction == 0.0 {
+            1.0
+        } else {
+            db_to_gain(-reduction)
+        };
+        let gain = cell * self.make_up.next();
         let mut out = [l * gain, r * gain];
         // Feedback models hear what leaves the gain cell, before make-up.
-        self.heard = [l * db_to_gain(-reduction), r * db_to_gain(-reduction)];
-        let (even, drive) = model.colour();
+        self.heard = [l * cell, r * cell];
+        let (even, drive) = c.model.colour();
         for ch in 0..2 {
             let mut y = out[ch];
             if drive > 0.0 {
@@ -272,28 +331,26 @@ impl Processor for Compressor {
                 self.dc[ch] = [harmonic, blocked];
                 y += blocked;
             }
-            out[ch] = match v[idx::DISTORTION].round() as i32 {
+            out[ch] = match c.distortion {
                 1 => (y * 1.2).tanh() / 1.2,
                 2 => (y * 3.0).tanh() / 2.0,
                 3 => y.clamp(-1.0, 1.0),
                 _ => y,
             };
         }
-        if v[idx::LIMITER] >= 0.5 {
-            let ceiling = db_to_gain(v[idx::LIMITER_THRESHOLD]);
+        if c.limiter {
             let peak = out[0].abs().max(out[1].abs());
-            let want = (ceiling / peak.max(1e-9)).min(1.0);
+            let want = (c.ceiling / peak.max(1e-9)).min(1.0);
             self.limit = if want < self.limit {
                 want
             } else {
-                self.limit + (want - self.limit) * one_pole(50.0, self.sr)
+                self.limit + (want - self.limit) * c.limit_k
             };
             out = [out[0] * self.limit, out[1] * self.limit];
         }
-        let mix = v[idx::MIX] / 100.0;
         (
-            l * (1.0 - mix) + out[0] * mix,
-            r * (1.0 - mix) + out[1] * mix,
+            l * (1.0 - c.mix) + out[0] * c.mix,
+            r * (1.0 - c.mix) + out[1] * c.mix,
         )
     }
 
@@ -316,6 +373,10 @@ impl Processor for Compressor {
         Box::new(self.clone())
     }
 }
+
+#[cfg(test)]
+#[path = "compressor_reference_tests.rs"]
+mod reference_tests;
 
 #[cfg(test)]
 mod tests {

@@ -145,8 +145,17 @@ fn run(folder: &Path, tracks: u32, seconds: u32, fx: bool) -> Result<(), String>
     println!("total_secs={:.3}", began.elapsed().as_secs_f64());
     println!("frames={}", mix.len() / 2);
     println!("peak={peak:.4}");
+    println!("mix_hash={:016x}", hash(&mix));
     println!("project={}", saved.display());
     Ok(())
+}
+
+/// FNV-1a over the bits of the samples: two renders with the same value are the same to the
+/// last bit, which the 24-bit file cannot show.
+fn hash(mix: &[f32]) -> u64 {
+    mix.iter().fold(0xcbf2_9ce4_8422_2325, |h, s| {
+        (h ^ u64::from(s.to_bits())).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
