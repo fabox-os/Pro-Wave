@@ -473,6 +473,11 @@ pub(crate) mod tests {
         for (t, _) in crate::note_edit::MODES {
             add(t);
         }
+        crate::piano_lane::all_texts().for_each(&mut add);
+        for c in crate::piano_color::NoteColor::ALL {
+            add(c.label());
+        }
+        crate::piano_roll::TOOL_NAMES.into_iter().for_each(&mut add);
         for t in crate::mixer::FILTERS {
             add(t);
         }
