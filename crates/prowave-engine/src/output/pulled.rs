@@ -40,7 +40,10 @@ mod tests {
     fn peak_and_crossings(stereo: &[f32]) -> (f32, usize) {
         let left: Vec<f32> = stereo.iter().step_by(2).copied().collect();
         let peak = left.iter().fold(0f32, |m, s| m.max(s.abs()));
-        let rising = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        let rising = left
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
         (peak, rising)
     }
 
@@ -61,7 +64,8 @@ mod tests {
 
     /// A WAV of a 440 Hz sine at amplitude 0.5, held in memory only.
     fn memory_wav(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("prowave-memfs-{}-{name}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("prowave-memfs-{}-{name}", std::process::id()));
         let file = path.with_extension("wav");
         let samples: Vec<f32> = (0..48_000)
             .flat_map(|n| {

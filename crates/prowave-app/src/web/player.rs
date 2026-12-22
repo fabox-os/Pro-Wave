@@ -115,7 +115,12 @@ impl Player {
             crate::automation::tick(&mut self.project);
         }
         self.blocks += 1;
-        if self.sync.engine.render_offline(&mut self.interleaved).is_err() {
+        if self
+            .sync
+            .engine
+            .render_offline(&mut self.interleaved)
+            .is_err()
+        {
             self.interleaved = [0.0; BLOCK * 2];
         }
         for (i, frame) in self.interleaved.as_chunks::<2>().0.iter().enumerate() {
@@ -220,7 +225,10 @@ mod tests {
         // 750 blocks are 2 s; the playhead follows at the project's tempo (up to 16 ms late).
         let expected = start + 2.0 * f64::from(pair.project.tempo) / 60.0;
         let position = pair.project.position_beats;
-        assert!((position - expected).abs() < 0.1, "{position} vs {expected}");
+        assert!(
+            (position - expected).abs() < 0.1,
+            "{position} vs {expected}"
+        );
         let (tracks, master) = Link::meters(&pair.player.state, pair.project.tracks.len());
         assert!(master.0 > 0.0 && tracks.iter().any(|t| t.0 > 0.0));
 
@@ -271,7 +279,10 @@ mod tests {
         pair.run(16);
         let heard = pair.run(375);
         // One second of 440 Hz.
-        let rising = heard.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        let rising = heard
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
         assert!((rising as i64 - 440).abs() <= 1, "{rising} Hz");
         assert!(peak(&heard) > 0.2);
         prowave_engine::memfs::remove(&held);

@@ -120,8 +120,7 @@ impl Server {
                 "the remote listens on the local network only",
             ));
         }
-        let listener = TcpListener::bind((bind, port))
-            .or_else(|_| TcpListener::bind((bind, 0)))?;
+        let listener = TcpListener::bind((bind, port)).or_else(|_| TcpListener::bind((bind, 0)))?;
         let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
@@ -282,8 +281,15 @@ fn serve(
         return http::respond(&mut writer, "403 Forbidden", plain, b"unknown host");
     }
     match head.path.as_str() {
-        "/" | "/index.html" => http::respond(&mut writer, "200 OK", "text/html; charset=utf-8", PAGE),
-        "/remote.js" => http::respond(&mut writer, "200 OK", "text/javascript; charset=utf-8", SCRIPT),
+        "/" | "/index.html" => {
+            http::respond(&mut writer, "200 OK", "text/html; charset=utf-8", PAGE)
+        }
+        "/remote.js" => http::respond(
+            &mut writer,
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            SCRIPT,
+        ),
         "/remote.css" => http::respond(&mut writer, "200 OK", "text/css; charset=utf-8", STYLE),
         "/ws" => {
             let upgrade = head
@@ -308,7 +314,12 @@ fn serve(
         }
         "/strings.json" => {
             let strings = lock(&shared.strings).clone();
-            http::respond(&mut writer, "200 OK", "application/json", strings.as_bytes())
+            http::respond(
+                &mut writer,
+                "200 OK",
+                "application/json",
+                strings.as_bytes(),
+            )
         }
         _ => http::respond(&mut writer, "404 Not Found", plain, b"not found"),
     }

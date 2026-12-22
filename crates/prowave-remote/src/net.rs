@@ -47,7 +47,14 @@ mod tests {
         ] {
             assert!(is_local(local.parse().unwrap()), "{local}");
         }
-        for far in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1", "::ffff:1.1.1.1", "0.0.0.0"] {
+        for far in [
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.64.0.1",
+            "2001:db8::1",
+            "::ffff:1.1.1.1",
+            "0.0.0.0",
+        ] {
             assert!(!is_local(far.parse().unwrap()), "{far}");
         }
         assert!(lan_address().is_none_or(|ip| is_local(ip.into())));

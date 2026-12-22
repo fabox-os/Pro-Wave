@@ -116,7 +116,8 @@ fn it_serves_the_page_to_its_own_host_name_only() {
     assert!(get(&s, "/", &local, "").starts_with("HTTP/1.1 200"));
     assert!(get(&s, "/", "evil.example:80", "").starts_with("HTTP/1.1 403"));
     assert!(get(&s, "/../Cargo.toml", &host, "").starts_with("HTTP/1.1 404"));
-    let other_origin = "Upgrade: websocket\r\nSec-WebSocket-Key: abc\r\nOrigin: http://evil.example\r\n";
+    let other_origin =
+        "Upgrade: websocket\r\nSec-WebSocket-Key: abc\r\nOrigin: http://evil.example\r\n";
     assert!(get(&s, "/ws", &host, other_origin).starts_with("HTTP/1.1 403"));
     assert!(get(&s, "/ws", &host, "").starts_with("HTTP/1.1 400"));
 }
@@ -161,10 +162,16 @@ fn a_paired_device_calls_allowed_methods_and_gets_answers_and_news() {
         r#"{"id":7,"method":"track.set","params":{"track":1,"mute":true}}"#,
     );
     let request = wait_request(&s);
-    assert_eq!((request.method, request.params["mute"].as_bool()), ("track.set", Some(true)));
+    assert_eq!(
+        (request.method, request.params["mute"].as_bool()),
+        ("track.set", Some(true))
+    );
     s.reply(request.client, &request.id, Ok(json!({"done": true})));
     let reply = receive(&mut d).unwrap();
-    assert_eq!((reply["id"].as_u64(), reply["result"]["done"].as_bool()), (Some(7), Some(true)));
+    assert_eq!(
+        (reply["id"].as_u64(), reply["result"]["done"].as_bool()),
+        (Some(7), Some(true))
+    );
     // What the application does not offer to the network never reaches it.
     for method in ["menu.invoke", "rpc.auth", "file.open"] {
         send(&mut d, &json!({"id": 8, "method": method}).to_string());

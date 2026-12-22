@@ -132,7 +132,11 @@ impl Session {
     /// Makes a new folder in `root` and locks it.
     fn start(root: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(root)?;
-        let base = format!("{}-{}", unix_secs(SystemTime::now()), crate::host::process_id());
+        let base = format!(
+            "{}-{}",
+            unix_secs(SystemTime::now()),
+            crate::host::process_id()
+        );
         let mut n = 0;
         loop {
             let name = if n == 0 {

@@ -56,7 +56,10 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!((back.name.as_str(), back.tempo), ("Stored", 97.0));
         assert_eq!(back.tracks.len(), p.tracks.len());
-        let audio = back.tracks.last().unwrap().regions[0].audio.as_ref().unwrap();
+        let audio = back.tracks.last().unwrap().regions[0]
+            .audio
+            .as_ref()
+            .unwrap();
         assert_eq!(audio.file.frames, 4800);
         // Its audio is held anew, so the first copy can go.
         memfs::remove(&held);

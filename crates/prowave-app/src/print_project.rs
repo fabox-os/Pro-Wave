@@ -92,7 +92,8 @@ fn save(s: &mut UiState, pdf: &[u8], path: PathBuf) {
 }
 
 fn send(s: &mut UiState, pdf: &[u8]) {
-    let file = crate::host::temp_dir().join(format!("prowave-print-{}.pdf", crate::host::process_id()));
+    let file =
+        crate::host::temp_dir().join(format!("prowave-print-{}.pdf", crate::host::process_id()));
     match std::fs::write(&file, pdf) {
         Ok(()) => s.file_menu.print.sending = Some(run(print_command(&file))),
         Err(e) => s.status = Some(trf("cannot print: {}", &[&e])),

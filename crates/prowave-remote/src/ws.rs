@@ -139,7 +139,18 @@ mod tests {
         assert!(read_frame(&mut masked(1, &[0xFF, 0xFE]).as_slice()).is_err());
         assert!(read_frame(&mut masked(2, b"binary").as_slice()).is_err());
         assert!(read_frame(&mut masked(1, &vec![b'a'; MAX_MESSAGE + 1]).as_slice()).is_err());
-        let huge = [0x81u8, 0x80 | 127, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        let huge = [
+            0x81u8,
+            0x80 | 127,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+        ];
         assert!(read_frame(&mut huge.as_slice()).is_err());
         assert!(read_frame(&mut [0x81u8].as_slice()).is_err());
     }

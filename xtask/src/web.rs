@@ -13,7 +13,7 @@ const PORT: u16 = 8080;
 /// `getrandom` 0.3 wants there.
 pub fn rustflags() -> String {
     let set = std::env::var("RUSTFLAGS").unwrap_or_default();
-    format!("{set} --cfg getrandom_backend=\"wasm_js\"")
+    format!("{set} --cfg getrandom_backend=\"wasm_js\" -C target-feature=+simd128")
         .trim()
         .to_string()
 }
@@ -22,14 +22,19 @@ pub fn rustflags() -> String {
 fn bindgen_version(lock: &str) -> Option<&str> {
     let mut lines = lock.lines();
     lines.find(|l| *l == "name = \"wasm-bindgen\"")?;
-    lines.next()?.strip_prefix("version = \"")?.strip_suffix('"')
+    lines
+        .next()?
+        .strip_prefix("version = \"")?
+        .strip_suffix('"')
 }
 
 fn bindgen_installed(version: &str) -> bool {
     cmd("wasm-bindgen")
         .arg("--version")
         .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().last() == Some(version))
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout).split_whitespace().last() == Some(version)
+        })
 }
 
 /// Builds `target/web`. Returns false, with the reason printed, if it cannot.
@@ -66,11 +71,17 @@ fn build() -> bool {
     let out = root().join("target").join("web");
     // Old hashed snippet folders would pile up.
     let _ = std::fs::remove_dir_all(&out);
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| root().join("target"), PathBuf::from);
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from);
     let wasm = target.join("wasm32-unknown-unknown/web/prowave.wasm");
     let bound = cmd("wasm-bindgen")
-        .args(["--target", "web", "--no-typescript", "--out-name", "prowave"])
+        .args([
+            "--target",
+            "web",
+            "--no-typescript",
+            "--out-name",
+            "prowave",
+        ])
         .arg("--out-dir")
         .arg(&out)
         .arg(wasm)
@@ -202,7 +213,14 @@ mod tests {
             file_for(dir, "/snippets/a/host.js?x=1"),
             Some(dir.join("snippets/a/host.js"))
         );
-        for bad in ["/../Cargo.toml", "//etc/passwd", "/a/../../b", "x", "", "/..\\x"] {
+        for bad in [
+            "/../Cargo.toml",
+            "//etc/passwd",
+            "/a/../../b",
+            "x",
+            "",
+            "/..\\x",
+        ] {
             assert_eq!(file_for(dir, bad), None, "{bad}");
         }
     }

@@ -96,7 +96,8 @@ mod tests {
 
     #[test]
     fn a_get_request_is_read_with_its_headers() {
-        let raw = b"GET /remote.js HTTP/1.1\r\nHost: 192.168.1.4:47800\r\nUPGRADE: websocket\r\n\r\nrest";
+        let raw =
+            b"GET /remote.js HTTP/1.1\r\nHost: 192.168.1.4:47800\r\nUPGRADE: websocket\r\n\r\nrest";
         let r = read_request(&mut raw.as_slice()).unwrap();
         assert_eq!(r.path, "/remote.js");
         assert_eq!(r.header("host"), Some("192.168.1.4:47800"));

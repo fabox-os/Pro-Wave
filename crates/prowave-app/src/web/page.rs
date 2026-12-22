@@ -93,8 +93,10 @@ pub(crate) fn start() {
                     crate::theme::apply(&cc.egui_ctx);
                     cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
                     host::audio_start(state::LEN as u32);
-                    Ok(Box::new(crate::web_app::app(crate::model::Project::empty()))
-                        as Box<dyn eframe::App>)
+                    Ok(
+                        Box::new(crate::web_app::app(crate::model::Project::empty()))
+                            as Box<dyn eframe::App>,
+                    )
                 }),
             )
             .await;
@@ -133,7 +135,8 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
     }
     if prowave_wasm::take_dialog_asked() {
         app.ui.status = Some(
-            tr("File dialogs are not available in the browser: drag a file onto the window.").into(),
+            tr("File dialogs are not available in the browser: drag a file onto the window.")
+                .into(),
         );
     }
     sync_audio(app, ctx);
@@ -244,8 +247,8 @@ fn replace_with(
                 app.ui.recent.add(path);
             }
             app.replace(p, path);
-            app.ui.status = (!warnings.is_empty())
-                .then(|| trf("missing media: {}", &[&warnings.join(", ")]));
+            app.ui.status =
+                (!warnings.is_empty()).then(|| trf("missing media: {}", &[&warnings.join(", ")]));
         }
         Err(e) => app.ui.status = Some(trf("cannot open {}: {}", &[&file_name, &e])),
     }

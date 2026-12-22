@@ -14,8 +14,8 @@
 use serde::{Deserialize, Serialize};
 mod instruments;
 mod memory;
-pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
 pub use instruments::*;
+pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
 mod live;
 pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
@@ -1170,13 +1170,21 @@ fn load_with_limits(
     max_json: u64,
     max_media: u64,
 ) -> Result<ProjectDoc, ProjectError> {
-    let copied = read_zip(File::open(path)?, max_json, max_media, |rel, entry, limit| {
-        let out = media_dir.join(rel);
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        Ok(std::io::copy(&mut entry.take(limit), &mut File::create(&out)?)?)
-    });
+    let copied = read_zip(
+        File::open(path)?,
+        max_json,
+        max_media,
+        |rel, entry, limit| {
+            let out = media_dir.join(rel);
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            Ok(std::io::copy(
+                &mut entry.take(limit),
+                &mut File::create(&out)?,
+            )?)
+        },
+    );
     if matches!(copied, Err(ProjectError::TooLarge(n)) if n == max_media) {
         let _ = std::fs::remove_dir_all(media_dir);
     }

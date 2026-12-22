@@ -16,7 +16,9 @@ mod page;
 #[cfg(target_arch = "wasm32")]
 mod worklet;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use page::{ask_name, ask_open, audition, download, fill_meters, frame, open, save_to, start};
+pub(crate) use page::{
+    ask_name, ask_open, audition, download, fill_meters, frame, open, save_to, start,
+};
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use instance::draws;
