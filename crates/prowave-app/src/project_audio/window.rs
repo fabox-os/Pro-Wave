@@ -110,6 +110,7 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     egui::Window::new(tr("Project Audio"))
         .id(egui::Id::unique("project_audio"))
         .open(&mut open)
+        .default_pos([320.0, 96.0])
         .default_size([520.0, 360.0])
         .show(ctx, |ui| body(ui, p, s));
     s.browser.project_audio.open &= open;
