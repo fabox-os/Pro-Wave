@@ -5,7 +5,7 @@
 <text x="129.4" y="33.0" font-size="12" font-weight="600" fill="#fff">100.00%</text>
 <rect x="190.4" y="16" width="68.4" height="24" fill="#555b63"/><rect x="258.8" y="16" width="62" height="24" fill="#b08a1e"/>
 <text x="199.4" y="33.0" font-size="12" font-weight="600" fill="#fff">roadmap</text>
-<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">57.14%</text>
+<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">58.44%</text>
 <text x="16.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Menu entries: 100.0% (222/222)</text>
 <rect x="16.0" y="84.0" width="28.3" height="31.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="44.3" y="84.0" width="28.3" height="31.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -247,7 +247,7 @@
 <rect x="504.8" y="432.7" width="17.2" height="53.3" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="487.6" y="326.0" width="34.4" height="160.0" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="492.6" y="340.0" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">He…</text>
-<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 57.1% (44/77)</text>
+<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 58.4% (45/77)</text>
 <rect x="538.0" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="585.4" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="632.8" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -256,7 +256,7 @@
 <rect x="585.4" y="135.1" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="632.8" y="135.1" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="680.2" y="135.1" width="47.4" height="51.1" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
-<rect x="538.0" y="186.2" width="63.2" height="51.1" fill="#3a3d44" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
+<rect x="538.0" y="186.2" width="63.2" height="51.1" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="601.2" y="186.2" width="63.2" height="51.1" fill="#3a3d44" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="664.4" y="186.2" width="63.2" height="51.1" fill="#3a3d44" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="538.0" y="84.0" width="189.6" height="153.3" fill="none" stroke="#10141a" stroke-width="2"/>
@@ -344,7 +344,7 @@
 <rect x="932.7" y="296.2" width="111.3" height="94.9" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="937.7" y="310.2" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">4 Mixer &amp; Cha…</text>
 <rect x="932.7" y="391.1" width="37.1" height="47.5" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
-<rect x="969.8" y="391.1" width="37.1" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
+<rect x="969.8" y="391.1" width="37.1" height="47.5" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="1006.9" y="391.1" width="37.1" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="932.7" y="438.5" width="111.3" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="932.7" y="391.1" width="111.3" height="94.9" fill="none" stroke="#10141a" stroke-width="2"/>

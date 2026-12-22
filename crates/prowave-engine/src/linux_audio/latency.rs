@@ -116,7 +116,7 @@ impl Duplex for Probe {
     fn block(&mut self, input: Option<&[f32]>, output: &mut [f32]) {
         self.period
             .store((output.len() / 2) as u32, Ordering::Relaxed);
-        for (i, frame) in output.chunks_exact_mut(2).enumerate() {
+        for (i, frame) in output.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let since = self.at.checked_sub(self.settle);
             let sent = since.and_then(|n| self.burst.get(n)).copied();
             frame[0] = sent.unwrap_or(0.0);
@@ -240,7 +240,8 @@ mod tests {
         while !done.load(Ordering::Acquire) {
             let mut output = [0.0f32; 128];
             assert_no_alloc::assert_no_alloc(|| probe.block(Some(&input), &mut output));
-            for (frame, heard) in output.chunks_exact(2).zip(input.chunks_exact_mut(2)) {
+            let (frames, rest) = (output.as_chunks::<2>().0, input.as_chunks_mut::<2>().0);
+            for (frame, heard) in frames.iter().zip(rest) {
                 cable.push_back(frame[0]);
                 heard[0] = cable.pop_front().unwrap_or(0.0);
             }
