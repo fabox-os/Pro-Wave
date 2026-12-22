@@ -150,7 +150,11 @@ fn draw_row(g: &Painter, geo: &Geometry, pat: &PatternParams, r: usize, mode: Ed
     let sounds = pat.row_sounds(row);
     for k in 0..geo.steps {
         let c = geo.cell(r, k).shrink(1.0);
-        let shade: u8 = if (k / per_beat) % 2 == 0 { 0x38 } else { 0x30 };
+        let shade: u8 = if (k / per_beat).is_multiple_of(2) {
+            0x38
+        } else {
+            0x30
+        };
         let shade = if range.contains(&k) { shade } else { 0x24 };
         g.rect_filled(c, 2.0, Color32::from_gray(shade));
         if row.opts.skipped(k) {
@@ -158,11 +162,12 @@ fn draw_row(g: &Painter, geo: &Geometry, pat: &PatternParams, r: usize, mode: Ed
             g.line_segment([c.left_top(), c.right_bottom()], ink);
             g.line_segment([c.left_bottom(), c.right_top()], ink);
         }
-        if range.len() > 1 && (k == range.start + row.opts.offset % range.len()) {
-            if row.opts.offset > 0 {
-                let tip = pos2(c.left() + 5.0, c.top() + 4.0);
-                g.circle_filled(tip, 2.5, Color32::from_rgb(0xff, 0xc0, 0x40));
-            }
+        if range.len() > 1
+            && row.opts.offset > 0
+            && k == range.start + row.opts.offset % range.len()
+        {
+            let tip = pos2(c.left() + 5.0, c.top() + 4.0);
+            g.circle_filled(tip, 2.5, Color32::from_rgb(0xff, 0xc0, 0x40));
         }
         if row.steps[k] == 0 {
             continue;

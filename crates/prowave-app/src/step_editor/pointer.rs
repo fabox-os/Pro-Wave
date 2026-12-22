@@ -2,7 +2,7 @@
 use super::grid::{value_at, Geometry, Gesture, SUB_MODES};
 use super::values::{faster, EditMode};
 use super::{velocity_at, StepView};
-use crate::keys::memory::StepCursor;
+use crate::keys::StepCursor;
 use crate::pattern::{PatternParams, PatternRow, DEFAULT_VELOCITY};
 use crate::UiState;
 use egui::{Sense, Ui};

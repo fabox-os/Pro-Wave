@@ -222,7 +222,7 @@ fn stem_end(p: &mut Project, s: &mut UiState, up: bool) {
 /// Whether a lone note of `pitch` has its stem up: below the middle line of its staff.
 fn stem_points_up(pitch: u8) -> bool {
     let staff = crate::score::staff_of(pitch);
-    let (step, _) = crate::score::diatonic(pitch);
+    let step = crate::score::spell(pitch, 0).step;
     step < crate::score_engrave::bottom_step(staff) + 4
 }
 
@@ -247,6 +247,9 @@ fn split_channels(p: &mut Project, s: &mut UiState) {
     }
 }
 
+/// A note on another staff: its lane and staff, how far in time, and where it is.
+type Candidate = ((usize, usize), f32, ((usize, usize), usize));
+
 /// Selects the note nearest in time on the other staff (or the next staff down or up, when
 /// voices or tracks have staves of their own).
 fn other_staff(p: &mut Project, s: &mut UiState, down: bool) {
@@ -263,7 +266,7 @@ fn other_staff(p: &mut Project, s: &mut UiState, down: bool) {
         .position(|l| l.ti == t && l.ri == r && crate::score::lane_notes(p, *l).1.contains(&i))
         .unwrap_or(0);
     let current = staff_key(here, &note);
-    let mut best: Option<((usize, usize), f32, ((usize, usize), usize))> = None;
+    let mut best: Option<Candidate> = None;
     let origin = p.region_start_beats(&p.tracks[t].regions[r]) + f64::from(note.start);
     for (k, lane) in lanes.iter().enumerate() {
         let start = p.region_start_beats(&p.tracks[lane.ti].regions[lane.ri]);

@@ -18,7 +18,7 @@ use crate::pattern::{
     drums, parts, Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate,
     MAX_ROWS,
 };
-use crate::piano_roll::{velocity_color, Audition};
+use crate::piano_roll::velocity_color;
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 pub(crate) mod grid;
@@ -695,6 +695,7 @@ fn xy_pad(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::piano_roll::Audition;
 
     #[test]
     fn rows_are_named_after_drums_or_notes() {

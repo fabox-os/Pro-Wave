@@ -9,10 +9,10 @@ use crate::import::audio_region;
 use crate::instruments::pad_docs;
 use crate::library::CATEGORIES;
 use crate::model::{
-    CompSegment, Control, Generator, HeaderPart, Marker, Note, Project, Region, RegionParams,
-    SendSlot, SigChange, Take, TakeFolder, TempoPoint, Track, TrackKind, TrackParams,
-    DEFAULT_CLICK_DB, MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB,
-    MIN_REGION_GAIN, MIN_TUNING_HZ,
+    CompSegment, Control, Generator, HeaderPart, Marker, Project, Region, RegionParams, SendSlot,
+    SigChange, Take, TakeFolder, TempoPoint, Track, TrackKind, TrackParams, DEFAULT_CLICK_DB,
+    MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_REGION_GAIN,
+    MIN_TUNING_HZ,
 };
 mod extras_io;
 pub(crate) mod generated;
@@ -21,7 +21,7 @@ use generated::{drummer_to_doc, generated_from_doc, pattern_to_doc};
 use prowave_engine::InputSource;
 use prowave_engine::{AudioFile, FadeCurve, SmpteRate};
 use prowave_project::{
-    ChordDoc, CompDoc, ControlDoc, MarkerDoc, MediaFile, MidiFxDoc, NoteDoc, ProjectDoc, RegionDoc,
+    ChordDoc, CompDoc, ControlDoc, MarkerDoc, MediaFile, MidiFxDoc, ProjectDoc, RegionDoc,
     SectionDoc, SigChangeDoc, TakeDoc, TempoChangeDoc, TrackDoc, TrackKindDoc,
 };
 use std::collections::HashMap;
@@ -2739,7 +2739,7 @@ pub(crate) mod tests {
                         start_bar: f32::INFINITY,
                         len_bars: 0.0,
                         quantize: Some(0.0),
-                        notes: vec![NoteDoc {
+                        notes: vec![prowave_project::NoteDoc {
                             start: -4.0,
                             len: 0.0,
                             pitch: 255,
@@ -2806,7 +2806,7 @@ pub(crate) mod tests {
     fn a_take_folder_and_its_sustain_events_survive_saving() {
         use crate::model::{Control, Take, TakeFolder};
         let mut p = Project::demo();
-        let note = |start: f32, pitch: u8| Note {
+        let note = |start: f32, pitch: u8| crate::model::Note {
             start,
             len: 0.5,
             pitch,

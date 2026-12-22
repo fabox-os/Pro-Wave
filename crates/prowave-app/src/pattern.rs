@@ -7,7 +7,6 @@
 //! - A **pattern** is a grid of steps, one row to a pitch, that loops over the region.
 //! - A **drummer** plays a drum kit in a style, more or less busy and loud, and fills the end
 //!   of every fourth bar now and then. The same settings always give the same notes.
-use crate::model::Note;
 
 mod drummer;
 mod playback;
@@ -375,6 +374,7 @@ impl Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Note;
 
     fn four_four(bars: usize) -> Vec<BarSpec> {
         vec![
