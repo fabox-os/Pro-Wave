@@ -50,7 +50,10 @@ impl Bridge {
     /// A bridge, and the feed the engine monitors through (`None` without an input).
     pub(crate) fn new(renderer: Renderer, format: &Format) -> (Self, Option<Box<InputFeed>>) {
         let (input, feed) = if format.in_channels > 0 {
-            let slots = (format.in_rate as f32 * RING_SECONDS) as usize * format.in_channels;
+            // Never less than a few periods, however long the server's are.
+            let frames =
+                ((format.in_rate as f32 * RING_SECONDS) as usize).max(3 * format.buffer as usize);
+            let slots = frames * format.in_channels;
             let (tx, rx) = RingBuffer::<f32>::new(slots.max(format.in_channels * 64));
             let feed = InputFeed::new(rx, format.in_channels, format.in_rate);
             (Some(tx), Some(Box::new(feed)))
@@ -65,6 +68,12 @@ impl Bridge {
             latency_us: format.latency_us,
         };
         (bridge, feed)
+    }
+
+    /// The delay from a callback to its sound being heard, as it is now.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_latency(&mut self, microseconds: u32) {
+        self.latency_us = microseconds;
     }
 
     /// One callback. `input` is the interleaved input of this block, if the device gave any.

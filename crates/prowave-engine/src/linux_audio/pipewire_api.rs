@@ -10,6 +10,7 @@ pub(super) type Loop = c_void;
 pub(super) type Properties = c_void;
 pub(super) type Stream = c_void;
 
+pub(super) const DIRECTION_INPUT: c_int = 0;
 pub(super) const DIRECTION_OUTPUT: c_int = 1;
 /// `PW_ID_ANY`.
 pub(super) const ANY: u32 = u32::MAX;
@@ -17,6 +18,8 @@ pub(super) const AUTOCONNECT: c_int = 1 << 0;
 pub(super) const MAP_BUFFERS: c_int = 1 << 2;
 pub(super) const RT_PROCESS: c_int = 1 << 4;
 pub(super) const STATE_ERROR: c_int = -1;
+pub(super) const STATE_UNCONNECTED: c_int = 0;
+pub(super) const STATE_PAUSED: c_int = 2;
 pub(super) const STATE_STREAMING: c_int = 3;
 pub(super) const EVENTS_VERSION: u32 = 2;
 
@@ -76,10 +79,36 @@ pub(super) struct Buffer {
     pub requested: u64,
 }
 
+/// `struct spa_fraction`.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct Fraction {
+    pub num: u32,
+    pub denom: u32,
+}
+
+/// `struct pw_time`; only the fields up to `size` (1.0.5) are declared.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct Time {
+    pub now: i64,
+    pub rate: Fraction,
+    pub ticks: u64,
+    /// Time from the stream to the device (or from the device to the stream), in `rate`.
+    pub delay: i64,
+    pub queued: u64,
+    pub buffered: u64,
+    pub queued_buffers: u32,
+    pub avail_buffers: u32,
+    pub size: u64,
+}
+
 macro_rules! api {
     ($($field:ident: $symbol:literal => $type:ty,)*) => {
         pub(super) struct Api {
             $(pub $field: $type,)*
+            /// `pw_stream_get_time_n`, from 0.3.50 on.
+            pub stream_time: Option<unsafe extern "C" fn(*mut Stream, *mut Time, usize) -> c_int>,
             /// Keeps the functions above mapped.
             _library: Library,
         }
@@ -92,6 +121,10 @@ macro_rules! api {
                 unsafe {
                     Ok(Self {
                         $($field: *library.get::<$type>($symbol)?,)*
+                        stream_time: library
+                            .get(b"pw_stream_get_time_n\0")
+                            .ok()
+                            .map(|f| *f),
                         _library: library,
                     })
                 }
@@ -102,6 +135,13 @@ macro_rules! api {
 
 api! {
     init: b"pw_init\0" => unsafe extern "C" fn(*mut c_int, *mut c_void),
+    context_new: b"pw_context_new\0"
+        => unsafe extern "C" fn(*mut Loop, *mut Properties, usize) -> *mut c_void,
+    context_connect: b"pw_context_connect\0"
+        => unsafe extern "C" fn(*mut c_void, *mut Properties, usize) -> *mut c_void,
+    context_destroy: b"pw_context_destroy\0" => unsafe extern "C" fn(*mut c_void),
+    core_disconnect: b"pw_core_disconnect\0" => unsafe extern "C" fn(*mut c_void) -> c_int,
+    proxy_destroy: b"pw_proxy_destroy\0" => unsafe extern "C" fn(*mut c_void),
     loop_new: b"pw_thread_loop_new\0"
         => unsafe extern "C" fn(*const c_char, *const c_void) -> *mut ThreadLoop,
     loop_get: b"pw_thread_loop_get_loop\0" => unsafe extern "C" fn(*mut ThreadLoop) -> *mut Loop,

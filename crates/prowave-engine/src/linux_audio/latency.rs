@@ -2,7 +2,7 @@
 //! out on one port and the delay at which it comes back on another is found by correlation.
 //! On PipeWire it runs through PipeWire's JACK library (`pw-jack prowave-latency`).
 
-use super::jack::{Client, Wiring};
+use super::jack::{Client, Events, Wiring};
 use super::Duplex;
 use rtrb::{Producer, RingBuffer};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -138,7 +138,7 @@ impl Duplex for Probe {
 /// Measures the round trip of `route` with `buffer` frames a callback (`None`: as the server
 /// runs). Needs a JACK server.
 pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String> {
-    let (client, server) = Client::open("prowave-latency", buffer)?;
+    let (client, server) = Client::open("prowave-latency", buffer, 2, |_| 2)?;
     let record = (server.rate as f32 * LONGEST) as usize + BURST;
     let (tx, mut rx) = RingBuffer::<f32>::new(record);
     let done = Arc::new(AtomicBool::new(false));
@@ -162,13 +162,13 @@ pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String
             capture: capture.clone(),
         },
     };
-    let stream = client.start(
-        Box::new(probe),
-        Box::new(move || {
+    let events = Events {
+        xrun: Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
         }),
-        &wiring,
-    )?;
+        lost: Arc::new(AtomicBool::new(false)),
+    };
+    let stream = client.start(Box::new(probe), events, &wiring)?;
     let until = Instant::now() + Duration::from_secs(10);
     while !done.load(Ordering::Acquire) {
         if Instant::now() > until {

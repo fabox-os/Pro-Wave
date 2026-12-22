@@ -4,7 +4,7 @@
 //! server's, shared by every client), and for PipeWire a
 //! running `pipewire` with a session manager and an output, then `... -- --ignored pipewire_`.
 
-use super::jack::{Client, Wiring};
+use super::jack::{Client, Events, Wiring};
 use super::latency::{measure, Route};
 use super::Duplex;
 use crate::{Command, Engine, JACK_DEVICE, PIPEWIRE_DEVICE};
@@ -71,16 +71,16 @@ fn jack_carries_the_engines_sound() {
     assert!(eventually(|| engine.state().block_frames == 128));
     // A second client listens to the engine's left output.
     let heard = Arc::new(AtomicU32::new(0));
-    let listener = Client::open("prowave-listener", None).and_then(|(client, _)| {
+    let listener = Client::open("prowave-listener", None, 2, |_| 2).and_then(|(client, _)| {
         let wiring = Wiring::Named {
             playback: "prowave-listener:in_2".into(),
             capture: "ProWave:out_1".into(),
         };
-        client.start(
-            Box::new(Meter(Arc::clone(&heard))),
-            Box::new(|| {}),
-            &wiring,
-        )
+        let events = Events {
+            xrun: Box::new(|| {}),
+            lost: Arc::default(),
+        };
+        client.start(Box::new(Meter(Arc::clone(&heard))), events, &wiring)
     });
     let Ok(_listener) = listener else {
         panic!("{:?}", listener.err());

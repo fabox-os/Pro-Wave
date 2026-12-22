@@ -12,6 +12,7 @@ pub(super) const NO_START_SERVER: c_int = 0x01;
 pub(super) const PORT_IS_INPUT: c_ulong = 0x1;
 pub(super) const PORT_IS_OUTPUT: c_ulong = 0x2;
 pub(super) const PORT_IS_PHYSICAL: c_ulong = 0x4;
+pub(super) const CAPTURE_LATENCY: c_int = 0;
 pub(super) const PLAYBACK_LATENCY: c_int = 1;
 /// `JACK_DEFAULT_AUDIO_TYPE`.
 pub(super) const AUDIO_TYPE: &std::ffi::CStr = c"32 bit float mono audio";

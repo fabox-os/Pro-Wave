@@ -2605,7 +2605,7 @@ impl EngineCore {
         self.pre_pk_r.fill(0.0);
         let (mut pre_l, mut pre_r) = (0f32, 0f32);
         if let Some(feed) = self.input.as_mut() {
-            feed.trim(self.monitor_count > 0);
+            feed.trim(self.monitor_count > 0, out.len() / 2);
         }
 
         for frame in out.as_chunks_mut::<2>().0 {
