@@ -9,10 +9,13 @@ form button { padding: .7rem; }
 [hidden] { display: none !important; }
 main { height: 100%; display: flex; flex-direction: column; }
 header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: center; padding: .6rem; background: #3a3a3d; }
-#transport { display: flex; gap: .4rem; }
+#transport { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
 #transport button { width: 3rem; height: 2.6rem; font-size: 1.2rem; }
 #play.on { background: #3fbf5a; color: #000; }
 #cycle.on { background: #d9b23c; color: #000; }
+#record { color: #e0573c; }
+#record.on { background: #e0573c; color: #fff; }
+#sends.on { background: #49b5e7; color: #000; }
 #lcd { display: flex; gap: 1rem; align-items: baseline; background: #111; border-radius: 6px; padding: .4rem .9rem; font-variant-numeric: tabular-nums; }
 #position { font-size: 1.6rem; color: #a9e4ff; min-width: 4.5rem; }
 #name { max-width: 12rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #aaa; }
@@ -27,7 +30,15 @@ header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justif
 .meter i { position: absolute; bottom: 0; left: 0; right: 0; height: 0; background: #3fbf5a; }
 .meter i.hot { background: #e0573c; }
 .strip .db { font-variant-numeric: tabular-nums; font-size: .8rem; color: #bbb; }
-.strip .buttons { display: flex; gap: .3rem; }
+.sendlist { display: none; width: 100%; max-height: 8rem; overflow-y: auto; }
+.sends .sendlist { display: block; }
+.send { display: block; font-size: .75rem; color: #ccc; }
+.send span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.send input { width: 100%; }
+.send.pre span { color: #8fd18f; }
+.strip .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
 .strip .buttons button { width: 2.3rem; height: 2rem; }
 .strip .mute.on { background: #49b5e7; color: #000; }
 .strip .solo.on { background: #e9d14a; color: #000; }
+.strip .arm { color: #ff8c78; }
+.strip .arm.on { background: #e0573c; color: #fff; }

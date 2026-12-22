@@ -38,13 +38,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The methods a paired device may call.
-pub const METHODS: [&str; 6] = [
+pub const METHODS: [&str; 10] = [
     "state.get",
     "transport.play",
     "transport.stop",
+    "transport.record",
     "transport.locate",
     "transport.cycle",
     "track.set",
+    "track.arm",
+    "send.set",
+    "master.set",
 ];
 
 const PAGE: &[u8] = include_bytes!("../page/remote.html");

@@ -10,7 +10,8 @@ const text = {
   wrong_code: "That is not the code shown on the computer.",
   locked: "Too many wrong codes. Wait, then use the new code.",
   full: "Too many devices are connected.", closed: "The connection ended.",
-  mute: "Mute", solo: "Solo", pan: "Pan", volume: "Volume",
+  mute: "Mute", solo: "Solo", pan: "Pan", volume: "Volume", record: "Record",
+  record_enable: "Record Enable", sends: "Sends", bus: "Bus {}", pre: "Pre Fader",
 };
 
 let socket = null;
@@ -41,14 +42,14 @@ function call(method, params) {
 
 // At most one message per control every 40 ms, and always the last value.
 const pending = new Map();
-function send(key, params) {
+function send(key, method, params) {
   if (pending.has(key)) { pending.set(key, params); return; }
   pending.set(key, null);
-  call("track.set", params);
+  call(method, params);
   setTimeout(() => {
     const last = pending.get(key);
     pending.delete(key);
-    if (last) send(key, last);
+    if (last) send(key, method, last);
   }, 40);
 }
 
@@ -90,11 +91,16 @@ setInterval(() => { if (socket && paired) socket.send('{"method":"ping"}'); }, 2
 
 $("play").onclick = () => call("transport.play");
 $("stop").onclick = () => call("transport.stop");
+$("record").onclick = () => state && call("transport.record", { on: !state.recording });
 $("start").onclick = () => call("transport.locate", { beat: 0 });
 $("back").onclick = () => state && call("transport.locate",
   { bar: state.position.beat > 1 ? state.position.bar : Math.max(1, state.position.bar - 1) });
 $("forward").onclick = () => state && call("transport.locate", { bar: state.position.bar + 1 });
 $("cycle").onclick = () => state && call("transport.cycle", { on: !state.cycle });
+$("sends").onclick = () => {
+  const shown = $("mixer").classList.toggle("sends");
+  $("sends").classList.toggle("on", shown);
+};
 
 function element(parent, tag, className, props) {
   const e = document.createElement(tag);
@@ -104,13 +110,13 @@ function element(parent, tag, className, props) {
   return e;
 }
 
-function control(input, key, read) {
+function control(input, key, method, read) {
   const hold = () => held.add(key);
   const release = () => held.delete(key);
   input.addEventListener("pointerdown", hold);
   input.addEventListener("pointerup", release);
   input.addEventListener("pointercancel", release);
-  input.addEventListener("input", () => send(key, read()));
+  input.addEventListener("input", () => send(key, method, read()));
 }
 
 function makeStrip(index) {
@@ -119,6 +125,9 @@ function makeStrip(index) {
   s.color = element(root, "div", "color");
   s.title = element(root, "div", "title");
   s.pan = element(root, "input", "pan", { type: "range", min: -1, max: 1, step: 0.01, title: text.pan });
+  s.sends = element(root, "div", "sendlist");
+  s.sendControls = [];
+  s.sendKey = "";
   const row = element(root, "div", "row");
   s.fader = element(row, "input", "fader", { type: "range", min: -60, max: 6, step: 0.1, title: text.volume });
   s.meter = element(element(row, "div", "meter"), "i");
@@ -126,12 +135,39 @@ function makeStrip(index) {
   const buttons = element(root, "div", "buttons");
   s.mute = element(buttons, "button", "mute", { textContent: "M", title: text.mute });
   s.solo = element(buttons, "button", "solo", { textContent: "S", title: text.solo });
+  s.arm = element(buttons, "button", "arm", { textContent: "R", title: text.record_enable });
   const track = index + 1;
-  control(s.pan, `pan${track}`, () => ({ track, pan: Number(s.pan.value) }));
-  control(s.fader, `vol${track}`, () => ({ track, volume_db: Number(s.fader.value) }));
+  control(s.pan, `pan${track}`, "track.set", () => ({ track, pan: Number(s.pan.value) }));
+  control(s.fader, `vol${track}`, "track.set",
+    () => ({ track, volume_db: Number(s.fader.value) }));
+  s.arm.onclick = () => call("track.arm", { track, on: !state.tracks[index].armed });
   s.mute.onclick = () => call("track.set", { track, mute: !state.tracks[index].mute });
   s.solo.onclick = () => call("track.set", { track, solo: !state.tracks[index].solo });
   return s;
+}
+
+// The sends of a strip: one knob per send, made again when the strip's sends change.
+function showSends(strip, track, sends) {
+  const key = sends.map((s) => `${s.bus}:${s.name}:${s.pre}`).join(",");
+  if (key !== strip.sendKey) {
+    strip.sendKey = key;
+    strip.sends.replaceChildren();
+    strip.sendControls = sends.map((send) => {
+      const line = element(strip.sends, "label", send.pre ? "send pre" : "send");
+      const name = send.name || text.bus.replace("{}", send.bus);
+      element(line, "span", "", { textContent: name });
+      const input = element(line, "input", "", { type: "range", min: 0, max: 1, step: 0.005 });
+      control(input, `send${track}_${send.bus}`, "send.set",
+        () => ({ track, bus: send.bus, level: Number(input.value) }));
+      return input;
+    });
+  }
+  sends.forEach((send, i) => {
+    const input = strip.sendControls[i];
+    if (!held.has(`send${track}_${send.bus}`)) input.value = send.level;
+    const level = send.db <= -60 ? "-\u221E dB" : `${send.db.toFixed(1)} dB`;
+    input.title = send.pre ? `${level}, ${text.pre}` : level;
+  });
 }
 
 function makeMaster() {
@@ -140,7 +176,10 @@ function makeMaster() {
   element(root, "div", "color");
   element(root, "div", "title", { textContent: text.master });
   const row = element(root, "div", "row");
-  return { root, meter: element(element(row, "div", "meter"), "i") };
+  const fader = element(row, "input", "fader", { type: "range", min: -60, max: 6, step: 0.1, title: text.volume });
+  control(fader, "master", "master.set", () => ({ volume_db: Number(fader.value) }));
+  const meter = element(element(row, "div", "meter"), "i");
+  return { root, fader, meter, db: element(root, "div", "db") };
 }
 
 let master = null;
@@ -151,6 +190,7 @@ function show(next) {
   $("tempo").textContent = `${Math.round(next.tempo * 10) / 10} BPM`;
   $("name").textContent = next.name;
   $("play").classList.toggle("on", next.playing);
+  $("record").classList.toggle("on", next.recording);
   $("cycle").classList.toggle("on", next.cycle);
   if (strips.length !== next.tracks.length || !master) {
     $("mixer").replaceChildren();
@@ -167,7 +207,12 @@ function show(next) {
     s.db.textContent = `${t.volume_db.toFixed(1)} dB`;
     s.mute.classList.toggle("on", t.mute);
     s.solo.classList.toggle("on", t.solo);
+    s.arm.hidden = !t.armable;
+    s.arm.classList.toggle("on", t.armed);
+    showSends(s, i + 1, t.sends);
   });
+  if (!held.has("master")) master.fader.value = next.master.volume_db;
+  master.db.textContent = `${next.master.volume_db.toFixed(1)} dB`;
 }
 
 function level(bar, pair) {
