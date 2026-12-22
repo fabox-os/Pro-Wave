@@ -23,3 +23,7 @@ lv2-sys = "2.0"
 name = "prowave-plugin-host"
 path = "src/bin/host.rs"
 test = false
+
+# A browser has no dynamic loading: a stand-in that always fails.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+prowave-wasm = { version = "0.1.0", path = "../prowave-wasm" }

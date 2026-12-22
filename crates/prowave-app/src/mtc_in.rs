@@ -8,7 +8,8 @@ use crate::model::Project;
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use prowave_engine::{MtcDecoder, MtcEvent};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long the time code may be silent before the transport stops.
 pub const STALL: Duration = Duration::from_millis(300);

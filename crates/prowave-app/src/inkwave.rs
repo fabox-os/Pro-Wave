@@ -115,8 +115,8 @@ pub fn render(
 
 /// Where the painting of picture `name` is saved.
 fn out_path(name: &str) -> PathBuf {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let stamp = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let safe: String = name
         .chars()

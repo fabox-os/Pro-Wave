@@ -32,7 +32,7 @@ pub fn audio_region(file: AudioFile, ctx: &egui::Context) -> AudioRegion {
     let peaks = Arc::new(OnceLock::new());
     {
         let (file, peaks, ctx) = (file.clone(), peaks.clone(), ctx.clone());
-        std::thread::spawn(move || match file.peaks(PEAK_BINS) {
+        crate::host::overview(move || match file.peaks(PEAK_BINS) {
             Ok(v) => {
                 let _ = peaks.set(v);
                 ctx.request_repaint();

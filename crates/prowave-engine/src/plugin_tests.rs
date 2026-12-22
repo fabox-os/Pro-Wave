@@ -84,6 +84,8 @@ fn a_parameter_that_moves_inside_a_block_splits_it() {
 #[test]
 fn moving_parameters_does_not_allocate() {
     let lengths = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(4096)));
+    // A first lock allocates on macOS: take it before allocations are forbidden.
+    drop(lengths.lock());
     let mut slot = PluginSlot::empty();
     slot.set_plugin(Box::new(Stepper {
         param: 0.0,

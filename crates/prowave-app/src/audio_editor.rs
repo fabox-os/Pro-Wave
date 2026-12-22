@@ -95,7 +95,7 @@ impl AudioEditorState {
         if self.strength.as_ref().is_none_or(|s| s.path != file) {
             let (tx, rx) = channel();
             let path = file.to_path_buf();
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::host::Builder::new()
                 .name("prowave-transients".into())
                 .spawn(move || {
                     let found = prowave_engine::AudioFile::open(&path)

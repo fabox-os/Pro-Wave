@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: #2b2b2d; color: #e6e6e6; font: 15px system-ui, sans-serif; touch-action: manipulation; }
+button { font: inherit; color: inherit; background: #4a4a4e; border: 1px solid #1c1c1e; border-radius: 6px; }
+button:active { background: #5c5c62; }
+form { max-width: 22rem; margin: 3rem auto; padding: 1.5rem; display: flex; flex-direction: column; gap: .8rem; text-align: center; }
+form input { font-size: 2rem; text-align: center; letter-spacing: .4em; padding: .4rem; border-radius: 6px; border: 1px solid #555; background: #151517; color: #fff; }
+form button { padding: .7rem; }
+[hidden] { display: none !important; }
+main { height: 100%; display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: center; padding: .6rem; background: #3a3a3d; }
+#transport { display: flex; gap: .4rem; }
+#transport button { width: 3rem; height: 2.6rem; font-size: 1.2rem; }
+#play.on { background: #3fbf5a; color: #000; }
+#cycle.on { background: #d9b23c; color: #000; }
+#lcd { display: flex; gap: 1rem; align-items: baseline; background: #111; border-radius: 6px; padding: .4rem .9rem; font-variant-numeric: tabular-nums; }
+#position { font-size: 1.6rem; color: #a9e4ff; min-width: 4.5rem; }
+#name { max-width: 12rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #aaa; }
+#mixer { flex: 1; min-height: 0; display: flex; gap: 2px; padding: .5rem; overflow-x: auto; }
+.strip { flex: 0 0 6rem; display: flex; flex-direction: column; align-items: center; gap: .4rem; background: #444447; border-radius: 6px; padding: .4rem; }
+.strip .color { width: 100%; height: 6px; border-radius: 3px; }
+.strip .title { width: 100%; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.strip .pan { width: 100%; }
+.strip .row { flex: 1; min-height: 8rem; display: flex; gap: .5rem; justify-content: center; }
+.strip .fader { writing-mode: vertical-lr; direction: rtl; width: 2.4rem; height: 100%; }
+.meter { position: relative; width: .6rem; background: #111; border-radius: 3px; overflow: hidden; }
+.meter i { position: absolute; bottom: 0; left: 0; right: 0; height: 0; background: #3fbf5a; }
+.meter i.hot { background: #e0573c; }
+.strip .db { font-variant-numeric: tabular-nums; font-size: .8rem; color: #bbb; }
+.strip .buttons { display: flex; gap: .3rem; }
+.strip .buttons button { width: 2.3rem; height: 2rem; }
+.strip .mute.on { background: #49b5e7; color: #000; }
+.strip .solo.on { background: #e9d14a; color: #000; }

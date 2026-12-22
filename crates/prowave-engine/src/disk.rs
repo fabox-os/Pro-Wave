@@ -17,9 +17,11 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+
+mod inline;
 
 pub const BLOCK_FRAMES: usize = 1024;
 /// Fewest prefetch blocks per clip: ~170 ms at 48 kHz (~64 KiB of stereo samples).
@@ -39,6 +41,7 @@ pub fn ring_blocks_for(clips: usize) -> usize {
 }
 const BLOCKS_PER_SERVICE: usize = 8;
 /// How long a clip with nothing to read lets a memory-mapped file go for.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const RELEASE_AFTER: Duration = Duration::from_secs(1);
 // Imports must not drain an unbounded queue before active clips get a refill.
 const MESSAGES_PER_SERVICE: usize = 8;
@@ -313,8 +316,11 @@ impl Source {
 
     /// Opens the decoder. `frames` is 0 when the file does not state its length.
     fn probe(path: &Path) -> Result<Self, AudioError> {
-        let file = File::open(path)?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let media: Box<dyn MediaSource> = match crate::memfs::get(path) {
+            Some(bytes) => Box::new(std::io::Cursor::new(bytes)),
+            None => Box::new(File::open(path)?),
+        };
+        let mss = MediaSourceStream::new(media, Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -426,6 +432,7 @@ impl Source {
     /// Lets go of the map while nothing reads from it. A mapped file cannot be changed or
     /// deleted by other programs on Windows, so a project does not hold its audio files that
     /// way while it sits still.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn release(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &self.kind {
@@ -737,9 +744,13 @@ impl Stream {
             self.idle_since = None;
             Progress::Worked
         } else {
-            let since = *self.idle_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= RELEASE_AFTER {
-                self.src.release();
+            // Only memory maps are let go of, and a browser has neither them nor a clock here.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let since = *self.idle_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= RELEASE_AFTER {
+                    self.src.release();
+                }
             }
             Progress::Idle
         }
@@ -752,6 +763,8 @@ pub struct DiskThread {
     handle: Option<JoinHandle<()>>,
     /// How busy the thread is (the app's HD meter).
     load: Arc<DiskLoad>,
+    /// The work of a [`DiskThread::inline`], done by [`DiskThread::service`].
+    inline: Option<(mpsc::Receiver<Msg>, Vec<Stream>)>,
 }
 
 /// How busy the streaming thread is, for the app's HD meter (Logic Pro shows the same as HD):
@@ -790,7 +803,12 @@ impl DiskThread {
             .spawn(move || run(rx, thread_load))
             .map_err(|e| tracing::error!("cannot spawn disk thread: {e}"))
             .ok();
-        Self { tx, handle, load }
+        Self {
+            tx,
+            handle,
+            load,
+            inline: None,
+        }
     }
 
     /// How busy the streaming thread has been lately, 0 to 1 (the app's HD meter). Zero when

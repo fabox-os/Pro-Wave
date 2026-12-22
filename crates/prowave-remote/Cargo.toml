@@ -1,0 +1,11 @@
+[package]
+name = "prowave-remote"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave Web Remote: a small HTTP and WebSocket server for the local network, with a pairing code"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+# The pairing code must not be guessable: the system's random numbers (already in the tree).
+getrandom = "0.3"
+serde_json = "1.0.154"

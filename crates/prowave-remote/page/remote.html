@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Pro Wave Remote</title>
+<link rel="stylesheet" href="remote.css">
+</head>
+<body>
+<form id="pair" autocomplete="off">
+  <h1>Pro Wave Remote</h1>
+  <label for="code" data-text="code"></label>
+  <input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus>
+  <button type="submit" data-text="connect"></button>
+  <p id="message" role="status"></p>
+</form>
+<main id="remote" hidden>
+  <header>
+    <div id="transport">
+      <button id="start" data-title="to_start">&#x23EE;&#xFE0E;</button>
+      <button id="back" data-title="back">&#x23EA;&#xFE0E;</button>
+      <button id="stop" data-title="stop">&#x23F9;&#xFE0E;</button>
+      <button id="play" data-title="play">&#x23F5;&#xFE0E;</button>
+      <button id="forward" data-title="forward">&#x23E9;&#xFE0E;</button>
+      <button id="cycle" data-title="cycle">&#x1F501;&#xFE0E;</button>
+    </div>
+    <div id="lcd">
+      <span id="position">1.1</span>
+      <span id="tempo"></span>
+      <span id="name"></span>
+    </div>
+  </header>
+  <div id="mixer"></div>
+</main>
+<script src="remote.js"></script>
+</body>
+</html>

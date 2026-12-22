@@ -4569,7 +4569,7 @@ mod row_tests {
     /// Runs `poll_normalize` until the scan is over (it reads the file on another thread).
     fn wait_for_normalize(p: &mut Project, s: &mut UiState) {
         let ctx = egui::Context::default();
-        let began = std::time::Instant::now();
+        let began = web_time::Instant::now();
         while !s.tracks.normalize_jobs.is_empty() {
             assert!(began.elapsed().as_secs() < 10, "the scan never finished");
             poll_normalize(&ctx, p, s);

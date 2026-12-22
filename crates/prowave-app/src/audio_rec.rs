@@ -149,7 +149,7 @@ struct Take {
 pub struct AudioRecorder {
     capture: Option<Capture>,
     /// When the open input was opened, to see whether it ever delivers audio.
-    opened_at: Option<std::time::Instant>,
+    opened_at: Option<web_time::Instant>,
     /// Inputs that opened but delivered nothing since the user last changed something.
     stalls: u8,
     /// Opening the input failed: not tried again until something changes.
@@ -461,7 +461,7 @@ impl AudioRecorder {
                         capture.sample_rate()
                     );
                     self.capture = Some(capture);
-                    self.opened_at = Some(std::time::Instant::now());
+                    self.opened_at = Some(web_time::Instant::now());
                 }
                 Err(e) => {
                     self.failed = true;

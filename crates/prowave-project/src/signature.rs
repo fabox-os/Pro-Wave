@@ -4,9 +4,9 @@
 //! A valid signature says that the file has not changed since someone holding the private key
 //! signed it. It does not say who that is: the signer's name is what they typed, so a key is
 //! recognised by comparing its [`fingerprint`] with its owner.
+mod crypto;
+
 use crate::{ProjectError, MAX_JSON_BYTES, MAX_MEDIA_BYTES};
-use ring::digest::{Context, SHA256};
-use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -46,29 +46,24 @@ struct SignatureDoc {
 
 /// The private key a user signs with.
 pub struct Identity {
-    pair: Ed25519KeyPair,
+    keys: crypto::Keys,
 }
 
 impl Identity {
     /// The identity of a 32-byte secret seed (RFC 8032's private key).
     pub fn from_seed(seed: &[u8; 32]) -> Option<Self> {
-        Ed25519KeyPair::from_seed_unchecked(seed)
-            .ok()
-            .map(|pair| Self { pair })
+        crypto::Keys::from_seed(seed).map(|keys| Self { keys })
     }
 
     pub fn public_key(&self) -> [u8; 32] {
-        let mut out = [0; 32];
-        out.copy_from_slice(self.pair.public_key().as_ref());
-        out
+        self.keys.public_key()
     }
 }
 
 /// Thirty-two new secret bytes from the system's random numbers.
 pub fn new_seed() -> Option<[u8; 32]> {
     let mut seed = [0; 32];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).ok()?;
-    Some(seed)
+    crypto::random(&mut seed).then_some(seed)
 }
 
 pub fn to_hex(bytes: &[u8]) -> String {
@@ -91,8 +86,9 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 /// A public key as people compare it: the first 16 bytes of its SHA-256 digest, in groups.
 pub fn fingerprint(public_key: &[u8; 32]) -> String {
-    let digest = ring::digest::digest(&SHA256, public_key);
-    let hex = to_hex(&digest.as_ref()[..16]);
+    let mut hash = crypto::Hasher::new();
+    hash.update(public_key);
+    let hex = to_hex(&hash.finish()[..16]);
     let groups: Vec<&str> = (0..hex.len()).step_by(4).map(|i| &hex[i..i + 4]).collect();
     groups.join(" ")
 }
@@ -158,7 +154,7 @@ fn digests(zip: &mut ZipArchive<File>) -> Result<Vec<FileDigest>, ProjectError> 
         if path == ENTRY {
             continue;
         }
-        let mut hash = Context::new(&SHA256);
+        let mut hash = crypto::Hasher::new();
         let mut size = 0u64;
         loop {
             let n = entry.read(&mut block)?;
@@ -174,7 +170,7 @@ fn digests(zip: &mut ZipArchive<File>) -> Result<Vec<FileDigest>, ProjectError> 
         out.push(FileDigest {
             path,
             size,
-            sha256: to_hex(hash.finish().as_ref()),
+            sha256: to_hex(&hash.finish()),
         });
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -194,7 +190,7 @@ pub fn sign(
     let public_key = to_hex(&identity.public_key());
     let files = digests(&mut zip)?;
     let signature = identity
-        .pair
+        .keys
         .sign(&message(&signer, &public_key, signed_at, &files));
     let doc = SignatureDoc {
         version: VERSION,
@@ -203,7 +199,7 @@ pub fn sign(
         public_key,
         signed_at,
         files,
-        signature: to_hex(signature.as_ref()),
+        signature: to_hex(&signature),
     };
     let json = serde_json::to_vec_pretty(&doc).map_err(|e| ProjectError::Json(e.to_string()))?;
 
@@ -270,10 +266,7 @@ fn check(json: &[u8], zip: &mut ZipArchive<File>) -> Result<Status, ProjectError
         return broken(Fault::Unreadable);
     }
     let signed = message(&doc.signer, &doc.public_key, doc.signed_at, &doc.files);
-    if UnparsedPublicKey::new(&ED25519, public_key)
-        .verify(&signed, &signature)
-        .is_err()
-    {
+    if !crypto::verify(&public_key, &signed, &signature) {
         return broken(Fault::BadSignature);
     }
     let found = digests(zip)?;

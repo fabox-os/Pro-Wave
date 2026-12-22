@@ -1,9 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Pro Wave desktop app. Pure Rust (egui/eframe) for Windows, Linux and macOS.
+// The browser build (see `web`) leaves the desktop-only code unused.
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        unused_imports,
+        unused_variables,
+        unused_mut,
+        unreachable_code
+    )
+)]
 // Debug builds abort if the audio callback allocates (see `prowave-engine` output.rs).
 #[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+// A browser has no file dialog that answers at once: see `prowave_wasm::FileDialog`.
+#[cfg(target_arch = "wasm32")]
+extern crate prowave_wasm as rfd;
 
 mod aaf_export;
 mod about;
@@ -95,6 +110,7 @@ mod groove_quantize;
 mod group_editor;
 mod groups;
 mod hornet_ui;
+mod host;
 mod hosted_plugins;
 mod hydrogen_archive;
 mod i18n;
@@ -270,6 +286,7 @@ mod ui_test;
 mod undertow;
 mod undo;
 mod undo_history;
+#[cfg_attr(target_arch = "wasm32", path = "web_updater.rs")]
 mod updater;
 mod vamp;
 mod view_options;
@@ -282,6 +299,13 @@ mod waymarks;
 
 mod widgets;
 mod window_chrome;
+// The browser build; its browserless parts are also tested on the desktop.
+#[cfg(any(target_arch = "wasm32", test))]
+mod web;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_app;
+#[cfg_attr(target_arch = "wasm32", path = "web_remote_stub.rs")]
+mod web_remote;
 mod window_commands;
 
 use model::Project;
@@ -295,6 +319,8 @@ pub enum Bottom {
 }
 
 pub struct UiState {
+    /// The Web Remote and its window.
+    pub remote: web_remote::Remote,
     /// Listens to the effect whose window shows an analyzer.
     pub(crate) fx_tap: fx_tap::Tap,
     pub show_mixer: bool,
@@ -611,6 +637,7 @@ impl UiState {
             hd_load: 0.0,
             light_menus: false,
             chooser: None,
+            remote: web_remote::Remote::default(),
             ui_scale: 1.0,
             undo_cmd: None,
             can_undo: false,
@@ -1407,7 +1434,7 @@ impl App {
         let mut events = Vec::new();
         input.poll(&mut events);
         self.chase
-            .update(&mut self.project, &events, std::time::Instant::now());
+            .update(&mut self.project, &events, web_time::Instant::now());
         if self.chase.is_following() {
             // Look again soon enough to notice when the time code stops.
             ctx.request_repaint_after(mtc_in::STALL / 3);
@@ -1435,7 +1462,7 @@ impl App {
                 input.clear();
             }
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.ui
             .quick_access
             .update(&mut self.project, &controllers, now);
@@ -1591,6 +1618,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let _frame_time = bench::frame_timer();
+        #[cfg(target_arch = "wasm32")]
+        web::frame(self, &ctx);
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
@@ -1675,7 +1704,7 @@ impl eframe::App for App {
                     &[&sync.underruns()],
                 ));
             }
-        } else if self.project.playing {
+        } else if self.project.playing && !cfg!(target_arch = "wasm32") {
             // No audio device: fall back to a UI-driven clock.
             let map = self.project.tempo_map();
             self.project.position_beats = map.advance(self.project.position_beats, dt);
@@ -1702,9 +1731,12 @@ impl eframe::App for App {
         self.ui
             .audio_rec
             .show_levels(&self.project, &mut meters.tracks);
+        #[cfg(target_arch = "wasm32")]
+        let master_peaks = web::fill_meters(&mut meters, self.project.tracks.len());
         let p = &mut self.project;
         let s = &mut self.ui;
         self.semaphore.tick(&ctx, p, s, &meters);
+        web_remote::tick(&ctx, p, &mut s.remote, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
@@ -1872,6 +1904,8 @@ impl eframe::App for App {
                 ctx.request_repaint();
             }
         } else {
+            #[cfg(target_arch = "wasm32")]
+            web::audition(&self.ui.audition);
             self.ui.audition.clear();
         }
         keys::dispatch(&ctx, &mut self.project, &mut self.ui, typing);
@@ -2365,6 +2399,12 @@ fn print_help() {
     println!("A .prowave path opens that project; other paths are imported as audio files.");
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     // The Plugin Manager reads each plug-in library in a copy of this program, so a plug-in
     // that crashes or hangs does not take the app with it: print what is in it and go.

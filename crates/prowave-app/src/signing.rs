@@ -8,7 +8,7 @@ use crate::UiState;
 use prowave_project::signature::{self, Fault, Identity, Status};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 const LABELS: &[&str] = &["Project Signature…"];
 /// Most keys remembered as trusted.
@@ -358,6 +358,7 @@ fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     state.dialog = (!close && !modal.should_close()).then_some(prefs);
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| {

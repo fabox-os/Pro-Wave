@@ -73,7 +73,7 @@ impl Shelf {
 /// For pictures (`PROWAVE_SHOT_SCENE=shelf`): a folder of made-up, silent samples named as a
 /// kit's are, opened in the window.
 pub fn demo(shelf: &mut Shelf) {
-    let root = std::env::temp_dir().join("Shelf Demo Kit");
+    let root = crate::host::temp_dir().join("Shelf Demo Kit");
     for f in [
         "Kicks/Kick 01.wav",
         "Kicks/Kick 02.wav",

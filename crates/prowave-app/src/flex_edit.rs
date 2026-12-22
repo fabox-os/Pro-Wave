@@ -942,7 +942,7 @@ fn cache_dir() -> PathBuf {
     crate::recent_files::config_dir()
         .map(|d| d.join("flex-cache"))
         .unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("prowave-flex-{}", std::process::id()))
+            crate::host::temp_dir().join(format!("prowave-flex-{}", crate::host::process_id()))
         })
 }
 
@@ -1190,7 +1190,7 @@ pub(crate) mod tests {
     /// Polls until nothing is running.
     fn settle(p: &mut Project, s: &mut UiState) {
         let ctx = egui::Context::default();
-        let began = std::time::Instant::now();
+        let began = web_time::Instant::now();
         loop {
             poll(&ctx, p, s);
             if !s.flex.busy() {

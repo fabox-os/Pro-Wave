@@ -13,9 +13,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 mod analysis;
 pub mod breakwater;
 pub mod capstone;
-#[cfg(not(target_arch = "wasm32"))]
 mod capture;
-#[cfg(not(target_arch = "wasm32"))]
 mod capture_config;
 mod clock;
 mod convolver;
@@ -42,11 +40,11 @@ mod key_delay;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
 mod lookout;
-#[cfg(not(target_arch = "wasm32"))]
 mod loopback;
 #[cfg(not(target_arch = "wasm32"))]
 mod mapped;
 pub mod mastering;
+pub mod memfs;
 mod monitor;
 pub mod mosaic;
 mod mtc;
@@ -90,7 +88,6 @@ pub use prowave_live as live;
 pub use crate::analysis::{
     tempo_curve, transients, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use crate::capture::{
     input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, SyntheticInput,
     MAX_INPUT_CHANNELS,
@@ -124,7 +121,6 @@ pub use crate::lookout::{
     ink, lookout, Canvas, Fft, InkSettings, LookoutMap, PitchScale, INK_FFT, INK_HOP,
     MAX_INK_SECONDS,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use crate::loopback::{measure_loopback, LoopbackError, Measurement};
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{

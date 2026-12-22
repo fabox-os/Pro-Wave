@@ -501,6 +501,10 @@ impl Engine {
     /// its audio as fast as the processor allows, with the same commands, streams and readers as
     /// a device engine. Nothing plays. It can be made on any thread, and needs no device.
     pub fn offline(sample_rate: u32) -> Result<Self, EngineError> {
+        Self::offline_with(sample_rate, DiskThread::spawn())
+    }
+
+    fn offline_with(sample_rate: u32, disk: DiskThread) -> Result<Self, EngineError> {
         let (tx, rx) = RingBuffer::<Command>::new(1024);
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
@@ -526,7 +530,7 @@ impl Engine {
             device_id: None,
             buffer_frames: None,
             _output: Output::Offline,
-            disk: DiskThread::spawn(),
+            disk,
             offline: Some(Box::new(core)),
         })
     }
@@ -541,6 +545,7 @@ impl Engine {
             .offline
             .as_mut()
             .ok_or_else(|| EngineError::Backend("this engine plays on a device".into()))?;
+        self.disk.service();
         core.set_device_info((out.len() / 2) as u32, 0);
         assert_no_alloc::assert_no_alloc(|| core.process(out));
         Ok(())
@@ -909,6 +914,8 @@ where
         )
         .map_err(|e| EngineError::Backend(e.to_string()))
 }
+
+mod pulled;
 
 #[cfg(test)]
 mod offline_tests {

@@ -13,7 +13,9 @@
 //! files keep loading when fields are added; files from a newer format version are rejected.
 use serde::{Deserialize, Serialize};
 mod instruments;
+mod memory;
 pub use instruments::*;
+pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
 mod live;
 pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
@@ -21,7 +23,7 @@ pub use patch::*;
 pub mod signature;
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -1118,30 +1120,41 @@ pub fn save(path: &Path, doc: &ProjectDoc, media: &[MediaFile]) -> Result<(), Pr
 }
 
 fn write_archive(tmp: &Path, doc: &ProjectDoc, media: &[MediaFile]) -> Result<(), ProjectError> {
-    {
-        let mut zip = ZipWriter::new(File::create(tmp)?);
-        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        // Audio barely compresses: store it as-is (also faster to save and load).
-        let stored = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Stored)
-            .large_file(true);
-        let mut doc = doc.clone();
-        doc.format_version = FORMAT_VERSION;
-        let json =
-            serde_json::to_vec_pretty(&doc).map_err(|e| ProjectError::Json(e.to_string()))?;
-        zip.start_file(PROJECT_JSON, deflated)?;
-        zip.write_all(&json)?;
-        for m in media {
-            if !is_media_path(&m.zip_path) {
-                return Err(ProjectError::Zip(format!("bad media path {}", m.zip_path)));
-            }
-            zip.start_file(m.zip_path.as_str(), stored)?;
-            let mut f = File::open(&m.source)?;
-            std::io::copy(&mut f, &mut zip)?;
-        }
-        zip.finish()?;
-    }
+    write_zip(File::create(tmp)?, doc, media, &|source| {
+        Ok(Box::new(File::open(source)?))
+    })?;
     Ok(())
+}
+
+/// Opens a media file's source for [`write_zip`].
+type OpenMedia<'a> = dyn Fn(&Path) -> std::io::Result<Box<dyn Read>> + 'a;
+
+/// Writes the archive of a project to `out`.
+fn write_zip<W: Write + Seek>(
+    out: W,
+    doc: &ProjectDoc,
+    media: &[MediaFile],
+    open: &OpenMedia<'_>,
+) -> Result<W, ProjectError> {
+    let mut zip = ZipWriter::new(out);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // Audio barely compresses: store it as-is (also faster to save and load).
+    let stored = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .large_file(true);
+    let mut doc = doc.clone();
+    doc.format_version = FORMAT_VERSION;
+    let json = serde_json::to_vec_pretty(&doc).map_err(|e| ProjectError::Json(e.to_string()))?;
+    zip.start_file(PROJECT_JSON, deflated)?;
+    zip.write_all(&json)?;
+    for m in media {
+        if !is_media_path(&m.zip_path) {
+            return Err(ProjectError::Zip(format!("bad media path {}", m.zip_path)));
+        }
+        zip.start_file(m.zip_path.as_str(), stored)?;
+        std::io::copy(&mut open(&m.source)?, &mut zip)?;
+    }
+    Ok(zip.finish()?)
 }
 
 /// Reads `path`. Media files are extracted into `media_dir` (keeping their `media/…` names);
@@ -1157,7 +1170,36 @@ fn load_with_limits(
     max_json: u64,
     max_media: u64,
 ) -> Result<ProjectDoc, ProjectError> {
-    let mut zip = ZipArchive::new(File::open(path)?)?;
+    let copied = read_zip(
+        File::open(path)?,
+        max_json,
+        max_media,
+        |rel, entry, limit| {
+            let out = media_dir.join(rel);
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            Ok(std::io::copy(
+                &mut entry.take(limit),
+                &mut File::create(&out)?,
+            )?)
+        },
+    );
+    if matches!(copied, Err(ProjectError::TooLarge(n)) if n == max_media) {
+        let _ = std::fs::remove_dir_all(media_dir);
+    }
+    copied
+}
+
+/// Reads an archive: the document, and each media entry handed to `media` with the most bytes it
+/// may copy (one more than are allowed, to tell that there are more); it returns how many it did.
+fn read_zip<R: Read + Seek>(
+    archive: R,
+    max_json: u64,
+    max_media: u64,
+    mut media: impl FnMut(&Path, &mut dyn Read, u64) -> Result<u64, ProjectError>,
+) -> Result<ProjectDoc, ProjectError> {
+    let mut zip = ZipArchive::new(archive)?;
     let doc: ProjectDoc = {
         let mut entry = zip
             .by_name(PROJECT_JSON)
@@ -1186,15 +1228,8 @@ fn load_with_limits(
         if !rel.starts_with("media") {
             continue;
         }
-        let out = media_dir.join(&rel);
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut f = File::create(&out)?;
-        let copied = std::io::copy(&mut (&mut entry).take(budget + 1), &mut f)?;
+        let copied = media(&rel, &mut entry, budget + 1)?;
         if copied > budget {
-            drop(f);
-            let _ = std::fs::remove_dir_all(media_dir);
             return Err(ProjectError::TooLarge(max_media));
         }
         budget -= copied;

@@ -235,7 +235,7 @@ pub fn scan(again: bool) {
         rack().scan = Scan::Done;
     }
     #[cfg(not(test))]
-    std::thread::spawn(move || run_scan(again));
+    crate::host::spawn(move || run_scan(again));
 }
 
 /// The scan on its thread: the plug-in files on disk that are new or changed since the cache was

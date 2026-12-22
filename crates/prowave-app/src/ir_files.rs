@@ -124,7 +124,7 @@ pub fn resampled_in_background(id: IrFileId, sample_rate: u32) -> Option<Arc<Vec
         }
         s.pending.push((id.0, sample_rate));
     }
-    std::thread::spawn(move || {
+    crate::host::spawn(move || {
         let _ = resampled(id, sample_rate);
         state().pending.retain(|k| *k != (id.0, sample_rate));
     });

@@ -43,7 +43,7 @@ cargo xtask check # runs:
 # - cargo miri test -p prowave-engine -p prowave-dsp -p prowave-instruments (for unsafe blocks)
 # - cargo deny check advisories bans licenses sources
 # - cargo test -p prowave-dsp --test preset_compat -- --nocapture (compare vs Logic presets)
-# - wasm-agent: wasm-pack test --node
+# - wasm-check: the engine and the app build for wasm32 (`cargo xtask web` makes the browser build)
 ```
 
 ### Coding Standards for Agents

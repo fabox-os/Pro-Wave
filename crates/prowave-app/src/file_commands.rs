@@ -112,6 +112,11 @@ fn reveal_command(path: &Path) -> std::process::Command {
         cmd.arg("-R").arg(path);
         cmd
     }
+    // A browser starts no programs: spawning this fails, and says so.
+    #[cfg(target_arch = "wasm32")]
+    {
+        std::process::Command::new(path)
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut cmd = std::process::Command::new("xdg-open");
@@ -160,6 +165,11 @@ impl App {
             FileCmd::New | FileCmd::Close => self.replace(Project::empty(), None),
             FileCmd::NewFrom(t) => self.replace(t.project(), None),
             FileCmd::Open => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::web::ask_open();
+                    return;
+                }
                 if let Some(path) = open_dialog().set_title(tr("Open Project")).pick_file() {
                     self.open(&path, ctx);
                 }
@@ -303,6 +313,11 @@ impl App {
     /// Opens `path`, replacing the current project (no prompt; callers ask first). A Logic Pro
     /// bundle opens as a new project that has no file yet.
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web::open(self, path);
+            return;
+        }
         if crate::logicx::is_bundle(path) {
             self.open_logicx(path, ctx);
             return;
@@ -365,6 +380,11 @@ impl App {
     }
 
     fn save_as(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web::ask_name(self);
+            return false;
+        }
         let name = format!("{}.{}", self.project.name, prowave_project::EXTENSION);
         match dialog()
             .set_title(tr("Save As"))
@@ -378,6 +398,10 @@ impl App {
 
     /// Save A Copy As…: writes the project elsewhere and keeps working in the current file.
     fn save_copy(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            return crate::web::download(self);
+        }
         let name = format!("{} copy.{}", self.project.name, prowave_project::EXTENSION);
         match dialog()
             .set_title(tr("Save A Copy As"))
@@ -406,6 +430,10 @@ impl App {
     }
 
     pub fn save_to(&mut self, path: &Path) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            return crate::web::save_to(self, path);
+        }
         match project_io::save_project(&self.project, path) {
             Ok(path) => {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {

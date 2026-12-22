@@ -24,7 +24,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The version of the protocol: it changes when something that works stops working.
 pub const PROTOCOL: u32 = 1;
@@ -99,14 +100,14 @@ pub struct Server {
 /// A token nobody can guess: 128 bits from the system's random keys.
 fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     (0..2)
         .map(|k| {
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();
             h.write_u128(nanos);
-            h.write_u32(std::process::id());
+            h.write_u32(crate::host::process_id());
             h.write_u32(k);
             format!("{:016x}", h.finish())
         })
@@ -404,30 +405,15 @@ fn serve(stream: TcpStream, id: u64, tx: Sender<Call>, clients: Clients, token: 
     }
 }
 
-type Failure = (i64, String);
+pub(crate) type Failure = (i64, String);
 
 fn bad(message: impl Into<String>) -> Failure {
     (-32602, message.into())
 }
 
-/// Runs one request on the thread that draws the window.
-fn execute(
-    server: &mut Server,
-    call: &Call,
-    p: &mut Project,
-    s: &mut UiState,
-) -> Result<Value, Failure> {
-    let params = &call.params;
-    match call.method.as_str() {
-        "rpc.ping" => Ok(json!({"pong": true})),
-        "rpc.hello" => Ok(json!({
-            "app": "Pro Wave",
-            "version": env!("CARGO_PKG_VERSION"),
-            "protocol": PROTOCOL,
-            "methods": METHODS.len(),
-            "topics": TOPICS,
-        })),
-        "rpc.methods" => Ok(json!(METHODS)),
+/// The requests about the song itself, shared with the Web Remote.
+pub(crate) fn control(method: &str, params: &Value, p: &mut Project) -> Result<Value, Failure> {
+    match method {
         "state.get" => Ok(state_json(p)),
         "transport.play" => {
             p.playing = true;
@@ -453,6 +439,31 @@ fn execute(
             Ok(transport_json(p))
         }
         "track.set" => set_track(p, params),
+        other => Err((-32601, format!("no method {other}"))),
+    }
+}
+
+/// Runs one request on the thread that draws the window.
+fn execute(
+    server: &mut Server,
+    call: &Call,
+    p: &mut Project,
+    s: &mut UiState,
+) -> Result<Value, Failure> {
+    let params = &call.params;
+    match call.method.as_str() {
+        "rpc.ping" => Ok(json!({"pong": true})),
+        "rpc.hello" => Ok(json!({
+            "app": "Pro Wave",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": PROTOCOL,
+            "methods": METHODS.len(),
+            "topics": TOPICS,
+        })),
+        "rpc.methods" => Ok(json!(METHODS)),
+        "state.get" | "transport.play" | "transport.stop" | "transport.locate" | "track.set" => {
+            control(&call.method, params, p)
+        }
         "menu.invoke" => {
             let label = params
                 .get("label")
@@ -522,7 +533,7 @@ fn transport_json(p: &Project) -> Value {
     })
 }
 
-fn tracks_json(p: &Project) -> Value {
+pub(crate) fn tracks_json(p: &Project) -> Value {
     Value::Array(
         p.tracks
             .iter()

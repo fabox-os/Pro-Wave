@@ -3,6 +3,8 @@
 //! - `check`: fmt, clippy -D warnings, tests, rt-check, miri (when unsafe code exists),
 //!   cargo-deny, wasm-check, and the preset/wasm suites once their crates exist
 //! - `wasm-check`: `cargo check --target wasm32-unknown-unknown` for the wasm-portable crates
+//!   and the app
+//! - `web`: the browser version (`--serve` to try it); see docs/WEB.md
 //! - `rt-check`: the no-allocation tests for the audio thread (debug build, assert_no_alloc)
 //! - `bench`: release build checked against the lightweight targets (startup, memory, binary
 //!   size, 24-track DSP load); see bench.rs
@@ -11,12 +13,13 @@
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
 mod status;
+mod web;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// Crates that must build for the browser (AGENTS.md §3.5: DSP parity on wasm32).
-const WASM_CRATES: &[&str] = &["prowave-engine"];
+const WASM_CRATES: &[&str] = &["prowave-engine", "prowave-app"];
 /// Crates whose `unsafe` code must pass miri (AGENTS.md §3).
 const MIRI_CRATES: &[&str] = &["prowave-engine", "prowave-dsp", "prowave-instruments"];
 
@@ -56,7 +59,7 @@ struct Step<'a> {
     program: &'a str,
     args: Vec<&'a str>,
     /// Extra environment variables for this step.
-    env: Vec<(&'a str, &'a str)>,
+    env: Vec<(&'a str, String)>,
 }
 
 fn step<'a>(name: &'a str, program: &'a str, args: &[&'a str]) -> Step<'a> {
@@ -72,7 +75,7 @@ fn run(s: &Step) -> bool {
     println!("\n==> {} ({} {})", s.name, s.program, s.args.join(" "));
     match cmd(s.program)
         .args(&s.args)
-        .envs(s.env.iter().copied())
+        .envs(s.env.iter().map(|(k, v)| (*k, v.as_str())))
         .status()
     {
         Ok(st) if st.success() => true,
@@ -126,8 +129,9 @@ fn wasm_steps() -> Vec<Step<'static>> {
     WASM_CRATES
         .iter()
         .filter(|c| crate_exists(c))
-        .map(|c| {
-            step(
+        .map(|c| Step {
+            env: vec![("RUSTFLAGS", web::rustflags())],
+            ..step(
                 "wasm-check",
                 "cargo",
                 &["check", "-p", c, "--target", "wasm32-unknown-unknown"],
@@ -166,6 +170,7 @@ fn rt_step() -> Step<'static> {
         &[
             "test",
             "--workspace",
+            "--no-fail-fast",
             "--",
             "does_not_allocate",
             "--nocapture",
@@ -191,7 +196,7 @@ fn check() -> bool {
         step(
             "test",
             "cargo",
-            &["test", "--workspace", "--", "--nocapture"],
+            &["test", "--workspace", "--no-fail-fast", "--", "--nocapture"],
         ),
         rt_step(),
     ];
@@ -214,7 +219,7 @@ fn check() -> bool {
                 program: "cargo",
                 args: vec!["+nightly", "miri", "test", "-p", c, "--lib", "triple"],
                 env: if cfg!(windows) {
-                    vec![("MIRIFLAGS", "-Zmiri-disable-stacked-borrows")]
+                    vec![("MIRIFLAGS", "-Zmiri-disable-stacked-borrows".to_string())]
                 } else {
                     Vec::new()
                 },
@@ -255,17 +260,6 @@ fn check() -> bool {
     } else {
         println!("xtask: prowave-dsp not created yet; preset_compat skipped");
     }
-    if crate_exists("prowave-wasm") {
-        steps.push(Step {
-            name: "wasm-pack",
-            program: "wasm-pack",
-            args: vec!["test", "--node", "crates/prowave-wasm"],
-            env: Vec::new(),
-        });
-    } else {
-        println!("xtask: prowave-wasm not created yet; wasm-pack test skipped");
-    }
-
     let mut failed = Vec::new();
     for s in &steps {
         if !run(s) {
@@ -283,12 +277,14 @@ fn check() -> bool {
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
+    let rest: Vec<String> = std::env::args().skip(2).collect();
     let ok = match task.as_str() {
         "check" => check(),
         "wasm-check" => wasm_steps().iter().all(run),
         "rt-check" => run(&rt_step()),
         "bench" => bench::bench(&root()),
         "dsp-bench" => dsp_bench_steps().iter().all(run),
+        "web" => web::web(&rest),
         "status" => match status::run(&root()) {
             Ok(()) => true,
             Err(e) => {
@@ -297,7 +293,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|status>");
+            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|status|web>");
             false
         }
     };

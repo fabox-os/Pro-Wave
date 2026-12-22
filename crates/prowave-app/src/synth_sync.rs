@@ -41,7 +41,7 @@ impl Job {
     fn start(path: String) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let file = path.clone();
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::host::Builder::new()
             .name("instrument-sample".into())
             .spawn(move || {
                 let _ = tx.send(load(&file));

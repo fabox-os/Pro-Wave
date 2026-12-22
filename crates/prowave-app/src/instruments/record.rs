@@ -14,7 +14,7 @@ pub type OpenInput = dyn FnMut(Option<&str>) -> Result<Capture, CaptureError>;
 pub struct Recording {
     capture: Capture,
     id: u32,
-    started: std::time::Instant,
+    started: web_time::Instant,
     level: f32,
     peaks: Vec<f32>,
 }
@@ -59,7 +59,7 @@ impl Recording {
         Ok(Self {
             capture,
             id,
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
             level: 0.0,
             peaks: Vec::new(),
         })

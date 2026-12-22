@@ -280,7 +280,7 @@ pub fn file(dir: &Path, sound: Sound) -> std::io::Result<PathBuf> {
 /// there is no config folder.
 pub fn default_dir() -> PathBuf {
     crate::recent_files::config_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("prowave"))
+        .unwrap_or_else(|| crate::host::temp_dir().join("prowave"))
         .join("factory-samples")
 }
 
