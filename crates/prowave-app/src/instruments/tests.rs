@@ -72,6 +72,53 @@ fn a_loaded_instrument_plays_from_midi_and_comes_back_from_its_patch() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The whole path a song takes: the track's Sampler is loaded by the engine's loader, a MIDI
+/// region plays it, and the offline render is what is heard.
+#[test]
+fn a_midi_region_plays_the_loaded_sampler_through_the_engine() {
+    let (dir, wav) = sine("region-play", "Tone_A3.wav", 440.0);
+    let mut mapping = Mapping::default();
+    mapping.add_files(std::slice::from_ref(&wav), 0);
+    let mut sampler = SamplerUse::new(SamplerSource::Custom("Tone".into()));
+    sampler.edit = Some(Arc::new(mapping));
+    let mut p = keys();
+    set_sampler(&mut p, 0, sampler);
+    let note = crate::model::Note {
+        start: 0.0,
+        len: 1.0,
+        pitch: 81,
+        vel: 100,
+    };
+    p.tracks[0].regions = vec![crate::model::Region {
+        name: "Notes".into(),
+        start_bar: 1.0,
+        len_bars: 1.0,
+        notes: vec![note],
+        controls: Vec::new(),
+        folder: None,
+        audio: None,
+        params: Default::default(),
+        auto: Default::default(),
+        generated: None,
+        aria: None,
+    }];
+    let (rendered, cancel) = Default::default();
+    // One beat at 120 BPM: half a second.
+    let mix = crate::bounce::offline_mix(p, 0.0, 1.0, 48_000, &rendered, &cancel)
+        .expect("render")
+        .expect("not cancelled");
+    let left: Vec<f32> = mix.iter().step_by(2).copied().collect();
+    let rises = left
+        .windows(2)
+        .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+        .count();
+    assert!(
+        (rises as f32 * 2.0 - 880.0).abs() <= 8.0,
+        "an octave above the sample: {rises} rises"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Frames until the waveform of `path` is read.
 fn wait_for_wave(s: &mut UiState, h: &mut crate::ui_test::Harness, path: &Path) {
     for _ in 0..500 {
