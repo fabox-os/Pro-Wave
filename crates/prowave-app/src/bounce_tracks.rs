@@ -247,7 +247,7 @@ fn place(
         regions.push(Region::from_audio(
             &name,
             (start_bar + 1.0) as f32,
-            len_bars as f32,
+            len_bars,
             audio,
         ));
     }
