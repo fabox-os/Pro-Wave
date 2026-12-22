@@ -5,10 +5,10 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-mod about;
-mod alternatives;
 mod aaf_export;
+mod about;
 mod adm_export;
+mod alternatives;
 mod alternatives_ui;
 mod apple_loops;
 mod aria_track;
@@ -140,6 +140,7 @@ mod native_menu;
 mod native_popup;
 mod new_track_dialog;
 mod note_edit;
+mod output_ui;
 mod page_setup;
 mod pan_puck;
 mod patches;
@@ -165,7 +166,6 @@ mod print_arrange;
 mod print_project;
 mod print_score;
 mod project_assets;
-mod output_ui;
 mod project_io;
 mod project_settings;
 mod prompts;

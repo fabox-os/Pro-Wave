@@ -86,11 +86,7 @@ pub(crate) fn rows(ui: &mut egui::Ui, output: &mut Output, split: bool) {
         .selected_text(normalize_name(output.normalize))
         .width(220.0)
         .show_ui(ui, |ui| {
-            for normalize in [
-                Normalize::Off,
-                Normalize::OverloadProtection,
-                Normalize::On,
-            ] {
+            for normalize in [Normalize::Off, Normalize::OverloadProtection, Normalize::On] {
                 ui.selectable_value(&mut output.normalize, normalize, normalize_name(normalize));
             }
         });

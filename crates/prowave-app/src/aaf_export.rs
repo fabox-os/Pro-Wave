@@ -83,7 +83,10 @@ fn clips(p: &Project, rate: u32) -> Vec<Clip> {
         // Where each lane's last clip ends.
         let mut lanes: Vec<u64> = Vec::new();
         for (start, end, region) in regions {
-            let lane = lanes.iter().position(|&e| e <= start).unwrap_or(lanes.len());
+            let lane = lanes
+                .iter()
+                .position(|&e| e <= start)
+                .unwrap_or(lanes.len());
             if lane == lanes.len() {
                 lanes.push(end);
             } else {
@@ -168,16 +171,12 @@ fn export(
     for clip in &clips {
         let region = &p.tracks[clip.track].regions[clip.region];
         let copy = alone(p, clip.track, region);
-        let (start, end) = (p.region_start_beats(region), p.region_loop_end_beats(region));
+        let (start, end) = (
+            p.region_start_beats(region),
+            p.region_loop_end_beats(region),
+        );
         let rendered = AtomicU64::new(0);
-        let mix = bounce::offline_mix(
-            copy,
-            start,
-            end,
-            options.rate,
-            &rendered,
-            &progress.cancel,
-        )?;
+        let mix = bounce::offline_mix(copy, start, end, options.rate, &rendered, &progress.cancel)?;
         let Some(mut mix) = mix else {
             return Ok(None);
         };
@@ -210,7 +209,12 @@ fn export(
 /// An AAF file of `p` in `dir`, for `export_samples_tests`.
 #[cfg(test)]
 pub(crate) fn samples(p: &Project, dir: &Path) -> Result<(), String> {
-    export(p, Options::default(), &dir.join("song.aaf"), &Progress::default())?;
+    export(
+        p,
+        Options::default(),
+        &dir.join("song.aaf"),
+        &Progress::default(),
+    )?;
     Ok(())
 }
 
@@ -219,12 +223,7 @@ fn start(p: &Project, s: &mut UiState, options: Options, path: PathBuf) {
     let project = p.clone();
     let job = ExportJob::spawn(total, move |progress| {
         export(&project, options, &path, progress).map(|done| {
-            done.map(|clips| {
-                trf(
-                    "exported {} regions to {}",
-                    &[&clips, &path.display()],
-                )
-            })
+            done.map(|clips| trf("exported {} regions to {}", &[&clips, &path.display()]))
         })
     });
     match job {

@@ -53,7 +53,8 @@ impl Quantizer {
             filter,
             errors: [0.0; 3],
             // Any odd constant times the channel number: the channels' noises are unrelated.
-            random: 0x2545_F491_4F6C_DD1D ^ (channel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            random: 0x2545_F491_4F6C_DD1D
+                ^ (channel as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
             scale: f64::from(1u32 << (bits - 1)),
         }
     }
@@ -148,7 +149,10 @@ mod tests {
     #[test]
     fn a_signal_below_one_step_is_lost_without_dither_and_kept_with_it() {
         let quiet = |_| 0.3;
-        assert!((mean(&errors(Dither::None, quiet)) + 0.3).abs() < 1e-6, "rounded away");
+        assert!(
+            (mean(&errors(Dither::None, quiet)) + 0.3).abs() < 1e-6,
+            "rounded away"
+        );
         for dither in [Dither::Tpdf, Dither::Shaped] {
             let e = errors(dither, quiet);
             assert!(mean(&e).abs() < 0.02, "{dither:?} mean {}", mean(&e));
@@ -170,8 +174,16 @@ mod tests {
         let flat = errors(Dither::Tpdf, ramp);
         let shaped = errors(Dither::Shaped, ramp);
         let gain = |low, high| 10.0 * (band(&shaped, low, high) / band(&flat, low, high)).log10();
-        assert!(gain(100.0, 5_000.0) < -8.0, "lows {} dB", gain(100.0, 5_000.0));
-        assert!(gain(18_000.0, 23_000.0) > 6.0, "highs {} dB", gain(18_000.0, 23_000.0));
+        assert!(
+            gain(100.0, 5_000.0) < -8.0,
+            "lows {} dB",
+            gain(100.0, 5_000.0)
+        );
+        assert!(
+            gain(18_000.0, 23_000.0) > 6.0,
+            "highs {} dB",
+            gain(18_000.0, 23_000.0)
+        );
     }
 
     #[test]

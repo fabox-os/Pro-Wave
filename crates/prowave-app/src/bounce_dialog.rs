@@ -313,10 +313,7 @@ mod tests {
                 tail: false,
             },
         };
-        let path = run(
-            p.clone(),
-            request(&p, &window, dir.path().join("Song.aif")),
-        );
+        let path = run(p.clone(), request(&p, &window, dir.path().join("Song.aif")));
         let file = prowave_engine::AudioFile::open(&path).unwrap();
         // One bar at 120 bpm: 2 s.
         assert_eq!((file.sample_rate, file.frames), (44_100, 88_200));
@@ -351,6 +348,9 @@ mod tests {
         assert_eq!(frames(&cut), 88_200);
         let extra = frames(&tail) - frames(&cut);
         assert!(extra > 100, "the release rings on: {extra}");
-        assert!(extra < 44_100 * 2, "and the note at bar 3 is not there: {extra}");
+        assert!(
+            extra < 44_100 * 2,
+            "and the note at bar 3 is not there: {extra}"
+        );
     }
 }

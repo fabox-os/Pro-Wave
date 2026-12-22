@@ -140,7 +140,11 @@ pub fn write(
         .map(Reader::open)
         .collect::<io::Result<Vec<_>>>()?;
     write_then_rename(path, |out| {
-        wav::header(out, &layout, &[(b"chna", chna), (b"axml", axml.into_bytes())])?;
+        wav::header(
+            out,
+            &layout,
+            &[(b"chna", chna), (b"axml", axml.into_bytes())],
+        )?;
         let mut encoder = Encoder::new(
             layout.channels,
             layout.sample_rate,

@@ -196,8 +196,12 @@ fn frame(number: u64, left: &[i32], right: &[i32], depth: u32) -> Vec<u8> {
     let mut head = vec![0xFF, 0xF8];
     let size_code = if n == BLOCK { 12 } else { 7 };
     head.push(size_code << 4); // sample rate: from STREAMINFO
-    // Two independent channels, then the sample size code: 16 or 24 bits.
-    head.push(if depth == 16 { 0b0001_1000 } else { 0b0001_1100 });
+                               // Two independent channels, then the sample size code: 16 or 24 bits.
+    head.push(if depth == 16 {
+        0b0001_1000
+    } else {
+        0b0001_1100
+    });
     head.extend(utf8_number(number));
     if size_code == 7 {
         head.extend(((n - 1) as u16).to_be_bytes());
@@ -244,7 +248,9 @@ pub fn write_flac_int(
     depth: u32,
 ) -> std::io::Result<()> {
     if !matches!(depth, 16 | 24) || left.len() != right.len() {
-        return Err(std::io::Error::other("FLAC is written in 16 or 24 bits here"));
+        return Err(std::io::Error::other(
+            "FLAC is written in 16 or 24 bits here",
+        ));
     }
     check_rate(sample_rate)?;
     save(path, &encode(left, right, sample_rate, depth))

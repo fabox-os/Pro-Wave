@@ -463,9 +463,7 @@ impl Offline {
             let rendered = Arc::clone(&rendered);
             thread::Builder::new()
                 .name("prowave-offline-bounce".into())
-                .spawn(move || {
-                    render(copy, sample_rate, total, settings.tail, &rendered, &cancel)
-                })
+                .spawn(move || render(copy, sample_rate, total, settings.tail, &rendered, &cancel))
                 .map_err(|e| format!("cannot start the bounce: {e}"))?
         };
         Ok(Self {

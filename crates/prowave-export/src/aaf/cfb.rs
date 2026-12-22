@@ -117,7 +117,8 @@ impl<W: Write + Seek> Compound<W> {
         }
         let start = self.mini_fat.len() as u32;
         let count = bytes.len().div_ceil(MINI_SECTOR) as u32;
-        self.mini_fat.extend((start + 1..start + count).chain([END]));
+        self.mini_fat
+            .extend((start + 1..start + count).chain([END]));
         self.mini.extend_from_slice(bytes);
         self.mini.resize(self.mini_fat.len() * MINI_SECTOR, 0);
         Ok(Placed { start, size })

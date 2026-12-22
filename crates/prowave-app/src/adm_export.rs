@@ -99,9 +99,8 @@ fn export(
         let rendered = std::sync::atomic::AtomicU64::new(0);
         let cancel = &progress.cancel;
         let mix = std::thread::scope(|scope| {
-            let render = scope.spawn(|| {
-                bounce::offline_mix(project, 0.0, end, options.rate, &rendered, cancel)
-            });
+            let render = scope
+                .spawn(|| bounce::offline_mix(project, 0.0, end, options.rate, &rendered, cancel));
             while !render.is_finished() {
                 let done = rendered.load(std::sync::atomic::Ordering::Relaxed);
                 progress
@@ -138,8 +137,7 @@ fn export(
                     return Ok(None);
                 };
                 let name = &p.tracks[track].name;
-                for (side, (letter, azimuth)) in
-                    [("L", 30.0), ("R", -30.0)].into_iter().enumerate()
+                for (side, (letter, azimuth)) in [("L", 30.0), ("R", -30.0)].into_iter().enumerate()
                 {
                     let file = scratch.0.join(format!("{track}.{letter}.f32"));
                     let bytes: Vec<u8> = pcm::channel(&stereo, 2, side)
@@ -173,7 +171,10 @@ fn export(
 /// A bed file and an objects file of `p` in `dir`, for `export_samples_tests`.
 #[cfg(test)]
 pub(crate) fn samples(p: &Project, dir: &Path) -> Result<(), String> {
-    for (name, content) in [("adm_bed.wav", Content::Bed), ("adm_objects.wav", Content::Objects)] {
+    for (name, content) in [
+        ("adm_bed.wav", Content::Bed),
+        ("adm_objects.wav", Content::Objects),
+    ] {
         let options = Options {
             content,
             ..Options::default()

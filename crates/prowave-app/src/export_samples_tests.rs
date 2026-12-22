@@ -90,13 +90,55 @@ fn writes_files_for_outside_readers() {
         .write(&plain, mix.clone(), RATE)
         .unwrap();
     for (name, kind, resolution, dither, split) in [
-        ("wav24.wav", FileKind::Wave, Resolution::Int24, Dither::Tpdf, false),
-        ("wav16.wav", FileKind::Wave, Resolution::Int16, Dither::Shaped, false),
-        ("aiff16.aif", FileKind::Aiff, Resolution::Int16, Dither::Tpdf, false),
-        ("aiff32.aif", FileKind::Aiff, Resolution::Float32, Dither::None, false),
-        ("caf24.caf", FileKind::Caf, Resolution::Int24, Dither::Tpdf, false),
-        ("flac16.flac", FileKind::Flac, Resolution::Int16, Dither::Tpdf, false),
-        ("split.wav", FileKind::Wave, Resolution::Int24, Dither::None, true),
+        (
+            "wav24.wav",
+            FileKind::Wave,
+            Resolution::Int24,
+            Dither::Tpdf,
+            false,
+        ),
+        (
+            "wav16.wav",
+            FileKind::Wave,
+            Resolution::Int16,
+            Dither::Shaped,
+            false,
+        ),
+        (
+            "aiff16.aif",
+            FileKind::Aiff,
+            Resolution::Int16,
+            Dither::Tpdf,
+            false,
+        ),
+        (
+            "aiff32.aif",
+            FileKind::Aiff,
+            Resolution::Float32,
+            Dither::None,
+            false,
+        ),
+        (
+            "caf24.caf",
+            FileKind::Caf,
+            Resolution::Int24,
+            Dither::Tpdf,
+            false,
+        ),
+        (
+            "flac16.flac",
+            FileKind::Flac,
+            Resolution::Int16,
+            Dither::Tpdf,
+            false,
+        ),
+        (
+            "split.wav",
+            FileKind::Wave,
+            Resolution::Int24,
+            Dither::None,
+            true,
+        ),
     ] {
         let output = Output {
             kind,

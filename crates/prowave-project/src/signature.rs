@@ -256,7 +256,10 @@ fn check(json: &[u8], zip: &mut ZipArchive<File>) -> Result<Status, ProjectError
     let Ok(doc) = serde_json::from_slice::<SignatureDoc>(json) else {
         return broken(Fault::Unreadable);
     };
-    let keys = (from_hex::<32>(&doc.public_key), from_hex::<64>(&doc.signature));
+    let keys = (
+        from_hex::<32>(&doc.public_key),
+        from_hex::<64>(&doc.signature),
+    );
     let (Some(public_key), Some(signature)) = keys else {
         return broken(Fault::Unreadable);
     };

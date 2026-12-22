@@ -63,7 +63,10 @@ pub(super) fn metadata(programme: &Programme) -> (String, Vec<u8>) {
     let mut object_count = 0;
     for (i, item) in programme.items.iter().enumerate() {
         let object_id = format!("AO_{:04X}", FIRST_OBJECT + i);
-        let _ = writeln!(content_refs, "<audioObjectIDRef>{object_id}</audioObjectIDRef>");
+        let _ = writeln!(
+            content_refs,
+            "<audioObjectIDRef>{object_id}</audioObjectIDRef>"
+        );
         let first = tracks.len() + 1;
         let (name, pack) = match item {
             Item::Bed { name, .. } => {

@@ -143,7 +143,8 @@ fn data_definition(object: Object, definition: [u8; 16]) -> Object {
 }
 
 fn component(kind: u8, definition: [u8; 16], length: u64) -> Object {
-    data_definition(Object::new(class(kind)), definition).data(0x0202, (length as i64).to_le_bytes())
+    data_definition(Object::new(class(kind)), definition)
+        .data(0x0202, (length as i64).to_le_bytes())
 }
 
 /// A stretch of `length` of slot `slot` of mob `source`, from its start.
@@ -224,8 +225,8 @@ fn composition(session: &Session) -> Object {
         if total > at {
             parts.push(component(FILLER, SOUND, total - at));
         }
-        let sequence = component(SEQUENCE, SOUND, total)
-            .with(0x1001, Value::Vector("Components-1001", parts));
+        let sequence =
+            component(SEQUENCE, SOUND, total).with(0x1001, Value::Vector("Components-1001", parts));
         slots.push(slot(track as u32 + 1, name, rate, sequence));
     }
     let frames = (total * u64::from(TIMECODE_RATE)).div_ceil(u64::from(rate.max(1)));
@@ -258,7 +259,13 @@ fn content(session: &Session) -> Object {
         let master = slot(1, "", rate, source_clip(clip.source, 1, clip.length));
         mobs.push((
             clip.master.to_vec(),
-            mob(MASTER_MOB, clip.master, &clip.name, vec![master], session.stamp),
+            mob(
+                MASTER_MOB,
+                clip.master,
+                &clip.name,
+                vec![master],
+                session.stamp,
+            ),
         ));
         // A source clip that refers to nothing: the material starts here.
         let source = slot(1, "", rate, source_clip([0; 32], 0, clip.length));
@@ -272,7 +279,14 @@ fn content(session: &Session) -> Object {
             .data(0x3D0A, (block as u16).to_le_bytes());
         mobs.push((
             clip.source.to_vec(),
-            mob(SOURCE_MOB, clip.source, &clip.name, vec![source], session.stamp).with(
+            mob(
+                SOURCE_MOB,
+                clip.source,
+                &clip.name,
+                vec![source],
+                session.stamp,
+            )
+            .with(
                 0x4701,
                 Value::Strong("EssenceDescription-4701", Box::new(descriptor)),
             ),
@@ -363,7 +377,10 @@ mod tests {
     #[test]
     fn dates_are_civil_dates() {
         // 2026-12-22 08:30:05 UTC, and the leap day of 2000.
-        assert_eq!(Stamp::at(1_797_928_205).0, [0xEA, 0x07, 12, 22, 8, 30, 5, 0]);
+        assert_eq!(
+            Stamp::at(1_797_928_205).0,
+            [0xEA, 0x07, 12, 22, 8, 30, 5, 0]
+        );
         assert_eq!(Stamp::at(951_782_400).0, [0xD0, 0x07, 2, 29, 0, 0, 0, 0]);
     }
 }

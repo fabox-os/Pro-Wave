@@ -174,17 +174,21 @@ mod tests {
         };
         let mut out = Vec::new();
         let extra = [(b"test", vec![1, 2, 3])];
-        write_to(&mut out, &audio, Resolution::Int24, Dither::None, &extra, RIFF_LIMIT).unwrap();
+        write_to(
+            &mut out,
+            &audio,
+            Resolution::Int24,
+            Dither::None,
+            &extra,
+            RIFF_LIMIT,
+        )
+        .unwrap();
         assert_eq!(&out[..4], b"RIFF");
         let riff = u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize;
         assert_eq!(riff + 8, out.len());
         assert_eq!(
             chunks(&out),
-            [
-                ("fmt ".into(), 16),
-                ("test".into(), 3),
-                ("data".into(), 9)
-            ]
+            [("fmt ".into(), 16), ("test".into(), 3), ("data".into(), 9)]
         );
         let data = &out[out.len() - 10..out.len() - 1];
         assert_eq!(&data[..3], &[0, 0, 0x40], "0.5 in 24 bits");

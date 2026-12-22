@@ -201,10 +201,7 @@ fn write_measure(out: &mut String, notes: &[(i64, i64, u8)], measure: &Measure) 
     for (number, (_, chords)) in voices.iter().enumerate() {
         let voice = number + 1;
         if number > 0 {
-            let _ = writeln!(
-                out,
-                "      <backup><duration>{length}</duration></backup>"
-            );
+            let _ = writeln!(out, "      <backup><duration>{length}</duration></backup>");
         }
         let mut at = 0i64;
         for chord in chords {
@@ -399,7 +396,11 @@ mod tests {
         assert_eq!(xml.matches("<pitch>").count(), 3, "{xml}");
         assert!(xml.contains("<voice>2</voice>") && xml.contains("<voice>3</voice>"));
         // Two returns to the start of the bar, none of them as a chord of unequal notes.
-        assert_eq!(xml.matches("<backup><duration>1920</duration></backup>").count(), 2);
+        assert_eq!(
+            xml.matches("<backup><duration>1920</duration></backup>")
+                .count(),
+            2
+        );
         assert!(!xml.contains("<chord/>"), "{xml}");
     }
 
@@ -424,7 +425,9 @@ mod tests {
             .flat_map(|t| &t.regions)
             .flat_map(|r| {
                 let origin = read.region_start_beats(r) as f32;
-                r.notes.iter().map(move |n| (origin + n.start, n.len, n.pitch))
+                r.notes
+                    .iter()
+                    .map(move |n| (origin + n.start, n.len, n.pitch))
             })
             .collect();
         back.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
