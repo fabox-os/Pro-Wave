@@ -334,6 +334,7 @@ const LANGUAGE: &[&str] = &[
     "English (Default)",
     "简体中文",
     "日本語",
+    "한국어",
     "Français",
     "Deutsch",
     "Español",

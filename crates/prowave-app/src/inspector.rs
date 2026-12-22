@@ -426,11 +426,18 @@ fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
     } else {
         Color32::from_gray(0x6c)
     };
+    // A long translation is drawn smaller, so that its beginning is not cut off.
+    let size = 11.5;
+    let width = g
+        .layout_no_wrap(text.to_owned(), FontId::proportional(size), col)
+        .size()
+        .x;
+    let fit = ((LABEL_RIGHT - 3.0) / width.max(1.0)).min(1.0);
     g.text(
         pos2(panel_left + LABEL_RIGHT, y + ROW_H / 2.0),
         Align2::RIGHT_CENTER,
         text,
-        FontId::proportional(11.5),
+        FontId::proportional(size * fit),
         col,
     );
 }
