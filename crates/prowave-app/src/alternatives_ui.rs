@@ -41,6 +41,15 @@ enum Ask {
 }
 
 impl State {
+    /// Whether the Project Alternatives window is open, and closing it (File > Close).
+    pub(crate) fn list_open(&self) -> bool {
+        self.list
+    }
+
+    pub(crate) fn close_list(&mut self) {
+        self.list = false;
+    }
+
     #[cfg(test)]
     pub(crate) fn is_open(&self) -> bool {
         self.list || self.ask.is_some()

@@ -56,6 +56,11 @@ const WINDOWS: &[Closable] = &[
     option!(sysex_entry),
     option!(logicx_report),
     flag!(show_quick_help),
+    flag!(aria.open),
+    Closable {
+        open: |s| s.file_menu.alternatives.list_open(),
+        close: |s| s.file_menu.alternatives.close_list(),
+    },
     Closable {
         open: |s| s.lookout.is_open(),
         close: |s| s.lookout.close(),
