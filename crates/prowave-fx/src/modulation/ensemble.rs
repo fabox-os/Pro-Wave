@@ -1,4 +1,7 @@
 //! Ensemble: several chorus voices under three slow oscillators (Logic: Ensemble).
+// The channel (or line) number indexes several arrays at once.
+#![allow(clippy::needless_range_loop)]
+
 use crate::dsp::{db_to_gain, Lfo, Line, Smooth, Wave};
 use crate::{p, pl, ParamInfo, Processor};
 

@@ -4720,8 +4720,10 @@ mod tests {
                 &[(0, -50.0), (1, 20.0), (2, 0.1), (8, bus)],
             );
             assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
-            let mut route = Route::default();
-            route.output = 3;
+            let route = Route {
+                output: 3,
+                ..Route::default()
+            };
             assert!(tx.push(Command::SetRoute { track: 1, route }).is_ok());
             assert!(tx.push(Command::Play).is_ok());
             let mut buf = vec![0.0f32; 48_000];

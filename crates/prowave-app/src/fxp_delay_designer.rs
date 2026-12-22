@@ -320,7 +320,7 @@ mod tests {
         let before = count(&insert);
         let mut h = crate::ui_test::Harness::new(900.0, 600.0);
         let mut run = |ui: &mut Ui| {
-            let mut ctl = Ctl::new(&mut insert, &track, 0, 0.0, Color32::WHITE);
+            let mut ctl = Ctl::new(&insert, &track, 0, 0.0, Color32::WHITE);
             body(ui, &mut ctl);
             insert = ctl.insert;
         };
@@ -330,7 +330,7 @@ mod tests {
         h.right_click(pos2(5.0, 590.0), &mut run);
         assert_eq!(count(&insert), before + 1);
         let mut run = |ui: &mut Ui| {
-            let mut ctl = Ctl::new(&mut insert, &track, 0, 0.0, Color32::WHITE);
+            let mut ctl = Ctl::new(&insert, &track, 0, 0.0, Color32::WHITE);
             body(ui, &mut ctl);
             insert = ctl.insert;
         };

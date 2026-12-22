@@ -7,6 +7,9 @@
 //! - **Vintage VCA** hears RMS, releases slower after long reductions and adds second harmonic;
 //! - **Vintage FET** listens to its output, is very quick and colours more;
 //! - **Vintage Opto** hears RMS, starts slowly, releases in two stages and has a wide knee.
+// The channel (or line) number indexes several arrays at once.
+#![allow(clippy::needless_range_loop)]
+
 use crate::dsp::{db_to_gain, gain_to_db, one_pole, Biquad, Shape, Smooth};
 use crate::{p, pl, ParamInfo, Processor};
 

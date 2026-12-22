@@ -1,6 +1,9 @@
 //! Delay Designer: up to 26 taps of one delay line, each with its own time, level, pan, pitch
 //! and filter (Logic: Delay Designer). The taps are the effect's *bank*: [`TAP_FIELDS`] numbers
 //! each, in the order of [`Tap`].
+// The channel (or line) number indexes several arrays at once.
+#![allow(clippy::needless_range_loop)]
+
 use crate::dsp::{db_to_gain, ratio_of, Biquad, Line, PitchShifter, Shape, Smooth};
 use crate::{p, ParamInfo, Processor};
 

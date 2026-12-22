@@ -4,6 +4,9 @@
 //! The input goes through a predelay and four all-passes into a feedback network of sixteen
 //! delay lines mixed by a Hadamard matrix; each line's loop has a low and a high shelf, so
 //! each band decays in its own time. Early reflections are taps of the predelayed input.
+// The channel (or line) number indexes several arrays at once.
+#![allow(clippy::needless_range_loop)]
+
 mod rooms;
 
 pub use rooms::{Room, NAMES, ROOMS};

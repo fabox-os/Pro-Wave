@@ -5,6 +5,7 @@
 //! Each band has four parameters: On, Frequency, Gain (Slope for the two pass filters) and Q.
 use crate::dsp::{db_to_gain, Biquad, Shape, Smooth};
 use crate::{p, pl, ParamInfo, Processor};
+use std::f32::consts::FRAC_1_SQRT_2;
 
 pub const BANDS: usize = 8;
 /// Positions in the four parameters of a band.
@@ -158,10 +159,10 @@ fn design(v: &[f32], band: usize, sr: f32) -> ([Biquad; SECTIONS], usize) {
             let slope = (get(index(band, GAIN)).round().max(0.0) as usize).min(SLOPES.len() - 1);
             let (first_order, qs): (bool, &[f32]) = match slope {
                 0 => (true, &[]),
-                1 => (false, &[0.707_1]),
+                1 => (false, &[FRAC_1_SQRT_2]),
                 2 => (true, &[1.0]),
                 3 => (false, &[0.541_2, 1.306_6]),
-                4 => (false, &[0.517_6, 0.707_1, 1.931_9]),
+                4 => (false, &[0.517_6, FRAC_1_SQRT_2, 1.931_9]),
                 _ => (false, &[0.509_8, 0.601_3, 0.899_9, 2.562_9]),
             };
             let mut n = 0;
@@ -170,7 +171,11 @@ fn design(v: &[f32], band: usize, sr: f32) -> ([Biquad; SECTIONS], usize) {
                 n += 1;
             }
             for (i, section) in qs.iter().enumerate() {
-                let user = if i + 1 == qs.len() { q / 0.707_1 } else { 1.0 };
+                let user = if i + 1 == qs.len() {
+                    q / FRAC_1_SQRT_2
+                } else {
+                    1.0
+                };
                 out[n] = Biquad::make(shape, hz, (section * user).min(20.0), 0.0, sr);
                 n += 1;
             }

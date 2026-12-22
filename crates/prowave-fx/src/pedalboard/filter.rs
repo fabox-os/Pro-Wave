@@ -1,4 +1,7 @@
 //! Filter and pitch pedals.
+// The channel (or line) number indexes several arrays at once.
+#![allow(clippy::needless_range_loop)]
+
 use super::drive::{level, run};
 use super::slot::Slot;
 use crate::dsp::{db_to_gain, one_pole, ratio_of, Biquad, Shape};

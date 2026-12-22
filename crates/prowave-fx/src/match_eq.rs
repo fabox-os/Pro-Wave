@@ -316,8 +316,8 @@ mod tests {
             .collect();
         let after = curve(&reference, &learn(&matched), 0.0);
         // What is left to correct is small where the sound was heard.
-        for i in 8..28 {
-            assert!(after[i].abs() < 1.5, "{} Hz: {}", band_hz(i), after[i]);
+        for (i, left) in after.iter().enumerate().take(28).skip(8) {
+            assert!(left.abs() < 1.5, "{} Hz: {left}", band_hz(i));
         }
         assert!(c[17] > 4.0, "{}", c[17]);
     }

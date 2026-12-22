@@ -884,7 +884,7 @@ impl LimiterState {
 
 #[derive(Clone, Debug)]
 enum State {
-    MultiEq([[Biquad; 6]; 2]),
+    MultiEq(Box<[[Biquad; 6]; 2]>),
     Gate(GateState),
     Limiter(Box<LimiterState>),
     MultiComp(Box<MultiCompState>),
@@ -967,7 +967,7 @@ impl Fx {
                 gain: 0.0,
             }),
             FxKind::Limiter => State::Limiter(Box::new(LimiterState::new(sr))),
-            FxKind::MultiEq => State::MultiEq([[Biquad::unity(); 6]; 2]),
+            FxKind::MultiEq => State::MultiEq(Box::new([[Biquad::unity(); 6]; 2])),
             FxKind::Plugin => State::Plugin(Box::new(PluginSlot::empty())),
             FxKind::PultEq => State::PultEq(Box::new(PultState::new())),
             FxKind::KestrelEq => State::KestrelEq(Box::new(KestrelState::new())),
@@ -1406,7 +1406,7 @@ impl Fx {
             State::Cap(s) => s.process(l, r),
             State::Ext(p) => p.process(l, r, key),
             State::MultiEq(f) => {
-                let [left, right] = f;
+                let [left, right] = &mut **f;
                 let a = left.iter_mut().fold(l, |x, filter| filter.tick(x));
                 let b = right.iter_mut().fold(r, |x, filter| filter.tick(x));
                 (a, b)
@@ -1730,6 +1730,7 @@ impl Pdc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prowave_fx::dsp::Halfband;
 
     const SR: f32 = 48_000.0;
 

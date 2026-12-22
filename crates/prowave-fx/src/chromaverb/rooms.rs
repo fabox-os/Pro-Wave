@@ -25,6 +25,7 @@ pub struct Room {
     pub swell: f32,
 }
 
+#[allow(clippy::too_many_arguments)] // a table row, read in the calls below
 const fn room(
     name: &'static str,
     delays: (f32, f32),

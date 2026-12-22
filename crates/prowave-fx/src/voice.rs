@@ -132,7 +132,7 @@ fn envelope(fft: &Fft, w: &mut Work) {
     }
     fft.process(&mut w.re, &mut w.im, true);
     for q in 0..FRAME {
-        let keep = q < LIFTER || q > FRAME - LIFTER;
+        let keep = !(LIFTER..=FRAME - LIFTER).contains(&q);
         w.re[q] = if keep { w.re[q] / FRAME as f32 } else { 0.0 };
         w.im[q] = 0.0;
     }
