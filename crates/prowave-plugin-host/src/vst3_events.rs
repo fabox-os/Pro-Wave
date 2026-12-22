@@ -3,6 +3,7 @@
 //! moves, the parameter for each given by the plug-in's map (`ivstevents.h`,
 //! `ivsteditcontroller.h`, `ivstmidicontrollers.h`).
 
+use crate::midi::TIMBRE;
 use crate::vst3::{host_count, host_query, iid, Object, TResult, Tuid, Unknown, FALSE, OK};
 use crate::{MidiEvent, MAX_EVENTS};
 
@@ -17,6 +18,7 @@ const POLY_PRESSURE: u16 = 3;
 const AFTERTOUCH: usize = 128;
 const PITCH_BEND: usize = 129;
 const CONTROLLERS: usize = 130;
+const CHANNELS: usize = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -144,11 +146,15 @@ impl EventList {
     }
 
     /// Fills the list with the notes of `messages`; the controllers are not events in VST3
-    /// (see [`MidiMap`]).
-    pub(crate) fn fill(&mut self, messages: &[MidiEvent]) {
+    /// (see [`MidiMap`]). Without `channels`, every note is on channel 1.
+    pub(crate) fn fill(&mut self, messages: &[MidiEvent], channels: bool) {
         let mut n = 0;
         for message in messages {
-            let channel = i16::from(message.channel());
+            let channel = if channels {
+                i16::from(message.channel())
+            } else {
+                0
+            };
             let pitch = i16::from(message.data[1]);
             let velocity = f32::from(message.data[2]) / 127.0;
             let (kind, data) = if message.is_note_on() {
@@ -209,12 +215,24 @@ pub(crate) struct MidiMappingTable {
     assignment: unsafe extern "system" fn(Object, i32, i16, i16, *mut u32) -> TResult,
 }
 
-/// Which parameter each controller of channel 1 moves, as the plug-in says (read at load).
-pub(crate) struct MidiMap([Option<u32>; CONTROLLERS]);
+/// Which parameter each controller of each channel moves, as the plug-in says (read at
+/// load).
+pub(crate) struct MidiMap([[Option<u32>; CONTROLLERS]; CHANNELS]);
 
 impl MidiMap {
     pub(crate) fn empty() -> Self {
-        Self([None; CONTROLLERS])
+        Self([[None; CONTROLLERS]; CHANNELS])
+    }
+
+    /// Whether some member channel's bend, pressure or controller 74 moves a parameter of its
+    /// own: then the plug-in can be told a note's expression by its channel.
+    pub(crate) fn per_channel(&self) -> bool {
+        let of_a_note = [PITCH_BEND, AFTERTOUCH, usize::from(TIMBRE)];
+        self.0.iter().skip(1).any(|channel| {
+            of_a_note
+                .iter()
+                .any(|&n| channel[n].is_some() && channel[n] != self.0[0][n])
+        })
     }
 
     /// Asks `mapping` (a live `IMidiMapping`) for the whole map.
@@ -222,21 +240,25 @@ impl MidiMap {
     /// # Safety
     /// `mapping` is a live `IMidiMapping` and this is the main thread.
     pub(crate) unsafe fn read(mapping: Object) -> Self {
-        let mut map = [None; CONTROLLERS];
+        let mut map = Self::empty();
         // SAFETY: the caller's contract: the object's table is `IMidiMapping`'s.
         let table = unsafe { &*(*mapping).cast::<MidiMappingTable>() };
-        for (number, slot) in map.iter_mut().enumerate() {
-            let mut id = 0u32;
-            // SAFETY: the plug-in's function with a writable id.
-            if unsafe { (table.assignment)(mapping, 0, 0, number as i16, &mut id) } == OK {
-                *slot = Some(id);
+        for (channel, slots) in map.0.iter_mut().enumerate() {
+            for (number, slot) in slots.iter_mut().enumerate() {
+                let mut id = 0u32;
+                let (channel, number) = (channel as i16, number as i16);
+                // SAFETY: the plug-in's function with a writable id.
+                if unsafe { (table.assignment)(mapping, 0, channel, number, &mut id) } == OK {
+                    *slot = Some(id);
+                }
             }
         }
-        Self(map)
+        map
     }
 
     /// The parameter move a controller, pitch bend or pressure message is, if the plug-in
-    /// takes it: the parameter's id and its position (0..=1).
+    /// takes it: the parameter's id and its position (0..=1). A member channel's expression
+    /// is only taken when the channel has a parameter of its own for it.
     pub(crate) fn translate(&self, message: &MidiEvent) -> Option<(u32, f64)> {
         let [_, a, b] = message.data;
         let (number, value) = match message.kind() {
@@ -248,7 +270,15 @@ impl MidiMap {
             }
             _ => return None,
         };
-        Some((self.0.get(number).copied().flatten()?, value))
+        let own = self.0[usize::from(message.channel())]
+            .get(number)
+            .copied()
+            .flatten();
+        let first = self.0[0].get(number).copied().flatten();
+        if message.channel() > 0 && message.is_expression() {
+            return Some((own.filter(|id| Some(*id) != first)?, value));
+        }
+        Some((own.or(first)?, value))
     }
 }
 
@@ -272,8 +302,8 @@ mod tests {
     #[test]
     fn controllers_become_parameter_moves_and_notes_become_events() {
         let mut map = MidiMap::empty();
-        map.0[1] = Some(7);
-        map.0[PITCH_BEND] = Some(9);
+        map.0[0][1] = Some(7);
+        map.0[0][PITCH_BEND] = Some(9);
         assert_eq!(
             map.translate(&MidiEvent::control(0, 0, 1, 127)),
             Some((7, 1.0))
@@ -282,13 +312,32 @@ mod tests {
         let bend = MidiEvent::new(0, [0xE0, 0x7F, 0x7F]);
         assert_eq!(map.translate(&bend), Some((9, 1.0)));
         let mut list = EventList::new();
-        list.fill(&[
-            MidiEvent::note_on(5, 2, 60, 127),
-            MidiEvent::control(5, 2, 1, 1),
-            MidiEvent::note_off(9, 2, 60),
-        ]);
+        list.fill(
+            &[
+                MidiEvent::note_on(5, 2, 60, 127),
+                MidiEvent::control(5, 2, 1, 1),
+                MidiEvent::note_off(9, 2, 60),
+            ],
+            true,
+        );
         assert_eq!(list.count, 2);
         assert_eq!((list.events[0].offset, list.events[0].kind), (5, NOTE_ON));
         assert_eq!((list.events[1].offset, list.events[1].kind), (9, NOTE_OFF));
+    }
+
+    #[test]
+    fn a_member_channel_bends_only_a_parameter_of_its_own() {
+        let bend = |channel: u8| MidiEvent::new(0, [0xE0 | channel, 0x7F, 0x7F]);
+        let mut map = MidiMap::empty();
+        // One parameter for every channel: a member's bend would move every note.
+        for channel in &mut map.0 {
+            channel[PITCH_BEND] = Some(9);
+        }
+        assert!(!map.per_channel());
+        assert_eq!(map.translate(&bend(2)), None);
+        assert_eq!(map.translate(&bend(0)), Some((9, 1.0)));
+        map.0[2][PITCH_BEND] = Some(11);
+        assert!(map.per_channel());
+        assert_eq!(map.translate(&bend(2)), Some((11, 1.0)));
     }
 }

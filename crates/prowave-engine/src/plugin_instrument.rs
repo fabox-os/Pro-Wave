@@ -5,10 +5,13 @@
 //! [`InstrumentSlot`] gathers the notes and controllers of [`PLUGIN_BLOCK`] frames with their
 //! frame, renders them as one block and plays it one block later. That is [`PLUGIN_BLOCK`]
 //! samples of latency, which delay compensation makes up for.
+//!
+//! Per-note expression is told as MPE tells it: a note of member channel 2 to 16 is played on
+//! that channel, with the channel's pitch bend (±48 semitones), pressure and controller 74.
 
 use crate::plugin::{HostPosition, Moves, PLUGIN_BLOCK};
 use crate::soundfont::PITCH_BEND_CONTROL;
-use prowave_instruments::PRESSURE;
+use prowave_instruments::{NoteExpression, PRESSURE};
 
 /// An instrument plug-in, as the engine sees it: MIDI in, stereo out. Every method is called
 /// on the audio thread and must not allocate or block for long.
@@ -35,6 +38,21 @@ pub trait BlockInstrument: Send {
     fn set_offline(&mut self, _offline: bool) {}
 }
 
+/// The bend range of a member channel in semitones: the MPE default.
+const MEMBER_RANGE: f32 = 48.0;
+/// A member channel nothing has moved: bend (14 bits), pressure and controller 74.
+const UNTOUCHED: [u16; 3] = [8192, 0, 64];
+
+/// A note's expression as the three MIDI values that carry it.
+fn midi_values(e: NoteExpression) -> [u16; 3] {
+    let bend = (8192.0 + e.bend / MEMBER_RANGE * 8192.0).round();
+    [
+        bend.clamp(0.0, 16_383.0) as u16,
+        (e.pressure * 127.0).round().clamp(0.0, 127.0) as u16,
+        (e.timbre * 63.0 + 64.0).round().clamp(0.0, 127.0) as u16,
+    ]
+}
+
 /// The audio thread's side of a hosted instrument.
 pub(crate) struct InstrumentSlot {
     /// `None` for a plug-in that could not be loaded: the track is silent.
@@ -43,8 +61,10 @@ pub(crate) struct InstrumentSlot {
     right: [f32; PLUGIN_BLOCK],
     /// The frame of the block being gathered (and of the last block being played).
     pos: usize,
-    /// The keys that are down, one bit each.
-    held: u128,
+    /// The keys that are down on each channel, one bit each.
+    held: [u128; 16],
+    /// The expression last sent on each member channel.
+    expression: [[u16; 3]; 16],
     /// The values automation last gave the parameters.
     moves: Moves,
     clock: HostPosition,
@@ -61,7 +81,8 @@ impl InstrumentSlot {
             left: [0.0; PLUGIN_BLOCK],
             right: [0.0; PLUGIN_BLOCK],
             pos: 0,
-            held: 0,
+            held: [0; 16],
+            expression: [UNTOUCHED; 16],
             moves: Moves::NONE,
             clock: HostPosition::default(),
             rate: 48_000.0,
@@ -102,15 +123,58 @@ impl InstrumentSlot {
     }
 
     pub(crate) fn note_on(&mut self, pitch: u8, vel: u8) {
-        let pitch = pitch.min(127);
-        self.held |= 1 << pitch;
-        self.send([0x90, pitch, vel.clamp(1, 127)]);
+        self.press(0, pitch, vel);
     }
 
+    /// Releases a note of the track's own channel.
     pub(crate) fn note_off(&mut self, pitch: u8) {
+        self.lift(0, pitch);
+    }
+
+    /// A note of MPE member channel `chan` (1 to 15), with its expression.
+    pub(crate) fn note_on_member(&mut self, pitch: u8, vel: u8, chan: u8, e: NoteExpression) {
+        let chan = chan.min(15);
+        self.express(chan, e);
+        self.press(chan, pitch, vel);
+    }
+
+    pub(crate) fn note_off_member(&mut self, pitch: u8, chan: u8) {
+        self.lift(chan.min(15), pitch);
+    }
+
+    /// New expression for member channel `chan`: what changed of it is sent.
+    pub(crate) fn express(&mut self, chan: u8, e: NoteExpression) {
+        let Some(sent) = self
+            .expression
+            .get_mut(usize::from(chan))
+            .filter(|_| chan > 0)
+        else {
+            return;
+        };
+        let values = midi_values(e);
+        let before = std::mem::replace(sent, values);
+        let [bend, pressure, timbre] = values;
+        if bend != before[0] {
+            self.send([0xE0 | chan, (bend & 0x7f) as u8, (bend >> 7) as u8]);
+        }
+        if pressure != before[1] {
+            self.send([0xD0 | chan, pressure as u8, 0]);
+        }
+        if timbre != before[2] {
+            self.send([0xB0 | chan, 74, timbre as u8]);
+        }
+    }
+
+    fn press(&mut self, chan: u8, pitch: u8, vel: u8) {
         let pitch = pitch.min(127);
-        self.held &= !(1 << pitch);
-        self.send([0x80, pitch, 0]);
+        self.held[usize::from(chan)] |= 1 << pitch;
+        self.send([0x90 | chan, pitch, vel.clamp(1, 127)]);
+    }
+
+    fn lift(&mut self, chan: u8, pitch: u8) {
+        let pitch = pitch.min(127);
+        self.held[usize::from(chan)] &= !(1 << pitch);
+        self.send([0x80 | chan, pitch, 0]);
     }
 
     /// A controller as [`crate::SfPlayer::control`] takes it.
@@ -130,9 +194,11 @@ impl InstrumentSlot {
     /// Releases every held key, then says "all notes off" for a plug-in that counts for
     /// itself.
     pub(crate) fn all_notes_off(&mut self) {
-        while self.held != 0 {
-            let pitch = self.held.trailing_zeros() as u8;
-            self.note_off(pitch);
+        for chan in 0..16u8 {
+            while self.held[usize::from(chan)] != 0 {
+                let pitch = self.held[usize::from(chan)].trailing_zeros() as u8;
+                self.lift(chan, pitch);
+            }
         }
         self.send([0xB0, 123, 0]);
     }
@@ -285,6 +351,46 @@ mod tests {
     }
 
     #[test]
+    fn a_member_notes_expression_is_told_on_its_channel() {
+        let clicker = Clicker::default();
+        let log = clicker.log.clone();
+        let mut slot = InstrumentSlot::new(Some(Box::new(clicker)));
+        let lifted = NoteExpression {
+            bend: 24.0,
+            pressure: 1.0,
+            timbre: 1.0,
+        };
+        slot.note_on_member(60, 90, 2, lifted);
+        // Nothing moved, so nothing is said again; then one of the three moves.
+        slot.express(2, lifted);
+        slot.express(
+            2,
+            NoteExpression {
+                pressure: 0.0,
+                ..lifted
+            },
+        );
+        // A note that has not been bent or pressed needs nothing said before it.
+        slot.note_on_member(64, 90, 3, NoteExpression::default());
+        slot.note_off_member(60, 2);
+        slot.all_notes_off();
+        assert_eq!(
+            log.all(),
+            [
+                [0xE2, 0, 96],
+                [0xD2, 127, 0],
+                [0xB2, 74, 127],
+                [0x92, 60, 90],
+                [0xD2, 0, 0],
+                [0x93, 64, 90],
+                [0x82, 60, 0],
+                [0x83, 64, 0],
+                [0xB0, 123, 0],
+            ]
+        );
+    }
+
+    #[test]
     fn a_slot_without_its_plug_in_is_silent() {
         let mut slot = InstrumentSlot::new(None);
         slot.note_on(60, 100);
@@ -301,6 +407,15 @@ mod tests {
                     slot.note_on(60, 100);
                     slot.control(1, 3);
                     slot.set_param(3, 0.5);
+                    slot.note_on_member(64, 90, 3, NoteExpression::default());
+                    slot.express(
+                        3,
+                        NoteExpression {
+                            bend: 1.0,
+                            pressure: 0.5,
+                            timbre: -0.5,
+                        },
+                    );
                     slot.all_notes_off();
                 }
                 slot.render();

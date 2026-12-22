@@ -904,7 +904,8 @@ impl Backend for AuBackend {
         if frames == 0 {
             return;
         }
-        for event in events {
+        // Per-note expression is not passed to Audio Units.
+        for event in events.iter().filter_map(|e| e.flattened()) {
             let [status, a, b] = event.data.map(u32::from);
             // SAFETY: a MIDI message with its frame in the block that is rendered next; a unit
             // that takes no MIDI answers with an error, which changes nothing.

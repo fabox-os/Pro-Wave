@@ -1,7 +1,17 @@
 //! The notes and controllers an instrument plays: MIDI messages placed inside a block.
+//!
+//! Channel 1 is the track's own. A note on channel 2 to 16 is a note with expression of its
+//! own, as MPE has it: the channel's pitch bend (±48 semitones), pressure and controller 74
+//! belong to that note. A format that can tell its plug-in so does; for the others
+//! [`MidiEvent::flattened`] plays the note on channel 1 without them.
 
 /// The most messages handed to a plug-in in one block; later ones are dropped.
 pub const MAX_EVENTS: usize = 256;
+
+/// The bend range of a member channel in semitones: the MPE default.
+pub(crate) const MEMBER_BEND_RANGE: f64 = 48.0;
+/// The controller that carries a note's timbre (brightness) in MPE.
+pub(crate) const TIMBRE: u8 = 74;
 
 /// A MIDI channel message at a sample offset inside the next block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +55,24 @@ impl MidiEvent {
 
     pub fn is_note_off(&self) -> bool {
         self.kind() == 0x80 || (self.kind() == 0x90 && self.data[2] == 0)
+    }
+
+    /// Pitch bend, channel pressure or controller 74: on a member channel, a note's expression.
+    pub(crate) fn is_expression(&self) -> bool {
+        matches!(self.kind(), 0xD0 | 0xE0) || (self.kind() == 0xB0 && self.data[1] == TIMBRE)
+    }
+
+    /// For a plug-in that takes no per-note expression: a member channel's message goes to
+    /// channel 1, and its expression (which would move every note there) goes nowhere.
+    pub(crate) fn flattened(mut self) -> Option<Self> {
+        if self.channel() == 0 {
+            return Some(self);
+        }
+        if self.is_expression() {
+            return None;
+        }
+        self.data[0] &= 0xF0;
+        Some(self)
     }
 
     /// The message as one word (offset in the high half), to cross a process boundary.
@@ -116,6 +144,18 @@ mod tests {
     fn a_note_on_with_no_velocity_is_a_note_off() {
         assert!(MidiEvent::note_on(0, 0, 60, 0).is_note_off());
         assert!(MidiEvent::note_on(0, 0, 60, 1).is_note_on());
+    }
+
+    #[test]
+    fn without_per_note_expression_a_member_note_plays_on_channel_one() {
+        let note = MidiEvent::note_on(3, 4, 60, 100);
+        assert_eq!(note.flattened(), Some(MidiEvent::note_on(3, 0, 60, 100)));
+        for data in [[0xE4, 0, 96], [0xD4, 100, 0], [0xB4, TIMBRE, 3]] {
+            assert_eq!(MidiEvent::new(0, data).flattened(), None);
+        }
+        // The track's own wheel and controllers stay.
+        let bend = MidiEvent::new(0, [0xE0, 0, 96]);
+        assert_eq!(bend.flattened(), Some(bend));
     }
 
     #[test]

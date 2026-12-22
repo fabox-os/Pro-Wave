@@ -11,7 +11,8 @@
  * its own.
  *
  * "Test Synth", an instrument: each held key is a cosine at its pitch with the note's velocity
- * as its level, times parameter "Level" and MIDI controller 7. Key 0 ends the process.
+ * as its level, times parameter "Level" and MIDI controller 7. A note expression tunes its
+ * key (in semitones) and its pressure adds to its level. Key 0 ends the process.
  *
  * Built with CRASH_ON_INIT or HANG_ON_INIT the file does that as it is loaded, as a broken
  * plug-in does while it is being listed. The structures are CLAP 1.2's, written out so the
@@ -127,8 +128,14 @@ typedef struct {
 typedef struct {
     plugin_t plugin;
     double level, volume, rate;
-    double velocity[128], phase[128];
+    double velocity[128], phase[128], tune[128], press[128];
 } synth_t;
+typedef struct {
+    event_header_t header;
+    int32_t expression_id, note_id;
+    int16_t port, channel, key;
+    double value;
+} event_expression_t;
 typedef struct {
     uint32_t id, supported, preferred;
     char name[256];
@@ -252,7 +259,11 @@ static void s_note(synth_t *s, int key, double velocity) {
         return;
     }
     if (key == 0 && velocity > 0.0) abort();
-    if (velocity > 0.0) s->phase[key & 127] = 0.0;
+    if (velocity > 0.0) {
+        s->phase[key & 127] = 0.0;
+        s->tune[key & 127] = 0.0;
+        s->press[key & 127] = 0.0;
+    }
     s->velocity[key & 127] = velocity;
 }
 
@@ -262,6 +273,11 @@ static void s_event(synth_t *s, const event_header_t *h) {
     if (h->type == 0) s_note(s, n->key, n->velocity);
     if (h->type == 1) s_note(s, n->key, 0.0);
     if (h->type == 2) s_note(s, -1, 0.0);
+    if (h->type == 4) {
+        const event_expression_t *x = (const event_expression_t *)h;
+        if (x->expression_id == 2) s->tune[x->key & 127] = x->value;
+        if (x->expression_id == 6) s->press[x->key & 127] = x->value;
+    }
     if (h->type == 5 && ((const event_param_t *)h)->param_id == 50)
         s->level = ((const event_param_t *)h)->value;
     if (h->type == 10) {
@@ -283,8 +299,9 @@ static int32_t s_process(const plugin_t *p, const process_t *process) {
         double sum = 0.0;
         for (int k = 0; k < 128; k++) {
             if (s->velocity[k] <= 0.0) continue;
-            sum += cos(s->phase[k]) * s->velocity[k];
-            s->phase[k] += 6.283185307179586 * 440.0 * pow(2.0, (k - 69) / 12.0) / s->rate;
+            sum += cos(s->phase[k]) * s->velocity[k] * (1.0 + s->press[k]);
+            double semitones = k - 69 + s->tune[k];
+            s->phase[k] += 6.283185307179586 * 440.0 * pow(2.0, semitones / 12.0) / s->rate;
         }
         for (uint32_t c = 0; c < 2; c++)
             process->outputs[0].data32[c][i] = (float)(sum * s->level * s->volume);

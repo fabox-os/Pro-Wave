@@ -2363,7 +2363,7 @@ impl Backend for Vst3Backend {
                 audio.in_changes.set(id, message.offset as i32, value);
             }
         }
-        audio.events.fill(messages);
+        audio.events.fill(messages, audio.midi_map.per_channel());
         if !audio.instrument {
             audio.input[0][..frames].copy_from_slice(&left[..frames]);
             audio.input[1][..frames].copy_from_slice(&right[..frames]);

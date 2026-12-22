@@ -51,6 +51,7 @@ mod au;
 mod changes;
 mod clap;
 mod clap_events;
+mod clap_expression;
 mod folders;
 mod handle;
 mod local;

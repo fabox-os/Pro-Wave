@@ -1,7 +1,7 @@
 //! Per-note expression (MPE) on a track's instrument. A note of a member channel carries its
 //! own bend, pressure and timbre. A SoundFont has no per-note controls, so each member channel
 //! plays on a synthesizer channel of its own, as MPE does on hardware, and only its bend is
-//! heard; hosted plug-ins get the note without expression.
+//! heard. A hosted plug-in gets all three, on the member channel (see `plugin_instrument.rs`).
 
 use super::{SfPlayer, DRUM_CHANNEL, PITCH_BEND_CONTROL};
 use prowave_instruments::NoteExpression;
@@ -74,6 +74,10 @@ impl SfPlayer {
             synth.note_on(c, i32::from(pitch.min(127)), i32::from(vel.clamp(1, 127)));
             return;
         }
+        if let Some(h) = self.hosted.as_mut() {
+            h.note_on_member(pitch, vel, chan, e);
+            return;
+        }
         self.note_on(pitch, vel);
         self.express(pitch, chan, e);
     }
@@ -82,7 +86,10 @@ impl SfPlayer {
     pub fn note_off_member(&mut self, pitch: u8, chan: u8) {
         match self.member_synth(chan) {
             Some((synth, c, _)) => synth.note_off(c, i32::from(pitch.min(127))),
-            None => self.note_off(pitch),
+            None => match self.hosted.as_mut() {
+                Some(h) => h.note_off_member(pitch, chan),
+                None => self.note_off(pitch),
+            },
         }
     }
 
@@ -92,6 +99,9 @@ impl SfPlayer {
             bends.member[c as usize] = e.bend;
             send_bend(synth, c, e.bend + bends.master);
             return;
+        }
+        if let Some(h) = self.hosted.as_mut() {
+            h.express(chan, e);
         }
         if let Some(s) = self.sampler.as_mut() {
             s.express(pitch, e);

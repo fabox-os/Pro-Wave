@@ -8,11 +8,23 @@ const CORE_EVENT_SPACE: u16 = 0;
 const EVENT_NOTE_ON: u16 = 0;
 const EVENT_NOTE_OFF: u16 = 1;
 const EVENT_NOTE_CHOKE: u16 = 2;
+const EVENT_NOTE_EXPRESSION: u16 = 4;
 const EVENT_PARAM_VALUE: u16 = 5;
 const EVENT_MIDI: u16 = 10;
 /// `CLAP_NOTE_DIALECT_CLAP` and `CLAP_NOTE_DIALECT_MIDI`.
 pub(crate) const DIALECT_CLAP: u32 = 1;
 pub(crate) const DIALECT_MIDI: u32 = 2;
+/// `CLAP_NOTE_DIALECT_MIDI_MPE`.
+pub(crate) const DIALECT_MPE: u32 = 4;
+
+/// The `clap_note_expression` ids that are used.
+#[derive(Clone, Copy)]
+pub(crate) enum Expression {
+    /// In semitones.
+    Tuning = 2,
+    Brightness = 5,
+    Pressure = 6,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -49,6 +61,19 @@ struct NoteEvent {
     velocity: f64,
 }
 
+/// `clap_event_note_expression`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ExpressionEvent {
+    header: EventHeader,
+    expression_id: i32,
+    note_id: i32,
+    port: i16,
+    channel: i16,
+    key: i16,
+    value: f64,
+}
+
 /// `clap_event_midi`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -66,6 +91,7 @@ pub(crate) union Event {
     param: ParamValueEvent,
     note: NoteEvent,
     midi: MidiData,
+    expression: ExpressionEvent,
 }
 
 impl Event {
@@ -101,6 +127,52 @@ pub(crate) fn param_value(time: u32, id: u32, cookie: *mut c_void, value: f64) -
     }
 }
 
+/// The note held as `key` on `channel` gets `value` of `what` at frame `time`.
+pub(crate) fn note_expression(
+    time: u32,
+    what: Expression,
+    channel: u8,
+    key: u8,
+    value: f64,
+) -> Event {
+    Event {
+        expression: ExpressionEvent {
+            header: header::<ExpressionEvent>(time, EVENT_NOTE_EXPRESSION),
+            expression_id: what as i32,
+            note_id: -1,
+            port: 0,
+            channel: i16::from(channel),
+            key: i16::from(key),
+            value,
+        },
+    }
+}
+
+/// An event's kind, key (a MIDI event: its status) and value (a note: its velocity).
+#[cfg(test)]
+pub(crate) fn describe(event: &Event) -> (u16, i16, f64) {
+    // SAFETY: the header says which kind of the union it is.
+    unsafe {
+        match event.header.kind {
+            EVENT_NOTE_ON | EVENT_NOTE_OFF => {
+                let note = event.note;
+                let velocity = if note.header.kind == EVENT_NOTE_ON {
+                    note.velocity
+                } else {
+                    0.0
+                };
+                (note.header.kind, note.key, velocity)
+            }
+            EVENT_NOTE_EXPRESSION => {
+                let e = event.expression;
+                (EVENT_NOTE_EXPRESSION, e.key, e.value)
+            }
+            EVENT_MIDI => (EVENT_MIDI, i16::from(event.midi.data[0]), 0.0),
+            kind => (kind, -1, 0.0),
+        }
+    }
+}
+
 /// A MIDI message as the plug-in's note port takes it (`dialects`), if it takes it at all.
 pub(crate) fn midi_event(message: &MidiEvent, dialects: u32) -> Option<Event> {
     let channel = i16::from(message.channel());
@@ -124,7 +196,7 @@ pub(crate) fn midi_event(message: &MidiEvent, dialects: u32) -> Option<Event> {
         let velocity = f64::from(message.data[2]) / 127.0;
         return Some(note(kind, i16::from(message.data[1]), velocity));
     }
-    if dialects & DIALECT_MIDI != 0 {
+    if dialects & (DIALECT_MIDI | DIALECT_MPE) != 0 {
         return Some(Event {
             midi: MidiData {
                 header: header::<MidiData>(message.offset, EVENT_MIDI),
@@ -139,9 +211,12 @@ pub(crate) fn midi_event(message: &MidiEvent, dialects: u32) -> Option<Event> {
         .then(|| note(EVENT_NOTE_CHOKE, -1, 0.0))
 }
 
+/// Room for a block's moves and notes, a note with its expressions being several events.
+const INPUTS: usize = MAX_CHANGES + 2 * MAX_EVENTS;
+
 /// The input events of one block, in a list of fixed size.
 pub(crate) struct InputList {
-    events: [Event; MAX_CHANGES + MAX_EVENTS],
+    events: [Event; INPUTS],
     count: u32,
 }
 
@@ -150,7 +225,7 @@ impl InputList {
         Self {
             events: [Event {
                 header: header::<EventHeader>(0, 0),
-            }; MAX_CHANGES + MAX_EVENTS],
+            }; INPUTS],
             count: 0,
         }
     }

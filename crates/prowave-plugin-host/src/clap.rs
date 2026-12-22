@@ -7,9 +7,10 @@
 //! threads or static data is where hosts crash.
 
 use crate::clap_events::{
-    midi_event, param_value, InputEvents, InputList, OutputEvents, TransportEvent, DIALECT_CLAP,
-    DIALECT_MIDI,
+    param_value, InputEvents, InputList, OutputEvents, TransportEvent, DIALECT_CLAP, DIALECT_MIDI,
+    DIALECT_MPE,
 };
+use crate::clap_expression::Voices;
 use crate::{
     buffer_text, c_text, Backend, Block, EditorParent, Error, Format, ParamInfo, PluginInfo,
 };
@@ -412,6 +413,7 @@ struct Audio {
     in_buffers: Vec<AudioBuffer>,
     out_buffers: Vec<AudioBuffer>,
     events: InputList,
+    voices: Voices,
     /// An instrument gets silence in, and only its own sound comes out.
     instrument: bool,
     /// What the note port takes (`DIALECT_*`).
@@ -691,7 +693,7 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
     }
     let note_ports = extension(c"clap.note-ports").cast::<NotePortsExt>();
     let dialects = note_dialects(plugin, note_ports);
-    if info.instrument && dialects & (DIALECT_CLAP | DIALECT_MIDI) == 0 {
+    if info.instrument && dialects & (DIALECT_CLAP | DIALECT_MIDI | DIALECT_MPE) == 0 {
         return Err(destroy("take notes"));
     }
 
@@ -754,6 +756,7 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         in_buffers: Vec::new(),
         out_buffers: Vec::new(),
         events: InputList::new(),
+        voices: Voices::new(),
         instrument: info.instrument,
         dialects,
     };
@@ -1028,7 +1031,8 @@ impl Backend for ClapBackend {
             Some(param_value(change.offset, param.id, param.cookie, value))
         });
         let dialects = audio.dialects;
-        let notes = block.events.iter().filter_map(|m| midi_event(m, dialects));
+        let voices = &mut audio.voices;
+        let notes = block.events.iter().flat_map(|m| voices.events(m, dialects));
         audio.events.fill(params, notes);
         if !audio.instrument {
             audio.input[0][..frames].copy_from_slice(&left[..frames]);
@@ -1072,6 +1076,8 @@ impl Backend for ClapBackend {
     }
 
     fn reset(&self) {
+        // SAFETY: on the audio thread, which alone plays `audio`.
+        unsafe { &mut *self.audio.get() }.voices.release_all();
         if let Some(reset) = self.plugin().reset {
             // SAFETY: `reset` on the audio thread, on an activated plug-in.
             unsafe { reset(self.plugin) };
