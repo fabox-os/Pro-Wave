@@ -60,3 +60,26 @@ Channel EQ: the Processing choice is rounded once. Oracle: the previous sample, 
   for nearly every sample; on loud material only the coefficients are saved.
 
 **Accepted.**
+
+## 2. Parent 1, family: data layout — a segment at a time through each strip
+
+The mixer worked a frame at a time across all strips: every frame it reloaded each strip's
+route, gains, effects and filter memory. Now sources and plain strips are still played frame by
+frame, but each strip with effects or sends runs over up to 256 frames at once
+(`core/strip.rs`), effect after effect, and its sends and output are added afterwards in strip
+order, so the float sums are the same (`core/segment.rs`).
+
+A segment is cut to one frame where the sound needs it: an Atmos room, or a side chain whose
+bus is still being fed by the keyed strip or a later one. An effect parameter moved by
+automation ends the segment before its frame. Oracle: `scenario_tests.rs` renders one song with
+all of these with segments of 1 and of 256 frames and odd callback sizes; before the change the
+same song gave the same hashes as after it.
+
+- Screen, 9 pairs: 16x15 effects 1.617 → 0.869 s (1.86x), 64x8 effects 3.368 → 1.792 s
+  (1.87x). Full songs, 5 pairs, files bit-identical: 16x60 effects 5.95 → 3.61 s (1.64x),
+  64x30 effects 9.98 → 6.50 s (1.53x); plain unchanged.
+- `Ir` 8.76 → 6.47 G (-26 %); the plain song 17.52 → 17.37 G.
+- The 64x8 plain screen read 9 % and then 19 % worse on its best run while its median and
+  its instruction count were no worse: the noise of this machine on a 0.6 s render.
+
+**Accepted.**

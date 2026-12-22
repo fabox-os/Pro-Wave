@@ -111,15 +111,15 @@ impl EngineCore {
         }
     }
 
-    /// The Remix FX on a frame of the mix.
-    pub(super) fn live_remix(&mut self, l: f64, r: f64) -> (f64, f64) {
+    /// The Remix FX on the frame of the mix at `beat`.
+    pub(super) fn live_remix(&mut self, l: f64, r: f64, beat: f64) -> (f64, f64) {
         let frames_per_beat = f64::from(self.sr) * 60.0 / f64::from(self.host_bpm.max(1.0));
         let Some(live) = self.live.as_mut() else {
             return (l, r);
         };
         let out = live
             .remix
-            .process(self.beat, frames_per_beat, [l as f32, r as f32]);
+            .process(beat, frames_per_beat, [l as f32, r as f32]);
         // The mix is left exactly as it was while no pad changes it.
         if live.remix.idle() {
             (l, r)

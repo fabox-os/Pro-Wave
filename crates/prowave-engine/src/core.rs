@@ -45,12 +45,17 @@ mod latency;
 mod preview;
 pub use preview::Preview;
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod scenario_tests;
+mod segment;
+#[cfg(test)]
 #[allow(clippy::expect_used)]
 mod send_pdc_tests;
-mod sends;
+use segment::Peaks;
 mod spatial;
 #[cfg(test)]
 mod spatial_tests;
+mod strip;
 mod track_mix;
 pub use spatial::{SpatialCapture, SpatialCommand, CAPTURE_PER_OBJECT};
 pub use track_mix::TrackMix;
@@ -697,14 +702,13 @@ fn run_chain(
     chain: &mut Chain,
     tap: Option<&mut FxTap>,
     (l, r): (f32, f32),
-    keys_l: &[f32],
-    keys_r: &[f32],
+    key: impl Fn(usize) -> Option<(f32, f32)>,
 ) -> (f32, f32) {
     let Some(tap) = tap else {
-        return chain.process_keyed(l, r, keys_l, keys_r);
+        return chain.process_from(l, r, &key);
     };
     let mut heard = [0.0; 2];
-    let out = chain.process_tapped(l, r, keys_l, keys_r, usize::from(tap.slot), &mut heard);
+    let out = chain.process_tapped(l, r, key, usize::from(tap.slot), &mut heard);
     if tap.sink.frames.push(heard).is_err() {
         tap.sink.dropped.fetch_add(1, Ordering::Relaxed);
     }
@@ -1107,6 +1111,7 @@ pub struct EngineCore {
     test_hz: f32,
     test_gain: f32,
     test_phase: f32,
+    segment: segment::Segment,
 }
 
 /// Keeps an oscillator phase in 0..1. `fract` costs a `floorf` call per sample on baseline
@@ -1271,6 +1276,7 @@ impl EngineCore {
             test_hz: 0.0,
             test_gain: 0.0,
             test_phase: 0.0,
+            segment: segment::Segment::new(),
         }
     }
 
@@ -1687,80 +1693,6 @@ impl EngineCore {
         }
     }
 
-    /// Runs one strip: effects, delay compensation, pre-fader sends, fader and pan,
-    /// post-fader sends, and into the mix.
-    #[inline]
-    fn run_strip(&mut self, t: usize, out: &mut (f64, f64)) {
-        let route = self.routes[t];
-        let audible = self.track_audible[t];
-        let (mut xl, mut xr) = (self.in_l[t], self.in_r[t]);
-        self.in_l[t] = 0.0;
-        self.in_r[t] = 0.0;
-        // The bus an Aux strip listens to, or the bus an audio track monitors (never both).
-        for bus in [route.bus_in, route.input_bus] {
-            if bus > 0 {
-                let b = bus as usize - 1;
-                xl += self.bus_l[b];
-                xr += self.bus_r[b];
-            }
-        }
-        if !audible {
-            xl = 0.0;
-            xr = 0.0;
-        }
-        // The effects work in 32 bits.
-        let (mut xl, mut xr) = (xl as f32, xr as f32);
-        // With a side chain, the strip waits ahead of its effects, so that they hear it at
-        // the time of the buses they listen to.
-        let keyed = self.chains[t].as_ref().is_some_and(|c| c.has_side_chain());
-        if keyed {
-            if let Some(pdc) = self.pdc[t].as_mut() {
-                (xl, xr) = pdc.delay_before(xl, xr);
-            }
-        }
-        if let Some(chain) = self.chains[t].as_mut() {
-            let tap = self.fx_tap.as_deref_mut().filter(|a| a.track as usize == t);
-            (xl, xr) = run_chain(chain, tap, (xl, xr), &self.key_l, &self.key_r);
-        }
-        if let Some(pdc) = self.pdc[t].as_mut().filter(|_| !keyed) {
-            (xl, xr) = pdc.delay_before(xl, xr);
-        }
-        self.pre_pk_l[t] = self.pre_pk_l[t].max(xl.abs());
-        self.pre_pk_r[t] = self.pre_pk_r[t].max(xr.abs());
-        let (xl, xr) = (xl as f64, xr as f64);
-        if route.bus_in == 0 {
-            self.run_sends(t, &route.sends, true, audible, (xl, xr), (xl, xr));
-        }
-        let (yl, yr) = (
-            xl * self.track_gain_l[t] as f64 + xr * self.track_gain_rl[t] as f64,
-            xr * self.track_gain_r[t] as f64 + xl * self.track_gain_lr[t] as f64,
-        );
-        if route.bus_in == 0 {
-            self.run_sends(t, &route.sends, false, audible, (xl, xr), (yl, yr));
-        }
-        if audible {
-            self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
-            self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
-        }
-        // The compensation after the fader keeps running while the strip is silent, so its
-        // timing is right the moment it is heard.
-        let (yl, yr) = match self.pdc[t].as_mut() {
-            Some(pdc) => {
-                let (a, b) = pdc.delay_after(yl as f32, yr as f32);
-                (a as f64, b as f64)
-            }
-            None => (yl, yr),
-        };
-        if audible {
-            if route.output > 0 {
-                self.bus_l[route.output as usize - 1] += yl;
-                self.bus_r[route.output as usize - 1] += yr;
-            } else {
-                self.spatial.emit(t, yl, yr, out);
-            }
-        }
-    }
-
     /// One frame of a count-in: a click on each beat, then the transport starts.
     fn tick_count_in(&mut self) {
         if self.count_wait == 0 {
@@ -1803,53 +1735,6 @@ impl EngineCore {
                 self.dirty.push(t as u16);
             }
         }
-    }
-
-    /// The strips' signals of this sample, through their effects, faders and sends, summed.
-    fn mix_strips(&mut self) -> (f64, f64) {
-        let mut out = (0f64, 0f64);
-        for k in 0..self.dirty.len() {
-            let t = self.dirty[k] as usize;
-            self.touched[t] = false;
-            if self.strip_kind[t] != 0 {
-                continue;
-            }
-            let (yl, yr) = (
-                self.in_l[t] * self.track_gain_l[t] as f64
-                    + self.in_r[t] * self.track_gain_rl[t] as f64,
-                self.in_r[t] * self.track_gain_r[t] as f64
-                    + self.in_l[t] * self.track_gain_lr[t] as f64,
-            );
-            self.pre_pk_l[t] = self.pre_pk_l[t].max(self.in_l[t].abs() as f32);
-            self.pre_pk_r[t] = self.pre_pk_r[t].max(self.in_r[t].abs() as f32);
-            self.in_l[t] = 0.0;
-            self.in_r[t] = 0.0;
-            self.spatial.emit(t, yl, yr, &mut out);
-            self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
-            self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
-        }
-        self.dirty.clear();
-        for k in 0..self.complex.len() {
-            self.run_strip(self.complex[k] as usize, &mut out);
-        }
-        for k in 0..self.fed.len() {
-            self.run_strip(self.fed[k] as usize, &mut out);
-        }
-        for k in 0..self.aux.len() {
-            self.run_strip(self.aux[k] as usize, &mut out);
-        }
-        if !self.aux.is_empty() || !self.fed.is_empty() || !self.complex.is_empty() {
-            for (key, bus) in self.key_l.iter_mut().zip(&self.bus_l[..self.bus_top]) {
-                *key = *bus as f32;
-            }
-            for (key, bus) in self.key_r.iter_mut().zip(&self.bus_r[..self.bus_top]) {
-                *key = *bus as f32;
-            }
-            self.bus_l[..self.bus_top].fill(0.0);
-            self.bus_r[..self.bus_top].fill(0.0);
-        }
-        self.spatial.finish(&mut out);
-        out
     }
 
     /// The app counts on one return for every command that retires state; one that had nothing
@@ -2551,7 +2436,6 @@ impl EngineCore {
         self.tell_plugins_the_song_position();
         self.host_bpm = self.tempo_map.tempo_at(self.beat);
         let frame_secs = 1.0 / self.sr as f64;
-        let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
             c.service();
         }
@@ -2561,12 +2445,15 @@ impl EngineCore {
         self.track_pk_r.fill(0.0);
         self.pre_pk_l.fill(0.0);
         self.pre_pk_r.fill(0.0);
-        let (mut pre_l, mut pre_r) = (0f32, 0f32);
+        let mut peaks = Peaks::default();
         if let Some(feed) = self.input.as_mut() {
             feed.trim(self.monitor_count > 0, out.len() / 2);
         }
 
-        for frame in out.as_chunks_mut::<2>().0 {
+        // The frames from `mixed` on wait in the segment.
+        let frames = out.as_chunks_mut::<2>().0;
+        let mut mixed = 0;
+        for at in 0..frames.len() {
             if self.counting {
                 self.tick_count_in();
             }
@@ -2582,8 +2469,15 @@ impl EngineCore {
             }
             if self.auto_any {
                 self.automation_tick();
+                // An effect parameter moves at this frame: what came before is mixed first.
+                if !self.auto_state.moves.is_empty() {
+                    if self.segment.len > 0 {
+                        self.mix_segment(&mut frames[mixed..at], &mut peaks);
+                        mixed = at;
+                    }
+                    self.apply_moves();
+                }
             }
-            let (mut l, mut r) = (0f64, 0f64);
             if self.playing {
                 while let Some(c) = self.song.controls.get(self.next_control).copied() {
                     if c.beat > self.beat {
@@ -2793,17 +2687,14 @@ impl EngineCore {
                 }
             }
             self.sf_render();
-            let (ml, mr) = self.mix_strips();
-            l += ml;
-            r += mr;
+            self.collect_strips();
+            let mut test = -0.0;
             if self.test_hz > 0.0 {
                 self.test_phase += self.test_hz / self.sr;
                 if self.test_phase >= 1.0 {
                     self.test_phase -= 1.0;
                 }
-                let t = (self.test_phase * std::f32::consts::TAU).sin() * self.test_gain;
-                l += t as f64;
-                r += t as f64;
+                test = (self.test_phase * std::f32::consts::TAU).sin() * self.test_gain;
             }
             for k in 0..self.click_pending.len() {
                 let (left, freq) = self.click_pending[k];
@@ -2814,49 +2705,14 @@ impl EngineCore {
                     }
                 }
             }
+            let mut click = -0.0;
             if self.click_remaining > 0 {
                 self.click_remaining -= 1;
                 self.click_phase += self.click_freq / self.sr;
                 let env = self.click_remaining as f32 / (0.03 * self.sr);
-                let c = (self.click_phase * std::f32::consts::TAU).sin() * env * self.click_gain;
-                l += c as f64;
-                r += c as f64;
+                click = (self.click_phase * std::f32::consts::TAU).sin() * env * self.click_gain;
             }
-            // The master effects: the whole mix goes through them, before the master fader.
-            if let Some(chain) = self.master_chain.as_mut() {
-                (l, r) = {
-                    let tap = self
-                        .fx_tap
-                        .as_deref_mut()
-                        .filter(|a| a.track == MASTER_TRACK);
-                    let x = (finite_or_zero(l as f32), finite_or_zero(r as f32));
-                    let (cl, cr) = run_chain(chain, tap, x, &self.key_l, &self.key_r);
-                    (f64::from(cl), f64::from(cr))
-                };
-            }
-            (l, r) = self.live_remix(l, r);
-            (l, r) = self.preview_mix(l, r);
-            pre_l = pre_l.max(finite_or_zero(l as f32).abs());
-            pre_r = pre_r.max(finite_or_zero(r as f32).abs());
-            let master = self.master.next() as f64;
-            // `clamp` lets NaN through, so a non-finite sum becomes silence first.
-            let l = finite_or_zero((l * master) as f32).clamp(-self.ceiling, self.ceiling);
-            let r = finite_or_zero((r * master) as f32).clamp(-self.ceiling, self.ceiling);
-            pk_l = pk_l.max(l.abs());
-            pk_r = pk_r.max(r.abs());
-            frame[0] = l;
-            frame[1] = r;
-            // A bounce gets exactly what is heard: the mix after the master effects and fader.
-            if let Some(capture) = self.capture.as_mut() {
-                if capture.frames.push([l, r]).is_err() {
-                    capture.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            if let Some(tap) = self.tide_tap.as_mut() {
-                if tap.frames.push([l, r]).is_err() {
-                    tap.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+            self.close_frame(test, click);
             // Render events at the current sample position, then advance to the next one.
             if self.playing {
                 let prev = self.beat;
@@ -2913,6 +2769,13 @@ impl EngineCore {
                     }
                 }
             }
+            if self.segment.full() {
+                self.mix_segment(&mut frames[mixed..=at], &mut peaks);
+                mixed = at + 1;
+            }
+        }
+        if self.segment.len > 0 {
+            self.mix_segment(&mut frames[mixed..], &mut peaks);
         }
         let mut underruns = 0;
         for c in self.song.clips.iter_mut() {
@@ -2928,7 +2791,7 @@ impl EngineCore {
         shown.playing = self.playing;
         // Peak with simple decay so the UI meter does not flicker between callbacks.
         let (ol, or) = shown.peaks;
-        shown.peaks = (decayed_peak(pk_l, ol), decayed_peak(pk_r, or));
+        shown.peaks = (decayed_peak(peaks.out.0, ol), decayed_peak(peaks.out.1, or));
         for (t, (l, r)) in shown.track_peaks.iter_mut().enumerate() {
             *l = decayed_peak(self.track_pk_l[t], *l);
             *r = decayed_peak(self.track_pk_r[t], *r);
@@ -2938,7 +2801,7 @@ impl EngineCore {
             *r = decayed_peak(self.pre_pk_r[t], *r);
         }
         let (ol, or) = shown.master_pre_peaks;
-        shown.master_pre_peaks = (decayed_peak(pre_l, ol), decayed_peak(pre_r, or));
+        shown.master_pre_peaks = (decayed_peak(peaks.pre.0, ol), decayed_peak(peaks.pre.1, or));
         for &t in self
             .complex
             .iter()

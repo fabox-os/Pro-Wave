@@ -48,6 +48,11 @@ impl Spatial {
         }
     }
 
+    /// Whether the strips go into the room instead of straight to the Stereo Out.
+    pub(super) fn active(&self) -> bool {
+        self.scene.active()
+    }
+
     /// One sample of a strip that plays to the Stereo Out, into `out` or into the room.
     #[inline]
     pub(super) fn emit(&mut self, strip: usize, l: f64, r: f64, out: &mut (f64, f64)) {

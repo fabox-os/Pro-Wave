@@ -84,8 +84,7 @@ fn finite_gain(gain: f32) -> f32 {
 
 impl EngineCore {
     /// The preview's frame added to the mix. Silent while a bounce is being captured.
-    pub(super) fn preview_mix(&mut self, l: f64, r: f64) -> (f64, f64) {
-        let beat = self.playing.then_some(self.beat);
+    pub(super) fn preview_mix(&mut self, l: f64, r: f64, beat: Option<f64>) -> (f64, f64) {
         let sr = self.sr;
         match self.preview.as_mut() {
             Some(preview) if self.capture.is_none() => {
