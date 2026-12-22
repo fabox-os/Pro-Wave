@@ -222,6 +222,12 @@ impl SfPlayer {
         }
     }
 
+    /// The delay the instrument puts on its notes, in samples: a Drum Machine whose pads have
+    /// look-ahead inserts. 0 for every other player.
+    pub fn latency_samples(&self) -> usize {
+        self.drums.as_ref().map_or(0, |d| d.latency_samples())
+    }
+
     /// What a Drum Machine's pads sent to the buses in the last frame: `(bus, left, right)`.
     pub fn pad_sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
         self.drums.iter().flat_map(|d| d.sends())

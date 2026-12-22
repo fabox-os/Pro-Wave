@@ -183,8 +183,9 @@ pub(crate) fn slice(points: &[AutoPoint], base: f32, from: f64, to: f64) -> Vec<
                 beat: a,
                 value: value(a),
                 curve: x.curve,
+                handles: x.handles,
             }),
-            (Some((x, _)), Some(b)) if x.curve != 0.0 => {
+            (Some((x, _)), Some(b)) if x.curve != 0.0 || x.handles.is_some() => {
                 for s in 0..CURVE_SAMPLES {
                     let beat = a + (b - a) * s as f64 / CURVE_SAMPLES as f64;
                     out.push(AutoPoint::new(beat, value(beat)));

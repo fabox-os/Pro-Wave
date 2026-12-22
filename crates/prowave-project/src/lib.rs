@@ -158,6 +158,10 @@ pub struct RegionDoc {
 
 /// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
 /// `param` name the effect's setting) or "send" (then `slot` is the send).
+/// One automation point: `[beat, value, curve]`, followed by the two Bezier handles
+/// `x1, y1, x2, y2` when the stretch has them.
+pub type PointDoc = Vec<f64>;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct RegionLaneDoc {
@@ -165,7 +169,7 @@ pub struct RegionLaneDoc {
     pub slot: u8,
     pub param: u8,
     /// Points as [beat from the region's start, value, curve].
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// The words and the voice of a region of an Aria track (the sound is made again from them
@@ -403,8 +407,8 @@ pub struct TrackDoc {
     /// of the fader (dB) and pan lanes.
     pub auto_mode: String,
     /// Points as [beat, value, curve].
-    pub auto_volume: Vec<[f64; 3]>,
-    pub auto_pan: Vec<[f64; 3]>,
+    pub auto_volume: Vec<PointDoc>,
+    pub auto_pan: Vec<PointDoc>,
     /// The lanes of the effect parameters; a point's value is a position 0..=1 along the
     /// parameter's range.
     pub auto_fx: Vec<AutoFxDoc>,
@@ -427,6 +431,9 @@ pub struct TrackDoc {
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
     pub midi_channel: u8,
+    /// Stereo Pan's width, -1 to 1; absent for the Balance knob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stereo_width: Option<f32>,
     /// External MIDI: the program and bank sent when the track is routed (absent: none).
     pub midi_program: Option<u8>,
     pub midi_bank: Option<u16>,
@@ -584,7 +591,7 @@ pub struct InstrumentDoc {
 pub struct AutoFxDoc {
     pub slot: u8,
     pub param: u8,
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// The automation lane of one send level.
@@ -593,7 +600,7 @@ pub struct AutoFxDoc {
 pub struct AutoSendDoc {
     /// The send slot, 0 to `MAX_SENDS - 1`.
     pub slot: u8,
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// A mix group: tracks whose faders, pans, Mute and Solo move together as the flags say.
@@ -688,6 +695,7 @@ impl Default for TrackDoc {
             vca: None,
             midi_port: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             soundfont: None,

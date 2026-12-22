@@ -105,6 +105,8 @@ mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
 mod midi_setups;
+#[cfg(test)]
+mod mix_dod_tests;
 mod mix_group;
 mod mixer;
 mod mixer_window;
@@ -123,6 +125,7 @@ mod note_edit;
 mod page_setup;
 mod patches;
 mod pattern;
+mod pdc;
 mod pdf;
 mod performers;
 #[cfg(test)]

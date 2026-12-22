@@ -6,6 +6,7 @@ use crate::fx::{Chain, Pdc, MAX_FX_PARAMS};
 use crate::gain_smoothing::GainRamp;
 use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 use crate::mtc::{MtcGenerator, MtcMessage};
+use crate::pan::pan_gains;
 #[cfg(test)]
 use crate::routing::AutoPoint;
 #[cfg(test)]
@@ -28,6 +29,9 @@ pub const MASTER_TRACK: u16 = u16::MAX;
 const MAX_VOICES: usize = 48;
 /// Samples between two readings of the automation (0.7 ms at 48 kHz).
 const AUTO_BLOCK: u32 = 32;
+
+mod auto_play;
+mod latency;
 
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -590,6 +594,12 @@ pub enum Command {
         track: u16,
         route: Route,
     },
+    /// A strip's pan knob: Stereo Pan with a width (see [`crate::pan_gains`]), or `None` for
+    /// Balance.
+    SetStereoPan {
+        track: u16,
+        width: Option<f32>,
+    },
     /// Replaces all automation lanes (build each with [`AutoLane::sanitized`]).
     SetAutomation(Vec<AutoLane>),
     /// Turns MIDI Time Code output on or off (Logic: Synchronization > MTC). While on, the
@@ -979,6 +989,13 @@ pub struct EngineCore {
     track_gain_r: Vec<f32>,
     track_ramp_l: Vec<GainRamp>,
     track_ramp_r: Vec<GainRamp>,
+    /// Stereo Pan's cross gains (left to right, right to left); 0 with Balance.
+    track_gain_lr: Vec<f32>,
+    track_gain_rl: Vec<f32>,
+    track_ramp_lr: Vec<GainRamp>,
+    track_ramp_rl: Vec<GainRamp>,
+    /// The width of each strip's Stereo Pan (None: Balance).
+    pan_width: Vec<Option<f32>>,
     mix_ramp_remaining: u32,
     track_pk_l: Vec<f32>,
     track_pk_r: Vec<f32>,
@@ -1024,6 +1041,12 @@ pub struct EngineCore {
     key_l: [f32; MAX_BUSES],
     key_r: [f32; MAX_BUSES],
     automation: Vec<AutoLane>,
+    auto_state: auto_play::AutoState,
+    latency: latency::Latency,
+    /// Metronome clicks waiting out the mix's latency: (samples left, pitch); 0 is free.
+    click_pending: [(u32, f32); 4],
+    /// The playhead has gone round the cycle since it was last placed.
+    cycle_wrapped: bool,
     /// The value the automation gives each strip right now (None: its fader or knob rules).
     auto_vol: Vec<Option<f32>>,
     auto_pan: Vec<Option<f32>>,
@@ -1151,6 +1174,15 @@ impl EngineCore {
             track_gain_r: vec![1.0; MAX_TRACKS],
             track_ramp_l: vec![GainRamp::new(1.0); MAX_TRACKS],
             track_ramp_r: vec![GainRamp::new(1.0); MAX_TRACKS],
+            track_gain_lr: vec![0.0; MAX_TRACKS],
+            track_gain_rl: vec![0.0; MAX_TRACKS],
+            track_ramp_lr: vec![GainRamp::new(0.0); MAX_TRACKS],
+            track_ramp_rl: vec![GainRamp::new(0.0); MAX_TRACKS],
+            pan_width: vec![None; MAX_TRACKS],
+            auto_state: auto_play::AutoState::new(),
+            latency: latency::Latency::new(),
+            click_pending: [(0, 0.0); 4],
+            cycle_wrapped: false,
             mix_ramp_remaining: 0,
             track_pk_l: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
@@ -1505,6 +1537,7 @@ impl EngineCore {
             .notes
             .partition_point(|n| n.start_beat < self.beat);
         self.next_control = self.song.controls.partition_point(|c| c.beat < self.beat);
+        self.cycle_wrapped = false;
         self.reposition_clips();
         self.mtc_locate();
     }
@@ -1521,6 +1554,25 @@ impl EngineCore {
             let since = now - start;
             c.reposition((since * self.sr as f64).round() as i64);
         }
+    }
+
+    /// A metronome click at `freq`, after the mix's latency so it lands on the beat heard.
+    fn click(&mut self, freq: f32) {
+        let wait = self.latency.total;
+        if wait == 0 {
+            self.start_click(freq);
+            return;
+        }
+        if let Some(free) = self.click_pending.iter_mut().find(|p| p.0 == 0) {
+            // A click started now is first heard on the next frame; so is one that waits.
+            *free = (wait + 1, freq);
+        }
+    }
+
+    fn start_click(&mut self, freq: f32) {
+        self.click_remaining = (0.03 * self.sr) as u32;
+        self.click_phase = 0.0;
+        self.click_freq = freq;
     }
 
     fn smoothing_samples(&self) -> u32 {
@@ -1563,23 +1615,34 @@ impl EngineCore {
                 None => {
                     self.track_ramp_l[i].set(1.0, 0);
                     self.track_ramp_r[i].set(1.0, 0);
+                    self.track_ramp_lr[i].set(0.0, 0);
+                    self.track_ramp_rl[i].set(0.0, 0);
                     self.track_audible[i] = true;
                 }
             }
             if samples == 0 {
-                self.track_gain_l[i] = self.track_ramp_l[i].next();
-                self.track_gain_r[i] = self.track_ramp_r[i].next();
+                self.next_gains(i);
             }
         }
+    }
+
+    /// Takes the next step of strip `i`'s gain ramps.
+    #[inline]
+    fn next_gains(&mut self, i: usize) {
+        self.track_gain_l[i] = self.track_ramp_l[i].next();
+        self.track_gain_r[i] = self.track_ramp_r[i].next();
+        self.track_gain_lr[i] = self.track_ramp_lr[i].next();
+        self.track_gain_rl[i] = self.track_ramp_rl[i].next();
     }
 
     /// Aims strip `i`'s left and right gains at a fader (dB) and pan, over `samples`.
     fn set_strip_gain(&mut self, i: usize, gain_db: f32, pan: f32, samples: u32) {
         let g = 10f32.powf(gain_db / 20.0);
-        // Equal-power pan law, normalised so the centre is unity gain.
-        let a = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-        self.track_ramp_l[i].set(g * a.cos() * std::f32::consts::SQRT_2, samples);
-        self.track_ramp_r[i].set(g * a.sin() * std::f32::consts::SQRT_2, samples);
+        let [ll, rr, lr, rl] = pan_gains(g, pan, self.pan_width[i]);
+        self.track_ramp_l[i].set(ll, samples);
+        self.track_ramp_r[i].set(rr, samples);
+        self.track_ramp_lr[i].set(lr, samples);
+        self.track_ramp_rl[i].set(rl, samples);
     }
 
     /// Sorts the strips into plain, complex (effects or sends) and Aux after any of them changed.
@@ -1603,51 +1666,6 @@ impl EngineCore {
             } else {
                 0
             };
-        }
-    }
-
-    /// Reads the automation lanes at the playhead and aims the strips they move.
-    fn update_automation(&mut self) {
-        let beat = self.beat;
-        let samples = AUTO_BLOCK;
-        for k in 0..self.automation.len() {
-            let lane = &self.automation[k];
-            if !lane.follow {
-                continue;
-            }
-            let t = lane.track as usize;
-            if t >= MAX_TRACKS {
-                continue;
-            }
-            let Some(v) = lane.value_at(beat) else {
-                continue;
-            };
-            match lane.target {
-                AutoTarget::Volume => {
-                    self.auto_vol[t] = Some((v + lane.offset_db).clamp(-96.0, 6.0))
-                }
-                AutoTarget::Pan => self.auto_pan[t] = Some(v.clamp(-1.0, 1.0)),
-                AutoTarget::Send { slot } => {
-                    if let Some(level) = self.auto_send[t].get_mut(slot as usize) {
-                        *level = Some(v.clamp(0.0, 1.0));
-                    }
-                }
-                AutoTarget::Fx { slot, param } => {
-                    if let Some(chain) = self.chains[t].as_mut() {
-                        chain.set_param_norm(slot as usize, param as usize, v);
-                    }
-                }
-            }
-        }
-        for k in 0..self.auto_tracks.len() {
-            let t = self.auto_tracks[k] as usize;
-            let own = self.song.tracks.get(t).copied().unwrap_or_default();
-            self.set_strip_gain(
-                t,
-                self.auto_vol[t].unwrap_or(own.gain_db),
-                self.auto_pan[t].unwrap_or(own.pan),
-                samples,
-            );
         }
     }
 
@@ -1695,8 +1713,8 @@ impl EngineCore {
             }
         }
         let (yl, yr) = (
-            xl * self.track_gain_l[t] as f64,
-            xr * self.track_gain_r[t] as f64,
+            xl * self.track_gain_l[t] as f64 + xr * self.track_gain_rl[t] as f64,
+            xr * self.track_gain_r[t] as f64 + xl * self.track_gain_lr[t] as f64,
         );
         if audible {
             if route.bus_in == 0 {
@@ -1743,9 +1761,7 @@ impl EngineCore {
                 self.mtc_locate();
                 return;
             }
-            self.click_remaining = (0.03 * self.sr) as u32;
-            self.click_phase = 0.0;
-            self.click_freq = 1000.0;
+            self.click(1000.0);
             self.count_left -= 1;
             self.count_wait = self.count_step;
         }
@@ -1788,8 +1804,10 @@ impl EngineCore {
                 continue;
             }
             let (yl, yr) = (
-                self.in_l[t] * self.track_gain_l[t] as f64,
-                self.in_r[t] * self.track_gain_r[t] as f64,
+                self.in_l[t] * self.track_gain_l[t] as f64
+                    + self.in_r[t] * self.track_gain_rl[t] as f64,
+                self.in_r[t] * self.track_gain_r[t] as f64
+                    + self.in_l[t] * self.track_gain_lr[t] as f64,
             );
             self.pre_pk_l[t] = self.pre_pk_l[t].max(self.in_l[t].abs() as f32);
             self.pre_pk_r[t] = self.pre_pk_r[t].max(self.in_r[t].abs() as f32);
@@ -2181,6 +2199,14 @@ impl EngineCore {
                         fx.set(params, bypass);
                     }
                 }
+                Command::SetStereoPan { track, width } => {
+                    let t = usize::from(track);
+                    if t < MAX_TRACKS {
+                        self.pan_width[t] = width.filter(|w| w.is_finite());
+                        self.auto_state.reset();
+                        self.rebuild_mix(true, Some(t));
+                    }
+                }
                 Command::SetRoute { track, route } => {
                     let t = track as usize;
                     if t < MAX_TRACKS {
@@ -2218,7 +2244,10 @@ impl EngineCore {
                         }
                     }
                     self.auto_left = 0;
+                    self.auto_state.reset();
                     self.rebuild_mix(true, None);
+                    self.measure_latency();
+                    self.measure_lanes();
                 }
                 Command::SetTestTone { hz, gain } => {
                     self.test_hz = if hz.is_finite() {
@@ -2496,6 +2525,8 @@ impl EngineCore {
         for c in self.song.clips.iter_mut() {
             c.service();
         }
+        self.measure_latency();
+        self.measure_lanes();
         self.track_pk_l.fill(0.0);
         self.track_pk_r.fill(0.0);
         self.pre_pk_l.fill(0.0);
@@ -2514,23 +2545,13 @@ impl EngineCore {
             if self.mix_ramp_remaining > 0 {
                 for i in 0..MAX_TRACKS {
                     if !self.auto_on[i] {
-                        self.track_gain_l[i] = self.track_ramp_l[i].next();
-                        self.track_gain_r[i] = self.track_ramp_r[i].next();
+                        self.next_gains(i);
                     }
                 }
                 self.mix_ramp_remaining -= 1;
             }
             if self.auto_any {
-                if self.auto_left == 0 {
-                    self.update_automation();
-                    self.auto_left = AUTO_BLOCK;
-                }
-                self.auto_left -= 1;
-                for k in 0..self.auto_tracks.len() {
-                    let t = self.auto_tracks[k] as usize;
-                    self.track_gain_l[t] = self.track_ramp_l[t].next();
-                    self.track_gain_r[t] = self.track_ramp_r[t].next();
-                }
+                self.automation_tick();
             }
             let (mut l, mut r) = (0f64, 0f64);
             if self.playing {
@@ -2733,6 +2754,15 @@ impl EngineCore {
                 l += t as f64;
                 r += t as f64;
             }
+            for k in 0..self.click_pending.len() {
+                let (left, freq) = self.click_pending[k];
+                if left > 0 {
+                    self.click_pending[k].0 = left - 1;
+                    if left == 1 {
+                        self.start_click(freq);
+                    }
+                }
+            }
             if self.click_remaining > 0 {
                 self.click_remaining -= 1;
                 self.click_phase += self.click_freq / self.sr;
@@ -2796,6 +2826,7 @@ impl EngineCore {
                             let wrapped =
                                 self.tempo_map.beat_at(start + excess.rem_euclid(duration));
                             self.seek(wrapped);
+                            self.cycle_wrapped = true;
                             // A fractional-sample wrap must still trigger notes at cycle start.
                             self.next_note = self.song.notes.partition_point(|n| n.start_beat < s);
                             self.next_control = self.song.controls.partition_point(|c| c.beat < s);
@@ -2820,13 +2851,12 @@ impl EngineCore {
                         self.tempo_map.position(self.beat),
                     );
                     if (a.bar, a.beat) != (b.bar, b.beat) {
-                        self.click_remaining = (0.03 * self.sr) as u32;
-                        self.click_phase = 0.0;
-                        self.click_freq = if b.beat == 0 && self.click_accent {
+                        let freq = if b.beat == 0 && self.click_accent {
                             1500.0
                         } else {
                             1000.0
                         };
+                        self.click(freq);
                     }
                 }
             }
@@ -4517,6 +4547,58 @@ mod tests {
     }
 
     #[test]
+    fn playing_automation_and_stereo_pan_does_not_allocate() {
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx
+            .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 8.0)])))
+            .is_ok());
+        let lane = |target, a, b| AutoLane {
+            track: 0,
+            target,
+            follow: true,
+            offset: 0.0,
+            points: vec![AutoPoint::new(0.0, a), AutoPoint::new(2.0, b)],
+        };
+        let mut fader = lane(AutoTarget::Volume, -20.0, 0.0);
+        fader.points[0].handles = Some(crate::curve::Handles::LINE);
+        let cmds = [
+            Command::SetStereoPan {
+                track: 0,
+                width: Some(0.5),
+            },
+            Command::SetInserts {
+                track: 0,
+                chain: effect(crate::fx::FxKind::Limiter, &[]),
+            },
+            Command::SetPdc {
+                track: 0,
+                pdc: Box::new(Pdc::new(0, 0)),
+            },
+            Command::SetAutomation(vec![
+                fader,
+                lane(AutoTarget::Pan, -1.0, 1.0),
+                lane(AutoTarget::Send { slot: 0 }, 0.0, 1.0),
+                lane(AutoTarget::Fx { slot: 0, param: 0 }, 0.0, 1.0),
+            ]),
+            Command::SetMetronome { on: true },
+            Command::SetCycle {
+                on: true,
+                start_beat: 0.0,
+                end_beat: 1.0,
+            },
+            Command::Play,
+        ];
+        for c in cmds {
+            assert!(tx.push(c).is_ok());
+        }
+        let mut buf = vec![0.0f32; 256 * 2];
+        for _ in 0..300 {
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+        }
+        assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
     fn cycle_loops_back() {
         let (mut e, mut tx, mut s) = rig();
         assert!(tx
@@ -5006,7 +5088,7 @@ mod tests {
                     track: 0,
                     target: AutoTarget::Volume,
                     follow,
-                    offset_db: offset,
+                    offset,
                     points: vec![AutoPoint::new(0.0, db), AutoPoint::new(100.0, db)],
                 };
                 assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
@@ -5041,7 +5123,7 @@ mod tests {
             track: 0,
             target: AutoTarget::Pan,
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: vec![AutoPoint::new(0.0, 1.0)],
         };
         assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
@@ -5175,7 +5257,7 @@ mod tests {
             track: 0,
             target: AutoTarget::Volume,
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: vec![AutoPoint::new(0.0, 0.0), AutoPoint::new(4.0, -12.0)],
         };
         let cmds = vec![
@@ -5242,7 +5324,7 @@ mod tests {
                     track: 0,
                     target: AutoTarget::Fx { slot: 0, param: 6 },
                     follow,
-                    offset_db: 0.0,
+                    offset: 0.0,
                     points: vec![AutoPoint::new(0.0, 0.0)],
                 };
                 assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());
@@ -5271,7 +5353,7 @@ mod tests {
             track: 0,
             target: AutoTarget::Fx { slot: 0, param: 6 },
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: vec![AutoPoint::new(0.0, 0.0)],
         };
         assert!(tx.push(Command::SetAutomation(vec![lane.clone()])).is_ok());
@@ -5404,7 +5486,7 @@ mod tests {
                     track: 0,
                     target: AutoTarget::Send { slot: 0 },
                     follow,
-                    offset_db: 0.0,
+                    offset: 0.0,
                     points: vec![AutoPoint::new(0.0, 1.0)],
                 }]))
                 .is_ok());
@@ -5422,12 +5504,12 @@ mod tests {
             track: 0,
             target: AutoTarget::Send { slot: 0 },
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: vec![AutoPoint::new(0.0, 0.9)],
         };
         assert!(tx.push(Command::SetAutomation(vec![lane.clone()])).is_ok());
         e.drain_commands();
-        e.update_automation();
+        e.automation_tick();
         assert_eq!(e.auto_send[0][0], Some(0.9));
         lane.follow = false;
         assert!(tx.push(Command::SetAutomation(vec![lane])).is_ok());

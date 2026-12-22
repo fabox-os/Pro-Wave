@@ -107,6 +107,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         hosted_instrument: 0,
         icon: None,
         midi_channel: 1,
+        stereo_width: None,
         midi_program: None,
         midi_bank: None,
         midi_fx: Vec::new(),

@@ -833,6 +833,9 @@ pub struct Track {
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
     pub midi_channel: u8,
+    /// The pan knob is in Stereo Pan mode with this width (-1..=1, negative: swapped); `None`
+    /// is the Balance knob.
+    pub stereo_width: Option<f32>,
     /// External MIDI tracks: the program (sound) and bank sent when the track is routed; `None`
     /// leaves the device as it is.
     pub midi_program: Option<u8>,
@@ -995,6 +998,7 @@ impl Track {
             hosted_instrument: 0,
             icon: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1249,6 +1253,7 @@ impl Project {
             summing_stack: false,
             smart: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1325,6 +1330,7 @@ impl Project {
             summing_stack: false,
             smart: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),

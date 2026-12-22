@@ -329,31 +329,56 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
 const MAX_FX_LANES: usize = prowave_engine::MAX_INSERTS * prowave_engine::MAX_FX_PARAMS;
 
 /// Points as the file keeps them: [beat, value, curve].
-pub(crate) fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
+pub(crate) fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<prowave_project::PointDoc> {
     points
         .iter()
-        .map(|p| [p.beat, f64::from(p.value), f64::from(p.curve)])
+        .map(|p| {
+            let mut doc = vec![p.beat, f64::from(p.value), f64::from(p.curve)];
+            if let Some(h) = p.handles {
+                doc.extend([h.x1, h.y1, h.x2, h.y2].map(f64::from));
+            }
+            doc
+        })
         .collect()
 }
 
-/// The points of a lane from a file: only finite ones, values and bends in range, in order of
-/// beat, one at each beat, and no more than a lane keeps.
+/// The points of a lane from a file: only finite ones, values, bends and handles in range, in
+/// order of beat, one at each beat, and no more than a lane keeps.
 pub(crate) fn points_from_doc(
     target: crate::model::AutoTarget,
-    doc: &[[f64; 3]],
+    doc: &[prowave_project::PointDoc],
 ) -> Vec<crate::model::AutoPoint> {
     let (lo, hi) = crate::model::Automation::range(target);
     let mut v: Vec<crate::model::AutoPoint> = doc
         .iter()
-        .filter(|p| p[0].is_finite() && p[0] >= 0.0 && p[1].is_finite())
-        .map(|p| crate::model::AutoPoint {
-            beat: p[0],
-            value: (p[1] as f32).clamp(lo, hi),
-            curve: if p[2].is_finite() {
-                (p[2] as f32).clamp(-1.0, 1.0)
-            } else {
-                0.0
-            },
+        .filter_map(|p| {
+            let (&beat, &value) = (p.first()?, p.get(1)?);
+            if !(beat.is_finite() && beat >= 0.0 && value.is_finite()) {
+                return None;
+            }
+            let curve = p.get(2).copied().unwrap_or(0.0) as f32;
+            let handles = match p.get(3..7) {
+                Some(&[x1, y1, x2, y2]) => Some(
+                    prowave_engine::Handles {
+                        x1: x1 as f32,
+                        y1: y1 as f32,
+                        x2: x2 as f32,
+                        y2: y2 as f32,
+                    }
+                    .sanitized(),
+                ),
+                _ => None,
+            };
+            Some(crate::model::AutoPoint {
+                beat,
+                value: (value as f32).clamp(lo, hi),
+                curve: if curve.is_finite() {
+                    curve.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                },
+                handles,
+            })
         })
         .collect();
     v.sort_by(|a, b| a.beat.total_cmp(&b.beat));
@@ -461,6 +486,7 @@ fn doc_of(
             vca: t.vca,
             midi_port: t.midi_port.clone(),
             midi_channel: t.midi_channel,
+            stereo_width: t.stereo_width,
             midi_program: t.midi_program,
             midi_bank: t.midi_bank,
             soundfont: t.soundfont.as_ref().map(|s| s.path.clone()),
@@ -1008,6 +1034,10 @@ fn project_of(
             vca: t.vca,
             midi_port: port_name(&t.midi_port),
             midi_channel: t.midi_channel.clamp(1, 16),
+            stereo_width: t
+                .stereo_width
+                .filter(|w| w.is_finite())
+                .map(|w| w.clamp(-1.0, 1.0)),
             midi_program: t.midi_program.map(|p| p.min(127)),
             midi_bank: t.midi_bank.map(|b| b.min(16383)),
             soundfont: soundfont_of(t),
@@ -2397,7 +2427,7 @@ pub(crate) mod tests {
         doc.tracks[1].auto_fx = vec![prowave_project::AutoFxDoc {
             slot: 0,
             param: 1,
-            points: vec![[0.0, 0.5, 0.0]],
+            points: vec![vec![0.0, 0.5, 0.0]],
         }];
         let old = from_doc(&doc, dir.path(), &ctx).0;
         let eq = old.tracks[1].inserts[0];
@@ -2443,23 +2473,23 @@ pub(crate) mod tests {
             .collect();
         doc.tracks[1].auto_mode = "Nonsense".into();
         doc.tracks[1].auto_volume = vec![
-            [f64::NAN, 1.0, 0.0],
-            [1.0, 1e9, 9.0],
-            [-4.0, 0.0, 0.0],
-            [2.0, -1e9, f64::NAN],
-            [2.0, 3.0, 0.0],
+            vec![f64::NAN, 1.0, 0.0],
+            vec![1.0, 1e9, 9.0],
+            vec![-4.0, 0.0, 0.0],
+            vec![2.0, -1e9, f64::NAN],
+            vec![2.0, 3.0, 0.0],
         ];
         doc.tracks[1].auto_fx = (0..300)
             .map(|k| prowave_project::AutoFxDoc {
                 slot: (k % 40) as u8,
                 param: (k % 90) as u8,
-                points: vec![[1.0, 7.0, 0.0]],
+                points: vec![vec![1.0, 7.0, 0.0]],
             })
             .collect();
         doc.tracks[1].auto_send = (0..300)
             .map(|k| prowave_project::AutoSendDoc {
                 slot: (k % 8) as u8,
-                points: vec![[1.0, 7.0, 0.0]],
+                points: vec![vec![1.0, 7.0, 0.0]],
             })
             .collect();
         doc.groups = (0..100)
@@ -2494,7 +2524,8 @@ pub(crate) mod tests {
                 crate::model::AutoPoint {
                     beat: 1.0,
                     value: 6.0,
-                    curve: 1.0
+                    curve: 1.0,
+                    handles: None
                 },
                 crate::model::AutoPoint::new(2.0, -60.0)
             ]

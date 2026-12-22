@@ -18,6 +18,7 @@ mod capture;
 mod clock;
 mod convolver;
 mod core;
+mod curve;
 pub mod deepwater;
 mod disk;
 pub mod drum_machine;
@@ -45,6 +46,7 @@ mod monitor;
 pub mod mosaic;
 mod mtc;
 mod output;
+mod pan;
 pub mod plugin;
 pub mod plugin_instrument;
 pub mod plumbline;
@@ -93,6 +95,7 @@ pub use crate::core::{
     FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Shared, Song, StateReader, TrackMix,
     MASTER_TRACK, MAX_TRACKS,
 };
+pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{
     ring_blocks_for, AudioError, AudioFile, DiskThread, FileSpan, RING_BLOCKS, RING_BLOCKS_MAX,
 };
@@ -122,11 +125,12 @@ pub use crate::output::{
 };
 #[cfg(target_os = "linux")]
 pub use crate::output::{JACK_DEVICE, PIPEWIRE_DEVICE};
+pub use crate::pan::pan_gains;
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
 pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{
-    curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec,
-    MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
+    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, MAX_AUTO_POINTS,
+    MAX_BUSES, MAX_SENDS,
 };
 pub use crate::soundfont::{
     PresetInfo, SfPlayer, SoundFontBank, MAX_SOUNDFONT_BYTES, PITCH_BEND_CONTROL,
