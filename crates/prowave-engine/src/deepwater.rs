@@ -736,6 +736,8 @@ pub struct Deepwater {
     held: [u8; HELD],
     held_n: usize,
     bend_st: f32,
+    /// The sounding note's own bend and pressure (MPE).
+    expression: prowave_instruments::NoteExpression,
     events: Vec<Event>,
 }
 
@@ -787,6 +789,7 @@ impl Deepwater {
                 held: [0; HELD],
                 held_n: 0,
                 bend_st: 0.0,
+                expression: Default::default(),
                 events: Vec::with_capacity(MAX_EVENTS),
             },
             errors,
@@ -820,6 +823,7 @@ impl Deepwater {
             self.tail.fade_step = 1.0 / (CUT_SECONDS * self.rate).max(1.0);
         }
         let target = f32::from(note);
+        self.expression = Default::default();
         self.voice = Voice {
             active: true,
             pitch: from.unwrap_or(target),
@@ -1084,7 +1088,7 @@ impl Deepwater {
             sample: self.sample.as_deref(),
             sustain: self.sustain.as_deref(),
             root_hz: self.root_hz,
-            bend_st: self.bend_st,
+            bend_st: self.bend_st + self.expression.bend,
             rate: self.rate,
             sine: self.sine,
             square: self.square,
@@ -1123,6 +1127,14 @@ impl Deepwater {
         self.all_off();
     }
 
+    /// The bend and pressure of `note` alone (MPE), when it is the one sounding. No
+    /// allocation.
+    pub fn express(&mut self, note: u8, expression: prowave_instruments::NoteExpression) {
+        if self.voice.active && (self.sounding_note() - f32::from(note)).abs() < 0.5 {
+            self.expression = expression;
+        }
+    }
+
     /// The pitch bend, 14 bits (8192 is the centre). No allocation.
     pub fn bend(&mut self, value: u16) {
         let v = value.min(16_383);
@@ -1137,7 +1149,7 @@ impl Deepwater {
     /// One frame of the voice, `(left, right)`. No allocation.
     pub fn render(&mut self) -> (f32, f32) {
         let gain = 10f32.powf(self.params.level_db / 20.0);
-        let y = self.frame(gain);
+        let y = self.frame(gain * self.expression.gain());
         (y, y)
     }
 
@@ -1161,7 +1173,7 @@ impl Deepwater {
                 self.handle(e);
                 next += 1;
             }
-            let y = self.frame(gain);
+            let y = self.frame(gain * self.expression.gain());
             out.0[i] = y;
             out.1[i] = y;
         }

@@ -105,6 +105,7 @@ mod keys;
 mod lantern;
 mod library;
 mod live;
+mod live_keys;
 mod logicx;
 mod logicx_import;
 mod lookalike;
@@ -1443,59 +1444,13 @@ impl App {
             .tracks
             .get(track)
             .is_some_and(|t| t.kind != model::TrackKind::Audio);
-        // In MPE input a member channel's bend and controllers are one note's: the
-        // instruments here have no per-note expression, so they are not played to all.
-        let mut channel = 0;
-        for note in &input {
-            if !plays {
-                break;
-            }
-            if let recorder::LiveNote::Channel { val } = *note {
-                channel = val;
-            }
-            let member = s.rec.mpe() && channel != 0;
-            s.audition.push(match *note {
-                recorder::LiveNote::Bend { .. }
-                | recorder::LiveNote::Modulation { .. }
-                | recorder::LiveNote::Control { .. }
-                    if member =>
-                {
-                    continue
-                }
-                recorder::LiveNote::Control { number, val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number,
-                    value: u16::from(val),
-                },
-                recorder::LiveNote::On { pitch, vel } => piano_roll::Audition::On {
-                    pitch,
-                    vel,
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                },
-                recorder::LiveNote::Off { pitch } => piano_roll::Audition::Off { pitch },
-                // Bend and modulation reach a SoundFont or an external instrument as they are
-                // played (and are recorded).
-                recorder::LiveNote::Bend { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: prowave_engine::PITCH_BEND_CONTROL,
-                    value: val,
-                },
-                recorder::LiveNote::Channel { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: model::NOTE_CHANNEL,
-                    value: u16::from(val),
-                },
-                recorder::LiveNote::Modulation { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: recorder::MODULATION_WHEEL,
-                    value: u16::from(val),
-                },
-                // The engine has no sustain pedal or pressure for the keys yet: they are only
-                // recorded.
-                recorder::LiveNote::Sustain { .. }
-                | recorder::LiveNote::Pressure { .. }
-                | recorder::LiveNote::Zone { .. } => continue,
-            });
+        let external = p
+            .tracks
+            .get(track)
+            .is_some_and(|t| t.kind == model::TrackKind::ExternalMidi);
+        let mut keys = live_keys::LiveKeys::new(track, external, s.rec.mpe());
+        for note in input.iter().filter(|_| plays) {
+            keys.forward(*note, &mut s.audition);
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
         let midi = if s.rec.active() || s.rec.takes_a_new_take() || !audio_rec::takes_over(p) {

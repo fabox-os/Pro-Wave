@@ -392,6 +392,14 @@ impl Sampler {
         }
     }
 
+    /// Gives the sounding notes of `key` their own bend, pressure and timbre (MPE). Timbre
+    /// moves the filter, so it is heard with the filter on.
+    pub fn express(&mut self, key: u8, expression: prowave_instruments::NoteExpression) {
+        for v in self.voices.iter_mut().filter(|v| v.active && v.key == key) {
+            v.expr = expression;
+        }
+    }
+
     /// Releases every note.
     pub fn all_notes_off(&mut self) {
         for v in self.voices.iter_mut().filter(|v| v.active) {

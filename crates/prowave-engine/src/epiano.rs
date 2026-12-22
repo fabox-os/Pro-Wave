@@ -20,6 +20,7 @@
 //! Everything runs in the audio thread without allocating: the voices are a fixed array of
 //! damped complex resonators (one complex multiply per mode and sample).
 
+use prowave_instruments::NoteExpression;
 use std::f32::consts::{LN_2, TAU};
 
 /// Number of notes that can sound at once; a new note steals the oldest.
@@ -152,6 +153,10 @@ struct Voice {
     /// A cheap estimate of how loud the voice still is, to know when it is over.
     level: f32,
     level_decay: f32,
+    /// Each mode's turn per sample and decay without bend, for [`EPiano::express`].
+    turn: [f32; MODES],
+    decay: [f32; MODES],
+    expr: NoteExpression,
 }
 
 impl Voice {
@@ -170,6 +175,13 @@ impl Voice {
         damper: 1.0,
         level: 0.0,
         level_decay: 1.0,
+        turn: [0.0; MODES],
+        decay: [0.0; MODES],
+        expr: NoteExpression {
+            bend: 0.0,
+            pressure: 0.0,
+            timbre: 0.0,
+        },
     };
 }
 
@@ -320,6 +332,7 @@ impl EPiano {
                 c_re: r * w.cos(),
                 c_im: r * w.sin(),
             };
+            (voice.turn[n], voice.decay[n]) = (w, r);
             voice.count = n + 1;
         }
         voice.level = 0.16 * v * pitch_gain;
@@ -335,6 +348,20 @@ impl EPiano {
             .filter(|v| v.active && v.key == key.min(127))
         {
             v.released = true;
+        }
+    }
+
+    /// Gives the reed of `key` its own bend, pressure and timbre (MPE): the bend retunes it,
+    /// pressure makes it louder and timbre raises or lowers its upper modes.
+    pub fn express(&mut self, key: u8, expression: NoteExpression) {
+        let ratio = (expression.bend.clamp(-96.0, 96.0) / 12.0).exp2();
+        for v in self.voices.iter_mut().filter(|v| v.active && v.key == key) {
+            v.expr = expression;
+            for n in 0..v.count {
+                let w = (v.turn[n] * ratio).min(0.9 * std::f32::consts::PI);
+                v.modes[n].c_re = v.decay[n] * w.cos();
+                v.modes[n].c_im = v.decay[n] * w.sin();
+            }
         }
     }
 
@@ -358,18 +385,22 @@ impl EPiano {
         let release = (-6.9078 / (0.12 * self.sr)).exp();
         let mut sum = 0.0f32;
         for v in self.voices.iter_mut().filter(|v| v.active) {
-            let mut d = 0.0;
-            for m in v.modes.iter_mut().take(v.count) {
+            let (mut d, mut upper) = (0.0, 0.0);
+            for (n, m) in v.modes.iter_mut().take(v.count).enumerate() {
                 let re = m.re * m.c_re - m.im * m.c_im;
                 let im = m.re * m.c_im + m.im * m.c_re;
                 m.re = re;
                 m.im = im;
-                d += im;
+                if n == 0 {
+                    d += im;
+                } else {
+                    upper += im;
+                }
             }
-            d *= v.damper;
+            d = (d + upper * v.expr.cutoff()) * v.damper;
             // The pickup's response; a stray large value is held where it stays finite.
             let d = (d * 4.0).clamp(-1.0, 1.0);
-            sum += d / (1.0 - c * d) * 0.25;
+            sum += d / (1.0 - c * d) * 0.25 * v.expr.gain();
             v.age = v.age.saturating_add(1);
             v.level *= v.level_decay;
             if v.released {

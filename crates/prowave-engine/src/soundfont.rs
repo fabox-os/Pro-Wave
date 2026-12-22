@@ -19,6 +19,8 @@ use crate::sampler::Sampler;
 use prowave_instruments::{Clock, Instrument};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
+mod member;
+
 /// The `number` of a live pitch bend in [`SfPlayer::control`] and `Command::LiveControl`.
 pub const PITCH_BEND_CONTROL: u8 = 128;
 
@@ -112,6 +114,7 @@ pub struct SfPlayer {
     hosted: Option<Box<InstrumentSlot>>,
     /// The sustain pedal is down because a region's controller put it down.
     song_pedal: bool,
+    bends: member::Bends,
     channel: i32,
     sample_rate: i32,
 }
@@ -134,6 +137,9 @@ impl SfPlayer {
             synth.process_midi_message(channel, 0xB0, 0, i32::from(preset.bank.min(127)));
         }
         synth.process_midi_message(channel, 0xC0, i32::from(preset.program), 0);
+        if !preset.is_drums() {
+            member::prepare(&mut synth, preset.bank, preset.program);
+        }
         Ok(Self {
             synth: Some(synth),
             sampler: None,
@@ -144,6 +150,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel,
             sample_rate: rate,
         })
@@ -162,6 +169,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -188,6 +196,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -246,6 +255,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -281,6 +291,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: rate,
         }
@@ -306,6 +317,7 @@ impl SfPlayer {
             other: Some(instrument),
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -331,6 +343,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -365,34 +378,18 @@ impl SfPlayer {
         }
     }
 
-    /// A controller from a region: it reaches the instruments of `prowave_instruments`.
+    /// A controller from a region: the same as a live one.
     pub(crate) fn song_control(&mut self, number: u8, value: u16) {
         if number == 64 {
             self.song_pedal = value >= 64;
         }
-        if let Some(s) = self.sampler.as_mut() {
-            s.controller(number, value);
-        }
-        if let Some(i) = self.other.as_mut() {
-            i.control(number, value);
-        }
-        if let Some(h) = self.hosted.as_mut() {
-            h.control(number, value);
-        }
+        self.control(number, value);
     }
 
     /// Lets up a sustain pedal a region put down (the playhead jumped or stopped).
     pub(crate) fn release_song_pedal(&mut self) {
         if std::mem::take(&mut self.song_pedal) {
-            if let Some(s) = self.sampler.as_mut() {
-                s.controller(64, 0);
-            }
-            if let Some(i) = self.other.as_mut() {
-                i.control(64, 0);
-            }
-            if let Some(h) = self.hosted.as_mut() {
-                h.control(64, 0);
-            }
+            self.control(64, 0);
         }
     }
 
@@ -408,6 +405,7 @@ impl SfPlayer {
             other: None,
             hosted: None,
             song_pedal: false,
+            bends: Default::default(),
             channel: 0,
             sample_rate: 0,
         }
@@ -500,6 +498,7 @@ impl SfPlayer {
                 d.bend(value);
             }
         }
+        self.control_members(number, value);
         let Some(synth) = self.synth.as_mut() else {
             return;
         };

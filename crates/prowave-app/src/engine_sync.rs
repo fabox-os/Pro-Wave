@@ -474,15 +474,14 @@ fn audio_repeats(p: &Project) -> Vec<(u16, &Track, &Region, f64, prowave_engine:
     out
 }
 
-/// The controller changes external and software instruments get: those recorded in the regions
-/// of External MIDI tracks and of tracks with a software instrument (the sustain pedal among
-/// them), at their place on the timeline.
+/// The controller changes every track with MIDI regions gets (the sustain pedal among them), at
+/// their place on the timeline.
 fn song_controls(p: &Project) -> Vec<ControlEvent> {
     p.tracks
         .iter()
         .enumerate()
         .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
-        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi || t.synth.is_some())
+        .filter(|(_, _, t)| t.kind != TrackKind::Audio)
         .flat_map(|(ti, track, t)| {
             let mut out = Vec::new();
             // Where any region names a channel, each region starts on channel 1 unless it says
@@ -509,7 +508,7 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                         value: 0,
                     });
                 }
-                crate::midi_setups::region_controls(t, r, origin, track, &mut out);
+                crate::midi_setups::region_controls(r, origin, track, &mut out);
             }
             // Articulation IDs and MPE channels, ahead of the notes they are for.
             crate::midi_setups::note_setups(p, ti, track, t, &mut out);
@@ -2162,7 +2161,7 @@ mod tests {
     }
 
     #[test]
-    fn external_tracks_send_the_controllers_recorded_in_their_regions() {
+    fn every_midi_track_sends_the_controllers_recorded_in_its_regions() {
         use crate::model::{Control, TrackKind};
         let mut p = Project::demo();
         let ext = p.add_track(TrackKind::ExternalMidi);
@@ -2202,15 +2201,25 @@ mod tests {
             });
         }
         let c = song_controls(&p);
-        assert_eq!(c.len(), 3, "only the External MIDI track: {c:?}");
-        assert!(c.iter().all(|e| e.track == ext as u16));
+        assert_eq!(
+            c.len(),
+            6,
+            "the external and the built-in synth track: {c:?}"
+        );
         // Bar 3 starts at beat 8.
-        let mut beats: Vec<f64> = c.iter().map(|e| e.beat).collect();
+        let mut beats: Vec<f64> = c
+            .iter()
+            .filter(|e| e.track == ext as u16)
+            .map(|e| e.beat)
+            .collect();
         beats.sort_by(f64::total_cmp);
         assert_eq!(beats, [8.5, 9.0, 10.0]);
         assert!(c.iter().all(|e| e.value <= 127), "wild values are repaired");
         p.tracks[ext].regions[0].params.mute = true;
-        assert!(song_controls(&p).is_empty(), "a muted region sends nothing");
+        assert!(
+            song_controls(&p).iter().all(|e| e.track != ext as u16),
+            "a muted region sends nothing"
+        );
     }
 
     #[test]
