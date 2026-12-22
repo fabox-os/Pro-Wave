@@ -137,6 +137,12 @@ cargo build --release -p prowave-app   # the program is target/release/prowave
 cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny, wasm check
 ```
 
+### In a browser
+
+`cargo xtask web --serve` builds the app for the browser and serves it on this computer. It has
+no recording, plug-ins or file dialogs; see [`docs/WEB.md`](docs/WEB.md), which also covers the
+desktop app's Web Remote.
+
 ### Wayland without X11
 
 The app normally builds with winit's X11 and Wayland backends. For a Wayland-only desktop (and
@@ -164,7 +170,9 @@ not a Rust tier-1 target; a report from a build there is welcome.
 | [`crates/prowave-sfz`](crates/prowave-sfz) | SFZ sampler instrument reading: regions, groups, sample paths and loops |
 | [`crates/prowave-plugin-host`](crates/prowave-plugin-host) | CLAP, VST3 and Audio Unit hosting: scanning, loading, parameters, state and the audio-thread processor |
 | [`crates/prowave-logicx-import`](crates/prowave-logicx-import) | Logic Pro `.logicx` bundles: save shapes, active alternative, metadata plists and the ProjectData envelope |
-| [`xtask`](xtask) | `cargo xtask check`, `wasm-check` and `rt-check` |
+| [`crates/prowave-wasm`](crates/prowave-wasm) | What the browser build needs from the browser: audio worklet, storage, downloads |
+| [`crates/prowave-remote`](crates/prowave-remote) | The Web Remote's server and page |
+| [`xtask`](xtask) | `cargo xtask check`, `wasm-check`, `rt-check` and `web` |
 | [`dist/linux`](dist/linux) | Linux desktop entry, icon, MIME type, `install.sh` and the .deb, .rpm and Flatpak recipes |
 
 ## Documentation
