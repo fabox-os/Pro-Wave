@@ -16,7 +16,7 @@ pub mod idx {
 
 pub const PARAMS: [ParamInfo; 8] = [
     pl("Rate", 0.05, 20.0, 5.0, "Hz"),
-    p("Depth", 0.0, 100.0, 70.0, "%"),
+    p("Depth", 0.0, 100.0, 50.0, "%"),
     p("Symmetry", 5.0, 95.0, 50.0, "%"),
     p("Smoothing", 0.0, 100.0, 50.0, "%"),
     p("Stereo Phase", -180.0, 180.0, 0.0, "°"),
