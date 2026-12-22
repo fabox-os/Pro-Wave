@@ -4,14 +4,17 @@
 //! wait as long.
 
 use super::{EngineCore, MAX_TRACKS};
+use crate::routing::MAX_BUSES;
 
 /// The delays of the mix, in samples, measured from the strips' effects and compensation.
 pub(super) struct Latency {
     /// From the playhead to each strip's fader and sends (only filled for the strips that run
     /// on their own; the others have no delay).
     pub(super) fader: Vec<u32>,
-    /// When the signals that feed the buses arrive there.
-    pub(super) bus_arrival: u32,
+    /// From the playhead to each strip's input: 0, or when the bus it reads fills.
+    pub(super) input: Vec<u32>,
+    /// When the signals that feed each bus arrive there.
+    bus: Vec<u32>,
     /// From the playhead to the Stereo Out: what the metronome waits.
     pub(super) total: u32,
 }
@@ -20,7 +23,8 @@ impl Latency {
     pub(super) fn new() -> Self {
         Self {
             fader: vec![0; MAX_TRACKS],
-            bus_arrival: 0,
+            input: vec![0; MAX_TRACKS],
+            bus: vec![0; MAX_BUSES],
             total: 0,
         }
     }
@@ -44,13 +48,15 @@ impl EngineCore {
                 (before as u32, after as u32)
             })
         };
-        let (mut bus_arrival, mut total) = (0u32, 0u32);
+        let mut total = 0u32;
+        self.latency.bus.fill(0);
         for k in 0..self.complex.len() {
             let t = self.complex[k] as usize;
             let (before, after) = pdc(self, t);
             let fader = chain(self, t).saturating_add(before);
+            self.latency.input[t] = 0;
             self.latency.fader[t] = fader;
-            bus_arrival = bus_arrival.max(fader);
+            self.fill_buses(t, fader, after);
             if self.routes[t].output == 0 {
                 total = total.max(fader.saturating_add(after));
             }
@@ -58,8 +64,10 @@ impl EngineCore {
         // A plain strip can still have an instrument that is late.
         for k in 0..self.sf_tracks.len() {
             let t = self.sf_tracks[k] as usize;
+            self.fill_buses_from_pads(t);
             if self.strip_kind[t] == 0 {
                 let fader = chain(self, t);
+                self.latency.input[t] = 0;
                 self.latency.fader[t] = fader;
                 total = total.max(fader);
             }
@@ -72,26 +80,60 @@ impl EngineCore {
                 self.aux[k - self.fed.len()]
             } as usize;
             let (before, after) = pdc(self, t);
-            let fader = bus_arrival
-                .saturating_add(chain(self, t))
-                .saturating_add(before);
+            let route = &self.routes[t];
+            let read = usize::from(route.bus_in.max(route.input_bus));
+            let input = read
+                .checked_sub(1)
+                .and_then(|b| self.latency.bus.get(b))
+                .map_or(0, |&at| at);
+            let fader = input.saturating_add(chain(self, t)).saturating_add(before);
+            self.latency.input[t] = input;
             self.latency.fader[t] = fader;
+            self.fill_buses(t, fader, after);
             if self.routes[t].output == 0 {
                 total = total.max(fader.saturating_add(after));
             }
         }
-        self.latency.bus_arrival = bus_arrival;
         self.latency.total = total;
+    }
+
+    /// Notes when strip `t`, whose fader is `fader` samples late, reaches the buses it plays
+    /// into.
+    fn fill_buses(&mut self, t: usize, fader: u32, after: u32) {
+        let route = &self.routes[t];
+        let bus = &mut self.latency.bus;
+        let mut reach = |b: u16, at: u32| {
+            if let Some(slot) = usize::from(b).checked_sub(1).and_then(|b| bus.get_mut(b)) {
+                *slot = (*slot).max(at);
+            }
+        };
+        reach(route.output, fader.saturating_add(after));
+        if route.bus_in == 0 {
+            for (slot, s) in route.sends.iter().enumerate() {
+                let wait = self.pdc[t].as_ref().map_or(0, |p| p.send_len(slot));
+                reach(s.bus, fader.saturating_add(wait));
+            }
+        }
+    }
+
+    /// The same for the pads of a Drum Machine, which leave before the track's strip.
+    fn fill_buses_from_pads(&mut self, t: usize) {
+        let instrument = self.sf[t].as_ref().map_or(0, |p| p.latency_samples()) as u32;
+        let Some(pdc) = self.pdc[t].as_ref() else {
+            return;
+        };
+        for (b, wait) in pdc.pad_lens() {
+            let bus = usize::from(b).checked_sub(1);
+            if let Some(slot) = bus.and_then(|b| self.latency.bus.get_mut(b)) {
+                *slot = (*slot).max(instrument.saturating_add(wait));
+            }
+        }
     }
 
     /// The delay from the playhead to the input of effect `slot` of strip `t`: what reaches it
     /// was made that many samples ago.
     pub(super) fn delay_to_effect(&self, t: usize, slot: usize) -> u32 {
-        let from_bus = if self.strip_kind[t] >= 2 {
-            self.latency.bus_arrival
-        } else {
-            0
-        };
+        let from_bus = self.latency.input[t];
         let instrument = self.sf[t].as_ref().map_or(0, |p| p.latency_samples());
         let before: usize = instrument
             + self.chains[t].as_ref().map_or(0, |c| {

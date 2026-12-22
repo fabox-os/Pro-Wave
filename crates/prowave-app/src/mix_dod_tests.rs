@@ -68,7 +68,7 @@ fn limiter() -> Insert {
 }
 
 fn assert_nulls(p: &Project, what: &str) {
-    let plan = crate::pdc::pdc_plan(p, SR as f32);
+    let plan = crate::pdc::pdc_plan(p, SR as f32).strips;
     assert!(
         plan.iter().any(|d| *d != (0, 0)),
         "{what}: nothing to compensate {plan:?}"
@@ -114,6 +114,25 @@ fn pdc_null_test_on_direct_bus_and_send_paths() {
     p.tracks[aux].aux_bus = 1;
     p.tracks[aux].inserts = vec![limiter()];
     assert_nulls(&p, "send");
+
+    // The first track goes through bus 1 to a strip that monitors it, has the limiter and
+    // passes it on to bus 2, where the second track's send meets it.
+    let mut p = project(dir.path(), &both);
+    p.tracks[0].output = 1;
+    p.tracks[1].volume_db = -96.0;
+    p.tracks[1].sends = vec![SendSlot {
+        bus: Some(2),
+        level: std::f32::consts::FRAC_1_SQRT_2,
+        pre: true,
+    }];
+    let monitor = p.add_track(TrackKind::Audio);
+    p.tracks[monitor].input = prowave_engine::InputSource::Bus(1);
+    p.tracks[monitor].monitor = true;
+    p.tracks[monitor].output = 2;
+    p.tracks[monitor].inserts = vec![limiter()];
+    let aux = p.add_track(TrackKind::Aux);
+    p.tracks[aux].aux_bus = 2;
+    assert_nulls(&p, "a monitored bus input into another bus");
 }
 
 #[test]

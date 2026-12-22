@@ -13,9 +13,7 @@ use crate::mtc::{MtcGenerator, MtcMessage};
 use crate::pan::pan_gains;
 #[cfg(test)]
 use crate::routing::AutoPoint;
-#[cfg(test)]
-use crate::routing::SendSpec;
-use crate::routing::{send_gain, AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
+use crate::routing::{send_gain, AutoLane, AutoTarget, Route, SendSpec, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -39,6 +37,8 @@ mod expression;
 #[cfg(test)]
 mod expression_tests;
 mod latency;
+#[cfg(test)]
+mod send_pdc_tests;
 
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1736,31 +1736,17 @@ impl EngineCore {
         self.pre_pk_l[t] = self.pre_pk_l[t].max(xl.abs());
         self.pre_pk_r[t] = self.pre_pk_r[t].max(xr.abs());
         let (xl, xr) = (xl as f64, xr as f64);
-        if audible && route.bus_in == 0 {
-            for (slot, s) in route.sends.iter().enumerate() {
-                if s.bus > 0 && s.pre {
-                    let level = self.auto_send[t][slot].unwrap_or(s.level);
-                    let g = send_gain(level) as f64;
-                    self.bus_l[s.bus as usize - 1] += xl * g;
-                    self.bus_r[s.bus as usize - 1] += xr * g;
-                }
-            }
+        if route.bus_in == 0 {
+            self.run_sends(t, &route.sends, true, audible, (xl, xr));
         }
         let (yl, yr) = (
             xl * self.track_gain_l[t] as f64 + xr * self.track_gain_rl[t] as f64,
             xr * self.track_gain_r[t] as f64 + xl * self.track_gain_lr[t] as f64,
         );
+        if route.bus_in == 0 {
+            self.run_sends(t, &route.sends, false, audible, (yl, yr));
+        }
         if audible {
-            if route.bus_in == 0 {
-                for (slot, s) in route.sends.iter().enumerate() {
-                    if s.bus > 0 && !s.pre {
-                        let level = self.auto_send[t][slot].unwrap_or(s.level);
-                        let g = send_gain(level) as f64;
-                        self.bus_l[s.bus as usize - 1] += yl * g;
-                        self.bus_r[s.bus as usize - 1] += yr * g;
-                    }
-                }
-            }
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
         }
@@ -1781,6 +1767,37 @@ impl EngineCore {
                 out.0 += yl;
                 out.1 += yr;
             }
+        }
+    }
+
+    /// The pre-fader (`pre`) or post-fader sends of strip `t` into their buses. A send that
+    /// waits for its bus keeps running while the strip is silent, so what left before a mute
+    /// still arrives.
+    #[inline]
+    fn run_sends(
+        &mut self,
+        t: usize,
+        sends: &[SendSpec; MAX_SENDS],
+        pre: bool,
+        audible: bool,
+        (l, r): (f64, f64),
+    ) {
+        for (slot, s) in sends.iter().enumerate() {
+            if s.bus == 0 || s.pre != pre {
+                continue;
+            }
+            let level = self.auto_send[t][slot].unwrap_or(s.level);
+            let g = if audible {
+                send_gain(level) as f64
+            } else {
+                0.0
+            };
+            let mut x = (l * g, r * g);
+            if let Some(pdc) = self.pdc[t].as_mut() {
+                x = pdc.delay_send(slot, x.0, x.1);
+            }
+            self.bus_l[s.bus as usize - 1] += x.0;
+            self.bus_r[s.bus as usize - 1] += x.1;
         }
     }
 
@@ -2542,21 +2559,30 @@ impl EngineCore {
             };
             player.clock(&clock);
             let (x, y) = player.render();
-            if self.track_audible[t] {
+            let audible = self.track_audible[t];
+            if audible {
                 self.in_l[t] += finite_or_zero(x) as f64;
                 self.in_r[t] += finite_or_zero(y) as f64;
                 if !self.touched[t] {
                     self.touched[t] = true;
                     self.dirty.push(t as u16);
                 }
-                // A Drum Machine's pads send to the buses from their own strips. Buses above
-                // the highest one a strip uses are never read (or cleared).
-                for (bus, l, r) in player.pad_sends() {
-                    let bus = usize::from(bus);
-                    if bus > 0 && bus <= self.bus_top {
-                        self.bus_l[bus - 1] += finite_or_zero(l) as f64;
-                        self.bus_r[bus - 1] += finite_or_zero(r) as f64;
-                    }
+            }
+            // A Drum Machine's pads send to the buses from their own strips. Buses above the
+            // highest one a strip uses are never read (or cleared).
+            for (bus, l, r) in player.pad_sends() {
+                let mut x = if audible {
+                    (finite_or_zero(l), finite_or_zero(r))
+                } else {
+                    (0.0, 0.0)
+                };
+                if let Some(pdc) = self.pdc[t].as_mut() {
+                    x = pdc.delay_pad(bus, x.0, x.1);
+                }
+                let bus = usize::from(bus);
+                if bus > 0 && bus <= self.bus_top {
+                    self.bus_l[bus - 1] += f64::from(x.0);
+                    self.bus_r[bus - 1] += f64::from(x.1);
                 }
             }
         }

@@ -8,8 +8,8 @@ use crate::pdc::latency_of;
 use crate::pdc::pdc_plan;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
-    NoteEvent, Pdc, Route, SendSpec, SfPlayer, Song, SynthPatch, TrackMix, MAX_MONITORS,
-    MAX_TRACKS,
+    NoteEvent, Pdc, Route, SendDelays, SendSpec, SfPlayer, Song, SynthPatch, TrackMix,
+    MAX_MONITORS, MAX_TRACKS,
 };
 
 /// The player for a track's SoundFont preset. The file's first preset plays if it has none
@@ -39,6 +39,9 @@ mod hosted;
 mod kit;
 
 use forget::Playing;
+
+/// The delay compensation a track was last given: (before, after) and its send delays.
+type PdcSent = ((usize, usize), SendDelays);
 
 /// Mirrors what the engine has accepted. Each field changes only when `Engine::send`
 /// returns `true`, so a command rejected because the queue was full is retried on the next
@@ -98,7 +101,7 @@ pub struct EngineSync {
     irs: std::collections::HashMap<(usize, usize), IrJob>,
     routes: Vec<Route>,
     /// The compensation delays the engine has, by track.
-    pdc: Vec<(usize, usize)>,
+    pdc: Vec<PdcSent>,
     /// The Stereo Pan widths the engine has, by track.
     stereo: Vec<Option<f32>>,
     automation: Vec<AutoLane>,
@@ -1203,30 +1206,21 @@ impl EngineSync {
         }
         // Delay compensation follows the effects (a limiter looks ahead).
         let plan = pdc_plan(p, sr);
-        self.pdc.resize(n, (0, 0));
-        for (i, want) in plan.iter().copied().enumerate().take(n) {
+        self.pdc.resize(n, PdcSent::default());
+        // Tracks that are gone have no compensation either.
+        let mut wanted = plan.strips.into_iter().zip(plan.sends);
+        for i in 0..n {
+            let want = wanted.next().unwrap_or_default();
             if self.pdc[i] != want {
+                let ((before, after), ref sends) = want;
                 let cmd = Command::SetPdc {
                     track: i as u16,
-                    pdc: Box::new(Pdc::new(want.0, want.1)),
+                    pdc: Box::new(Pdc::new(before, after).with_sends(sends)),
                 };
                 if !self.send(cmd) {
                     return;
                 }
                 self.pdc[i] = want;
-            }
-        }
-        // Tracks that are gone have no compensation either.
-        for i in plan.len()..n {
-            if self.pdc[i] != (0, 0) {
-                let cmd = Command::SetPdc {
-                    track: i as u16,
-                    pdc: Box::new(Pdc::default()),
-                };
-                if !self.send(cmd) {
-                    return;
-                }
-                self.pdc[i] = (0, 0);
             }
         }
         self.run_ir_jobs(sr);
@@ -2011,7 +2005,7 @@ mod tests {
             latency_of(&p.tracks[keys], sr),
             prowave_engine::PLUGIN_BLOCK
         );
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(plan[keys], (0, 0));
         assert_eq!(plan[audio], (prowave_engine::PLUGIN_BLOCK, 0));
     }
@@ -2027,11 +2021,11 @@ mod tests {
         let aux = p.add_track(TrackKind::Aux);
         let vca = p.add_track(TrackKind::Vca);
         // Nothing looks ahead: nothing is delayed.
-        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
+        assert!(pdc_plan(&p, sr).strips.iter().all(|d| *d == (0, 0)));
         let look = FxKind::Limiter.latency_samples(sr);
         assert!(look > 0);
         p.tracks[a].inserts = vec![Insert::new(FxKind::Limiter)];
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(latency_of(&p.tracks[a], sr), look);
         // The limiter's own strip is the latest: the others wait for it before their sends
         // and faders; none of them needs more after.
@@ -2041,19 +2035,19 @@ mod tests {
         assert_eq!(plan[vca], (0, 0), "a VCA has no sound");
         // A bypassed limiter delays nothing.
         p.tracks[a].inserts[0].bypass = true;
-        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
+        assert!(pdc_plan(&p, sr).strips.iter().all(|d| *d == (0, 0)));
         p.tracks[a].inserts[0].bypass = false;
         // A limiter on an Aux strip: every other strip is delayed after its fader, by as much
         // as the Aux strip is late; the Aux strip itself needs nothing.
         p.tracks[aux].inserts = vec![Insert::new(FxKind::Limiter)];
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(plan[aux], (0, 0));
         assert_eq!(plan[b], (look, look));
         assert_eq!(plan[a], (0, look));
         // Two limiters in a row add up.
         p.tracks[b].inserts = vec![Insert::new(FxKind::Limiter), Insert::new(FxKind::Limiter)];
         assert_eq!(latency_of(&p.tracks[b], sr), 2 * look);
-        assert_eq!(pdc_plan(&p, sr)[a].0, look);
+        assert_eq!(pdc_plan(&p, sr).strips[a].0, look);
     }
 
     #[test]

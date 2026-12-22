@@ -1684,6 +1684,8 @@ pub struct Pdc {
     after: [Line; 2],
     before_len: usize,
     after_len: usize,
+    /// The delays of the paths into the buses (see `send_pdc.rs`).
+    pub(crate) sends: Option<Box<crate::send_pdc::SendLines>>,
 }
 
 impl Pdc {
@@ -1695,6 +1697,7 @@ impl Pdc {
             after: [Line::new(after), Line::new(after)],
             before_len: before,
             after_len: after,
+            sends: None,
         }
     }
 

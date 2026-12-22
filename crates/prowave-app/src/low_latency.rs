@@ -285,9 +285,9 @@ mod tests {
         p.tracks[0].inserts.clear();
         p.master_inserts.clear();
         let look = FxKind::Limiter.latency_samples(SR);
-        assert_eq!(crate::pdc::pdc_plan(&p, SR)[0], (look, 0));
+        assert_eq!(crate::pdc::pdc_plan(&p, SR).strips[0], (look, 0));
         p.low_latency.on = true;
-        assert_eq!(crate::pdc::pdc_plan(&p, SR)[0], (0, 0));
+        assert_eq!(crate::pdc::pdc_plan(&p, SR).strips[0], (0, 0));
     }
 
     #[test]
