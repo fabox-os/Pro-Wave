@@ -50,7 +50,7 @@ fn every_command_has_a_unique_id_and_a_translated_name() {
         }
     }
     // The count reported in the roadmap; change it on purpose.
-    assert!(commands().len() >= 823, "{}", commands().len());
+    assert!(commands().len() >= 1085, "{}", commands().len());
 }
 
 #[test]
