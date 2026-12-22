@@ -554,6 +554,18 @@ pub enum Command {
         slot: u8,
         conv: Box<crate::convolver::Convolver>,
     },
+    /// New settings for an effect with a bank (Delay Designer's taps, the Pedalboard's
+    /// pedals, Match EQ's curves) in `slot` of `track` or of [`MASTER_TRACK`]. The box comes
+    /// back through the garbage queue.
+    SetFxBank {
+        track: u16,
+        slot: u8,
+        bank: Box<[f32]>,
+    },
+    /// Listens to one effect for its window's analyzer: every sample, the effect's input and
+    /// its side chain (its output when it has none), each summed to mono, go into the sink.
+    /// `None` stops. The old tap comes back through the garbage queue.
+    SetFxTap(Option<Box<FxTap>>),
     /// New parameters and bypass for effect `slot` of a strip's chain (no allocation, so
     /// knobs can move while it plays). Ignored when the slot does not exist.
     SetFx {
@@ -597,6 +609,8 @@ impl Command {
                 | Self::SetTempoMap(_)
                 | Self::SetInserts { .. }
                 | Self::SetConvolver { .. }
+                | Self::SetFxBank { .. }
+                | Self::SetFxTap(_)
                 | Self::SetMasterInserts(_)
                 | Self::SetPdc { .. }
                 | Self::SetAutomation(_)
@@ -637,6 +651,36 @@ pub enum Garbage {
     SoundFont(Box<SfPlayer>),
     /// A finished bounce's capture sink, handed back to the UI thread to be dropped there.
     Capture(Box<CaptureSink>),
+    Bank(Box<[f32]>),
+    FxTap(Box<FxTap>),
+}
+
+/// Where [`Command::SetFxTap`] listens.
+pub struct FxTap {
+    /// The strip, or [`MASTER_TRACK`].
+    pub track: u16,
+    pub slot: u8,
+    pub sink: CaptureSink,
+}
+
+/// Runs a chain, sending what its tapped effect heard to the tap.
+#[inline]
+fn run_chain(
+    chain: &mut Chain,
+    tap: Option<&mut FxTap>,
+    (l, r): (f32, f32),
+    keys_l: &[f32],
+    keys_r: &[f32],
+) -> (f32, f32) {
+    let Some(tap) = tap else {
+        return chain.process_keyed(l, r, keys_l, keys_r);
+    };
+    let mut heard = [0.0; 2];
+    let out = chain.process_tapped(l, r, keys_l, keys_r, usize::from(tap.slot), &mut heard);
+    if tap.sink.frames.push(heard).is_err() {
+        tap.sink.dropped.fetch_add(1, Ordering::Relaxed);
+    }
+    out
 }
 
 /// What the engine shows the UI after each audio block: the playhead, the transport and the
@@ -898,6 +942,7 @@ pub struct EngineCore {
     /// Where the finished master frames go while a bounce is running.
     capture: Option<CaptureSink>,
     tide_tap: Option<CaptureSink>,
+    fx_tap: Option<Box<FxTap>>,
     /// Offline rendering: not in real time, so clips and plug-ins wait for their data (see
     /// [`EngineCore::set_offline`]).
     offline: bool,
@@ -1066,6 +1111,7 @@ impl EngineCore {
             input: None,
             capture: None,
             tide_tap: None,
+            fx_tap: None,
             offline: false,
             monitors: [MonitorTrack::default(); MAX_MONITORS],
             monitor_count: 0,
@@ -1555,7 +1601,8 @@ impl EngineCore {
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
         if let Some(chain) = self.chains[t].as_mut() {
-            (xl, xr) = chain.process_keyed(xl, xr, &self.key_l, &self.key_r);
+            let tap = self.fx_tap.as_deref_mut().filter(|a| a.track as usize == t);
+            (xl, xr) = run_chain(chain, tap, (xl, xr), &self.key_l, &self.key_r);
         }
         if let Some(pdc) = self.pdc[t].as_mut() {
             (xl, xr) = pdc.delay_before(xl, xr);
@@ -1998,6 +2045,22 @@ impl EngineCore {
                     chain.set_offline(self.offline);
                     if let Some(old) = self.master_chain.replace(chain) {
                         let _ = self.trash.push(Garbage::Chain(old));
+                    }
+                }
+                Command::SetFxBank { track, slot, bank } => {
+                    let chain = if track == MASTER_TRACK {
+                        self.master_chain.as_mut()
+                    } else {
+                        self.chains.get_mut(track as usize).and_then(|c| c.as_mut())
+                    };
+                    if let Some(fx) = chain.and_then(|c| c.fx.get_mut(slot as usize)) {
+                        fx.set_bank(&bank);
+                    }
+                    let _ = self.trash.push(Garbage::Bank(bank));
+                }
+                Command::SetFxTap(tap) => {
+                    if let Some(old) = std::mem::replace(&mut self.fx_tap, tap) {
+                        let _ = self.trash.push(Garbage::FxTap(old));
                     }
                 }
                 Command::SetConvolver { track, slot, conv } => {
@@ -2591,12 +2654,12 @@ impl EngineCore {
             // The master effects: the whole mix goes through them, before the master fader.
             if let Some(chain) = self.master_chain.as_mut() {
                 (l, r) = {
-                    let (cl, cr) = chain.process_keyed(
-                        finite_or_zero(l as f32),
-                        finite_or_zero(r as f32),
-                        &self.key_l,
-                        &self.key_r,
-                    );
+                    let tap = self
+                        .fx_tap
+                        .as_deref_mut()
+                        .filter(|a| a.track == MASTER_TRACK);
+                    let x = (finite_or_zero(l as f32), finite_or_zero(r as f32));
+                    let (cl, cr) = run_chain(chain, tap, x, &self.key_l, &self.key_r);
                     (f64::from(cl), f64::from(cr))
                 };
             }
@@ -4602,6 +4665,45 @@ mod tests {
         Box::new(Chain::new(vec![crate::fx::Fx::new(
             kind, p, false, 48_000.0,
         )]))
+    }
+
+    #[test]
+    fn a_tap_hears_the_effect_it_listens_to_and_banks_arrive() {
+        use crate::fx::FxKind;
+        let (mut e, mut tx, _s) = rig();
+        let song = two_tracks_song(vec![strip_note(0, 2.0)]);
+        assert!(tx.push(Command::SetSong(song)).is_ok());
+        let chain = effect(FxKind::DelayDesigner, &[]);
+        assert!(tx.push(Command::SetInserts { track: 0, chain }).is_ok());
+        let (frames, mut heard) = rtrb::RingBuffer::new(48_000);
+        let sink = CaptureSink {
+            frames,
+            dropped: Default::default(),
+        };
+        let tap = Box::new(FxTap {
+            track: 0,
+            slot: 0,
+            sink,
+        });
+        assert!(tx.push(Command::SetFxTap(Some(tap))).is_ok());
+        let bank = vec![0.0; 16].into_boxed_slice();
+        assert!(tx
+            .push(Command::SetFxBank {
+                track: 0,
+                slot: 0,
+                bank
+            })
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut buf = vec![0.0f32; 24_000];
+        assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+        let mut loudest = 0f32;
+        while let Ok([input, _]) = heard.pop() {
+            loudest = loudest.max(input.abs());
+        }
+        assert!(loudest > 0.01, "{loudest}");
+        assert!(tx.push(Command::SetFxTap(None)).is_ok());
+        assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
     }
 
     #[test]

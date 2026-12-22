@@ -1602,6 +1602,31 @@ impl Chain {
         (l, r)
     }
 
+    /// [`Self::process_keyed`] that also reports what effect `slot` heard: its input, and its
+    /// side chain or, without one, its output, each summed to mono.
+    pub fn process_tapped(
+        &mut self,
+        mut l: f32,
+        mut r: f32,
+        keys_l: &[f32],
+        keys_r: &[f32],
+        slot: usize,
+        heard: &mut [f32; 2],
+    ) -> (f32, f32) {
+        for (i, f) in self.fx.iter_mut().enumerate() {
+            let key = f
+                .key_bus()
+                .and_then(|b| Some((*keys_l.get(b - 1)?, *keys_r.get(b - 1)?)));
+            let input = 0.5 * (l + r);
+            (l, r) = f.process_keyed(l, r, key);
+            if i == slot {
+                let other = key.unwrap_or((l, r));
+                *heard = [input, 0.5 * (other.0 + other.1)];
+            }
+        }
+        (l, r)
+    }
+
     /// The largest gain reduction of the compressors in the chain, in dB.
     pub fn reduction_db(&self) -> f32 {
         self.fx.iter().map(Fx::reduction_db).fold(0.0, f32::max)
