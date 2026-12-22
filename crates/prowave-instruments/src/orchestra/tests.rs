@@ -126,3 +126,19 @@ fn legato_slides_from_the_held_note_without_a_new_attack() {
     );
     assert!((peak_hz(&x[12_000..], 300.0, 600.0) - 440.0).abs() < 4.0);
 }
+
+#[test]
+fn a_notes_articulation_id_wins_over_the_switching_mode() {
+    let mut o = orchestra(Family::Strings, &[]);
+    // Pizzicato (the fifth articulation) for the next A, sent as pitch << 8 | ID.
+    o.control(crate::ARTICULATION_CONTROL, 57 << 8 | 5);
+    o.note_on(57, 100);
+    assert_eq!(o.articulation_id(), 5);
+    // The ID was for that one note only.
+    o.note_on(57, 100);
+    assert_eq!(o.articulation_id(), 1);
+    // An ID the set does not have is ignored.
+    o.control(crate::ARTICULATION_CONTROL, 57 << 8 | 200);
+    o.note_on(57, 100);
+    assert_eq!(o.articulation_id(), 1);
+}
