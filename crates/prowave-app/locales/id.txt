@@ -1594,3 +1594,4 @@ Tubas = Tuba
 Sforzando = Sforzando
 Muted = Diredam
 Fall = Jatuh
+MIDI Channel = Kanal MIDI

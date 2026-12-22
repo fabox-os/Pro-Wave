@@ -1594,3 +1594,4 @@ Tubas = Tuby
 Sforzando = Sforzando
 Muted = Z tłumikiem
 Fall = Opadanie
+MIDI Channel = Kanał MIDI

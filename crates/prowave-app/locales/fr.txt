@@ -1594,3 +1594,4 @@ Tubas = Tubas
 Sforzando = Sforzando
 Muted = Sourdine
 Fall = Chute
+MIDI Channel = Canal MIDI

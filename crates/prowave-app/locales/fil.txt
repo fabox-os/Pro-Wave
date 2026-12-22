@@ -1594,3 +1594,4 @@ Tubas = Mga Tuba
 Sforzando = Sforzando
 Muted = Naka-mute
 Fall = Pagbagsak
+MIDI Channel = MIDI Channel

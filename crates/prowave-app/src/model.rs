@@ -93,6 +93,27 @@ pub struct Control {
 pub const PITCH_BEND: u8 = 128;
 pub const CHANNEL_PRESSURE: u8 = 129;
 pub const SYSEX_BYTE: u8 = 130;
+/// The MIDI channel (0-15) of the notes that follow, recorded for instruments that choose an
+/// articulation by channel. It is not a MIDI message of its own.
+pub const NOTE_CHANNEL: u8 = prowave_instruments::CHANNEL_CONTROL;
+
+impl Control {
+    /// The event with its value brought into the range of its kind, for data read from a file.
+    /// `None` for a kind this app does not know.
+    pub fn repaired(self) -> Option<Self> {
+        let most = match self.num {
+            0..=127 | CHANNEL_PRESSURE => 127,
+            PITCH_BEND => 16383,
+            SYSEX_BYTE => 255,
+            NOTE_CHANNEL => 15,
+            _ => return None,
+        };
+        Some(Self {
+            val: self.val.min(most),
+            ..self
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct Region {

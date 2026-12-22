@@ -7,8 +7,8 @@
 //! writes what plays: the notes after region transpose, quantize, mute and MIDI FX, a
 //! tempo track with every tempo change and signature, and the sustain pedal.
 use crate::model::{
-    Control, Note, Project, Region, RegionParams, TrackKind, CHANNEL_PRESSURE, PITCH_BEND,
-    SYSEX_BYTE,
+    Control, Note, Project, Region, RegionParams, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL,
+    PITCH_BEND, SYSEX_BYTE,
 };
 use std::collections::VecDeque;
 
@@ -583,7 +583,8 @@ pub fn export(p: &Project, only: Option<(usize, usize)>) -> MidiFile {
             }
             let origin = p.region_start_beats(r);
             played.extend(crate::engine_sync::region_notes(t, r, origin, ti as u16));
-            for c in &r.controls {
+            // The file has one channel per track, so the recorded note channels are left out.
+            for c in r.controls.iter().filter(|c| c.num != NOTE_CHANNEL) {
                 track.controls.push(FileControl {
                     tick: ticks(origin + f64::from(c.start), ppq),
                     num: c.num,

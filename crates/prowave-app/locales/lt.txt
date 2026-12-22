@@ -1594,3 +1594,4 @@ Tubas = Tūbos
 Sforzando = Sforzando
 Muted = Su surdina
 Fall = Kritimas
+MIDI Channel = MIDI kanalas

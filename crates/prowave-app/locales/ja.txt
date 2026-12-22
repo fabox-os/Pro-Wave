@@ -1594,3 +1594,4 @@ Tubas = チューバ
 Sforzando = スフォルツァンド
 Muted = ミュート
 Fall = フォール
+MIDI Channel = MIDIチャンネル

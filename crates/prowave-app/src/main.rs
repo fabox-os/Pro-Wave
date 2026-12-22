@@ -1376,6 +1376,11 @@ impl App {
                     number: prowave_engine::PITCH_BEND_CONTROL,
                     value: val,
                 },
+                recorder::LiveNote::Channel { val } => piano_roll::Audition::Control {
+                    track: track.min(usize::from(u16::MAX)) as u16,
+                    number: model::NOTE_CHANNEL,
+                    value: u16::from(val),
+                },
                 recorder::LiveNote::Modulation { val } => piano_roll::Audition::Control {
                     track: track.min(usize::from(u16::MAX)) as u16,
                     number: recorder::MODULATION_WHEEL,

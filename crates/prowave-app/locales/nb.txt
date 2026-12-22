@@ -1594,3 +1594,4 @@ Tubas = Tubaer
 Sforzando = Sforzando
 Muted = Dempet
 Fall = Fall
+MIDI Channel = MIDI-kanal

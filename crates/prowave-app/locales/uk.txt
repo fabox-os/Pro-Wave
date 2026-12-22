@@ -1594,3 +1594,4 @@ Tubas = Туби
 Sforzando = Сфорцандо
 Muted = З сурдиною
 Fall = Спад
+MIDI Channel = Канал MIDI

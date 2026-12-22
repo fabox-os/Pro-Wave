@@ -36,8 +36,16 @@ fn pick_port(names: &[String], preferred: Option<&str>, avoided: Option<&str>) -
         })
 }
 
+/// The channel of a Note On, sent ahead of the note for the instruments that choose an
+/// articulation by it.
+pub fn channel_of(msg: &[u8]) -> Option<LiveNote> {
+    matches!(parse(msg), Some(LiveNote::On { .. })).then(|| LiveNote::Channel {
+        val: msg[0] & 0x0f,
+    })
+}
+
 /// The note, sustain pedal, pitch bend or channel pressure in a raw MIDI message, if it is one
-/// (Note On with velocity 0 is a Note Off). The channel is ignored; other messages are too.
+/// (Note On with velocity 0 is a Note Off). [`channel_of`] gives the channel; other messages are ignored.
 pub fn parse(msg: &[u8]) -> Option<LiveNote> {
     let status = *msg.first()?;
     match status & 0xf0 {
@@ -153,6 +161,9 @@ impl MidiIn {
             "prowave-in",
             move |_stamp, msg, _| {
                 crate::lantern::record(crate::lantern::Dir::In, &seen_as, msg);
+                if let Some(channel) = channel_of(msg) {
+                    let _ = tx.try_send(channel);
+                }
                 if let Some(note) = parse(msg) {
                     let _ = tx.try_send(note);
                 }
@@ -312,5 +323,17 @@ mod tests {
         assert_eq!(pick_port(&names, Some("Keys B"), Some("Keys B")), Some(1));
         assert_eq!(pick_port(&names, None, Some("Keys A")), Some(2));
         assert_eq!(pick_port(&[], Some("Keys A"), None), None);
+    }
+
+    #[test]
+    fn only_a_note_on_says_its_channel() {
+        assert_eq!(
+            channel_of(&[0x93, 60, 100]),
+            Some(LiveNote::Channel { val: 3 })
+        );
+        assert_eq!(channel_of(&[0x93, 60, 0]), None, "a release");
+        assert_eq!(channel_of(&[0x83, 60, 64]), None);
+        assert_eq!(channel_of(&[0xb3, 64, 127]), None);
+        assert_eq!(channel_of(&[]), None);
     }
 }

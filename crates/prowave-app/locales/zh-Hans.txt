@@ -1594,3 +1594,4 @@ Tubas = 大号
 Sforzando = 突强
 Muted = 弱音器
 Fall = 下滑音
+MIDI Channel = MIDI 通道

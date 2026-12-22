@@ -1594,3 +1594,4 @@ Tubas = Tuubat
 Sforzando = Sforzando
 Muted = Sordiinolla
 Fall = Pudotus
+MIDI Channel = MIDI-kanava

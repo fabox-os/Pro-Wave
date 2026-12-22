@@ -1,7 +1,7 @@
 //! Bridges the UI project model to `prowave-engine` using only `Command`s (never direct mutation).
 use crate::drum_kit::DrumsUse;
-use crate::model::TrackKind;
 use crate::model::{Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track};
+use crate::model::{TrackKind, NOTE_CHANNEL};
 use crate::patches::synth_patch;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
@@ -461,16 +461,23 @@ fn audio_repeats(p: &Project) -> Vec<(u16, &Track, &Region, f64, prowave_engine:
     out
 }
 
-/// The controller changes external instruments get: those recorded in the regions of External
-/// MIDI tracks (the sustain pedal among them), at their place on the timeline.
+/// The controller changes external and software instruments get: those recorded in the regions
+/// of External MIDI tracks and of tracks with a software instrument (the sustain pedal among
+/// them), at their place on the timeline.
 fn song_controls(p: &Project) -> Vec<ControlEvent> {
     p.tracks
         .iter()
         .enumerate()
         .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
-        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi)
+        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi || t.synth.is_some())
         .flat_map(|(ti, track, t)| {
             let mut out = Vec::new();
+            // Where any region names a channel, each region starts on channel 1 unless it says
+            // otherwise, so that the song plays the same wherever it is started.
+            let channels = t
+                .regions
+                .iter()
+                .any(|r| r.controls.iter().any(|c| c.num == NOTE_CHANNEL));
             let (mut from, mut to) = (f64::MAX, 0.0f64);
             for (_, r) in t
                 .regions
@@ -481,11 +488,22 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                 let origin = p.region_start_beats(r);
                 from = from.min(origin);
                 to = to.max(p.region_end_beats(r));
-                out.extend(r.controls.iter().map(|c| ControlEvent {
-                    beat: origin + f64::from(c.start),
-                    track,
-                    number: c.num.min(127),
-                    value: c.val.min(127),
+                if channels {
+                    out.push(ControlEvent {
+                        beat: origin,
+                        track,
+                        number: NOTE_CHANNEL,
+                        value: 0,
+                    });
+                }
+                out.extend(r.controls.iter().filter_map(|c| {
+                    let c = c.repaired()?;
+                    Some(ControlEvent {
+                        beat: origin + f64::from(c.start),
+                        track,
+                        number: c.num,
+                        value: c.val,
+                    })
                 }));
             }
             // A Modulator on the track sends its controller along all the regions.
@@ -1980,6 +1998,46 @@ mod tests {
                 "{sig:?}: {origin} vs {engine_beat}"
             );
         }
+    }
+
+    #[test]
+    fn software_instruments_get_bend_pedal_and_channel_from_their_regions() {
+        use crate::model::{Control, NOTE_CHANNEL, PITCH_BEND};
+        use crate::synth_use::SynthUse;
+        let mut p = Project::demo();
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].synth = Some(SynthUse::new(prowave_instruments::Kind::Strings));
+        let control = |start, num, val| Control { start, num, val };
+        let region = |start_bar, controls| crate::model::Region {
+            name: "r".into(),
+            start_bar,
+            len_bars: 1.0,
+            notes: vec![],
+            controls,
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+            aria: None,
+            auto: Default::default(),
+        };
+        p.tracks[t].regions = vec![
+            region(1.0, vec![control(1.0, PITCH_BEND, 12_000)]),
+            region(3.0, vec![control(0.0, NOTE_CHANNEL, 4)]),
+        ];
+        let got: Vec<(f64, u8, u16)> = song_controls(&p)
+            .iter()
+            .map(|e| (e.beat, e.number, e.value))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0.0, NOTE_CHANNEL, 0),
+                (1.0, PITCH_BEND, 12_000),
+                (8.0, NOTE_CHANNEL, 0),
+                (8.0, NOTE_CHANNEL, 4),
+            ]
+        );
     }
 
     #[test]

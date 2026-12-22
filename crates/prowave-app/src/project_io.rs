@@ -825,10 +825,14 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
             controls: t
                 .controls
                 .iter()
-                .map(|c| Control {
-                    start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                    num: c.num.min(127),
-                    val: c.val.min(127),
+                .filter_map(|c| {
+                    let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
+                    Control {
+                        start,
+                        num: c.num,
+                        val: c.val,
+                    }
+                    .repaired()
                 })
                 .collect(),
         })
@@ -987,10 +991,14 @@ fn project_of(
                 controls: r
                     .controls
                     .iter()
-                    .map(|c| Control {
-                        start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                        num: c.num.min(127),
-                        val: c.val.min(127),
+                    .filter_map(|c| {
+                        let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
+                        Control {
+                            start,
+                            num: c.num,
+                            val: c.val,
+                        }
+                        .repaired()
                     })
                     .collect(),
                 folder: None,
@@ -3271,6 +3279,44 @@ mod stack_io_tests {
                 ("E".to_string(), 0, false, 0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn every_kind_of_region_event_comes_back_from_the_project_file() {
+        use crate::model::{Control, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE};
+        let mut p = Project::demo();
+        let events: Vec<Control> = [
+            (1u8, 127u16),
+            (PITCH_BEND, 16_000),
+            (CHANNEL_PRESSURE, 90),
+            (SYSEX_BYTE, 0xf7),
+            (NOTE_CHANNEL, 15),
+        ]
+        .into_iter()
+        .map(|(num, val)| Control {
+            start: 0.5,
+            num,
+            val,
+        })
+        .collect();
+        p.tracks[0].regions[0].controls = events.clone();
+        let (mut doc, _) = to_doc(&p);
+        // A kind from the future and a wild value are dropped and repaired.
+        for (num, val) in [(250u8, 1u16), (7, 9_999)] {
+            doc.tracks[0].regions[0]
+                .controls
+                .push(prowave_project::ControlDoc {
+                    start: 0.5,
+                    num,
+                    val,
+                });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let got = &q.tracks[0].regions[0].controls;
+        assert_eq!(got[..events.len()], events[..]);
+        assert_eq!(got.len(), events.len() + 1);
+        assert_eq!(got.last().map(|c| (c.num, c.val)), Some((7, 127)));
     }
 
     #[test]
