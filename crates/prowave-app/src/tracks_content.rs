@@ -220,6 +220,8 @@ mod tests {
             len,
             pitch: 60,
             vel: 90,
+            art: 0,
+            chan: 0,
         }
     }
 
@@ -233,6 +235,7 @@ mod tests {
             start: 2.0,
             num: 64,
             val: 127,
+            chan: 0,
         }];
         region
     }
