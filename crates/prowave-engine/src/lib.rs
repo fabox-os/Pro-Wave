@@ -38,6 +38,7 @@ pub mod hornet;
 pub mod hydrogen;
 pub mod ir_file;
 pub mod kestrel_eq;
+mod key_delay;
 #[cfg(target_os = "linux")]
 pub mod linux_audio;
 mod lookout;
@@ -59,6 +60,7 @@ pub mod riptide;
 mod routing;
 pub mod sample_file;
 pub mod sampler;
+mod send_pdc;
 mod sf2;
 pub mod skimmer;
 #[cfg_attr(
@@ -139,9 +141,10 @@ pub use crate::pan::pan_gains;
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
 pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{
-    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, MAX_AUTO_POINTS,
-    MAX_BUSES, MAX_SENDS,
+    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, SendTap,
+    MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
 };
+pub use crate::send_pdc::SendDelays;
 pub use crate::soundfont::{
     PresetInfo, SfPlayer, SoundFontBank, MAX_SOUNDFONT_BYTES, PITCH_BEND_CONTROL,
 };

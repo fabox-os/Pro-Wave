@@ -7,15 +7,18 @@
 //! Click a row to select it, drag a value up or down to change it, press Del to delete it, and
 //! the + adds a note at the playhead (see `event_edit`).
 
-use crate::event_edit::{self, Column, Filter, Source};
+use crate::event_edit::{self, At, Column, Filter, Source};
+use crate::event_menus::{self, Command};
+use crate::event_type::{self, Typing};
 use crate::i18n::tr;
 use crate::model::{
     Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, POLY_PRESSURE, PROGRAM_CHANGE,
     SYSEX_BYTE,
 };
-use crate::widgets::{BLUE, TEXT, TEXT_DIM};
+use crate::tempo_list::{self, ChangeList, Kind};
+use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
-use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 pub const WIDTH: f32 = 330.0;
 pub(crate) const ROW_H: f32 = 17.5;
@@ -25,11 +28,20 @@ const TICKS_PER_DIVISION: i64 = 240;
 const BG: Color32 = Color32::from_rgb(33, 33, 33);
 const TAB_ON: Color32 = Color32::from_rgb(64, 64, 64);
 const TAB_OFF: Color32 = Color32::from_rgb(47, 47, 47);
-const TOOLBAR_BG: Color32 = Color32::from_rgb(55, 55, 55);
 const FILTER_BG: Color32 = Color32::from_rgb(66, 66, 66);
 const FILTER_BLUE: Color32 = Color32::from_rgb(29, 74, 134);
 const FILTER_TEXT: Color32 = Color32::from_rgb(190, 214, 245);
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
+
+/// Which list the List Editors show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListTab {
+    #[default]
+    Events,
+    Markers,
+    Tempo,
+    Signature,
+}
 
 /// The list's own state.
 pub struct ListView {
@@ -37,14 +49,23 @@ pub struct ListView {
     pub scroll: f32,
     /// Logic's Catch Playhead: the list follows the playhead while the song plays.
     pub follow: bool,
-    /// The tab shown: the Event list, or the Marker list (Waymarks).
-    pub markers: bool,
+    pub tab: ListTab,
     /// The types switched off, as [`Filter::bit`]s.
     hidden: u8,
-    /// The selected row: (track, region) and the event in it.
-    selected: Option<((usize, usize), Source)>,
+    /// The selected events.
+    pub selected: Vec<At>,
+    /// Events cut or copied here.
+    pub clipboard: crate::event_ops::Copied,
+    /// The grid of the Quantize box, a place in [`crate::note_edit::GRIDS`].
+    pub quantize: usize,
+    pub time_positions: bool,
+    pub end_positions: bool,
+    /// The value being typed.
+    typing: Option<Typing>,
     /// The value being dragged and the pixels not yet turned into a step.
     drag: Option<(Column, f32)>,
+    tempo: ChangeList,
+    signature: ChangeList,
 }
 
 impl Default for ListView {
@@ -52,10 +73,17 @@ impl Default for ListView {
         Self {
             scroll: 0.0,
             follow: true,
-            markers: false,
+            tab: ListTab::Events,
             hidden: 0,
-            selected: None,
+            selected: Vec::new(),
+            clipboard: Vec::new(),
+            quantize: 3,
+            time_positions: false,
+            end_positions: false,
+            typing: None,
             drag: None,
+            tempo: ChangeList::default(),
+            signature: ChangeList::default(),
         }
     }
 }
@@ -178,6 +206,23 @@ fn events(p: &Project, s: &UiState) -> Vec<Event> {
     out
 }
 
+/// [`events`] without the types the filter buttons switch off.
+fn shown_events(p: &Project, s: &UiState) -> Vec<Event> {
+    let hidden = s.lists.hidden;
+    let mut out = events(p, s);
+    out.retain(|e| {
+        let num = e.control.then_some(e.pitch);
+        hidden & Filter::of(num).bit() == 0
+    });
+    out
+}
+
+/// A position as minutes, seconds and thousandths.
+fn time_text(p: &Project, beats: f64) -> String {
+    let ms = (p.tempo_map().seconds_at(beats) * 1000.0).round().max(0.0) as u64;
+    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}
+
 /// Logic's position "bar beat division" and the ticks, from a position in beats.
 fn position_parts(beats: f64, bpb: f64) -> ([i64; 3], i64) {
     let total = (beats * TICKS_PER_BEAT as f64).round().max(0.0) as i64;
@@ -266,98 +311,32 @@ fn followed_scroll(scroll: f32, line_y: f32, view_h: f32, max_scroll: f32) -> f3
     new.clamp(0.0, max_scroll.max(0.0))
 }
 
-fn chevron_down(g: &Painter, c: egui::Pos2) {
-    let st = Stroke::new(1.2, TEXT_DIM);
-    g.line_segment([c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5)], st);
-    g.line_segment([c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], st);
-}
-
-/// The window that adds a System Exclusive message (typed in hex) to the region at the playhead.
-fn sysex_window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    let Some(mut text) = s.sysex_entry.take() else {
-        return;
-    };
-    let target = crate::sysex::target(p, s.tracks.selected);
-    let mut open = true;
-    let mut done = false;
-    egui::Window::new(tr("Add SysEx"))
-        .id(egui::Id::unique("sysex_entry"))
-        .open(&mut open)
-        .resizable(false)
-        .show(ctx, |ui| {
-            ui.set_min_width(320.0);
-            ui.label(tr("Bytes in hex, from F0 to F7"));
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_rows(3)
-                    .desired_width(320.0),
-            );
-            let parsed = crate::sysex::parse(&text);
-            if parsed.is_err() && !text.trim().is_empty() {
-                ui.colored_label(
-                    Color32::from_rgb(0xe0, 0x60, 0x50),
-                    tr("The message must start with F0 and end with F7, in hex"),
-                );
-            }
-            if target.is_none() {
-                ui.label(tr("Select a MIDI region to add the message to"));
-            }
-            ui.horizontal(|ui| {
-                let can = parsed.is_ok() && target.is_some();
-                if ui
-                    .add_enabled(can, egui::Button::new(tr("Insert")))
-                    .clicked()
-                {
-                    if let (Ok(bytes), Some((t, r))) = (&parsed, target) {
-                        if crate::sysex::insert(p, t, r, bytes) {
-                            s.status = Some(crate::i18n::trf(
-                                "Added a SysEx message of {} bytes",
-                                &[&bytes.len()],
-                            ));
-                        }
-                    }
-                    done = true;
-                }
-                if ui.button(tr("Cancel")).clicked() {
-                    done = true;
-                }
-            });
-        });
-    if open && !done {
-        s.sysex_entry = Some(text);
-    }
-}
-
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
-    sysex_window(ui.ctx(), p, s);
+    crate::sysex::window(ui.ctx(), p, s);
     let area = ui.max_rect();
     let g = ui.painter_at(area);
     g.rect_filled(area, 0.0, BG);
-    let mut events = events(p, s);
-    let hidden = s.lists.hidden;
-    events.retain(|e| {
-        let num = e.control.then_some(e.pitch);
-        hidden & Filter::of(num).bit() == 0
-    });
+    let events = shown_events(p, s);
 
-    // Tabs: Event / Marker / Tempo / Signature (only the Event list exists so far).
     let mut y = area.top();
-    let tabs = [tr("Event"), tr("Marker"), tr("Tempo"), tr("Signature")];
+    let tabs = [
+        (ListTab::Events, tr("Event")),
+        (ListTab::Markers, tr("Marker")),
+        (ListTab::Tempo, tr("Tempo")),
+        (ListTab::Signature, tr("Signature")),
+    ];
     let tab_w = area.width() / tabs.len() as f32;
-    for (i, label) in tabs.iter().enumerate() {
+    for (i, (tab, label)) in tabs.iter().enumerate() {
         let r = Rect::from_min_size(pos2(area.left() + i as f32 * tab_w, y), vec2(tab_w, 26.0));
-        // The Event and Marker tabs work; the other two are drawn only.
-        let on = (i == 0 && !s.lists.markers) || (i == 1 && s.lists.markers);
-        if i < 2 {
-            let resp = ui.interact(
-                r,
-                egui::Id::unique(("event_list", "tab", i)),
-                Sense::click(),
-            );
-            if resp.clicked() {
-                s.lists.markers = i == 1;
-            }
+        let resp = ui.interact(
+            r,
+            egui::Id::unique(("event_list", "tab", i)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            s.lists.tab = *tab;
         }
+        let on = s.lists.tab == *tab;
         g.rect_filled(r, 0.0, if on { TAB_ON } else { TAB_OFF });
         g.text(
             r.center(),
@@ -368,57 +347,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         );
     }
     y += 26.0;
-    if s.lists.markers {
-        crate::waymarks::show(ui, p, area, y);
-        return;
+    match s.lists.tab {
+        ListTab::Markers => return crate::waymarks::show(ui, p, area, y),
+        ListTab::Tempo => {
+            return tempo_list::show(ui, p, &mut s.lists.tempo, Kind::Tempo, area, y);
+        }
+        ListTab::Signature => {
+            let list = &mut s.lists.signature;
+            return tempo_list::show(ui, p, list, Kind::Signature, area, y);
+        }
+        ListTab::Events => {}
     }
 
-    // Toolbar: back, Edit / Functions / View, Catch Playhead.
-    let bar = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 28.0));
-    g.rect_filled(bar, 0.0, TOOLBAR_BG);
-    let st = Stroke::new(1.4, Color32::from_gray(0xc8));
-    let cb = pos2(bar.left() + 16.0, bar.center().y);
-    g.line_segment([cb + vec2(3.0, -4.0), cb + vec2(-2.0, 0.0)], st);
-    g.line_segment([cb + vec2(-2.0, 0.0), cb + vec2(3.0, 4.0)], st);
-    let mut x = bar.left() + 44.0;
-    for label in [tr("Edit"), tr("Functions"), tr("View")] {
-        let galley = g.layout_no_wrap(label.into(), FontId::proportional(12.5), TEXT);
-        let w = galley.size().x;
-        g.text(
-            pos2(x, bar.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            TEXT,
-        );
-        chevron_down(&g, pos2(x + w + 8.0, bar.center().y + 1.0));
-        x += w + 24.0;
-    }
-    let catch = Rect::from_center_size(pos2(bar.right() - 54.0, bar.center().y), vec2(28.0, 20.0));
-    let resp = ui.interact(
-        catch,
-        egui::Id::unique(("event_list", "catch")),
-        Sense::click(),
-    );
-    if resp.clicked() {
-        s.lists.follow = !s.lists.follow;
-    }
-    g.rect_filled(
-        catch,
-        4.0,
-        if s.lists.follow {
-            BLUE
-        } else {
-            Color32::from_gray(0x58)
-        },
-    );
-    g.text(
-        catch.center(),
-        Align2::CENTER_CENTER,
-        ">T<",
-        FontId::proportional(11.0),
-        Color32::WHITE,
-    );
+    // The rows of the selected region (or the whole track) that commands work on.
+    let rows: Vec<At> = events.iter().filter(|e| !e.dim).map(|e| e.at).collect();
+    event_menus::toolbar(ui, &g, area, y, p, s, &rows);
     y += 28.0;
 
     // Event type filters.
@@ -525,33 +468,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         FontId::proportional(11.0),
         TEXT,
     );
-    g.text(
-        pos2(head.right() - 110.0, head.center().y),
-        Align2::RIGHT_CENTER,
-        tr("Quantize:"),
-        FontId::proportional(11.5),
-        TEXT_DIM,
-    );
-    let qbox = Rect::from_min_size(
-        pos2(head.right() - 104.0, head.top() + 4.0),
-        vec2(70.0, 18.0),
-    );
-    g.rect_filled(qbox, 3.0, Color32::from_gray(0x25));
-    g.text(
-        qbox.left_center() + vec2(8.0, 0.0),
-        Align2::LEFT_CENTER,
-        tr("Off"),
-        FontId::proportional(11.5),
-        TEXT,
-    );
-    chevron_down(&g, qbox.right_center() - vec2(9.0, 0.0));
-    g.text(
-        pos2(head.right() - 16.0, head.center().y),
-        Align2::CENTER_CENTER,
-        "Q",
-        FontId::proportional(11.5),
-        TEXT,
-    );
+    event_menus::quantize_box(ui, &g, head, p, s, &rows);
     y += 26.0;
 
     // Column titles.
@@ -611,6 +528,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let gl = ui.painter_at(list);
     let first = (s.lists.scroll / ROW_H).floor() as usize;
     let last = (((s.lists.scroll + list.height()) / ROW_H).ceil() as usize).min(events.len());
+    // Menus may have changed or removed events since the rows were made.
+    let events = shown_events(p, s);
     edit_rows(ui, p, s, &resp, &events, area.left(), list.top());
     let font = FontId::monospace(11.0);
     let ink = Color32::from_gray(0xde);
@@ -619,15 +538,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         let ([bar, beat, div], tick) = position_in(p, e.beats);
         let l = length_parts(e.len, p.bar_len_at(e.beats));
         let color = if e.dim { Color32::from_gray(0x76) } else { ink };
-        if s.lists.selected == Some(e.at) {
+        if s.lists.selected.contains(&e.at) {
             let row = Rect::from_center_size(pos2(list.center().x, cy), vec2(list.width(), ROW_H));
             gl.rect_filled(row, 0.0, Color32::from_rgb(42, 66, 110));
         }
         let at = |x: f32, align: Align2, text: String| {
             gl.text(pos2(cx(x), cy), align, text, font.clone(), color);
         };
-        at(80.0, Align2::RIGHT_CENTER, format!("{bar} {beat} {div}"));
-        at(103.0, Align2::RIGHT_CENTER, format!("{tick}"));
+        if s.lists.time_positions {
+            at(103.0, Align2::RIGHT_CENTER, time_text(p, e.beats));
+        } else {
+            at(80.0, Align2::RIGHT_CENTER, format!("{bar} {beat} {div}"));
+            at(103.0, Align2::RIGHT_CENTER, format!("{tick}"));
+        }
         at(173.0, Align2::RIGHT_CENTER, format!("{}", e.chan + 1));
         if e.art != 0 {
             at(20.0, Align2::CENTER_CENTER, format!("{}", e.art));
@@ -661,13 +584,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         } else {
             at(115.0, Align2::LEFT_CENTER, tr("Note").to_string());
             at(200.0, Align2::CENTER_CENTER, note_name(e.pitch));
-            at(
-                323.0,
-                Align2::RIGHT_CENTER,
-                format!("{} {} {} {}", l[0], l[1], l[2], l[3]),
-            );
+            let info = if s.lists.end_positions {
+                let ([bar, beat, div], tick) = position_in(p, e.beats + e.len);
+                format!("{bar} {beat} {div} {tick}")
+            } else {
+                format!("{} {} {} {}", l[0], l[1], l[2], l[3])
+            };
+            at(323.0, Align2::RIGHT_CENTER, info);
         }
     }
+    typing_field(ui, p, s, &events, list);
     // The playhead line, between the notes that have sounded and those still to come.
     let ly = list.top() + line_y - s.lists.scroll;
     if ly >= list.top() && ly <= list.bottom() && !events.is_empty() {
@@ -698,7 +624,58 @@ fn column_at(x: f32) -> Option<Column> {
 /// Pixels of dragging that change a value by one step.
 const DRAG_PX: f32 = 4.0;
 
-/// Selects, drags and deletes rows.
+/// The text of a cell, as typing into it starts.
+fn cell_text(p: &Project, s: &UiState, e: &Event, column: Column) -> Option<String> {
+    let position = |beats| {
+        let ([bar, beat, div], tick) = position_in(p, beats);
+        format!("{bar} {beat} {div} {tick}")
+    };
+    let ((t, r), source) = e.at;
+    let region = p.tracks.get(t)?.regions.get(r)?;
+    let value = event_edit::value(region, source, column);
+    let number = || value.map(|v| format!("{v}"));
+    match column {
+        Column::Position => Some(position(e.beats)),
+        Column::Channel => Some(format!("{}", e.chan + 1)),
+        Column::Length if e.control => None,
+        Column::Length if s.lists.end_positions => Some(position(e.beats + e.len)),
+        Column::Length => {
+            let l = length_parts(e.len, p.bar_len_at(e.beats));
+            Some(format!("{} {} {} {}", l[0], l[1], l[2], l[3]))
+        }
+        Column::Num if !e.control || e.pitch == POLY_PRESSURE => value.map(|v| note_name(v as u8)),
+        Column::Num => number(),
+        Column::Val if matches!(e.pitch, NOTE_CHANNEL | PROGRAM_CHANGE) && e.control => {
+            value.map(|v| format!("{}", v as i64 + 1))
+        }
+        Column::Val => number(),
+    }
+}
+
+/// The text field of the value being typed, over its cell.
+fn typing_field(ui: &mut Ui, p: &mut Project, s: &mut UiState, events: &[Event], list: Rect) {
+    let Some(mut typing) = s.lists.typing.take() else {
+        return;
+    };
+    let Some(row) = events.iter().position(|e| e.at == typing.at) else {
+        return;
+    };
+    let y = list.top() + row as f32 * ROW_H - s.lists.scroll;
+    let (x, width) = match typing.column {
+        Column::Position => (30.0, 92.0),
+        Column::Channel => (158.0, 28.0),
+        Column::Num => (182.0, 38.0),
+        Column::Val => (214.0, 40.0),
+        Column::Length => (238.0, 90.0),
+    };
+    let cell = Rect::from_min_size(pos2(list.left() + x, y), vec2(width, ROW_H));
+    let (selected, ends) = (&s.lists.selected, s.lists.end_positions);
+    if event_type::field(ui, p, &mut typing, cell, selected, ends) {
+        s.lists.typing = Some(typing);
+    }
+}
+
+/// Selects, types into, drags and deletes rows.
 fn edit_rows(
     ui: &Ui,
     p: &mut Project,
@@ -713,35 +690,92 @@ fn edit_rows(
         let i = ((y - top + scroll) / ROW_H).floor();
         (i >= 0.0).then(|| events.get(i as usize)).flatten()
     };
+    let pressed_at = || {
+        ui.input(|i| i.pointer.press_origin())
+            .or(resp.interact_pointer_pos())
+    };
     if resp.clicked() || resp.drag_started() {
-        let pressed = ui.input(|i| i.pointer.press_origin());
-        if let Some(pt) = pressed.or(resp.interact_pointer_pos()) {
-            s.lists.selected = row_at(pt.y).map(|e| e.at);
+        if let Some(pt) = pressed_at() {
+            let row = row_at(pt.y).map(|e| e.at);
+            let (command, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+            let selected = &mut s.lists.selected;
+            match row {
+                // Command-click adds or takes away; Shift-click takes the rows between.
+                Some(at) if command => match selected.iter().position(|a| *a == at) {
+                    Some(i) => {
+                        selected.remove(i);
+                    }
+                    None => selected.push(at),
+                },
+                Some(at) if shift && !selected.is_empty() => {
+                    let index = |at: &At| events.iter().position(|e| e.at == *at);
+                    if let (Some(from), Some(to)) = (index(&selected[0]), index(&at)) {
+                        let first = selected[0];
+                        *selected = events[from.min(to)..=from.max(to)]
+                            .iter()
+                            .map(|e| e.at)
+                            .filter(|a| *a != first)
+                            .collect();
+                        selected.insert(0, first);
+                    }
+                }
+                // Dragging one of several selected rows changes them all.
+                Some(at) if resp.drag_started() && selected.contains(&at) => {}
+                Some(at) => *selected = vec![at],
+                None => selected.clear(),
+            }
             s.lists.drag = column_at(pt.x - left).map(|c| (c, 0.0));
         }
     }
-    let Some(((ti, ri), source)) = s.lists.selected else {
-        return;
-    };
-    let Some(region) = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri)) else {
-        s.lists.selected = None;
-        return;
-    };
+    if resp.double_clicked() {
+        if let Some(pt) = resp.interact_pointer_pos() {
+            if let (Some(e), Some(column)) = (row_at(pt.y), column_at(pt.x - left)) {
+                s.lists.typing =
+                    cell_text(p, s, e, column).map(|text| Typing::new(e.at, column, text));
+            }
+        }
+    }
     if let (true, Some((column, rest))) = (resp.dragged(), s.lists.drag.as_mut()) {
         *rest -= resp.drag_delta().y;
         let steps = (*rest / DRAG_PX).trunc();
         *rest -= steps * DRAG_PX;
-        if event_edit::nudge(region, source, *column, steps as i32) {
-            p.song_rev += 1;
+        for &((ti, ri), source) in &s.lists.selected {
+            let region = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri));
+            if region.is_some_and(|r| event_edit::nudge(r, source, *column, steps as i32)) {
+                p.song_rev += 1;
+            }
         }
         return;
     }
-    let delete = resp.contains_pointer()
-        && !ui.ctx().egui_wants_keyboard_input()
-        && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
-    if delete && event_edit::delete(region, source) {
-        s.lists.selected = None;
-        p.song_rev += 1;
+    if !resp.contains_pointer() || ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+    let rows: Vec<At> = events.iter().filter(|e| !e.dim).map(|e| e.at).collect();
+    let command = ui.input_mut(|i| {
+        if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) {
+            return Some(Command::Delete);
+        }
+        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::A) {
+            return Some(Command::SelectAll);
+        }
+        let at = i.events.iter().position(|e| {
+            matches!(
+                e,
+                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)
+            )
+        })?;
+        Some(match i.events.remove(at) {
+            egui::Event::Copy => Command::Copy,
+            egui::Event::Cut => Command::Cut,
+            _ => Command::Paste,
+        })
+    });
+    if let Some(command) = command {
+        // Paste only reaches the app when the system clipboard holds something.
+        if matches!(command, Command::Copy | Command::Cut) {
+            ui.ctx().copy_text("Pro Wave".into());
+        }
+        event_menus::run(p, s, command, &rows);
     }
 }
 
@@ -757,172 +791,10 @@ fn add_at_playhead(p: &mut Project, s: &mut UiState) {
     };
     let at = (position - p.region_start_beats(region)).max(0.0) as f32;
     let source = event_edit::add_note(&mut p.tracks[ti].regions[ri], at);
-    s.lists.selected = Some(((ti, ri), source));
+    s.lists.selected = vec![((ti, ri), source)];
     p.song_rev += 1;
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_value_is_dragged_and_an_event_deleted_in_the_list() {
-        use crate::ui_test::Harness;
-        use egui::PointerButton;
-        let mut p = Project::demo();
-        let mut s = UiState::new();
-        s.tracks.selected = Some((0, 0));
-        let mut h = Harness::new(WIDTH, 600.0);
-        macro_rules! ui {
-            () => {
-                |ui: &mut Ui| show(ui, &mut p, &mut s)
-            };
-        }
-        h.settle(ui!());
-        let first = events(&p, &s)[0].at.1;
-        let Source::Note(k) = first else {
-            panic!("the demo's first row is a note");
-        };
-        let vel = p.tracks[0].regions[0].notes[k].vel;
-        let count = p.tracks[0].regions[0].notes.len();
-        // The rows start under the tabs, toolbar, filters, header and column titles.
-        let row = 26.0 + 28.0 + 52.0 + 26.0 + 20.0 + ROW_H / 2.0;
-        let from = pos2(232.0, row);
-        h.drag(
-            &[from, from + vec2(0.0, 40.0)],
-            PointerButton::Primary,
-            ui!(),
-        );
-        assert_eq!(p.tracks[0].regions[0].notes[k].vel, vel - 10);
-        let delete = egui::Event::Key {
-            key: egui::Key::Delete,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        h.move_to(from, ui!());
-        h.frame(vec![delete], ui!());
-        assert_eq!(p.tracks[0].regions[0].notes.len(), count - 1);
-    }
-
-    #[test]
-    fn positions_count_bars_beats_divisions_and_ticks_from_one() {
-        assert_eq!(position_parts(0.0, 4.0), ([1, 1, 1], 1));
-        // Bar 29, beat 2, division 3, 10 ticks in: Logic shows "29 2 3 11".
-        let beats = 28.0 * 4.0 + 1.0 + 0.5 + 10.0 / 960.0;
-        assert_eq!(position_parts(beats, 4.0), ([29, 2, 3], 11));
-    }
-
-    #[test]
-    fn lengths_count_from_zero() {
-        assert_eq!(length_parts(0.0, 4.0), [0, 0, 0, 0]);
-        // Two divisions and 214 ticks, as in "0 0 2 214".
-        let len = (2.0 * 240.0 + 214.0) / 960.0;
-        assert_eq!(length_parts(len, 4.0), [0, 0, 2, 214]);
-        assert_eq!(length_parts(4.0 + 1.0, 4.0), [1, 1, 0, 0]);
-    }
-
-    #[test]
-    fn notes_are_named_like_logic() {
-        assert_eq!(note_name(60), "C3");
-        assert_eq!(note_name(63), "D#3");
-        assert_eq!(note_name(0), "C-2");
-    }
-
-    #[test]
-    fn the_line_sits_between_played_and_coming_notes() {
-        let ev = |beats| Event {
-            at: ((0, 0), Source::Note(0)),
-            chan: 0,
-            art: 0,
-            beats,
-            dim: false,
-            control: false,
-            value: 0,
-            text: String::new(),
-            pitch: 60,
-            vel: 100,
-            len: 1.0,
-        };
-        let events = [ev(0.0), ev(1.0), ev(1.0), ev(2.0)];
-        assert_eq!(playhead_row(&events, -0.5), 0);
-        assert_eq!(playhead_row(&events, 0.0), 1);
-        assert_eq!(playhead_row(&events, 1.0), 3);
-        assert_eq!(playhead_row(&events, 9.0), 4);
-    }
-
-    #[test]
-    fn the_list_pages_along_with_the_line() {
-        // In view: stays.
-        assert_eq!(followed_scroll(100.0, 200.0, 400.0, 1000.0), 100.0);
-        // Past the bottom: the line goes back near the top.
-        assert_eq!(followed_scroll(100.0, 480.0, 400.0, 1000.0), 420.0);
-        // Above the view (after a loop): follows up.
-        assert!((followed_scroll(500.0, 100.0, 400.0, 1000.0) - 40.0).abs() < 1e-3);
-        // Never past the end.
-        assert_eq!(followed_scroll(0.0, 2000.0, 400.0, 600.0), 600.0);
-    }
-
-    #[test]
-    fn faster_notes_move_the_line_faster() {
-        let ev = |beats| Event {
-            at: ((0, 0), Source::Note(0)),
-            chan: 0,
-            art: 0,
-            beats,
-            dim: false,
-            control: false,
-            value: 0,
-            text: String::new(),
-            pitch: 60,
-            vel: 100,
-            len: 0.25,
-        };
-        let fast: Vec<Event> = (0..32).map(|i| ev(i as f64 * 0.25)).collect();
-        let slow: Vec<Event> = (0..32).map(|i| ev(i as f64 * 1.0)).collect();
-        assert!(playhead_row(&fast, 2.0) > playhead_row(&slow, 2.0));
-    }
-
-    #[test]
-    fn a_sysex_message_is_one_row_and_a_bend_keeps_its_14_bits() {
-        use crate::model::{Control, CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE};
-        let mut p = Project::demo();
-        let controls = &mut p.tracks[0].regions[0].controls;
-        controls.clear();
-        controls.push(Control {
-            start: 1.0,
-            num: PITCH_BEND,
-            val: 12345,
-            chan: 0,
-        });
-        controls.push(Control {
-            start: 2.0,
-            num: CHANNEL_PRESSURE,
-            val: 90,
-            chan: 0,
-        });
-        for b in [0xf0u16, 0x41, 0xf7] {
-            controls.push(Control {
-                start: 3.0,
-                num: SYSEX_BYTE,
-                val: b,
-                chan: 0,
-            });
-        }
-        let mut s = UiState::new();
-        s.tracks.selected = Some((0, 0));
-        let ev = events(&p, &s);
-        let sysex: Vec<&Event> = ev.iter().filter(|e| e.pitch == SYSEX_BYTE).collect();
-        assert_eq!(sysex.len(), 1, "three bytes, one row");
-        assert_eq!(sysex[0].text, "F0 41 F7");
-        assert_eq!(sysex[0].value, 3, "its number of bytes");
-        let bend = ev.iter().find(|e| e.pitch == PITCH_BEND).expect("the bend");
-        assert_eq!(bend.value, 12345, "all 14 bits");
-        let pressure = ev
-            .iter()
-            .find(|e| e.pitch == CHANNEL_PRESSURE)
-            .expect("the pressure");
-        assert_eq!(pressure.value, 90);
-    }
-}
+#[path = "event_list_tests.rs"]
+mod tests;

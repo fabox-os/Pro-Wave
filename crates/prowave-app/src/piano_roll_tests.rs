@@ -132,3 +132,85 @@ fn a_controller_is_drawn_and_erased_in_the_lane() {
     e.h.right_click(at, |ui| show(ui, p, s));
     assert!(values(&e).len() < drawn.len());
 }
+
+fn command_a() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }
+}
+
+impl Editor {
+    fn key(&mut self, event: egui::Event) {
+        let (p, s) = (&mut self.p, &mut self.s);
+        self.h.modifiers = egui::Modifiers::COMMAND;
+        self.h.frame(vec![event], |ui| show(ui, p, s));
+        self.h.modifiers = egui::Modifiers::NONE;
+    }
+
+    fn add(&mut self, start: f32, pitch: u8) {
+        self.p.tracks[0].regions[0].notes.push(Note {
+            start,
+            len: 1.0,
+            pitch,
+            vel: 80,
+            ..Note::default()
+        });
+        self.settle();
+    }
+}
+
+/// Command+A after a click in the Piano Roll selects its notes even once the pointer has left
+/// it (Logic's key focus), and a click in the Tracks area gives the keys back.
+#[test]
+fn command_a_selects_every_note_after_a_click_in_the_editor() {
+    let mut e = Editor::new();
+    e.add(3.0, 67);
+    let on_note = e.at(1.0, 60);
+    let (p, s) = (&mut e.p, &mut e.s);
+    e.h.click(on_note, |ui| show(ui, p, s));
+    assert_eq!(e.s.piano.selected, [0]);
+    let (p, s) = (&mut e.p, &mut e.s);
+    e.h.move_to(pos2(-50.0, -50.0), |ui| show(ui, p, s));
+    assert!(e.s.piano_focus, "the editor keeps key focus");
+    e.key(command_a());
+    assert_eq!(e.s.piano.selected, [0, 1]);
+    // The menu bar's Edit entries act on the notes too.
+    assert!(crate::menus::enabled("Deselect All", &e.p, &e.s));
+    crate::menus::apply("Deselect All", &mut e.p, &mut e.s);
+    e.settle();
+    assert!(e.s.piano.selected.is_empty());
+    crate::menus::apply("Select All", &mut e.p, &mut e.s);
+    e.settle();
+    assert_eq!(e.s.piano.selected, [0, 1]);
+    assert!(e.s.tracks.selected.is_some());
+}
+
+#[test]
+fn without_key_focus_command_a_is_left_to_the_tracks() {
+    let mut e = Editor::new();
+    let (p, s) = (&mut e.p, &mut e.s);
+    e.h.move_to(pos2(-50.0, -50.0), |ui| show(ui, p, s));
+    e.key(command_a());
+    assert!(e.s.piano.selected.is_empty());
+    assert!(!e.s.piano_focus);
+    assert!(!crate::note_select::menu("Select All", &mut e.s));
+}
+
+#[test]
+fn notes_are_copied_and_pasted_at_the_playhead() {
+    let mut e = Editor::new();
+    let on_note = e.at(1.0, 60);
+    let (p, s) = (&mut e.p, &mut e.s);
+    e.h.click(on_note, |ui| show(ui, p, s));
+    e.key(egui::Event::Copy);
+    e.p.position_beats = 4.0;
+    e.key(egui::Event::Paste("Pro Wave".into()));
+    assert_eq!(e.notes().len(), 2);
+    assert_eq!((e.notes()[1].start, e.notes()[1].pitch), (4.0, 60));
+    e.key(egui::Event::Cut);
+    assert_eq!(e.notes().len(), 1);
+}

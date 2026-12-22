@@ -9,10 +9,11 @@ mod tests;
 pub use params::*;
 
 use crate::dsp::{db_gain, drive, note_hz, sine, wrap, Noise};
+use crate::expression::Tilt;
 use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument};
+use crate::{Clock, Instrument, NoteExpression};
 use string::{Modes, Tuning};
 
 const VOICES: usize = 8;
@@ -27,6 +28,8 @@ struct Voice {
     active: bool,
     /// Loudness, to know when the string is still.
     level: f32,
+    expr: NoteExpression,
+    tilt: [Tilt; 2],
 }
 
 pub struct Sculpture {
@@ -52,6 +55,8 @@ impl Sculpture {
             held: false,
             active: false,
             level: 0.0,
+            expr: NoteExpression::default(),
+            tilt: Default::default(),
         };
         Self {
             s: Settings::new(specs(), values),
@@ -96,7 +101,7 @@ impl Sculpture {
             }
             let pull = 1.0 + tension * self.voices[i].modes.energy().min(1.0) * 0.03;
             let tuning = self.string_tuning(self.voices[i].note);
-            let bend = (semis / 12.0).exp2() * pull;
+            let bend = ((semis + self.voices[i].expr.bend) / 12.0).exp2() * pull;
             if depth > 0.0 || self.perf.bend != 0.0 || tension > 0.0 || self.retune {
                 self.voices[i].modes.tune(&tuning, wanted, bend);
             }
@@ -128,6 +133,8 @@ impl Instrument for Sculpture {
         v.velocity = amount;
         v.held = true;
         v.active = true;
+        v.expr = NoteExpression::default();
+        v.tilt = Default::default();
         v.level = 1.0;
         v.modes.clear();
         v.modes.tune(&tuning, wanted, 1.0);
@@ -157,6 +164,17 @@ impl Instrument for Sculpture {
                 self.release(i);
             }
         }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self.voices.iter_mut() {
+            if v.note == pitch && v.active {
+                v.expr = e;
+                // The strings are tuned again at the next control block.
+                self.retune = true;
+            }
+        }
+        self.countdown = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -220,8 +238,9 @@ impl Instrument for Sculpture {
             }
             let la = v.modes.velocity_at(a);
             let lb = v.modes.velocity_at(b);
-            left += la;
-            right += lb;
+            let gain = v.expr.gain();
+            left += v.tilt[0].tick(la, v.expr, self.sr) * gain;
+            right += v.tilt[1].tick(lb, v.expr, self.sr) * gain;
             v.level += (la.abs() + lb.abs() - v.level) * 0.001;
             if v.level < 2e-5 && !(v.held && kind >= 2) {
                 v.active = false;

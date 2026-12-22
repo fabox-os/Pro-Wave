@@ -3,8 +3,8 @@
 //! Every followed lane is read at the beat of the audio it is about to move (the playhead less
 //! the strip's latency). Faders, pan and send knobs move at exactly that sample; a jump (a step
 //! in the lane) is spread over a few samples so it does not click. Effect parameters are set at
-//! a jump's sample, and every [`FX_STEP`] samples while they glide. A hosted plug-in takes its
-//! parameters once per block, so it moves in blocks.
+//! a jump's sample, and every [`FX_STEP`] samples while they glide. A hosted plug-in's block is
+//! played in parts of 32 frames where one of its parameters moves (see [`crate::plugin`]).
 
 use super::{EngineCore, AUTO_BLOCK, MAX_TRACKS};
 use crate::pan::pan_gains;

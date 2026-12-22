@@ -63,6 +63,9 @@ mod editor_pane;
 mod engine_sync;
 mod event_edit;
 mod event_list;
+mod event_menus;
+mod event_ops;
+mod event_type;
 mod export_job;
 #[cfg(test)]
 mod export_samples_tests;
@@ -88,6 +91,7 @@ mod goto_position;
 mod graphics;
 mod groove;
 mod groove_follow;
+mod groove_quantize;
 mod group_editor;
 mod groups;
 mod hornet_ui;
@@ -100,10 +104,12 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
+mod key_focus;
 mod keys;
 mod lantern;
 mod library;
 mod live;
+mod live_keys;
 mod logicx;
 mod logicx_import;
 mod lookalike;
@@ -140,6 +146,7 @@ mod native_menu;
 mod native_popup;
 mod new_track_dialog;
 mod note_edit;
+mod note_select;
 mod output_ui;
 mod page_setup;
 mod pan_puck;
@@ -155,6 +162,7 @@ mod piano_extras;
 mod piano_handles;
 mod piano_lane;
 mod piano_ops;
+mod piano_quantize;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
@@ -193,6 +201,7 @@ mod score_import;
 mod score_pane;
 mod scripter;
 mod semaphore;
+mod send_menu;
 mod session_player;
 mod share_song;
 mod shelf_kit;
@@ -235,6 +244,7 @@ mod take_menu;
 mod takes;
 mod tape_delay_ui;
 mod templates;
+mod tempo_list;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
@@ -242,6 +252,7 @@ mod tidemark;
 mod tinge;
 mod to_sampler;
 mod tooltips;
+mod track_delay;
 mod track_dialogs;
 mod track_icons;
 mod track_inputs;
@@ -1441,59 +1452,13 @@ impl App {
             .tracks
             .get(track)
             .is_some_and(|t| t.kind != model::TrackKind::Audio);
-        // In MPE input a member channel's bend and controllers are one note's: the
-        // instruments here have no per-note expression, so they are not played to all.
-        let mut channel = 0;
-        for note in &input {
-            if !plays {
-                break;
-            }
-            if let recorder::LiveNote::Channel { val } = *note {
-                channel = val;
-            }
-            let member = s.rec.mpe() && channel != 0;
-            s.audition.push(match *note {
-                recorder::LiveNote::Bend { .. }
-                | recorder::LiveNote::Modulation { .. }
-                | recorder::LiveNote::Control { .. }
-                    if member =>
-                {
-                    continue
-                }
-                recorder::LiveNote::Control { number, val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number,
-                    value: u16::from(val),
-                },
-                recorder::LiveNote::On { pitch, vel } => piano_roll::Audition::On {
-                    pitch,
-                    vel,
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                },
-                recorder::LiveNote::Off { pitch } => piano_roll::Audition::Off { pitch },
-                // Bend and modulation reach a SoundFont or an external instrument as they are
-                // played (and are recorded).
-                recorder::LiveNote::Bend { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: prowave_engine::PITCH_BEND_CONTROL,
-                    value: val,
-                },
-                recorder::LiveNote::Channel { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: model::NOTE_CHANNEL,
-                    value: u16::from(val),
-                },
-                recorder::LiveNote::Modulation { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
-                    number: recorder::MODULATION_WHEEL,
-                    value: u16::from(val),
-                },
-                // The engine has no sustain pedal or pressure for the keys yet: they are only
-                // recorded.
-                recorder::LiveNote::Sustain { .. }
-                | recorder::LiveNote::Pressure { .. }
-                | recorder::LiveNote::Zone { .. } => continue,
-            });
+        let external = p
+            .tracks
+            .get(track)
+            .is_some_and(|t| t.kind == model::TrackKind::ExternalMidi);
+        let mut keys = live_keys::LiveKeys::new(track, external, s.rec.mpe());
+        for note in input.iter().filter(|_| plays) {
+            keys.forward(*note, &mut s.audition);
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
         let midi = if s.rec.active() || s.rec.takes_a_new_take() || !audio_rec::takes_over(p) {
@@ -1808,7 +1773,10 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
+            .show(ui, |ui| {
+                tracks_area::show(ui, p, s, &meters);
+                key_focus::tracks(ui, s);
+            });
         fx_ui::show(&ctx, p, s, &meters);
         mixer_window::show(&ctx, p, s, &meters);
         s.fx_tap.update(self.sync.as_mut());
@@ -2179,12 +2147,14 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             bus: Some(1),
             level: a,
             pre: t == pad,
+            tap: Default::default(),
         }];
         if b > 0.0 {
             v.push(SendSlot {
                 bus: Some(2),
                 level: b,
                 pre: false,
+                tap: Default::default(),
             });
         }
         p.tracks[t].sends = v;

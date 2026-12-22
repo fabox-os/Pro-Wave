@@ -1,13 +1,16 @@
 //! Plug-in delay compensation (Logic: PDC, "All"): effects and instruments that look ahead come
 //! out late, so the other strips wait for them and everything reaches the Stereo Out together.
 //!
-//! The mix has two stages: the strips that feed the buses (tracks, and their instruments), and
-//! the strips fed from a bus (Aux, and tracks monitoring one). The first stage is lined up on
-//! its latest strip, so what arrives on a bus is in time; the second stage, and the direct
-//! signal of the first, wait for the latest strip of the second.
+//! The strips that play their own sound (tracks, and their instruments) are lined up on the
+//! latest of them at the fader. A bus fills when the latest strip playing into it has arrived:
+//! a strip fed from a bus (Aux, or a track monitoring one) may feed another bus, which then
+//! fills later. Every path into a bus or the Stereo Out waits for it: the output after the
+//! fader, and each send and Drum Machine pad send on its own.
 
 use crate::engine_sync::route_of;
 use crate::model::{Insert, Project, Track, TrackKind};
+use prowave_engine::{SendDelays, MAX_SENDS};
+use std::collections::HashMap;
 
 /// Samples of delay the instrument of `t` adds: its instrument plug-in's, or, for a Drum
 /// Machine whose pads have look-ahead inserts, that of the pads, which are lined up.
@@ -60,14 +63,28 @@ fn sounds(t: &Track) -> bool {
     !matches!(t.kind, TrackKind::Vca | TrackKind::Folder)
 }
 
-/// Where each sounding strip is: whether it is fed from a bus, and whether it feeds one.
+/// Where each sounding strip is: what it waits for and what it feeds. Buses count from 1.
 struct Stage {
     latency: usize,
-    fed: bool,
-    to_bus: bool,
+    /// The instrument's part of the latency: a Drum Machine's pads send from before the rest.
+    instrument: usize,
+    /// The bus the strip is fed from.
+    input: Option<u16>,
+    /// The bus it plays into instead of the Stereo Out.
+    output: Option<u16>,
+    /// The bus of each send slot (0 for none).
+    sends: [u16; MAX_SENDS],
+    /// The buses its pads send to.
+    pads: Vec<u16>,
     /// Low Latency Mode: the strip is played as it comes, nobody waits for it and it waits
     /// for nobody.
     live: bool,
+}
+
+impl Stage {
+    fn feeds(&self, bus: u16) -> bool {
+        self.output == Some(bus) || self.sends.contains(&bus)
+    }
 }
 
 fn stages(p: &Project, sample_rate: f32) -> Vec<Option<Stage>> {
@@ -85,59 +102,154 @@ fn stages(p: &Project, sample_rate: f32) -> Vec<Option<Stage>> {
                     .filter(|&(slot, x)| !x.bypass && low.bypasses(i, slot))
                     .map(|(_, x)| insert_latency(x, sample_rate))
                     .sum();
+                let input = route.bus_in.max(route.input_bus);
+                // An Aux strip has no sends.
+                let sends = match route.bus_in {
+                    0 => route.sends.map(|s| s.bus),
+                    _ => [0; MAX_SENDS],
+                };
+                let mut pads: Vec<u16> = t
+                    .drums
+                    .iter()
+                    .flat_map(|d| d.pads.iter().flat_map(|pad| pad.settings.sends))
+                    .map(|s| s.bus)
+                    .filter(|&bus| bus > 0)
+                    .collect();
+                pads.sort_unstable();
+                pads.dedup();
                 Stage {
                     latency: latency_of(t, sample_rate) - bypassed,
+                    instrument: instrument_latency(t, sample_rate),
+                    input: (input > 0).then_some(input),
+                    output: (route.output > 0).then_some(route.output),
+                    sends,
+                    pads,
                     live: low.is_live(i),
-                    fed: route.bus_in > 0 || route.input_bus > 0,
-                    to_bus: route.output > 0,
                 }
             })
         })
         .collect()
 }
 
-/// The latest strip of each stage.
-fn latest(stages: &[Option<Stage>]) -> (usize, usize) {
-    let of = |fed: bool| {
-        stages
-            .iter()
-            .flatten()
-            .filter(|s| s.fed == fed && !s.live)
-            .map(|s| s.latency)
-            .max()
-            .unwrap_or(0)
-    };
-    (of(false), of(true))
+/// When the signals are where they go, in samples from the playhead.
+struct Times<'a> {
+    stages: &'a [Option<Stage>],
+    /// The latest of the strips that play their own sound: where their faders are lined up.
+    sources: usize,
+    /// When each bus fills; `None` while it is being worked out.
+    buses: HashMap<u16, Option<usize>>,
 }
 
-/// Delay compensation for every track: (before the fader and sends, after them), in samples.
-pub fn pdc_plan(p: &Project, sample_rate: f32) -> Vec<(usize, usize)> {
+impl<'a> Times<'a> {
+    fn new(stages: &'a [Option<Stage>]) -> Self {
+        let sources = stages
+            .iter()
+            .flatten()
+            .filter(|s| s.input.is_none() && !s.live)
+            .map(|s| s.latency)
+            .max()
+            .unwrap_or(0);
+        Self {
+            stages,
+            sources,
+            buses: HashMap::new(),
+        }
+    }
+
+    /// When the latest strip playing into `bus` is there. A loop of buses, which has no such
+    /// time, is left uncompensated where it closes.
+    fn bus(&mut self, bus: u16) -> usize {
+        match self.buses.get(&bus) {
+            Some(Some(at)) => return *at,
+            Some(None) => return self.sources,
+            None => {}
+        }
+        self.buses.insert(bus, None);
+        let mut latest = self.sources;
+        let stages = self.stages;
+        for s in stages.iter().flatten().filter(|s| !s.live && s.feeds(bus)) {
+            latest = latest.max(self.ready(s));
+        }
+        self.buses.insert(bus, Some(latest));
+        latest
+    }
+
+    /// When the strip's own signal is through its effects and at the fader.
+    fn ready(&mut self, s: &Stage) -> usize {
+        match s.input {
+            None => self.sources,
+            Some(bus) => self.bus(bus) + s.latency,
+        }
+    }
+
+    /// When everything is at the Stereo Out.
+    fn total(&mut self) -> usize {
+        let mut latest = self.sources;
+        let stages = self.stages;
+        for s in stages.iter().flatten() {
+            if !s.live && s.output.is_none() {
+                latest = latest.max(self.ready(s));
+            }
+        }
+        latest
+    }
+}
+
+/// The delay compensation of every track.
+#[derive(Debug, Default, PartialEq)]
+pub struct Plan {
+    /// (before the fader and sends, after them), in samples.
+    pub strips: Vec<(usize, usize)>,
+    /// What each send and pad send waits on top.
+    pub sends: Vec<SendDelays>,
+}
+
+pub fn pdc_plan(p: &Project, sample_rate: f32) -> Plan {
     let stages = stages(p, sample_rate);
-    let (first, second) = latest(&stages);
-    stages
-        .iter()
-        .map(|stage| match stage {
-            None => (0, 0),
-            Some(s) if s.live => (0, 0),
-            // The direct signal waits for the second stage; one that goes to a bus does not.
-            Some(s) if !s.fed => (first - s.latency, if s.to_bus { 0 } else { second }),
-            Some(s) => (
-                0,
-                if s.to_bus {
-                    0
-                } else {
-                    second.saturating_sub(s.latency)
-                },
-            ),
-        })
-        .collect()
+    let mut times = Times::new(&stages);
+    let total = times.total();
+    let mut plan = Plan::default();
+    for stage in &stages {
+        let Some(s) = stage.as_ref().filter(|s| !s.live) else {
+            plan.strips.push((0, 0));
+            plan.sends.push(SendDelays::default());
+            continue;
+        };
+        let before = match s.input {
+            None => times.sources - s.latency,
+            Some(_) => 0,
+        };
+        let ready = times.ready(s);
+        let mut wait = |bus: u16| times.bus(bus).saturating_sub(ready) as u32;
+        let mut delays = SendDelays::default();
+        for (slot, &bus) in s.sends.iter().enumerate() {
+            if bus > 0 {
+                delays.slots[slot] = wait(bus);
+            }
+        }
+        // The pads leave as soon as the instrument has made them.
+        for &bus in &s.pads {
+            let wait = times.bus(bus).saturating_sub(s.instrument) as u32;
+            if wait > 0 {
+                delays.pads.push((bus, wait));
+            }
+        }
+        let arrives = match s.output {
+            Some(bus) => times.bus(bus),
+            None => total,
+        };
+        plan.strips.push((before, arrives.saturating_sub(ready)));
+        plan.sends.push(delays);
+    }
+    plan
 }
 
 /// Samples from a note's time on the timeline to the Stereo Out: what the sound card plays is
 /// this late, so a recording is moved back by it too.
 pub fn total_latency(p: &Project, sample_rate: f32) -> usize {
-    let (first, second) = latest(&stages(p, sample_rate));
-    first + second
+    let stages = stages(p, sample_rate);
+    let total = Times::new(&stages).total();
+    total
 }
 
 #[cfg(test)]
@@ -169,7 +281,7 @@ mod tests {
         let aux = p.add_track(TrackKind::Aux);
         p.tracks[aux].aux_bus = 1;
         p.tracks[aux].inserts = vec![limiter()];
-        let plan = pdc_plan(&p, SR);
+        let plan = pdc_plan(&p, SR).strips;
         // Track 0 goes to the bus at time 0: it is not delayed after the fader.
         assert_eq!(plan[0], (0, 0));
         // Track 1 goes straight out and waits for the Aux strip's look-ahead.
@@ -188,8 +300,84 @@ mod tests {
         kit.pads[3].inserts = vec![limiter()];
         p.tracks[drums].drums = Some(kit);
         assert_eq!(latency_of(&p.tracks[drums], SR), look);
-        let plan = pdc_plan(&p, SR);
+        let plan = pdc_plan(&p, SR).strips;
         assert_eq!(plan[drums].0, 0);
         assert_eq!(plan[0].0, look, "the other tracks wait for the drums");
+    }
+
+    #[test]
+    fn a_pad_send_waits_for_what_the_drum_strip_waits_for() {
+        let look = FxKind::Limiter.latency_samples(SR);
+        let mut p = bare();
+        let audio = p.add_track(TrackKind::Audio);
+        let drums = p.add_track(TrackKind::Drummer);
+        let mut kit = crate::drum_kit::DrumsUse::new();
+        kit.pads[0].settings.sends[0] =
+            prowave_engine::drum_machine::PadSend { bus: 1, level: 0.5 };
+        p.tracks[drums].drums = Some(kit);
+        // A limiter on the other track: the drum strip waits for it before its fader.
+        p.tracks[audio].inserts = vec![limiter()];
+        let plan = pdc_plan(&p, SR);
+        assert_eq!(plan.strips[drums].0, look);
+        assert_eq!(plan.sends[drums].pads, vec![(1, look as u32)]);
+        // One on the drum strip itself is after the pads' send point too.
+        p.tracks[audio].inserts.clear();
+        p.tracks[drums].inserts = vec![limiter()];
+        let plan = pdc_plan(&p, SR);
+        assert_eq!(plan.strips[drums].0, 0);
+        assert_eq!(plan.sends[drums].pads, vec![(1, look as u32)]);
+    }
+
+    #[test]
+    fn a_monitored_bus_input_that_feeds_another_bus_is_lined_up() {
+        let look = FxKind::Limiter.latency_samples(SR);
+        let mut p = bare();
+        // `source` plays into bus 1, which `monitor` hears through a limiter and passes on to
+        // bus 2; `direct` plays into bus 2 with its output and `sender` with a send.
+        let source = p.add_track(TrackKind::Audio);
+        let monitor = p.add_track(TrackKind::Audio);
+        let direct = p.add_track(TrackKind::Audio);
+        let sender = p.add_track(TrackKind::Audio);
+        let aux = p.add_track(TrackKind::Aux);
+        p.tracks[source].output = 1;
+        p.tracks[monitor].input = prowave_engine::InputSource::Bus(1);
+        p.tracks[monitor].monitor = true;
+        p.tracks[monitor].output = 2;
+        p.tracks[monitor].inserts = vec![limiter()];
+        p.tracks[direct].output = 2;
+        p.tracks[sender].sends = vec![crate::model::SendSlot {
+            bus: Some(2),
+            level: 0.5,
+            pre: false,
+            tap: Default::default(),
+        }];
+        p.tracks[aux].aux_bus = 2;
+        let plan = pdc_plan(&p, SR);
+        assert_eq!(plan.strips[source], (0, 0));
+        assert_eq!(plan.strips[monitor], (0, 0));
+        assert_eq!(plan.strips[direct], (0, look));
+        assert_eq!(plan.sends[sender].slots[0], look as u32);
+        // Everything that goes straight out waits for the Aux strip.
+        assert_eq!(plan.strips[sender], (0, look));
+        assert_eq!(total_latency(&p, SR), look);
+    }
+
+    #[test]
+    fn a_loop_of_buses_still_has_a_plan() {
+        let mut p = bare();
+        let a = p.add_track(TrackKind::Aux);
+        let b = p.add_track(TrackKind::Aux);
+        p.tracks[a].aux_bus = 1;
+        p.tracks[a].output = 2;
+        p.tracks[a].inserts = vec![limiter()];
+        p.tracks[b].aux_bus = 2;
+        p.tracks[b].output = 1;
+        p.tracks[b].inserts = vec![limiter()];
+        let look = FxKind::Limiter.latency_samples(SR);
+        let plan = pdc_plan(&p, SR);
+        assert!(plan
+            .strips
+            .iter()
+            .all(|s| s.0 <= 4 * look && s.1 <= 4 * look));
     }
 }

@@ -9,9 +9,11 @@
 //! under the notes is in `piano_lane`, the Time Handles in `piano_handles`.
 use crate::i18n::{tr, trf};
 use crate::model::{Note, Project, Track, TrackKind};
-use crate::note_edit::{self, GRIDS, MODES, ROOTS};
+use crate::note_edit::{self, MODES, ROOTS};
+use crate::note_select::{self, NoteCommand};
 use crate::piano_color::NoteColor;
 use crate::piano_extras::{self, PianoExtras};
+use crate::piano_quantize;
 use crate::tracks_area::{snap_step, snap_to, Snap};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, slider_h, BLUE, BTN_BG, TEXT, TEXT_DIM,
@@ -135,9 +137,13 @@ pub struct PianoView {
     scroll_x: f32,
     scroll_y: f32,
     pub selected: Vec<usize>,
-    grid: usize,
-    strength: f32,
-    swing: f32,
+    /// The Piano Roll was clicked last (Logic's key focus), so it takes the editing keys.
+    pub key_focus: bool,
+    /// An Edit menu command to run on the notes in the next frame.
+    pub command: Option<note_select::NoteCommand>,
+    /// Notes copied or cut here.
+    pub clipboard: Vec<Note>,
+    quantize: piano_quantize::Settings,
     scale_root: Option<u8>,
     scale_mode: usize,
     new_velocity: u8,
@@ -162,9 +168,10 @@ impl Default for PianoView {
             scroll_x: 0.0,
             scroll_y: 0.0,
             selected: Vec::new(),
-            grid: 3,
-            strength: 1.0,
-            swing: 0.0,
+            key_focus: false,
+            command: None,
+            clipboard: Vec::new(),
+            quantize: Default::default(),
             scale_root: None,
             scale_mode: 0,
             new_velocity: 100,
@@ -255,7 +262,7 @@ fn thumb_len(track: f32, view: f32, content: f32) -> f32 {
     }
 }
 
-fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
+pub(crate) fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("piano_roll", key))
 }
 
@@ -339,9 +346,9 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<
 }
 
 struct Actions {
-    delete: bool,
-    select_all: bool,
+    command: Option<NoteCommand>,
     quantize: bool,
+    make_groove: bool,
     scale: bool,
     /// Note Repeat at this rate.
     repeat: Option<f32>,
@@ -430,24 +437,8 @@ fn toolbar(
         ui.set_min_width(230.0);
         crate::widgets::undo_items(ui, act.can_undo, act.can_redo, &mut act.undo);
         ui.separator();
-        if ui
-            .add_enabled(
-                has_sel,
-                egui::Button::new(tr("Delete"))
-                    .shortcut_text(crate::keys::hint(ui.ctx(), "piano.delete")),
-            )
-            .clicked()
-        {
-            act.delete = true;
-            ui.close();
-        }
-        let sc = crate::keys::hint(ui.ctx(), "piano.select_all");
-        if ui
-            .add(egui::Button::new(tr("Select All")).shortcut_text(sc))
-            .clicked()
-        {
-            act.select_all = true;
-            ui.close();
+        if let Some(command) = note_select::edit_menu(ui, has_sel, !v.clipboard.is_empty()) {
+            act.command = Some(command);
         }
         ui.separator();
         if ui
@@ -483,6 +474,7 @@ fn toolbar(
             (tr("Legato"), Some(Preset::Legato)),
             (tr("Humanize…"), Some(Preset::Humanize)),
             (tr("Fixed Velocity…"), Some(Preset::FixedVelocity)),
+            (tr("Velocity Limiter…"), Some(Preset::VelocityLimiter)),
         ] {
             if ui.button(label).clicked() {
                 act.transform = Some(preset);
@@ -589,7 +581,7 @@ fn toolbar(
     );
 }
 
-fn small_q(ui: &Ui, g: &Painter, r: Rect, key: &str, enabled: bool) -> bool {
+pub(crate) fn small_q(ui: &Ui, g: &Painter, r: Rect, key: &str, enabled: bool) -> bool {
     let resp = enabled.then(|| ui.interact(r, id(("q", key)), Sense::click()));
     let hovered = resp.as_ref().is_some_and(|r| r.hovered());
     g.rect_filled(
@@ -665,7 +657,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let hovered = ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|pt| area.contains(pt));
-    s.piano_focus = hovered;
+    s.piano.key_focus |= crate::key_focus::pressed_in(ui, area);
+    s.piano_focus = hovered || s.piano.key_focus;
 
     let has_sel = !s.piano.selected.is_empty();
     let track = region.map(|(t, r)| {
@@ -674,9 +667,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         (&p.tracks[t], art)
     });
     let mut act = Actions {
-        delete: false,
-        select_all: false,
+        command: s.piano.command.take(),
         quantize: false,
+        make_groove: false,
         scale: false,
         repeat: None,
         articulation: None,
@@ -1263,10 +1256,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let notes = &mut p.tracks[ti].regions[ri].notes;
 
     // ---- Keyboard (only while the pointer is over the editor; the keys are in Key Commands)
-    if hovered && !ui.ctx().egui_wants_keyboard_input() {
+    if s.piano_focus && !ui.ctx().egui_wants_keyboard_input() {
         let take = |id| crate::keys::take(ui, id);
-        act.delete |= take("piano.delete");
-        act.select_all |= take("piano.select_all");
+        act.command = note_select::keys(ui).or(act.command);
         act.quantize |= take("piano.quantize");
         if take("piano.pencil") {
             v.tool = Tool::Pencil;
@@ -1290,9 +1282,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
             v.dirty = true;
         }
-    }
-    if act.select_all {
-        v.selected = (0..notes.len()).collect();
     }
 
     // ---- Inspector (left): quantize, scale quantize, velocity
@@ -1337,88 +1326,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     );
     y += 46.0;
 
-    gi.text(
-        pos2(ix, y),
-        Align2::LEFT_TOP,
-        tr("Time Quantize (classic)"),
-        FontId::proportional(11.5),
-        TEXT_DIM,
-    );
-    y += 18.0;
-    let grid_r = Rect::from_min_size(pos2(ix, y), vec2(iw - 38.0, 20.0));
-    let gresp = popup_button(ui, &gi, grid_r, id("grid_popup"), tr(GRIDS[v.grid].0));
-    egui::Popup::menu(&gresp).show(|ui| {
-        for (i, (label, _)) in GRIDS.iter().enumerate() {
-            if ui.selectable_label(v.grid == i, tr(label)).clicked() {
-                v.grid = i;
-                ui.close();
-            }
-        }
-    });
-    if small_q(
+    let asked = piano_quantize::show(
         ui,
         &gi,
-        Rect::from_min_size(pos2(ix + iw - 30.0, y), vec2(30.0, 20.0)),
-        "time",
-        true,
-    ) {
-        act.quantize = true;
-    }
-    y += 27.0;
-    for (label, key, value) in [
-        (tr("Strength"), "strength", &mut v.strength),
-        (tr("Swing"), "swing", &mut v.swing),
-    ] {
-        gi.text(
-            pos2(ix, y),
-            Align2::LEFT_TOP,
-            label,
-            FontId::proportional(11.5),
-            TEXT_DIM,
-        );
-        gi.text(
-            pos2(ix + iw, y),
-            Align2::RIGHT_TOP,
-            format!("{}", (*value * 100.0).round() as i32),
-            FontId::proportional(11.5),
-            TEXT,
-        );
-        y += 15.0;
-        let r = Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0));
-        if let Some(n) = slider_h(ui, &gi, r, id(key), *value, true) {
-            *value = n;
-        }
-        y += 18.0;
-    }
-    // Q-Flam, centred: left rolls a chord downwards, right upwards.
-    gi.text(
-        pos2(ix, y),
-        Align2::LEFT_TOP,
-        tr("Q-Flam"),
-        FontId::proportional(11.5),
-        TEXT_DIM,
+        (ix, iw),
+        &mut y,
+        &mut v.quantize,
+        &mut v.extras.flam_ticks,
+        &p.groove_templates,
     );
-    gi.text(
-        pos2(ix + iw, y),
-        Align2::RIGHT_TOP,
-        format!("{}", v.extras.flam_ticks.round() as i32),
-        FontId::proportional(11.5),
-        TEXT,
-    );
-    y += 15.0;
-    let most = piano_extras::MOST_FLAM;
-    let r = Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0));
-    if let Some(n) = slider_h(
-        ui,
-        &gi,
-        r,
-        id("flam"),
-        0.5 + v.extras.flam_ticks / most / 2.0,
-        true,
-    ) {
-        v.extras.flam_ticks = ((n - 0.5) * 2.0 * most / 5.0).round() * 5.0;
-    }
-    y += 26.0;
+    act.quantize |= asked.quantize;
+    act.make_groove = asked.make_groove;
+    y += 8.0;
     gi.line_segment(
         [
             pos2(insp.left() + 6.0, y - 8.0),
@@ -1572,13 +1491,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
 
     // ---- Apply toolbar/inspector actions
+    if act.make_groove {
+        s.status = Some(match crate::groove_quantize::make_from_region(p, ti, ri) {
+            Some(name) => trf("Groove template saved: {}", &[&name]),
+            None => tr("no hits found to quantize").into(),
+        });
+    }
+    let notes = &mut p.tracks[ti].regions[ri].notes;
     let targets: Vec<usize> = if v.selected.is_empty() {
         (0..notes.len()).collect()
     } else {
         v.selected.clone()
     };
     if act.quantize {
-        note_edit::quantize(notes, &targets, GRIDS[v.grid].1, v.strength, v.swing);
+        v.quantize.apply(notes, &targets, &p.groove_templates);
         piano_ops::flam(notes, &targets, v.extras.flam_beats());
         v.dirty = true;
     }
@@ -1600,15 +1526,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
         }
     }
-    if act.delete && !v.selected.is_empty() {
-        let mut sel = std::mem::take(&mut v.selected);
-        sel.sort_unstable_by(|a, b| b.cmp(a));
-        for i in sel {
-            if i < notes.len() {
-                notes.remove(i);
-            }
-        }
-        v.dirty = true;
+    if let Some(command) = act.command {
+        note_select::claim_clipboard(ui.ctx(), command);
+        let target = note_select::Target {
+            notes,
+            selected: &mut v.selected,
+            clipboard: &mut v.clipboard,
+            paste_at: (position.clamp(0.0, f64::from(len_beats))) as f32,
+            color: v.extras.color,
+        };
+        v.dirty |= note_select::run(command, target);
     }
 
     // ---- Draw keys, notes, ruler, playhead (after edits so they show immediately)

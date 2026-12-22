@@ -14,7 +14,7 @@ use crate::env::AdsrTimes;
 use crate::filter::OnePole;
 use crate::param::Settings;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument};
+use crate::{Clock, Instrument, NoteExpression};
 use router::{Frame, Mod};
 use voice::Voice;
 
@@ -141,9 +141,13 @@ impl Es2 {
             let v = &mut self.voices[i];
             v.pitch += (f32::from(v.note) - v.pitch) * coeff;
             self.frame.vector = router::vector_at(&self.s, v.age, v.vector_released);
-            let amounts = router::route(&self.s, v, &self.frame);
+            // The router hears this note's pressure, and its bend moves its pitch.
+            let mut frame = self.frame;
+            frame.bend_semis += v.expr.bend;
+            frame.pressure = (frame.pressure + v.expr.pressure).min(1.0);
+            let amounts = router::route(&self.s, v, &frame);
             self.post = (amounts[17], amounts[15]);
-            self.mods[i] = voice::prepare(&self.s, v, &self.frame, &amounts);
+            self.mods[i] = voice::prepare(&self.s, v, &frame, &amounts);
         }
     }
 
@@ -218,6 +222,17 @@ impl Instrument for Es2 {
                 self.release_voice(i);
             }
         }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.note == pitch && v.active())
+        {
+            v.expr = e;
+        }
+        self.countdown = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {

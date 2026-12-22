@@ -507,6 +507,7 @@ pub(crate) mod tests {
             bus: Some(1),
             level: 0.5,
             pre: false,
+            tap: Default::default(),
         }];
         (p, Scope::Track(t))
     }

@@ -286,6 +286,8 @@ pub struct SendSlot {
     pub level: f32,
     /// Pre-fader send (shown with the "eye" icon).
     pub pre: bool,
+    /// Post Fader instead of Post Pan, and Independent Pan.
+    pub tap: prowave_engine::SendTap,
 }
 
 /// Most sends in one channel strip.
@@ -718,6 +720,8 @@ pub struct TrackParams {
     pub follow_groove: bool,
     /// The MIDI channel (1..=16) live notes must come on to play this track (0: all).
     pub midi_in_channel: u8,
+    /// Delay: the track's MIDI plays this many milliseconds later, or earlier.
+    pub delay_ms: i16,
     /// The Flex mode new Flex edits on this track start with (none: chosen by the region).
     pub flex_mode: Option<prowave_engine::FlexMode>,
 }
@@ -732,6 +736,7 @@ impl Default for TrackParams {
             groove: false,
             follow_groove: false,
             midi_in_channel: 0,
+            delay_ms: 0,
             flex_mode: None,
         }
     }
@@ -1452,6 +1457,7 @@ impl Project {
                 bus,
                 level: 0.0,
                 pre: false,
+                tap: Default::default(),
             }];
         }
         Self {
@@ -3976,6 +3982,7 @@ mod stack_tests {
             bus: Some(top),
             level: 0.5,
             pre: false,
+            tap: Default::default(),
         });
         assert_eq!(p.free_bus(), Some(top - 1));
         // An output to the next one takes that too.

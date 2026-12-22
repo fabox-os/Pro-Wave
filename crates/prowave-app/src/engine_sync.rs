@@ -6,10 +6,11 @@ use crate::patches::synth_patch;
 #[cfg(test)]
 use crate::pdc::latency_of;
 use crate::pdc::pdc_plan;
+use crate::track_delay::Delay;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
-    NoteEvent, Pdc, Route, SendSpec, SfPlayer, Song, SynthPatch, TrackMix, MAX_MONITORS,
-    MAX_TRACKS,
+    NoteEvent, Pdc, Route, SendDelays, SendSpec, SfPlayer, Song, SynthPatch, TrackMix,
+    MAX_MONITORS, MAX_TRACKS,
 };
 
 /// The player for a track's SoundFont preset. The file's first preset plays if it has none
@@ -39,6 +40,9 @@ mod hosted;
 mod kit;
 
 use forget::Playing;
+
+/// The delay compensation a track was last given: (before, after) and its send delays.
+type PdcSent = ((usize, usize), SendDelays);
 
 /// Mirrors what the engine has accepted. Each field changes only when `Engine::send`
 /// returns `true`, so a command rejected because the queue was full is retried on the next
@@ -98,7 +102,7 @@ pub struct EngineSync {
     irs: std::collections::HashMap<(usize, usize), IrJob>,
     routes: Vec<Route>,
     /// The compensation delays the engine has, by track.
-    pdc: Vec<(usize, usize)>,
+    pdc: Vec<PdcSent>,
     /// The Stereo Pan widths the engine has, by track.
     stereo: Vec<Option<f32>>,
     automation: Vec<AutoLane>,
@@ -237,6 +241,7 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
                     bus,
                     level: s.level,
                     pre: s.pre,
+                    tap: s.tap,
                 };
             }
         }
@@ -385,12 +390,18 @@ fn mixes(p: &Project) -> Vec<Mix> {
 /// Notes of one MIDI region as the engine should play them, with the Region Inspector
 /// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
 /// velocity limits) applied non-destructively, as Logic does on playback.
-pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Vec<NoteEvent> {
+pub(crate) fn region_notes(
+    t: &Track,
+    r: &Region,
+    origin: f64,
+    track: u16,
+    grooves: &[crate::groove::Saved],
+) -> Vec<NoteEvent> {
     // An Aria track's notes are sung (its regions' sound plays); they are not played.
     if t.kind == TrackKind::Aria {
         return Vec::new();
     }
-    region_notes_with_source(t, r, origin, track)
+    region_notes_with_source(t, r, origin, track, grooves)
         .map(|(event, _)| event)
         .collect()
 }
@@ -401,9 +412,10 @@ pub(crate) fn region_notes_with_source(
     r: &Region,
     origin: f64,
     track: u16,
+    grooves: &[crate::groove::Saved],
 ) -> impl Iterator<Item = (NoteEvent, crate::model::Note)> {
     let (rp, tp) = (r.params, t.params);
-    let played = rp.midi.play(&r.notes, rp.quantize);
+    let played = rp.midi.play(&r.notes, rp.quantize, grooves);
     played.into_iter().filter_map(move |n| {
         let start = n.start;
         let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
@@ -474,15 +486,14 @@ fn audio_repeats(p: &Project) -> Vec<(u16, &Track, &Region, f64, prowave_engine:
     out
 }
 
-/// The controller changes external and software instruments get: those recorded in the regions
-/// of External MIDI tracks and of tracks with a software instrument (the sustain pedal among
-/// them), at their place on the timeline.
+/// The controller changes every track with MIDI regions gets (the sustain pedal among them), at
+/// their place on the timeline.
 fn song_controls(p: &Project) -> Vec<ControlEvent> {
     p.tracks
         .iter()
         .enumerate()
         .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
-        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi || t.synth.is_some())
+        .filter(|(_, _, t)| t.kind != TrackKind::Audio)
         .flat_map(|(ti, track, t)| {
             let mut out = Vec::new();
             // Where any region names a channel, each region starts on channel 1 unless it says
@@ -509,7 +520,7 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                         value: 0,
                     });
                 }
-                crate::midi_setups::region_controls(t, r, origin, track, &mut out);
+                crate::midi_setups::region_controls(r, origin, track, &mut out);
             }
             // Articulation IDs and MPE channels, ahead of the notes they are for.
             crate::midi_setups::note_setups(p, ti, track, t, &mut out);
@@ -524,6 +535,9 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                         value: u16::from(m.value),
                     }),
             );
+            if let Some(delay) = Delay::of(p, t) {
+                delay.controls(&mut out);
+            }
             out
         })
         .collect()
@@ -553,12 +567,13 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
                 .enumerate()
                 .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
                 .flat_map(|(_, r)| {
-                    let mut notes = region_notes(t, r, p.region_start_beats(r), track);
+                    let mut notes =
+                        region_notes(t, r, p.region_start_beats(r), track, &p.groove_templates);
                     clip_length(p, r, &mut notes);
                     // The repeats of a looped region; the last one stops where the loop ends.
                     for (origin, play) in p.loop_repeats(r) {
                         notes.extend(
-                            region_notes(t, r, origin, track)
+                            region_notes(t, r, origin, track, &p.groove_templates)
                                 .into_iter()
                                 .filter(|n| n.start_beat < origin + play - 1e-9),
                         );
@@ -574,10 +589,12 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
             }
             // The track's MIDI FX change what it plays.
             if t.midi_fx.iter().any(|s| s.on) {
-                crate::midi_fx::apply(&t.midi_fx, notes)
-            } else {
-                notes
+                notes = crate::midi_fx::apply(&t.midi_fx, notes);
             }
+            if let Some(delay) = Delay::of(p, t) {
+                delay.notes(&mut notes);
+            }
+            notes
         })
         .collect()
 }
@@ -1196,30 +1213,21 @@ impl EngineSync {
         }
         // Delay compensation follows the effects (a limiter looks ahead).
         let plan = pdc_plan(p, sr);
-        self.pdc.resize(n, (0, 0));
-        for (i, want) in plan.iter().copied().enumerate().take(n) {
+        self.pdc.resize(n, PdcSent::default());
+        // Tracks that are gone have no compensation either.
+        let mut wanted = plan.strips.into_iter().zip(plan.sends);
+        for i in 0..n {
+            let want = wanted.next().unwrap_or_default();
             if self.pdc[i] != want {
+                let ((before, after), ref sends) = want;
                 let cmd = Command::SetPdc {
                     track: i as u16,
-                    pdc: Box::new(Pdc::new(want.0, want.1)),
+                    pdc: Box::new(Pdc::new(before, after).with_sends(sends)),
                 };
                 if !self.send(cmd) {
                     return;
                 }
                 self.pdc[i] = want;
-            }
-        }
-        // Tracks that are gone have no compensation either.
-        for i in plan.len()..n {
-            if self.pdc[i] != (0, 0) {
-                let cmd = Command::SetPdc {
-                    track: i as u16,
-                    pdc: Box::new(Pdc::default()),
-                };
-                if !self.send(cmd) {
-                    return;
-                }
-                self.pdc[i] = (0, 0);
             }
         }
         self.run_ir_jobs(sr);
@@ -1927,11 +1935,13 @@ mod tests {
                 bus: Some(2),
                 level: 0.5,
                 pre: true,
+                tap: Default::default(),
             },
             SendSlot {
                 bus: None,
                 level: 0.9,
                 pre: false,
+                tap: Default::default(),
             },
         ];
         // Aux strips take Bus 1, Bus 2... in order, and do not send themselves.
@@ -2004,7 +2014,7 @@ mod tests {
             latency_of(&p.tracks[keys], sr),
             prowave_engine::PLUGIN_BLOCK
         );
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(plan[keys], (0, 0));
         assert_eq!(plan[audio], (prowave_engine::PLUGIN_BLOCK, 0));
     }
@@ -2020,11 +2030,11 @@ mod tests {
         let aux = p.add_track(TrackKind::Aux);
         let vca = p.add_track(TrackKind::Vca);
         // Nothing looks ahead: nothing is delayed.
-        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
+        assert!(pdc_plan(&p, sr).strips.iter().all(|d| *d == (0, 0)));
         let look = FxKind::Limiter.latency_samples(sr);
         assert!(look > 0);
         p.tracks[a].inserts = vec![Insert::new(FxKind::Limiter)];
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(latency_of(&p.tracks[a], sr), look);
         // The limiter's own strip is the latest: the others wait for it before their sends
         // and faders; none of them needs more after.
@@ -2034,19 +2044,19 @@ mod tests {
         assert_eq!(plan[vca], (0, 0), "a VCA has no sound");
         // A bypassed limiter delays nothing.
         p.tracks[a].inserts[0].bypass = true;
-        assert!(pdc_plan(&p, sr).iter().all(|d| *d == (0, 0)));
+        assert!(pdc_plan(&p, sr).strips.iter().all(|d| *d == (0, 0)));
         p.tracks[a].inserts[0].bypass = false;
         // A limiter on an Aux strip: every other strip is delayed after its fader, by as much
         // as the Aux strip is late; the Aux strip itself needs nothing.
         p.tracks[aux].inserts = vec![Insert::new(FxKind::Limiter)];
-        let plan = pdc_plan(&p, sr);
+        let plan = pdc_plan(&p, sr).strips;
         assert_eq!(plan[aux], (0, 0));
         assert_eq!(plan[b], (look, look));
         assert_eq!(plan[a], (0, look));
         // Two limiters in a row add up.
         p.tracks[b].inserts = vec![Insert::new(FxKind::Limiter), Insert::new(FxKind::Limiter)];
         assert_eq!(latency_of(&p.tracks[b], sr), 2 * look);
-        assert_eq!(pdc_plan(&p, sr)[a].0, look);
+        assert_eq!(pdc_plan(&p, sr).strips[a].0, look);
     }
 
     #[test]
@@ -2060,7 +2070,7 @@ mod tests {
             ..RegionParams::default()
         };
         t.params.transpose = -2;
-        let out = region_notes(&t, &t.regions[0], 4.0, 3);
+        let out = region_notes(&t, &t.regions[0], 4.0, 3, &[]);
         assert_eq!(out.len(), 1);
         assert!(
             (out[0].start_beat - 5.0).abs() < 1e-6,
@@ -2079,7 +2089,7 @@ mod tests {
         ]);
         t.params.key_limit = (48, 72);
         t.params.vel_limit = (30, 127);
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
+        let out = region_notes(&t, &t.regions[0], 0.0, 0, &[]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].pitch, 60);
         assert!((out[0].start_beat - 1.0).abs() < 1e-6);
@@ -2090,7 +2100,7 @@ mod tests {
         let mut t = track(vec![note(0.0, 120, 120), note(1.0, 60, 120)]);
         t.regions[0].params.transpose = 12;
         t.regions[0].params.velocity = 50;
-        let out = region_notes(&t, &t.regions[0], 0.0, 0);
+        let out = region_notes(&t, &t.regions[0], 0.0, 0, &[]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].pitch, out[0].vel), (72, 127));
     }
@@ -2162,7 +2172,7 @@ mod tests {
     }
 
     #[test]
-    fn external_tracks_send_the_controllers_recorded_in_their_regions() {
+    fn every_midi_track_sends_the_controllers_recorded_in_its_regions() {
         use crate::model::{Control, TrackKind};
         let mut p = Project::demo();
         let ext = p.add_track(TrackKind::ExternalMidi);
@@ -2202,15 +2212,25 @@ mod tests {
             });
         }
         let c = song_controls(&p);
-        assert_eq!(c.len(), 3, "only the External MIDI track: {c:?}");
-        assert!(c.iter().all(|e| e.track == ext as u16));
+        assert_eq!(
+            c.len(),
+            6,
+            "the external and the built-in synth track: {c:?}"
+        );
         // Bar 3 starts at beat 8.
-        let mut beats: Vec<f64> = c.iter().map(|e| e.beat).collect();
+        let mut beats: Vec<f64> = c
+            .iter()
+            .filter(|e| e.track == ext as u16)
+            .map(|e| e.beat)
+            .collect();
         beats.sort_by(f64::total_cmp);
         assert_eq!(beats, [8.5, 9.0, 10.0]);
         assert!(c.iter().all(|e| e.value <= 127), "wild values are repaired");
         p.tracks[ext].regions[0].params.mute = true;
-        assert!(song_controls(&p).is_empty(), "a muted region sends nothing");
+        assert!(
+            song_controls(&p).iter().all(|e| e.track != ext as u16),
+            "a muted region sends nothing"
+        );
     }
 
     #[test]

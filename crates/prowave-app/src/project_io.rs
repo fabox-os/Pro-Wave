@@ -256,6 +256,11 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
                     0.0
                 },
                 pre: s.pre,
+                tap: prowave_engine::SendTap {
+                    before_pan: s.post_fader,
+                    pan: s.pan,
+                }
+                .sanitized(),
             })
         })
         .take(crate::model::MAX_SENDS)
@@ -270,6 +275,7 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
                     0.0
                 },
                 pre: t.send_pre,
+                tap: Default::default(),
             });
         }
     }
@@ -452,6 +458,8 @@ fn doc_of(
                         bus: s.bus?,
                         level: s.level,
                         pre: s.pre,
+                        post_fader: s.tap.before_pan,
+                        pan: s.tap.pan,
                     })
                 })
                 .collect(),
@@ -499,6 +507,7 @@ fn doc_of(
             midi_port: t.midi_port.clone(),
             midi_in_port: t.midi_in_port.clone(),
             midi_in_channel: t.params.midi_in_channel,
+            delay_ms: t.params.delay_ms,
             flex_mode: t.params.flex_mode.map(|m| m.name().to_string()),
             midi_channel: t.midi_channel,
             stereo_width: t.stereo_width,
@@ -1101,6 +1110,9 @@ fn project_of(
                 } else {
                     0
                 },
+                delay_ms: t
+                    .delay_ms
+                    .clamp(-crate::track_delay::MAX_MS, crate::track_delay::MAX_MS),
                 flex_mode: prowave_engine::FlexMode::ALL
                     .into_iter()
                     .find(|m| Some(m.name()) == t.flex_mode.as_deref()),
@@ -2430,11 +2442,13 @@ pub(crate) mod tests {
                 bus: Some(2),
                 level: 0.6,
                 pre: true,
+                tap: Default::default(),
             },
             SendSlot {
                 bus: Some(5),
                 level: 0.2,
                 pre: false,
+                tap: Default::default(),
             },
         ];
         p.tracks[1].auto.mode = AutoMode::Touch;
@@ -2559,6 +2573,8 @@ pub(crate) mod tests {
                 bus: k as u16,
                 level: 9.0,
                 pre: false,
+                post_fader: false,
+                pan: Some(9.0),
             })
             .collect();
         doc.tracks[1].auto_mode = "Nonsense".into();

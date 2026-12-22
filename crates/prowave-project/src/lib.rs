@@ -183,6 +183,11 @@ pub struct RegionMidiDoc {
     pub gate: u16,
     pub clip_length: bool,
     pub score: bool,
+    /// The groove template (its place in the project's list) the region is quantized to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groove: Option<u16>,
+    pub q_velocity: i8,
+    pub q_length: i8,
 }
 
 impl Default for RegionMidiDoc {
@@ -196,6 +201,9 @@ impl Default for RegionMidiDoc {
             gate: 100,
             clip_length: false,
             score: true,
+            groove: None,
+            q_velocity: 0,
+            q_length: 0,
         }
     }
 }
@@ -325,6 +333,11 @@ impl Default for NoteShapeDoc {
 pub struct GrooveDoc {
     pub name: String,
     pub slots: Vec<f64>,
+    /// Velocity and length (beats) at each sixteenth; 0 where there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vels: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lens: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -482,6 +495,9 @@ pub struct TrackDoc {
     pub midi_in_port: Option<String>,
     /// The channel live notes must come on (0: all).
     pub midi_in_channel: u8,
+    /// The track's Delay in milliseconds (MIDI tracks).
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pub delay_ms: i16,
     /// The track's Flex mode, by its name (none: chosen by each region).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flex_mode: Option<String>,
@@ -685,12 +701,22 @@ impl Default for GroupDoc {
 }
 
 /// One send of a channel strip.
+fn is_zero_i16(v: &i16) -> bool {
+    *v == 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct SendDoc {
     pub bus: u16,
     pub level: f32,
     pub pre: bool,
+    /// Logic's Post Fader: after the fader but before the pan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub post_fader: bool,
+    /// Logic's Independent Pan: the send's own position, -1..=1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f32>,
 }
 
 /// One MIDI FX of a track: its kind ("transposer", "velocity", "scale", "chord", "repeater",
@@ -755,6 +781,7 @@ impl Default for TrackDoc {
             midi_port: None,
             midi_in_port: None,
             midi_in_channel: 0,
+            delay_ms: 0,
             flex_mode: None,
             midi_channel: 1,
             stereo_width: None,

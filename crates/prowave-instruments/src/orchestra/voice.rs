@@ -2,6 +2,7 @@
 //! vibrato, with the articulation that shapes it.
 use crate::dsp::{note_hz, pulse, saw, sine, wrap, Noise};
 use crate::env::{Adsr, AdsrTimes};
+use crate::expression::NoteExpression;
 use crate::filter::{Svf, SvfCoefs};
 
 pub const MAX_PLAYERS: usize = 8;
@@ -89,6 +90,7 @@ pub struct Voice {
     coefs: SvfCoefs,
     dt: [f32; MAX_PLAYERS],
     swell: f32,
+    pub expr: NoteExpression,
 }
 
 impl Voice {
@@ -106,6 +108,7 @@ impl Voice {
         self.note = note;
         self.velocity = velocity;
         self.play = play;
+        self.expr = NoteExpression::default();
         self.released = 0.0;
     }
 
@@ -121,7 +124,7 @@ impl Voice {
         let glide = if self.play == Play::Legato { 0.12 } else { 1.0 };
         self.pitch += (f32::from(self.note) - self.pitch) * glide;
         let fade_in = (self.age / 0.4).min(1.0);
-        let mut bend = e.bend;
+        let mut bend = e.bend + self.expr.bend;
         if self.play == Play::Fall && self.released > 0.0 {
             bend -= ((self.age - self.released) * 14.0).min(7.0);
         }
@@ -143,12 +146,13 @@ impl Voice {
         }
         let hz = note_hz(self.pitch, e.tuning);
         let loud = self.velocity * e.expression;
+        let brightness = (e.brightness + self.expr.timbre * 0.5).clamp(0.0, 1.0);
         let cutoff = if e.horns {
             // Brass gets brighter as it gets louder.
             let swell = self.env.level * (0.35 + 0.65 * loud);
-            hz * 1.2 + 200.0 + 10_000.0 * swell * swell * swell * (0.3 + e.brightness)
+            hz * 1.2 + 200.0 + 10_000.0 * swell * swell * swell * (0.3 + brightness)
         } else {
-            let base = 1_000.0 + 7_000.0 * e.brightness * (0.5 + 0.5 * loud);
+            let base = 1_000.0 + 7_000.0 * brightness * (0.5 + 0.5 * loud);
             if self.play == Play::Pizzicato {
                 hz * 2.0 + base * (-self.age * 9.0).exp()
             } else {
@@ -196,7 +200,7 @@ impl Voice {
                 Play::Tremolo => 0.06,
                 _ => 0.015 + 0.08 * burst,
             };
-        let mut gain = env * self.velocity.max(0.05) * e.expression * self.swell;
+        let mut gain = env * self.velocity.max(0.05) * e.expression * self.swell * self.expr.gain();
         if self.play == Play::Tremolo {
             // The bow goes back and forth.
             gain *= 0.55 + 0.45 * sine(wrap(self.age * 11.0)).abs();

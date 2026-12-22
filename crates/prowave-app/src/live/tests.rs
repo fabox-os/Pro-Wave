@@ -252,7 +252,7 @@ fn a_cells_notes_are_what_the_track_would_play() {
     p.tracks[t].params.transpose = 12;
     let mut loop_cell = loop_of_notes(Mode::StartStop);
     loop_cell.region.params.velocity = 10;
-    let notes = clips::notes(&p.tracks[t], &loop_cell);
+    let notes = clips::notes(&p.tracks[t], &loop_cell, &[]);
     let heard: Vec<(f64, u8, u8)> = notes.iter().map(|n| (n.start, n.pitch, n.vel)).collect();
     assert_eq!(heard, [(0.0, 72, 100), (1.0, 74, 100), (3.0, 77, 100)]);
 }

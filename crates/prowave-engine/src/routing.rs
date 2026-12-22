@@ -19,6 +19,32 @@ pub struct SendSpec {
     pub level: f32,
     /// Taken before the fader and pan (the eye in Logic) instead of after.
     pub pre: bool,
+    pub tap: SendTap,
+}
+
+/// Where a send is panned, and how much of the strip's pan it follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SendTap {
+    /// Logic's Post Fader: after the fader but before the strip's pan. Otherwise a send that
+    /// is not pre-fader is after both (Post Pan).
+    pub before_pan: bool,
+    /// Logic's Independent Pan: the send's own position, -1 (left) to 1 (right), in place of
+    /// the strip's pan.
+    pub pan: Option<f32>,
+}
+
+impl SendTap {
+    /// The same with the position in range; one that is no number is the centre.
+    pub fn sanitized(mut self) -> Self {
+        self.pan = self.pan.map(|p| {
+            if p.is_finite() {
+                p.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        self
+    }
 }
 
 /// Linear gain of a send knob at `level` (0..=1): silent at 0, about -6 dB at one half,
@@ -77,6 +103,7 @@ impl Route {
             } else {
                 0.0
             };
+            s.tap = s.tap.sanitized();
         }
         self
     }
@@ -310,11 +337,13 @@ mod tests {
             bus: MAX_BUSES as u16 + 1,
             level: f32::NAN,
             pre: true,
+            tap: SendTap::default(),
         };
         sends[1] = SendSpec {
             bus: 3,
             level: 5.0,
             pre: false,
+            tap: SendTap::default(),
         };
         let r = Route {
             bus_in: 2000,

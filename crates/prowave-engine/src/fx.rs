@@ -21,6 +21,7 @@ use crate::vortex_pulse::VortexState;
 use crate::whitecap::WhitecapState;
 use std::f32::consts::{PI, TAU};
 
+use crate::key_delay::KeyDelay;
 pub(crate) use prowave_fx::dsp::{Biquad, Line, Shape};
 pub use prowave_fx::ParamInfo;
 use prowave_fx::{p, pl, Processor};
@@ -920,6 +921,8 @@ pub struct Fx {
     base: [f32; MAX_FX_PARAMS],
     bypass: bool,
     state: State,
+    /// Makes the side chain wait for the signal (see `key_delay.rs`).
+    pub(crate) key_delay: KeyDelay,
 }
 
 impl Fx {
@@ -1009,6 +1012,9 @@ impl Fx {
             base: kind.defaults(),
             bypass,
             state,
+            key_delay: KeyDelay::new(
+                kind == FxKind::Gate || kind.ext().and_then(prowave_fx::Kind::key_param).is_some(),
+            ),
         };
         fx.set(params, bypass);
         fx
@@ -1236,6 +1242,7 @@ impl Fx {
         if self.bypass {
             return (l, r);
         }
+        let key = key.map(|k| self.key_delay.through(k));
         let pr = self.params;
         let sr = self.sr;
         let (ol, or) = match &mut self.state {
@@ -1601,6 +1608,11 @@ impl Chain {
         (l, r)
     }
 
+    /// Whether an effect in the chain listens to a bus.
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.fx.iter().any(|f| !f.bypass && f.key_bus().is_some())
+    }
+
     /// [`Self::process_keyed`] that also reports what effect `slot` heard: its input, and its
     /// side chain or, without one, its output, each summed to mono.
     pub fn process_tapped(
@@ -1684,6 +1696,8 @@ pub struct Pdc {
     after: [Line; 2],
     before_len: usize,
     after_len: usize,
+    /// The delays of the paths into the buses (see `send_pdc.rs`).
+    pub(crate) sends: Option<Box<crate::send_pdc::SendLines>>,
 }
 
 impl Pdc {
@@ -1695,6 +1709,7 @@ impl Pdc {
             after: [Line::new(after), Line::new(after)],
             before_len: before,
             after_len: after,
+            sends: None,
         }
     }
 

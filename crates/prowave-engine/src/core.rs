@@ -15,7 +15,7 @@ use crate::pan::pan_gains;
 use crate::routing::AutoPoint;
 #[cfg(test)]
 use crate::routing::SendSpec;
-use crate::routing::{send_gain, AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
+use crate::routing::{AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -35,7 +35,14 @@ const MAX_VOICES: usize = 48;
 const AUTO_BLOCK: u32 = 32;
 
 mod auto_play;
+mod expression;
+#[cfg(test)]
+mod expression_tests;
 mod latency;
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod send_pdc_tests;
+mod sends;
 
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -459,17 +466,18 @@ pub enum Command {
     NoteOff {
         pitch: u8,
     },
-    /// Releases a live pitch only on its instrument track, like Logic's per-track MIDI
-    /// routing. Other tracks and timeline notes are unaffected; unknown tracks are ignored.
-    /// A controller played live on `track` (computer keyboard, a bend or modulation control): a
-    /// controller `number` 0-127 with a 7-bit `value`, or [`crate::PITCH_BEND_CONTROL`] with a
-    /// 14-bit one. It reaches an external instrument as MIDI and a SoundFont instrument as the
-    /// same message; the other instruments ignore it.
+    /// A controller played live on `track` (a keyboard's wheel or pedal, a bend or modulation
+    /// control): a controller `number` 0-127 with a 7-bit `value`, channel pressure, or
+    /// [`crate::PITCH_BEND_CONTROL`] with a 14-bit one. It reaches an external instrument as
+    /// MIDI and an instrument in the engine as the same message. The channel announcements of
+    /// `prowave_instruments` make a note or a controller one note's (MPE).
     LiveControl {
         track: u16,
         number: u8,
         value: u16,
     },
+    /// Releases a live pitch only on its instrument track, like Logic's per-track MIDI
+    /// routing. Other tracks and timeline notes are unaffected; unknown tracks are ignored.
     NoteOffTrack {
         pitch: u8,
         track: u16,
@@ -891,6 +899,13 @@ struct Voice {
     /// Envelope increments per sample for the attack and decay stages (fixed per note).
     attack_step: f32,
     decay_step: f32,
+    /// The MPE member channel of the note (0: the track's own).
+    chan: u8,
+    /// The key of a live note is up; the sustain pedal may still hold it.
+    lifted: bool,
+    /// What the wheels and the note's expression do to the level and the filter.
+    ctl_gain: f32,
+    own_filter: bool,
 }
 
 /// Modulation (vibrato, pitch drop, filter envelope) is recomputed every `CTRL_BLOCK` samples
@@ -915,6 +930,8 @@ struct SfNote {
     live_left: u32,
     /// The note's `NoteOff` was sent (or it must end at the next frame).
     released: bool,
+    /// The MPE member channel of the note (0: the track's own).
+    chan: u8,
 }
 
 /// The app's halves of the queues a core publishes to.
@@ -960,6 +977,8 @@ pub struct EngineCore {
     /// the one for the next controller.
     ext_note_chan: Vec<[u8; 128]>,
     ext_control_chan: Vec<u8>,
+    /// Wheels and per-note expression of the tracks that play inside the engine.
+    expression: expression::Expression,
     beat: f64,
     start_beat: f64,
     playing: bool,
@@ -1157,6 +1176,7 @@ impl EngineCore {
             ext_sustain: vec![false; MAX_TRACKS],
             ext_note_chan: vec![[0; 128]; MAX_TRACKS],
             ext_control_chan: vec![0; MAX_TRACKS],
+            expression: expression::Expression::new(),
             beat: 0.0,
             start_beat: 0.0,
             playing: false,
@@ -1451,10 +1471,7 @@ impl EngineCore {
             .copied()
             .unwrap_or(false)
         {
-            // The Sampler and Pro Wave's instruments take the timeline's controllers.
-            if let Some(Some(player)) = self.sf.get_mut(c.track as usize) {
-                player.song_control(c.number, c.value);
-            }
+            self.internal_control(c, true);
             return;
         }
         use prowave_instruments::{
@@ -1523,6 +1540,7 @@ impl EngineCore {
     /// Silences timeline voices (seek, pause). Live notes keep playing until `NoteOff`.
     fn kill_voices(&mut self) {
         self.release_ext_sustain();
+        self.expression.reset_song();
         for &t in &self.sf_tracks {
             if let Some(Some(player)) = self.sf.get_mut(t as usize) {
                 player.release_song_pedal();
@@ -1712,41 +1730,35 @@ impl EngineCore {
         }
         // The effects work in 32 bits.
         let (mut xl, mut xr) = (xl as f32, xr as f32);
+        // With a side chain, the strip waits ahead of its effects, so that they hear it at
+        // the time of the buses they listen to.
+        let keyed = self.chains[t].as_ref().is_some_and(|c| c.has_side_chain());
+        if keyed {
+            if let Some(pdc) = self.pdc[t].as_mut() {
+                (xl, xr) = pdc.delay_before(xl, xr);
+            }
+        }
         if let Some(chain) = self.chains[t].as_mut() {
             let tap = self.fx_tap.as_deref_mut().filter(|a| a.track as usize == t);
             (xl, xr) = run_chain(chain, tap, (xl, xr), &self.key_l, &self.key_r);
         }
-        if let Some(pdc) = self.pdc[t].as_mut() {
+        if let Some(pdc) = self.pdc[t].as_mut().filter(|_| !keyed) {
             (xl, xr) = pdc.delay_before(xl, xr);
         }
         self.pre_pk_l[t] = self.pre_pk_l[t].max(xl.abs());
         self.pre_pk_r[t] = self.pre_pk_r[t].max(xr.abs());
         let (xl, xr) = (xl as f64, xr as f64);
-        if audible && route.bus_in == 0 {
-            for (slot, s) in route.sends.iter().enumerate() {
-                if s.bus > 0 && s.pre {
-                    let level = self.auto_send[t][slot].unwrap_or(s.level);
-                    let g = send_gain(level) as f64;
-                    self.bus_l[s.bus as usize - 1] += xl * g;
-                    self.bus_r[s.bus as usize - 1] += xr * g;
-                }
-            }
+        if route.bus_in == 0 {
+            self.run_sends(t, &route.sends, true, audible, (xl, xr), (xl, xr));
         }
         let (yl, yr) = (
             xl * self.track_gain_l[t] as f64 + xr * self.track_gain_rl[t] as f64,
             xr * self.track_gain_r[t] as f64 + xl * self.track_gain_lr[t] as f64,
         );
+        if route.bus_in == 0 {
+            self.run_sends(t, &route.sends, false, audible, (xl, xr), (yl, yr));
+        }
         if audible {
-            if route.bus_in == 0 {
-                for (slot, s) in route.sends.iter().enumerate() {
-                    if s.bus > 0 && !s.pre {
-                        let level = self.auto_send[t][slot].unwrap_or(s.level);
-                        let g = send_gain(level) as f64;
-                        self.bus_l[s.bus as usize - 1] += yl * g;
-                        self.bus_r[s.bus as usize - 1] += yr * g;
-                    }
-                }
-            }
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
         }
@@ -2019,21 +2031,22 @@ impl EngineCore {
                     number,
                     value,
                 } => {
+                    // The pitch bend is event number 128 on the timeline too.
+                    let c = ControlEvent {
+                        beat: 0.0,
+                        track,
+                        number,
+                        value,
+                    };
                     if self
                         .track_external
                         .get(track as usize)
                         .copied()
                         .unwrap_or(false)
                     {
-                        // The pitch bend is event number 128 on the timeline too.
-                        self.send_control(ControlEvent {
-                            beat: 0.0,
-                            track,
-                            number,
-                            value,
-                        });
-                    } else if let Some(Some(player)) = self.sf.get_mut(track as usize) {
-                        player.control(number, value);
+                        self.send_control(c);
+                    } else {
+                        self.internal_control(c, false);
                     }
                 }
                 Command::SetTrackExternal { track, external } => {
@@ -2329,6 +2342,7 @@ impl EngineCore {
             .position(|v| !v.active)
             .unwrap_or_default();
         let track = n.track.min(MAX_TRACKS as u16 - 1);
+        let chan = self.take_note_channel(track, n.pitch);
         let mut patch = self.track_patch[track as usize];
         let mut base_hz = midi_hz(n.pitch, self.tuning_hz);
         if patch.kit != Kit::None {
@@ -2385,6 +2399,10 @@ impl EngineCore {
             filter_damping: Svf::damping(patch.resonance),
             attack_step: 1.0 / (patch.attack.max(0.001) * self.sr),
             decay_step: (1.0 - patch.sustain).max(0.0) / (patch.decay.max(0.001) * self.sr),
+            chan,
+            lifted: false,
+            ctl_gain: 1.0,
+            own_filter: false,
         };
         idx
     }
@@ -2441,7 +2459,8 @@ impl EngineCore {
         for v in self.voices.iter_mut().filter(|v| {
             v.active && v.live && v.pitch == pitch && track.is_none_or(|t| v.track == t)
         }) {
-            v.releasing = true;
+            v.lifted = true;
+            v.releasing = !self.expression.wheels(v.track).pedal;
         }
         for n in self.sf_notes.iter_mut().filter(|n| {
             n.active && n.live && n.pitch == pitch && track.is_none_or(|t| n.track == t)
@@ -2456,8 +2475,13 @@ impl EngineCore {
         let Some(slot) = self.sf_notes.iter().position(|n| !n.active) else {
             return;
         };
+        let chan = self.take_note_channel(track, pitch);
         if let Some(Some(player)) = self.sf.get_mut(track as usize) {
-            player.note_on(pitch, vel);
+            if chan == 0 {
+                player.note_on(pitch, vel);
+            } else {
+                player.note_on_member(pitch, vel, chan, self.expression.of(track, chan));
+            }
         }
         self.sf_notes[slot] = SfNote {
             active: true,
@@ -2467,6 +2491,7 @@ impl EngineCore {
             live,
             live_left: (4.0 * self.sr) as u32,
             released: false,
+            chan,
         };
     }
 
@@ -2483,7 +2508,7 @@ impl EngineCore {
             if due {
                 n.active = false;
                 if let Some(Some(player)) = self.sf.get_mut(n.track as usize) {
-                    player.note_off(n.pitch);
+                    player.note_off_member(n.pitch, n.chan);
                 }
             }
         }
@@ -2515,21 +2540,30 @@ impl EngineCore {
             };
             player.clock(&clock);
             let (x, y) = player.render();
-            if self.track_audible[t] {
+            let audible = self.track_audible[t];
+            if audible {
                 self.in_l[t] += finite_or_zero(x) as f64;
                 self.in_r[t] += finite_or_zero(y) as f64;
                 if !self.touched[t] {
                     self.touched[t] = true;
                     self.dirty.push(t as u16);
                 }
-                // A Drum Machine's pads send to the buses from their own strips. Buses above
-                // the highest one a strip uses are never read (or cleared).
-                for (bus, l, r) in player.pad_sends() {
-                    let bus = usize::from(bus);
-                    if bus > 0 && bus <= self.bus_top {
-                        self.bus_l[bus - 1] += finite_or_zero(l) as f64;
-                        self.bus_r[bus - 1] += finite_or_zero(r) as f64;
-                    }
+            }
+            // A Drum Machine's pads send to the buses from their own strips. Buses above the
+            // highest one a strip uses are never read (or cleared).
+            for (bus, l, r) in player.pad_sends() {
+                let mut x = if audible {
+                    (finite_or_zero(l), finite_or_zero(r))
+                } else {
+                    (0.0, 0.0)
+                };
+                if let Some(pdc) = self.pdc[t].as_mut() {
+                    x = pdc.delay_pad(bus, x.0, x.1);
+                }
+                let bus = usize::from(bus);
+                if bus > 0 && bus <= self.bus_top {
+                    self.bus_l[bus - 1] += f64::from(x.0);
+                    self.bus_r[bus - 1] += f64::from(x.1);
                 }
             }
         }
@@ -2622,12 +2656,13 @@ impl EngineCore {
                 self.sf_release_due();
             }
             for v in self.voices.iter_mut().filter(|v| v.active) {
+                let wheels = self.expression.wheels(v.track);
                 if v.live {
                     v.live_left = v.live_left.saturating_sub(1);
-                    if v.live_left == 0 {
+                    if v.live_left == 0 || (v.lifted && !wheels.pedal) {
                         v.releasing = true;
                     }
-                } else if self.beat >= v.end_beat || !self.playing {
+                } else if (self.beat >= v.end_beat && !wheels.pedal) || !self.playing {
                     v.releasing = true;
                 }
                 let sr = self.sr;
@@ -2661,12 +2696,22 @@ impl EngineCore {
                     }
                 }
                 let organ = pt.voice == VoiceKind::DrawbarOrgan;
-                let filtered = !organ && (pt.cutoff < 19_000.0 || pt.highpass);
+                let shaped = pt.cutoff < 19_000.0 || pt.highpass;
                 if v.ctrl_left == 0 {
                     v.ctrl_left = CTRL_BLOCK;
-                    let vib = if pt.vibrato_cents != 0.0 {
-                        v.vibrato = (v.vibrato + pt.vibrato_hz * CTRL_BLOCK as f32 / sr).fract();
-                        (v.vibrato * std::f32::consts::TAU).sin() * pt.vibrato_cents / 1200.0
+                    let own = self.expression.of(v.track, v.chan);
+                    v.ctl_gain = wheels.gain() * own.gain();
+                    v.own_filter = own.timbre < 0.0;
+                    // The patch's vibrato, deepened by the modulation wheel.
+                    let cents = pt.vibrato_cents + wheels.wheel * 50.0;
+                    let vib = if cents != 0.0 {
+                        let hz = if pt.vibrato_cents != 0.0 {
+                            pt.vibrato_hz
+                        } else {
+                            5.0
+                        };
+                        v.vibrato = (v.vibrato + hz * CTRL_BLOCK as f32 / sr).fract();
+                        (v.vibrato * std::f32::consts::TAU).sin() * cents / 1200.0
                     } else {
                         0.0
                     };
@@ -2692,24 +2737,30 @@ impl EngineCore {
                     if v.click_env < 1e-6 {
                         v.click_env = 0.0;
                     }
-                    let bend = v.pitch_env / 12.0 + vib + leslie;
+                    let bend = v.pitch_env / 12.0 + vib + leslie + (wheels.bend + own.bend) / 12.0;
                     let mul = if bend == 0.0 { 1.0 } else { 2f32.powf(bend) };
                     if pt.pitch_drop != 0.0 {
                         v.pitch_env *= v.pitch_decay_block;
                     }
                     v.dt_a = v.base_hz * mul / sr;
                     v.dt_b = v.dt_a * v.ratio_b;
-                    if filtered {
-                        let fc = if pt.filter_env == 0.0 {
+                    if !organ && (shaped || v.own_filter) {
+                        let base = if shaped {
                             pt.cutoff
                         } else {
-                            pt.cutoff * 2f32.powf(pt.filter_env * v.env * 4.0)
+                            pt.cutoff.min(19_000.0)
                         };
+                        let fc = if pt.filter_env == 0.0 {
+                            base
+                        } else {
+                            base * 2f32.powf(pt.filter_env * v.env * 4.0)
+                        } * own.cutoff();
                         v.filter_f =
                             Svf::coefficient(fc, sr).min(Svf::max_coefficient(v.filter_damping));
                     }
                 }
                 v.ctrl_left -= 1;
+                let filtered = !organ && (shaped || v.own_filter);
                 let (dt_a, dt_b) = (v.dt_a, v.dt_b);
                 v.phase_a = wrap_phase(v.phase_a + dt_a);
                 v.phase_b = wrap_phase(v.phase_b + dt_b);
@@ -2758,7 +2809,7 @@ impl EngineCore {
                 }
                 let t = v.track as usize;
                 if self.track_audible[t] {
-                    let x = finite_or_zero(x * v.amp * v.env);
+                    let x = finite_or_zero(x * v.amp * v.env * v.ctl_gain);
                     self.in_l[t] += x as f64;
                     self.in_r[t] += x as f64;
                     if !self.touched[t] {
@@ -4977,6 +5028,7 @@ mod tests {
                 bus,
                 level: 0.7,
                 pre: true,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             let aux = Route {
@@ -5017,6 +5069,7 @@ mod tests {
                 bus: 1,
                 level,
                 pre: send_pre,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             let aux = Route {
@@ -5073,6 +5126,7 @@ mod tests {
                 bus: 1,
                 level: 0.7,
                 pre: true,
+                tap: Default::default(),
             };
             assert!(tx
                 .push(Command::SetRoute {
@@ -5279,6 +5333,7 @@ mod tests {
             bus: 2,
             level: 0.8,
             pre: false,
+            tap: Default::default(),
         };
         let lane = AutoLane {
             track: 0,
@@ -5497,6 +5552,7 @@ mod tests {
                 bus: 2,
                 level: 0.5,
                 pre: false,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             assert!(tx

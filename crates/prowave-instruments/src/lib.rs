@@ -16,6 +16,9 @@ mod delay;
 mod dsp;
 mod env;
 pub mod es2;
+mod expression;
+#[cfg(test)]
+mod expression_tests;
 mod filter;
 pub mod orchestra;
 pub mod organ;
@@ -28,6 +31,7 @@ mod testing;
 pub mod ultrabeat;
 mod voices;
 
+pub use expression::NoteExpression;
 pub use param::{ParamKind, ParamSpec};
 pub use sample::Sample;
 
@@ -83,6 +87,9 @@ pub trait Instrument: Send {
     /// A MIDI controller 0-127 (value 0-127), [`PITCH_BEND`], [`PRESSURE`] or
     /// [`CHANNEL_CONTROL`].
     fn control(&mut self, _number: u8, _value: u16) {}
+    /// Gives the sounding notes of `pitch` their own expression (MPE). Instruments whose notes
+    /// share their tone generators (Vintage B3) and the drums leave it unheard.
+    fn express(&mut self, _pitch: u8, _expression: NoteExpression) {}
     /// Sets setting `index` of [`params`]; the value is put into range, unknown indices are
     /// ignored.
     fn set_param(&mut self, index: usize, value: f32);

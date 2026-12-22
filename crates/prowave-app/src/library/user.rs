@@ -91,6 +91,7 @@ mod tests {
             bus: Some(2),
             level: 0.5,
             pre: true,
+            tap: Default::default(),
         }];
         t.inserts = crate::model::inserts_from_names(&["Channel EQ", "Chorus"]);
         crate::library::factory::install(

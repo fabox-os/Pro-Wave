@@ -1,7 +1,7 @@
 //! What the engine is told besides the notes so that each note plays as written: its
-//! Articulation ID (for Pro Wave's instruments) and its MPE member channel (for external
-//! instruments). Both go as controls on the timeline at the note's start, which the engine
-//! takes before the notes of the same beat.
+//! Articulation ID (for Pro Wave's instruments) and its MPE member channel. Both go as
+//! controls on the timeline at the note's start, which the engine takes before the notes of
+//! the same beat.
 
 use crate::model::{Region, Track, TrackKind};
 use prowave_engine::{ControlEvent, NoteEvent};
@@ -16,24 +16,14 @@ fn control(beat: f64, track: u16, number: u8, value: u16) -> ControlEvent {
     }
 }
 
-/// The controls of one region. A control on an MPE member channel goes to an external
-/// instrument on that channel; Pro Wave's instruments have no per-note expression and leave
-/// it out, so that one note's bend does not bend them all.
-pub fn region_controls(
-    t: &Track,
-    r: &Region,
-    origin: f64,
-    track: u16,
-    out: &mut Vec<ControlEvent>,
-) {
-    let external = t.kind == TrackKind::ExternalMidi;
+/// The controls of one region. A control on an MPE member channel is announced as such: an
+/// external instrument gets it on that channel, and in the engine it moves only the notes of
+/// that channel.
+pub fn region_controls(r: &Region, origin: f64, track: u16, out: &mut Vec<ControlEvent>) {
     for c in &r.controls {
         let Some(c) = c.repaired() else { continue };
         let beat = origin + f64::from(c.start);
         if c.chan != 0 {
-            if !external {
-                continue;
-            }
             out.push(control(beat, track, CONTROL_OUT_CHANNEL, u16::from(c.chan)));
         }
         out.push(control(beat, track, c.num, c.val));
@@ -53,7 +43,7 @@ pub fn note_setups(
         t.regions.iter().any(|r| r.notes.iter().any(|n| f(n) != 0))
     };
     let arts = !external && uses(|n| n.art);
-    let channels = external && uses(|n| n.chan);
+    let channels = uses(|n| n.chan);
     if !arts && !channels {
         return;
     }
@@ -73,7 +63,13 @@ pub fn note_setups(
         };
         for (origin, play) in first.chain(p.loop_repeats(r)) {
             let until = if play.is_finite() { origin + play } else { end };
-            for (event, note) in crate::engine_sync::region_notes_with_source(t, r, origin, track) {
+            for (event, note) in crate::engine_sync::region_notes_with_source(
+                t,
+                r,
+                origin,
+                track,
+                &p.groove_templates,
+            ) {
                 if event.start_beat < until - 1e-9 {
                     events.push(event);
                     sources.push(note);
@@ -88,12 +84,19 @@ pub fn note_setups(
     }
     for (event, note) in events.iter().zip(sources) {
         let key = u16::from(event.pitch) << 8;
-        let (number, value) = if arts {
-            (ARTICULATION_CONTROL, key | u16::from(note.art))
-        } else {
-            (NOTE_OUT_CHANNEL, key | u16::from(note.chan))
-        };
-        out.push(control(event.start_beat, track, number, value));
+        if arts {
+            let value = key | u16::from(note.art);
+            out.push(control(
+                event.start_beat,
+                track,
+                ARTICULATION_CONTROL,
+                value,
+            ));
+        }
+        if channels {
+            let value = key | u16::from(note.chan);
+            out.push(control(event.start_beat, track, NOTE_OUT_CHANNEL, value));
+        }
     }
 }
 
@@ -150,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn member_channels_reach_external_instruments_only() {
+    fn member_channels_reach_the_instrument_that_plays_the_note() {
         let notes = vec![note(0.0, 60, 0, 1), note(0.0, 64, 0, 2)];
         let (mut p, ti) = with_notes(TrackKind::ExternalMidi, notes);
         p.tracks[ti].regions[0].controls = vec![Control {
@@ -159,25 +162,21 @@ mod tests {
             val: 9000,
             chan: 2,
         }];
-        assert_eq!(
-            setups(&p, ti),
-            [
-                (0.0, NOTE_OUT_CHANNEL, (60 << 8) | 1),
-                (0.0, NOTE_OUT_CHANNEL, (64 << 8) | 2),
-            ]
-        );
-        let controls = |p: &Project| {
+        for kind in [TrackKind::ExternalMidi, TrackKind::Instrument] {
+            p.tracks[ti].kind = kind;
+            assert_eq!(
+                setups(&p, ti),
+                [
+                    (0.0, NOTE_OUT_CHANNEL, (60 << 8) | 1),
+                    (0.0, NOTE_OUT_CHANNEL, (64 << 8) | 2),
+                ]
+            );
             let mut out = Vec::new();
-            let t = &p.tracks[ti];
-            region_controls(t, &t.regions[0], 0.0, ti as u16, &mut out);
-            out.iter().map(|c| (c.number, c.value)).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            controls(&p),
-            [(CONTROL_OUT_CHANNEL, 2), (crate::model::PITCH_BEND, 9000)]
-        );
-        p.tracks[ti].kind = TrackKind::Instrument;
-        assert!(setups(&p, ti).is_empty());
-        assert!(controls(&p).is_empty(), "one note's bend is not everyone's");
+            region_controls(&p.tracks[ti].regions[0], 0.0, ti as u16, &mut out);
+            assert_eq!(
+                out.iter().map(|c| (c.number, c.value)).collect::<Vec<_>>(),
+                [(CONTROL_OUT_CHANNEL, 2), (crate::model::PITCH_BEND, 9000)]
+            );
+        }
     }
 }

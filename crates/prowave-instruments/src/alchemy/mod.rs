@@ -17,7 +17,7 @@ use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 use crate::sample::Sample;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument};
+use crate::{Clock, Instrument, NoteExpression};
 use arp::{Act, Arp, Style};
 use source::{Cloud, Player};
 
@@ -47,6 +47,7 @@ struct Voice {
     age: f32,
     released: f32,
     target: Target,
+    expr: NoteExpression,
 }
 
 pub struct Alchemy {
@@ -143,11 +144,12 @@ impl Alchemy {
             let level = v.amp.level;
             let cutoff = cutoff
                 * (m[1] * 5.0 + self.s.get(FILTER_ENV) * level * 4.0 + self.perf.pressure * 2.0)
-                    .exp2();
+                    .exp2()
+                * v.expr.cutoff();
             self.voices[i].target = Target {
                 coefs: SvfCoefs::new(cutoff, reso, self.sr),
-                pitch: m[2] * 12.0 + self.perf.bend * 2.0,
-                volume: (1.0 + m[3]).clamp(0.0, 2.0),
+                pitch: m[2] * 12.0 + self.perf.bend * 2.0 + v.expr.bend,
+                volume: (1.0 + m[3]).clamp(0.0, 2.0) * v.expr.gain(),
                 mix: mix.clamp(0.0, 1.0),
                 position: (position + m[6]).clamp(0.0, 1.0),
                 detune,
@@ -161,6 +163,7 @@ impl Alchemy {
         let v = &mut self.voices[i];
         v.note = pitch;
         v.velocity = velocity;
+        v.expr = NoteExpression::default();
         v.age = 0.0;
         v.released = 0.0;
         v.amp.start();
@@ -240,6 +243,15 @@ impl Instrument for Alchemy {
                 self.release_voice(i);
             }
         }
+    }
+
+    fn express(&mut self, pitch: u8, e: NoteExpression) {
+        for v in self.voices.iter_mut() {
+            if v.note == pitch && v.amp.active() {
+                v.expr = e;
+            }
+        }
+        self.countdown = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {

@@ -1,6 +1,7 @@
 //! One sounding note: where it is in its sample, its amplitude envelope, its modulation and its
 //! filter.
 
+use prowave_instruments::NoteExpression;
 use std::f32::consts::FRAC_PI_4;
 
 use super::filter::{Coeffs, Stage as FilterStage};
@@ -65,6 +66,8 @@ pub(crate) struct Voice {
     pub(crate) coeffs: Coeffs,
     pub(crate) second: Coeffs,
     pub(crate) filter: [[FilterStage; 2]; 2],
+    /// This note's own bend, pressure and timbre (MPE).
+    pub(crate) expr: NoteExpression,
 }
 
 impl Voice {
@@ -103,6 +106,7 @@ impl Voice {
             coeffs: Coeffs::default(),
             second: Coeffs::default(),
             filter: Default::default(),
+            expr: NoteExpression::default(),
         }
     }
 
@@ -154,10 +158,12 @@ impl Voice {
             modulation::dest(&m, ModDest::Lfo2Rate),
             modulation::dest(&m, ModDest::Lfo3Rate),
         ];
-        let semitones = modulation::dest(&m, ModDest::Pitch) + ctx.bend * f32::from(set.bend_range);
+        let semitones = modulation::dest(&m, ModDest::Pitch)
+            + ctx.bend * f32::from(set.bend_range)
+            + self.expr.bend;
         self.step = (self.step_base * f64::from(semitones / 12.0).exp2()).clamp(1e-4, 64.0);
         let volume = modulation::dest(&m, ModDest::Volume);
-        let level = self.gain * 10f32.powf(volume.clamp(-96.0, 24.0) / 20.0);
+        let level = self.gain * 10f32.powf(volume.clamp(-96.0, 24.0) / 20.0) * self.expr.gain();
         let pan = if zone.pan.is_finite() { zone.pan } else { 0.0 };
         let pan = (pan + modulation::dest(&m, ModDest::Pan)).clamp(-1.0, 1.0);
         let angle = (pan + 1.0) * FRAC_PI_4;
@@ -178,7 +184,7 @@ impl Voice {
             let oct = f.key_track * (f32::from(self.key) - 60.0) / 12.0
                 + offset
                 + modulation::dest(&m, ModDest::Cutoff);
-            let hz = f.cutoff_hz * oct.clamp(-12.0, 12.0).exp2();
+            let hz = f.cutoff_hz * oct.clamp(-12.0, 12.0).exp2() * self.expr.cutoff();
             let res = f.resonance + modulation::dest(&m, ModDest::Resonance);
             self.coeffs = Coeffs::new(hz, res, ctx.sr);
             self.second = Coeffs::new(hz, 0.3, ctx.sr);
