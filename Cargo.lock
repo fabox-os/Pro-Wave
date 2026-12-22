@@ -3625,6 +3625,7 @@ dependencies = [
  "cpal",
  "memmap2",
  "prowave-drumkit",
+ "prowave-fx",
  "prowave-instruments",
  "prowave-stretch",
  "rtrb",
@@ -3640,6 +3641,13 @@ name = "prowave-exs"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+]
+
+[[package]]
+name = "prowave-fx"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
 ]
 
 [[package]]

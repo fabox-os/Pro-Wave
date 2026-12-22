@@ -21,6 +21,11 @@ use crate::vortex_pulse::VortexState;
 use crate::whitecap::WhitecapState;
 use std::f32::consts::{PI, TAU};
 
+use prowave_fx::dsp::Halfband;
+pub(crate) use prowave_fx::dsp::{Biquad, Line, Shape};
+pub use prowave_fx::ParamInfo;
+use prowave_fx::{p, pl, Processor};
+
 /// Most parameters one effect has.
 pub const MAX_FX_PARAMS: usize = 32;
 /// Most effects in one channel strip.
@@ -68,72 +73,19 @@ pub enum FxKind {
     SoftClip,
     /// Whitecap: a transient shaper (see [`crate::whitecap`]).
     Transient,
-}
-
-/// One parameter of an effect.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ParamInfo {
-    pub name: &'static str,
-    pub min: f32,
-    pub max: f32,
-    pub default: f32,
-    pub unit: &'static str,
-    /// The slider moves in equal steps of the logarithm (frequencies, times).
-    pub log: bool,
-}
-
-impl ParamInfo {
-    /// The value at position `n` (0..=1) along the range (equal steps of the logarithm for
-    /// a `log` parameter).
-    pub fn from_norm(&self, n: f32) -> f32 {
-        let n = if n.is_finite() {
-            n.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        if self.log && self.min > 0.0 {
-            self.min * (self.max / self.min).powf(n)
-        } else {
-            self.min + (self.max - self.min) * n
-        }
-    }
-
-    /// The position (0..=1) of `v` along the range; the inverse of [`ParamInfo::from_norm`].
-    pub fn to_norm(&self, v: f32) -> f32 {
-        let v = if v.is_finite() {
-            v.clamp(self.min, self.max)
-        } else {
-            self.default
-        };
-        let n = if self.log && self.min > 0.0 {
-            (v / self.min).ln() / (self.max / self.min).ln()
-        } else {
-            (v - self.min) / (self.max - self.min)
-        };
-        n.clamp(0.0, 1.0)
-    }
-}
-
-const fn p(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
-    ParamInfo {
-        name,
-        min,
-        max,
-        default,
-        unit,
-        log: false,
-    }
-}
-
-const fn pl(name: &'static str, min: f32, max: f32, default: f32, unit: &'static str) -> ParamInfo {
-    ParamInfo {
-        name,
-        min,
-        max,
-        default,
-        unit,
-        log: true,
-    }
+    /// The effects of [`prowave_fx`].
+    Ensemble,
+    Flanger,
+    Tremolo,
+    AutoFilter,
+    Ringshifter,
+    Distortion2,
+    Bitcrusher,
+    Exciter,
+    SubBass,
+    VoiceTransformer,
+    Echo,
+    ChromaVerb,
 }
 
 const EQ_PARAMS: [ParamInfo; 5] = [
@@ -569,23 +521,6 @@ static AMP_CAB_VOICES: [CabVoice; 3] = [
     },
 ];
 
-/// One side of the 31-tap half-band filter that doubles the sample rate around the valves
-/// (Kaiser window, 8 stops at the base rate, about 45 dB down from 6 kHz). The taps are
-/// symmetric, so only one side is stored; the centre is the flat half.
-const HB_SIDE: [f32; 8] = [
-    0.313_045_53,
-    -0.091_224_81,
-    0.041_536_7,
-    -0.019_227_64,
-    0.008_020_324,
-    -0.002_734_441,
-    0.000_642_254,
-    -0.000_049_63,
-];
-const HB_CENTRE: f32 = 0.499_983_4;
-/// The delay the Amp Designer's up and down half-band pair adds, in samples at the base rate:
-/// measured as 14.5 samples (the impulse response splits evenly between two samples), so
-/// it is reported rounded up, to keep the mix from running ahead of the amp.
 const AMP_LATENCY: usize = 15;
 
 const MULTI_PARAMS: [ParamInfo; 16] = [
@@ -616,7 +551,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 24] = [
+    pub const ALL: [FxKind; 36] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -641,7 +576,39 @@ impl FxKind {
         FxKind::FreqShift,
         FxKind::SoftClip,
         FxKind::Transient,
+        FxKind::Ensemble,
+        FxKind::Flanger,
+        FxKind::Tremolo,
+        FxKind::AutoFilter,
+        FxKind::Ringshifter,
+        FxKind::Distortion2,
+        FxKind::Bitcrusher,
+        FxKind::Exciter,
+        FxKind::SubBass,
+        FxKind::VoiceTransformer,
+        FxKind::Echo,
+        FxKind::ChromaVerb,
     ];
+
+    /// The effect of [`prowave_fx`] behind this kind, if it is one of them.
+    pub fn ext(self) -> Option<prowave_fx::Kind> {
+        use prowave_fx::Kind as K;
+        Some(match self {
+            FxKind::Ensemble => K::Ensemble,
+            FxKind::Flanger => K::Flanger,
+            FxKind::Tremolo => K::Tremolo,
+            FxKind::AutoFilter => K::AutoFilter,
+            FxKind::Ringshifter => K::Ringshifter,
+            FxKind::Distortion2 => K::Distortion2,
+            FxKind::Bitcrusher => K::Bitcrusher,
+            FxKind::Exciter => K::Exciter,
+            FxKind::SubBass => K::SubBass,
+            FxKind::VoiceTransformer => K::Voice,
+            FxKind::Echo => K::Echo,
+            FxKind::ChromaVerb => K::ChromaVerb,
+            _ => return None,
+        })
+    }
 
     /// The name the mixer shows in the slot.
     pub fn name(self) -> &'static str {
@@ -671,6 +638,18 @@ impl FxKind {
             FxKind::FreqShift => "Riptide",
             FxKind::SoftClip => "Breakwater",
             FxKind::Transient => "Whitecap",
+            FxKind::Ensemble => "Ensemble",
+            FxKind::Flanger => "Flanger",
+            FxKind::Tremolo => "Tremolo",
+            FxKind::AutoFilter => "AutoFilter",
+            FxKind::Ringshifter => "Ringshifter",
+            FxKind::Distortion2 => "Distortion II",
+            FxKind::Bitcrusher => "Bitcrusher",
+            FxKind::Exciter => "Exciter",
+            FxKind::SubBass => "SubBass",
+            FxKind::VoiceTransformer => "Voice Transformer",
+            FxKind::Echo => "Echo",
+            FxKind::ChromaVerb => "ChromaVerb",
         }
     }
 
@@ -685,7 +664,7 @@ impl FxKind {
             FxKind::Reverb => crate::convolver::BLOCK,
             FxKind::FreqShift => crate::riptide::DELAY,
             FxKind::SoftClip => crate::breakwater::DELAY,
-            _ => 0,
+            _ => self.ext().map_or(0, |k| k.latency(sample_rate)),
         }
     }
 
@@ -700,7 +679,19 @@ impl FxKind {
             | "multi band compressor"
             | "multipressor" => FxKind::MultiComp,
             "space d" | "space designer" | "reverb" => FxKind::Reverb,
-            "tape delay" | "delay" | "echo" => FxKind::Delay,
+            "tape delay" | "delay" => FxKind::Delay,
+            "echo" => FxKind::Echo,
+            "ensemble" => FxKind::Ensemble,
+            "flanger" => FxKind::Flanger,
+            "tremolo" => FxKind::Tremolo,
+            "autofilter" | "auto filter" => FxKind::AutoFilter,
+            "ringshifter" | "ring shifter" | "ring modulator" => FxKind::Ringshifter,
+            "distortion ii" | "distortion 2" => FxKind::Distortion2,
+            "bitcrusher" | "bit crusher" => FxKind::Bitcrusher,
+            "exciter" => FxKind::Exciter,
+            "subbass" | "sub bass" => FxKind::SubBass,
+            "voice transformer" | "vocal transformer" => FxKind::VoiceTransformer,
+            "chromaverb" | "chroma verb" => FxKind::ChromaVerb,
             "chorus" => FxKind::Chorus,
             "phaser" => FxKind::Phaser,
             "overdrive" | "distortion" => FxKind::Overdrive,
@@ -712,9 +703,7 @@ impl FxKind {
             "plug-in" | "plugin" | "ladspa" => FxKind::Plugin,
             "pult eq" | "pulteq" | "pultec eq" | "tube eq" => FxKind::PultEq,
             "kestrel eq" | "kestreleq" | "console eq" | "vintage console eq" => FxKind::KestrelEq,
-            "mosaic decimator" | "mosaic" | "decimator" | "bitcrusher" | "bit crusher" => {
-                FxKind::Decimator
-            }
+            "mosaic decimator" | "mosaic" | "decimator" => FxKind::Decimator,
             "dustbowl lo-fi" | "dustbowl" | "lo-fi" | "lofi" | "lo fi" => FxKind::LoFi,
             "hornet compressor" | "hornet" | "fet compressor" | "vintage fet" => FxKind::FetComp,
             "vortex pulse" | "vortex" | "compression sustainer" | "sustainer" => {
@@ -761,6 +750,18 @@ impl FxKind {
             FxKind::FreqShift => &RIPTIDE_PARAMS,
             FxKind::SoftClip => &BREAKWATER_PARAMS,
             FxKind::Transient => &WHITECAP_PARAMS,
+            FxKind::Ensemble
+            | FxKind::Flanger
+            | FxKind::Tremolo
+            | FxKind::AutoFilter
+            | FxKind::Ringshifter
+            | FxKind::Distortion2
+            | FxKind::Bitcrusher
+            | FxKind::Exciter
+            | FxKind::SubBass
+            | FxKind::VoiceTransformer
+            | FxKind::Echo
+            | FxKind::ChromaVerb => self.ext().map_or(&[], prowave_fx::Kind::params),
         }
     }
 
@@ -785,142 +786,6 @@ impl FxKind {
             };
         }
         v
-    }
-}
-
-/// One biquad filter (RBJ cookbook), per channel state in transposed direct form II.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Biquad {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Shape {
-    LowShelf,
-    HighShelf,
-    Peak,
-    Low,
-    High,
-    Band,
-}
-
-impl Biquad {
-    pub(crate) fn unity() -> Self {
-        Self {
-            b0: 1.0,
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn make(shape: Shape, freq: f32, q: f32, gain_db: f32, sr: f32) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
-        let w = TAU * f / sr;
-        let (sin, cos) = (w.sin(), w.cos());
-        let q = q.max(0.1);
-        let alpha = sin / (2.0 * q);
-        let a = 10f32.powf(gain_db / 40.0);
-        let (b0, b1, b2, a0, a1, a2) = match shape {
-            Shape::Peak => (
-                1.0 + alpha * a,
-                -2.0 * cos,
-                1.0 - alpha * a,
-                1.0 + alpha / a,
-                -2.0 * cos,
-                1.0 - alpha / a,
-            ),
-            Shape::LowShelf => {
-                let s = 2.0 * a.sqrt() * alpha;
-                (
-                    a * ((a + 1.0) - (a - 1.0) * cos + s),
-                    2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
-                    a * ((a + 1.0) - (a - 1.0) * cos - s),
-                    (a + 1.0) + (a - 1.0) * cos + s,
-                    -2.0 * ((a - 1.0) + (a + 1.0) * cos),
-                    (a + 1.0) + (a - 1.0) * cos - s,
-                )
-            }
-            Shape::HighShelf => {
-                let s = 2.0 * a.sqrt() * alpha;
-                (
-                    a * ((a + 1.0) + (a - 1.0) * cos + s),
-                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
-                    a * ((a + 1.0) + (a - 1.0) * cos - s),
-                    (a + 1.0) - (a - 1.0) * cos + s,
-                    2.0 * ((a - 1.0) - (a + 1.0) * cos),
-                    (a + 1.0) - (a - 1.0) * cos - s,
-                )
-            }
-            Shape::Low => (
-                (1.0 - cos) * 0.5,
-                1.0 - cos,
-                (1.0 - cos) * 0.5,
-                1.0 + alpha,
-                -2.0 * cos,
-                1.0 - alpha,
-            ),
-            Shape::High => (
-                (1.0 + cos) * 0.5,
-                -(1.0 + cos),
-                (1.0 + cos) * 0.5,
-                1.0 + alpha,
-                -2.0 * cos,
-                1.0 - alpha,
-            ),
-            Shape::Band => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
-        };
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-            ..Self::default()
-        }
-    }
-
-    /// The new filter with the old one's memory, so a knob that turns does not click.
-    pub(crate) fn retuned(self, new: Biquad) -> Biquad {
-        Biquad {
-            z1: self.z1,
-            z2: self.z2,
-            ..new
-        }
-    }
-
-    /// The same filter with its memory cleared.
-    pub(crate) fn cleared(self) -> Self {
-        Self {
-            z1: 0.0,
-            z2: 0.0,
-            ..self
-        }
-    }
-
-    #[inline]
-    pub(crate) fn tick(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
-        y
-    }
-
-    /// Gain in dB at `freq`.
-    pub(crate) fn response_db(&self, freq: f32, sr: f32) -> f32 {
-        let w = TAU * freq.clamp(1.0, sr * 0.5) / sr;
-        let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
-        let nr = self.b0 + self.b1 * c1 + self.b2 * c2;
-        let ni = -(self.b1 * s1 + self.b2 * s2);
-        let dr = 1.0 + self.a1 * c1 + self.a2 * c2;
-        let di = -(self.a1 * s1 + self.a2 * s2);
-        let num = nr * nr + ni * ni;
-        let den = (dr * dr + di * di).max(1e-20);
-        10.0 * (num / den).max(1e-20).log10()
     }
 }
 
@@ -969,42 +834,6 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
 /// The Channel EQ's gain in dB at each of `freqs` (for drawing its curve).
 pub fn eq_response_db(params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> Vec<f32> {
     response_db(FxKind::ChannelEq, params, freqs, sr)
-}
-
-/// A delay line with linear interpolation. The buffer is a power of two long.
-#[derive(Clone, Debug)]
-pub(crate) struct Line {
-    pub(crate) buf: Vec<f32>,
-    pos: usize,
-    mask: usize,
-}
-
-impl Line {
-    pub(crate) fn new(max_samples: usize) -> Self {
-        let len = (max_samples + 2).next_power_of_two().max(4);
-        Self {
-            buf: vec![0.0; len],
-            pos: 0,
-            mask: len - 1,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn push(&mut self, x: f32) {
-        self.pos = (self.pos + 1) & self.mask;
-        self.buf[self.pos] = x;
-    }
-
-    /// The sample written `delay` samples ago (a fraction is interpolated).
-    #[inline]
-    pub(crate) fn read(&self, delay: f32) -> f32 {
-        let d = delay.clamp(1.0, (self.mask - 1) as f32);
-        let whole = d as usize;
-        let frac = d - whole as f32;
-        let a = self.buf[self.pos.wrapping_sub(whole) & self.mask];
-        let b = self.buf[self.pos.wrapping_sub(whole + 1) & self.mask];
-        a + (b - a) * frac
-    }
 }
 
 fn finite_or_zero(x: f32) -> f32 {
@@ -1208,36 +1037,6 @@ impl LimiterState {
     }
 }
 
-/// A 31-tap half-band filter, one run per channel: doubles or halves the rate with about
-/// 45 dB of image and alias rejection.
-#[derive(Clone, Copy, Debug, Default)]
-struct Halfband {
-    buf: [f32; 32],
-    /// Where the newest sample went.
-    pos: usize,
-}
-
-impl Halfband {
-    /// One sample in, one sample out.
-    #[inline]
-    fn tick(&mut self, x: f32) -> f32 {
-        self.pos = (self.pos + 1) & 31;
-        self.buf[self.pos] = x;
-        let at = |d: usize| self.buf[(self.pos + 32 - d) & 31];
-        // The centre tap is the middle of the window, fifteen samples back.
-        let mut y = HB_CENTRE * at(15);
-        for (i, w) in HB_SIDE.iter().enumerate() {
-            let k = 2 * i + 1;
-            y += w * (at(15 - k) + at(15 + k));
-        }
-        y
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
-
 /// The Amp Designer: four valve stages that clip softly (with a little asymmetry for the even
 /// harmonics), the model's tone stack, a speaker cabinet and a microphone position. The
 /// valves run at twice the sample rate, through a half-band filter, so the harmonics they
@@ -1322,6 +1121,7 @@ enum State {
     Rip(Box<RiptideState>),
     Clip(Box<BreakwaterState>),
     Cap(Box<WhitecapState>),
+    Ext(Box<dyn Processor>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1398,6 +1198,21 @@ impl Fx {
             FxKind::FreqShift => State::Rip(Box::new(RiptideState::new())),
             FxKind::SoftClip => State::Clip(Box::new(BreakwaterState::new())),
             FxKind::Transient => State::Cap(Box::new(WhitecapState::new())),
+            FxKind::Ensemble
+            | FxKind::Flanger
+            | FxKind::Tremolo
+            | FxKind::AutoFilter
+            | FxKind::Ringshifter
+            | FxKind::Distortion2
+            | FxKind::Bitcrusher
+            | FxKind::Exciter
+            | FxKind::SubBass
+            | FxKind::VoiceTransformer
+            | FxKind::Echo
+            | FxKind::ChromaVerb => State::Ext(
+                kind.ext()
+                    .map_or_else(|| prowave_fx::Kind::Echo.make(sr), |k| k.make(sr)),
+            ),
         };
         let mut fx = Self {
             kind,
@@ -1482,8 +1297,10 @@ impl Fx {
     /// Tells a hosted plug-in where the song is at the first frame of the next buffer (see
     /// [`BlockEffect::set_position`]); any other effect ignores it.
     pub fn set_clock(&mut self, clock: &crate::plugin::HostPosition, rate: f32) {
-        if let State::Plugin(s) = &mut self.state {
-            s.set_clock(clock, rate);
+        match &mut self.state {
+            State::Plugin(s) => s.set_clock(clock, rate),
+            State::Ext(p) => p.set_tempo(clock.tempo as f32),
+            _ => {}
         }
     }
 
@@ -1519,11 +1336,7 @@ impl Fx {
                 for ch in f.iter_mut() {
                     for (old, n) in ch.iter_mut().zip(new) {
                         // Keep the memory so changing a knob does not click.
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
+                        *old = old.retuned(n);
                     }
                 }
             }
@@ -1539,11 +1352,7 @@ impl Fx {
                 let new = multi_filters(&pr, sr);
                 for ch in f.iter_mut() {
                     for (old, n) in ch.iter_mut().zip(new) {
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
+                        *old = old.retuned(n);
                     }
                 }
             }
@@ -1551,25 +1360,13 @@ impl Fx {
                 let (low, mid, high) = multicomp_filters(&pr, sr);
                 for ch in 0..2 {
                     for (old, n) in s.low[ch].iter_mut().zip(low) {
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
+                        *old = old.retuned(n);
                     }
                     for (old, n) in s.mid[ch].iter_mut().zip(mid) {
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
+                        *old = old.retuned(n);
                     }
                     for (old, n) in s.high[ch].iter_mut().zip(high) {
-                        *old = Biquad {
-                            z1: old.z1,
-                            z2: old.z2,
-                            ..n
-                        };
+                        *old = old.retuned(n);
                     }
                 }
             }
@@ -1581,11 +1378,7 @@ impl Fx {
                 };
                 let n = Biquad::make(shape, pr[0], pr[1], 0.0, sr);
                 for old in f.iter_mut() {
-                    *old = Biquad {
-                        z1: old.z1,
-                        z2: old.z2,
-                        ..n
-                    };
+                    *old = old.retuned(n);
                 }
             }
             State::Plugin(s) => s.apply_settings(&pr),
@@ -1600,6 +1393,7 @@ impl Fx {
             State::Rip(s) => s.retune(&pr, sr),
             State::Clip(s) => s.retune(&pr),
             State::Cap(s) => s.retune(&pr, sr),
+            State::Ext(p) => p.set(&pr[..self.kind.params().len()]),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1680,6 +1474,7 @@ impl Fx {
             State::Limiter(l) if !self.bypass => db(l.gain),
             State::Hornet(h) if !self.bypass => h.reduction_db(),
             State::Vortex(v) if !self.bypass => v.reduction_db(),
+            State::Ext(p) if !self.bypass => p.reduction_db(),
             _ => 0.0,
         }
     }
@@ -1884,6 +1679,7 @@ impl Fx {
             State::Rip(s) => s.process(l, r),
             State::Clip(s) => s.process(l, r),
             State::Cap(s) => s.process(l, r),
+            State::Ext(p) => p.process(l, r, None),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -2018,14 +1814,14 @@ impl Fx {
                     *b = b.cleared();
                 }
                 for l in s.pre.iter_mut().chain(s.dry.iter_mut()) {
-                    l.buf.fill(0.0);
+                    l.clear();
                 }
             }
             State::Delay(s) => {
-                s.lines.iter_mut().for_each(|l| l.buf.fill(0.0));
+                s.lines.iter_mut().for_each(|l| l.clear());
                 s.tone = [0.0; 2];
             }
-            State::Chorus(s) => s.lines.iter_mut().for_each(|l| l.buf.fill(0.0)),
+            State::Chorus(s) => s.lines.iter_mut().for_each(|l| l.clear()),
             State::Phaser(s) => {
                 s.x1 = [[0.0; 4]; 2];
                 s.y1 = [[0.0; 4]; 2];
@@ -2048,6 +1844,7 @@ impl Fx {
             State::Rip(s) => s.reset(),
             State::Clip(s) => s.reset(),
             State::Cap(s) => s.reset(),
+            State::Ext(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
@@ -2163,12 +1960,6 @@ pub struct Pdc {
     after_len: usize,
 }
 
-impl Default for Line {
-    fn default() -> Self {
-        Line::new(1)
-    }
-}
-
 impl Pdc {
     /// Delays of `before` and `after` samples (at most 192 000 each, 4 s at 48 kHz).
     pub fn new(before: usize, after: usize) -> Self {
@@ -2266,6 +2057,23 @@ mod tests {
             let mut fx = Fx::new(k, wild, false, SR);
             let out = run(&mut fx, &sine(440.0, 0.3, 0.8));
             assert!(out.iter().all(|x| x.is_finite() && x.abs() < 40.0), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn the_effects_of_the_fx_crate_do_not_allocate_and_report_their_delay() {
+        for k in FxKind::ALL.into_iter().filter(|k| k.ext().is_some()) {
+            let mut fx = Fx::new(k, k.defaults(), false, SR);
+            assert_eq!(fx.latency_samples(), k.latency_samples(SR), "{k:?}");
+            assert_no_alloc::assert_no_alloc(|| {
+                fx.set(k.defaults(), false);
+                for i in 0..4_800 {
+                    let x = (i as f32 * 0.05).sin() * 0.5;
+                    let (l, r) = fx.process(x, x);
+                    assert!(l.is_finite() && r.is_finite(), "{k:?}");
+                }
+                fx.reset();
+            });
         }
     }
 
