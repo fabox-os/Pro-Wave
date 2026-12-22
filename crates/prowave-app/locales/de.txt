@@ -1632,3 +1632,5 @@ Multitrack = Mehrspur
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Klick fügt einen Schlag hinzu, Ziehen verschiebt ihn, Rechtsklick löscht ihn, Doppelklick setzt die Eins.
 Analyse Selected Tracks = Ausgewählte Spuren analysieren
 Varies from {} to {} BPM = Schwankt zwischen {} und {} BPM
+{} - Mixer = {} – Mixer
+The Mixer is open in its own window. = Der Mixer ist in einem eigenen Fenster geöffnet.

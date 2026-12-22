@@ -1632,3 +1632,5 @@ Multitrack = Daugiatakis
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Spustelėjimas prideda dūžį, vilkimas perkelia, dešinysis spustelėjimas ištrina, dvigubas nustato pirmąjį dūžį.
 Analyse Selected Tracks = Analizuoti pasirinktus takelius
 Varies from {} to {} BPM = Kinta nuo {} iki {} BPM
+{} - Mixer = {} – Mikšeris
+The Mixer is open in its own window. = Mikšeris atvertas atskirame lange.

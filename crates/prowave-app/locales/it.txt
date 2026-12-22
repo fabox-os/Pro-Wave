@@ -1580,3 +1580,5 @@ Multitrack = Multitraccia
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Clic aggiunge un battito, trascina per spostarlo, clic destro per eliminarlo, doppio clic imposta il battere.
 Analyse Selected Tracks = Analizza le tracce scelte
 Varies from {} to {} BPM = Varia da {} a {} BPM
+{} - Mixer = {} - Mixer
+The Mixer is open in its own window. = Il Mixer è aperto in una finestra separata.

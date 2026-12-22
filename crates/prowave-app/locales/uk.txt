@@ -1632,3 +1632,5 @@ Multitrack = Багатодоріжковий
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Клацання додає долю, перетягування переміщує, права кнопка видаляє, подвійне клацання задає сильну долю.
 Analyse Selected Tracks = Проаналізувати вибрані доріжки
 Varies from {} to {} BPM = Змінюється від {} до {} BPM
+{} - Mixer = {} – Мікшер
+The Mixer is open in its own window. = Мікшер відкрито в окремому вікні.

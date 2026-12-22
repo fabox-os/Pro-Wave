@@ -1632,3 +1632,5 @@ Multitrack = Multitrack
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Click para magdagdag ng beat, i-drag para ilipat, right-click para burahin, double-click para itakda ang downbeat.
 Analyse Selected Tracks = Suriin ang mga Napiling Track
 Varies from {} to {} BPM = Nag-iiba mula {} hanggang {} BPM
+{} - Mixer = {} - Mixer
+The Mixer is open in its own window. = Bukas ang Mixer sa sarili nitong window.

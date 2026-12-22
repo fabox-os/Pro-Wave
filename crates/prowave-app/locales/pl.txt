@@ -1632,3 +1632,5 @@ Multitrack = Wielościeżkowe
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Kliknięcie dodaje uderzenie, przeciągnięcie je przesuwa, prawy przycisk usuwa, dwuklik ustawia pierwszą miarę.
 Analyse Selected Tracks = Analizuj wybrane ścieżki
 Varies from {} to {} BPM = Zmienia się od {} do {} BPM
+{} - Mixer = {} – Mikser
+The Mixer is open in its own window. = Mikser jest otwarty w osobnym oknie.

@@ -92,6 +92,7 @@ mod midi_in;
 mod midi_out;
 mod mix_group;
 mod mixer;
+mod mixer_window;
 mod model;
 mod mooring;
 mod movie;
@@ -243,6 +244,7 @@ pub struct UiState {
     /// The note editor for audio (Crest).
     pub crest: crest::CrestState,
     pub audio_editor: audio_editor::AudioEditorState,
+    pub mixer_window: mixer_window::State,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -448,6 +450,7 @@ impl UiState {
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
             audio_editor: Default::default(),
+            mixer_window: Default::default(),
 
             show_toolbar: false,
             show_notes: false,
@@ -1703,6 +1706,9 @@ impl eframe::App for App {
                 panel.resizable(true).default_size(usual)
             };
             panel.show(ui, |ui| match s.bottom {
+                Bottom::Mixer if mixer_window::floats_over_dock(&ctx, s) => {
+                    mixer_window::placeholder(ui)
+                }
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
                 Bottom::Pane(pane) => editor_pane::dock(ui, p, s, pane),
@@ -1712,6 +1718,7 @@ impl eframe::App for App {
             .frame(egui::Frame::new())
             .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
+        mixer_window::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());

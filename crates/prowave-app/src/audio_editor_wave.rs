@@ -141,9 +141,9 @@ pub(crate) fn add_marker(
     let src_of = |d: f64| flex_edit::source_at(&f.markers, d);
     let mut pins = Vec::new();
     if anchors {
-        let before = list.iter().map(|x| x.1).filter(|x| *x < dst - 0.01);
+        let mut before = list.iter().map(|x| x.1).filter(|x| *x < dst - 0.01);
         let after = list.iter().map(|x| x.1).filter(|x| *x > dst + 0.01);
-        pins.extend(before.last().map(|d| (src_of(d), d)));
+        pins.extend(before.next_back().map(|d| (src_of(d), d)));
         pins.extend(after.take(1).map(|d| (src_of(d), d)));
     }
     for (src, dst) in pins {

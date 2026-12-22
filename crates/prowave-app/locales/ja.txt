@@ -1632,3 +1632,5 @@ Multitrack = マルチトラック
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = クリックで拍を追加、ドラッグで移動、右クリックで削除、ダブルクリックで小節の頭を設定します。
 Analyse Selected Tracks = 選択したトラックを解析
 Varies from {} to {} BPM = {} から {} BPM まで変化
+{} - Mixer = {} - ミキサー
+The Mixer is open in its own window. = ミキサーは別のウインドウで開いています。

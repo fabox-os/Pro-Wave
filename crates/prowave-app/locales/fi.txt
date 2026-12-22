@@ -1632,3 +1632,5 @@ Multitrack = Moniraita
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Napsautus lisää iskun, veto siirtää sen, oikea painike poistaa sen, kaksoisnapsautus asettaa ykkösiskun.
 Analyse Selected Tracks = Analysoi valitut raidat
 Varies from {} to {} BPM = Vaihtelee välillä {}–{} BPM
+{} - Mixer = {} – Mikseri
+The Mixer is open in its own window. = Mikseri on auki omassa ikkunassaan.

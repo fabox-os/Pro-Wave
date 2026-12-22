@@ -1632,3 +1632,5 @@ Multitrack = Multipista
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Clique adiciona um tempo, arrastar o move, clique direito o apaga, clique duplo define o primeiro tempo.
 Analyse Selected Tracks = Analisar faixas selecionadas
 Varies from {} to {} BPM = Varia de {} a {} BPM
+{} - Mixer = {} - Mixer
+The Mixer is open in its own window. = O Mixer está aberto em sua própria janela.

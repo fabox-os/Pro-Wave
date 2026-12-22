@@ -1632,3 +1632,5 @@ Multitrack = Flerspor
 Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Klikk legger til et slag, dra flytter det, høyreklikk sletter det, dobbeltklikk setter eneren.
 Analyse Selected Tracks = Analyser valgte spor
 Varies from {} to {} BPM = Varierer fra {} til {} BPM
+{} - Mixer = {} – Mikser
+The Mixer is open in its own window. = Mikseren er åpen i sitt eget vindu.
