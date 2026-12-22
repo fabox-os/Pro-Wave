@@ -149,6 +149,8 @@ mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
 mod midi_setups;
+#[cfg(not(target_arch = "wasm32"))]
+mod mix_bench;
 #[cfg(test)]
 mod mix_dod_tests;
 mod mix_group;
@@ -1979,6 +1981,9 @@ fn main() -> eframe::Result {
     // that crashes or hangs does not take the app with it: print what is in it and go.
     {
         let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if let Some(code) = mix_bench::requested(&args) {
+            std::process::exit(code);
+        }
         if let [_, flag, path] = args.as_slice() {
             if flag == "--scan-ladspa" {
                 std::process::exit(plugins::scan_main(std::path::Path::new(path)));
