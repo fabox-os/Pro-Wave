@@ -733,7 +733,14 @@ test of all the features above on Windows and macOS.
     a folder. Not ticked: no real Apple Loop was available to check against; a software
     instrument (green) Apple Loop is added as its audio, not as a MIDI region; a loop does not
     follow later tempo or key changes; no preview by clicking in the browser.
-- [~] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie (2026-12-22: File > Movie, a movie that follows the playhead in the Video window and the Movie pane, with a filmstrip and the movie's timecode, through the `ffmpeg` and `ffprobe` programs. Not done: a track among the global tracks, the movie's sound, Detect Cuts, Export Audio to Movie)
+- [x] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
+  - Done (2026-12-22): File > Movie, a movie that follows the playhead in the Video window and
+    the Movie pane with the movie's timecode, Track > Show Movie Track (pictures at their places
+    in the song), Import Audio from Movie (an audio track where the movie is), Detect Cuts (a
+    marker at each change of scene) and Export Audio to Movie (the movie's pictures unchanged,
+    with the song's mix as its sound), through the `ffmpeg` and `ffprobe` programs. Tested with
+    movies made by ffmpeg, not with camera or film footage, and only on Linux. The cuts go to
+    the Marker track, not to a separate list of scene markers.
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 
 ### Phase 9: WASM, Collaboration & Polish (Weeks 67-74)

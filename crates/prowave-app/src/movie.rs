@@ -1,24 +1,44 @@
-//! The project's movie, which follows the playhead: File > Movie > Open Movie… and Remove
-//! Movie, View > Show Movie (the filmstrip pane) and Window > Video. The project keeps the
-//! movie's path and where in the song it starts; the pictures are [`crate::movie_view`]'s.
+//! The project's movie, which follows the playhead: File > Movie (open, remove, take its
+//! sound, mark its cuts, write the song into it), View > Show Movie (the filmstrip pane),
+//! Window > Video and Track > Show Movie Track. The project keeps the movie's path and where in
+//! the song it starts; the pictures are [`crate::movie_view`]'s and [`crate::movie_track`]'s.
 use crate::editor_pane::{self, Pane};
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::Project;
+use crate::movie_jobs::Kind;
 use egui::{Key, KeyboardShortcut, Modifiers};
 use prowave_project::MovieDoc;
 use std::path::Path;
 
-const LABELS: &[&str] = &["Open Movie…", "Remove Movie", "Show Movie", "Video"];
+const LABELS: &[&str] = &[
+    "Open Movie…",
+    "Remove Movie",
+    "Show Movie",
+    "Video",
+    "Show Movie Track",
+    "Import Audio from Movie",
+    "Export Audio to Movie…",
+    "Detect Cuts",
+];
 const MAX_PATH: usize = 4096;
 /// A movie may start this long before or after the song.
 pub const MAX_START: f64 = 24.0 * 3600.0;
 
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
-    checkable: &["Show Movie"],
-    enabled: |label, p, _| label != "Remove Movie" || p.movie.is_some(),
-    checked: |_, _, s| editor_pane::docked(s, Pane::Movie),
+    checkable: &["Show Movie", "Show Movie Track"],
+    enabled: |label, p, s| match label {
+        "Remove Movie" => p.movie.is_some(),
+        "Import Audio from Movie" | "Export Audio to Movie…" | "Detect Cuts" => {
+            p.movie.is_some() && s.movie.job.is_none()
+        }
+        _ => true,
+    },
+    checked: |label, _, s| match label {
+        "Show Movie Track" => s.movie.track_shown,
+        _ => editor_pane::docked(s, Pane::Movie),
+    },
     apply: |label, p, s| match label {
         "Open Movie…" => s.movie.pick = true,
         "Remove Movie" => {
@@ -26,6 +46,10 @@ pub(crate) const FEATURE: Feature = Feature {
             s.status = Some(tr("Movie removed from the project").into());
         }
         "Video" => s.movie.open_window(),
+        "Show Movie Track" => s.movie.track_shown = !s.movie.track_shown,
+        "Import Audio from Movie" => s.movie.ask = Some(Kind::ImportAudio),
+        "Export Audio to Movie…" => s.movie.ask = Some(Kind::Export),
+        "Detect Cuts" => s.movie.ask = Some(Kind::DetectCuts),
         _ => editor_pane::toggle(s, Pane::Movie),
     },
     // Logic's key command for Open Movie.

@@ -91,7 +91,16 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "MIDI…",
         ],
     ),
-    ("Movie", &["Open Movie…", "Remove Movie"]),
+    (
+        "Movie",
+        &[
+            "Open Movie…",
+            "Remove Movie",
+            "Import Audio from Movie",
+            "Export Audio to Movie…",
+            "Detect Cuts",
+        ],
+    ),
     (
         "Import",
         &[
@@ -202,6 +211,7 @@ const TRACK: &[&str] = &[
     "Show Marker Track",
     "Show Signature Track",
     "Show Arrangement Track",
+    "Show Movie Track",
     "-",
     "Assign Track Color…",
     "Assign Track Icon…",
@@ -1440,6 +1450,7 @@ mod tests {
                     i18n::current(),
                     s.movie.pick,
                     s.movie.window,
+                    s.movie.track_shown,
                     s.editors.score,
                     s.editors.steps,
                     s.editors.audio,

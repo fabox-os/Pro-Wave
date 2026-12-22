@@ -27,6 +27,13 @@ pub struct MovieState {
     /// The programs, looked for when a movie is first shown.
     tools: Option<Option<Tools>>,
     loaded: Option<Loaded>,
+    /// The Movie track among the global tracks is shown.
+    pub track_shown: bool,
+    /// Its pictures.
+    pub(crate) strip: Option<crate::movie_track::Strip>,
+    /// What a menu entry asked to be done with the movie.
+    pub ask: Option<crate::movie_jobs::Kind>,
+    pub job: Option<crate::movie_jobs::Job>,
 }
 
 impl MovieState {
@@ -163,6 +170,13 @@ fn load(ctx: &Context, p: &Project, s: &mut MovieState) -> Result<Info, Missing>
         Some(None) => Err(Missing::Unreadable),
         Some(Some(info)) => Ok(*info),
     }
+}
+
+/// What another view needs to draw the movie, once it has been read.
+pub(crate) fn ready(ctx: &Context, p: &Project, s: &mut MovieState) -> Option<(Info, Tools)> {
+    let info = load(ctx, p, s).ok()?;
+    let tools = s.tools.as_ref()?.clone()?;
+    Some((info, tools))
 }
 
 /// Asks for the picture at movie time `at` and takes the newest one.
@@ -401,9 +415,13 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
             }
         }
     }
+    crate::movie_jobs::run_asked(p, s);
+    if !s.movie.track_shown {
+        s.movie.strip = None;
+    }
     if !s.movie.window {
         // Nothing shows the movie any more: stop its ffmpeg.
-        if !crate::editor_pane::docked(s, crate::editor_pane::Pane::Movie) {
+        if !s.movie.track_shown && !crate::editor_pane::docked(s, crate::editor_pane::Pane::Movie) {
             s.movie.loaded = None;
         }
         return;

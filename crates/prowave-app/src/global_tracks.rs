@@ -1,27 +1,33 @@
 //! The global tracks between the ruler and the tracks, in Logic's order: Arrangement, Marker,
-//! Chord, Signature, Tempo. View > Show Global Tracks (key command G, and the button in the
+//! Movie, Chord, Signature, Tempo. View > Show Global Tracks (key command G, and the button in the
 //! corner above the track headers) hides the ones that are shown, and brings them back.
 use crate::menu_features::Feature;
 use crate::model::{Project, SigOwned};
 use crate::UiState;
 use egui::{pos2, Rect, Ui};
 
-/// Which global tracks are shown: Arrangement, Marker, Chord, Signature, Tempo.
-pub(crate) type Shown = [bool; 5];
+/// Which global tracks are shown: Arrangement, Marker, Movie, Chord, Signature, Tempo.
+pub(crate) type Shown = [bool; 6];
+
+/// What the first "Show Global Tracks" shows: all but the Movie track, which only a project
+/// with a movie has a use for.
+const FIRST: Shown = [true, true, false, true, true, true];
 
 fn shown(s: &UiState) -> Shown {
     [
         s.arrangement.shown,
         s.tracks.show_markers,
+        s.movie.track_shown,
         s.chords.shown,
         s.tracks.show_signatures,
         s.tracks.show_tempo,
     ]
 }
 
-fn set_shown(s: &mut UiState, [arrangement, marker, chord, signature, tempo]: Shown) {
+fn set_shown(s: &mut UiState, [arrangement, marker, movie, chord, signature, tempo]: Shown) {
     s.arrangement.shown = arrangement;
     s.tracks.show_markers = marker;
+    s.movie.track_shown = movie;
     s.chords.shown = chord;
     s.tracks.show_signatures = signature;
     s.tracks.show_tempo = tempo;
@@ -36,17 +42,18 @@ pub(crate) fn any(s: &UiState) -> bool {
 pub(crate) fn toggle(s: &mut UiState) {
     if any(s) {
         s.view.hidden_globals = Some(shown(s));
-        set_shown(s, [false; 5]);
+        set_shown(s, [false; 6]);
     } else {
-        let back = s.view.hidden_globals.take().unwrap_or([true; 5]);
+        let back = s.view.hidden_globals.take().unwrap_or(FIRST);
         set_shown(s, back);
     }
 }
 
-fn heights(s: &UiState) -> [f32; 5] {
+fn heights(s: &UiState) -> [f32; 6] {
     let full = [
         crate::arrangement_track::HEIGHT,
         crate::marker_track::HEIGHT,
+        crate::movie_track::HEIGHT,
         crate::chord_track::HEIGHT,
         crate::signature_track::HEIGHT,
         crate::tempo_track::HEIGHT,
@@ -97,8 +104,9 @@ pub(crate) fn show(
                 );
             }
             1 => crate::marker_track::show(ui, p, header, lane, x_of, beat_of, snap),
-            2 => crate::chord_track::show(ui, p, s, header, lane, x_of, beat_of, snap),
-            3 => crate::signature_track::show(ui, p, header, lane, x_of, beat_of),
+            2 => crate::movie_track::show(ui, p, s, header, lane, x_of, beat_of),
+            3 => crate::chord_track::show(ui, p, s, header, lane, x_of, beat_of, snap),
+            4 => crate::signature_track::show(ui, p, header, lane, x_of, beat_of),
             _ => crate::tempo_track::show(ui, p, header, lane, x_of, beat_of, snap),
         }
     }
@@ -130,12 +138,12 @@ mod tests {
         let mut s = UiState::new();
         assert!(!any(&s));
         toggle(&mut s);
-        assert_eq!(shown(&s), [true; 5]);
+        assert_eq!(shown(&s), FIRST);
         s.tracks.show_tempo = false;
         toggle(&mut s);
         assert!(!any(&s) && height(&s) == 0.0);
         toggle(&mut s);
-        assert_eq!(shown(&s), [true, true, true, true, false]);
+        assert_eq!(shown(&s), [true, true, false, true, true, false]);
         assert!(height(&s) > 0.0);
     }
 }

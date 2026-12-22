@@ -119,6 +119,9 @@ mod model;
 mod mooring;
 mod movie;
 mod movie_decode;
+mod movie_ffmpeg;
+mod movie_jobs;
+mod movie_track;
 mod movie_view;
 mod mpe_input;
 mod mtc_in;
@@ -1880,7 +1883,8 @@ impl eframe::App for App {
             let target = loops::Target { track: None, bar };
             loops::add(&self.project, &mut self.ui, &path, target);
         }
-        if loops::poll(&mut self.project, &mut self.ui, &ctx) {
+        let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
+        if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
             self.history.record(&self.project);
         }
         self.record_audio(&ctx);
