@@ -1730,6 +1730,7 @@ mod tests {
             deepwater: None,
             drums: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,

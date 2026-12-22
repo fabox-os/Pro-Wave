@@ -434,6 +434,10 @@ pub(crate) fn points_from_doc(
     v
 }
 
+fn smart_layout(doc: &prowave_project::SmartDoc) -> Box<crate::smart_layout::Layout> {
+    Box::new(crate::smart_layout::Layout::from_doc(doc))
+}
+
 /// The document for `p` plus the media files to embed (each distinct audio file once).
 pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
     let mut media: Vec<MediaFile> = Vec::new();
@@ -499,6 +503,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             indent: t.indent,
             folded: t.folded,
             summing_stack: t.summing_stack,
+            smart: t.smart.as_ref().map(|l| l.to_doc()),
             vca: t.vca,
             midi_port: t.midi_port.clone(),
             midi_channel: t.midi_channel,
@@ -718,6 +723,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         midi_clock_out: p.midi_clock_out.clone(),
         midi_clock_in: p.midi_clock_in.clone(),
         show_master_track: p.show_master_track,
+        master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
+        movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
         header_hidden: p
             .header_hidden
             .iter()
@@ -1022,6 +1029,7 @@ pub fn from_doc_by(
             summing_stack: t.summing_stack
                 && t.kind == TrackKindDoc::Aux
                 && (1..=prowave_engine::MAX_BUSES).contains(&usize::from(t.aux_bus)),
+            smart: t.smart.as_ref().map(smart_layout),
             midi_fx: t
                 .midi_fx
                 .iter()
@@ -1057,6 +1065,11 @@ pub fn from_doc_by(
     p.midi_clock_out = port_name(&doc.midi_clock_out);
     p.midi_clock_in = port_name(&doc.midi_clock_in);
     p.show_master_track = doc.show_master_track;
+    p.master_smart = doc.master_smart.as_ref().map(smart_layout);
+    p.movie = doc
+        .movie
+        .as_ref()
+        .and_then(crate::movie::MovieRef::from_doc);
     p.header_hidden = doc
         .header_hidden
         .iter()

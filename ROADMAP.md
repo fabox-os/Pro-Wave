@@ -669,7 +669,7 @@ test of all the features above on Windows and macOS.
 ### Phase 8: UI - The Logic Look + Live Loops (Weeks 57-66)
 - [~] Main window: Tracks area (with Track Headers, Track Inspector left, Library right), Mixer (separate window or bottom), Editors (Piano Roll bottom, Score, Audio Editor)
 - [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-11-23, #167: the Library names only the instruments a track really plays; the Sampler, B3, Alchemy and ES2 entries play synth patches and say so)
-- [ ] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn
+- [x] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn (2026-12-22: View > Show Smart Controls; an automatic mapping of the instrument's dials, the effects and the channel strip, or your own, saved with the project for each track and the Stereo Out)
 - [ ] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection
 - [ ] Live Loops: Grid (Cells, Scenes, Trigger modes, Quantize Start), Record Live Loops performance to Tracks, Remix FX (X/Y pad with Gate, Filter, Repeater, Reverse)
 - [~] Loop Browser: Apple Loops metadata parsing (key, tempo, style), drag-drop with auto tempo/key adaptation, All Files Browser
@@ -682,7 +682,7 @@ test of all the features above on Windows and macOS.
   - Done (2026-10-31): ALAC and AAC decoding are enabled (with Ogg Vorbis, M4A/MP4 and ADPCM),
     so the audio inside Apple Loops should open. Tried only with test files, not with real
     Apple Loops.
-- [ ] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
+- [~] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie (2026-12-22: File > Movie, a movie that follows the playhead in the Video window and the Movie pane, with a filmstrip and the movie's timecode, through the `ffmpeg` and `ffprobe` programs. Not done: a track among the global tracks, the movie's sound, Detect Cuts, Export Audio to Movie)
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 
 ### Phase 9: WASM, Collaboration & Polish (Weeks 67-74)
@@ -726,7 +726,7 @@ on 2026-10-30: Count-in, Capture Recording, Quick Help, Toolbar, Note Pad, Loop 
 Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Output slots.
 
 - File: Close, Save as Template, Alternatives, Page Setup,
-  Print, Movie, Export of audio (Selection as MIDI File, Score as MusicXML and Track as Audio File
+  Print, Export of audio (Selection as MIDI File, Score as MusicXML and Track as Audio File
   work), Share, Open in Sound Library Manager, Project Alternatives (done since 0.2.2: Import
   Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project;
   since 0.3.0: Import of MusicXML, Guitar Pro, Hydrogen Song, REX Loop and Logic Pro `.logicx`

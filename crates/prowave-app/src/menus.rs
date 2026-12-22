@@ -1,7 +1,7 @@
 //! Top menu bar with the same menus and entries as Logic Pro. Each entry is drawn like a macOS
 //! menu item: check-mark column, title, key command on the right; entries that do not apply
-//! now, or are not implemented yet, are greyed out (see [`enabled`]). The Smart Controls button in the control bar switches the bar and its
-//! menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
+//! now, or are not implemented yet, are greyed out (see [`enabled`]). Option-clicking the Smart
+//! Controls button in the control bar switches the bar and its menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
 use crate::file_commands::FileCmd;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::menu_features;
@@ -1464,7 +1464,15 @@ mod tests {
                     s.tracks.show_markers,
                     s.tracks.show_signatures
                 ),
-                (i18n::chosen(), i18n::current()),
+                (
+                    i18n::chosen(),
+                    i18n::current(),
+                    s.movie.pick,
+                    s.movie.window,
+                    s.editors.score,
+                    s.editors.steps,
+                    s.aria.open,
+                ),
             )
         )
     }

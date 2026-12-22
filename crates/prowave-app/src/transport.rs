@@ -893,13 +893,22 @@ pub fn control_bar(
     // Smart Controls / Mixer / Editors.
     let editors_on = s.bottom == Bottom::PianoRoll;
     let mid = [
-        (icon_smart_controls as IconFn, s.light_menus),
+        (
+            icon_smart_controls as IconFn,
+            crate::editor_pane::docked(s, crate::editor_pane::Pane::SmartControls),
+        ),
         (icon_mixer, s.show_mixer && s.bottom == Bottom::Mixer),
         (icon_editors, editors_on),
     ];
     match segmented(ui, &g, bar.left() + PANES_LEFT, cy, "panes", &mid) {
-        // Switches the menu bar and its menus between dark and light (white).
-        Some(0) => s.light_menus = !s.light_menus,
+        // Smart Controls; Option-click switches the menus between dark and light (white).
+        Some(0) => {
+            if ui.input(|i| i.modifiers.alt) {
+                s.light_menus = !s.light_menus;
+            } else {
+                crate::editor_pane::toggle(s, crate::editor_pane::Pane::SmartControls);
+            }
+        }
         Some(1) => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
             s.bottom = Bottom::Mixer;

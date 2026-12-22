@@ -359,6 +359,47 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The Smart Controls mapping the user made; none is the automatic one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smart: Option<SmartDoc>,
+}
+
+/// The eight Smart Controls knobs of a channel strip.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartDoc {
+    pub knobs: Vec<SmartKnobDoc>,
+}
+
+/// One knob: its name (empty: that of what it moves) and what it moves.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartKnobDoc {
+    pub name: String,
+    pub maps: Vec<SmartMapDoc>,
+}
+
+/// One thing a knob moves: "volume", "pan", "send", "fx" (parameter `param` of the `effect` in
+/// insert `slot`), or dial `param` of an "epiano", "sampler" or "deepwater" instrument; over
+/// the part of its range from `min` to `max` (0 to 1), possibly the other way round.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartMapDoc {
+    pub target: String,
+    pub effect: String,
+    pub slot: u8,
+    pub param: u8,
+    pub min: f32,
+    pub max: f32,
+    pub invert: bool,
+}
+
+/// The project's movie: the file, and the time in the song at which it starts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct MovieDoc {
+    pub path: String,
+    pub start_secs: f64,
 }
 
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
@@ -577,6 +618,7 @@ impl Default for TrackDoc {
             groove: false,
             follow_groove: false,
             regions: Vec::new(),
+            smart: None,
         }
     }
 }
@@ -642,6 +684,11 @@ pub struct ProjectDoc {
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
     pub header_hidden: Vec<String>,
+    /// The Smart Controls mapping of the Stereo Out, when the user made one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_smart: Option<SmartDoc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieDoc>,
 }
 
 /// A time-signature change: `num/den` from the start of the 1-based `bar` on.
@@ -735,6 +782,8 @@ impl Default for ProjectDoc {
             midi_clock_in: None,
             show_master_track: false,
             header_hidden: Vec::new(),
+            master_smart: None,
+            movie: None,
         }
     }
 }

@@ -798,6 +798,8 @@ pub struct Track {
     /// that listens to the bus its children send their output to. Its children are the tracks
     /// indented under it, as in a folder stack.
     pub summing_stack: bool,
+    /// The Smart Controls mapping the user made (see `smart_targets`); none: the automatic one.
+    pub smart: Option<Box<crate::smart_layout::Layout>>,
 }
 
 /// The Sampler on a track: where its sounds come from, and its dials (see
@@ -919,6 +921,7 @@ impl Track {
             midi_bank: None,
             midi_fx: Vec::new(),
             summing_stack: false,
+            smart: None,
         }
     }
 
@@ -1086,6 +1089,10 @@ pub struct Project {
     pub show_master_track: bool,
     /// Parts hidden from every track header (Track > Configure Track Header). Empty: all shown.
     pub header_hidden: Vec<HeaderPart>,
+    /// The Smart Controls mapping of the Stereo Out, when the user made one.
+    pub master_smart: Option<Box<crate::smart_layout::Layout>>,
+    /// The movie that follows the playhead (File > Movie).
+    pub movie: Option<crate::movie::MovieRef>,
 }
 
 /// Deterministic pseudo-random so demo content is stable across runs.
@@ -1151,6 +1158,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1223,6 +1231,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1318,6 +1327,8 @@ impl Project {
             song_rev: 0,
             show_master_track: false,
             header_hidden: Vec::new(),
+            master_smart: None,
+            movie: None,
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,

@@ -53,6 +53,14 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::window_commands::FEATURE,
     &crate::goto_position::FEATURE,
     &crate::about::FEATURE,
+    &crate::smart_controls::FEATURE,
+    &crate::score_pane::FEATURE,
+    &crate::step_pane::FEATURE,
+    &crate::session_player::FEATURE,
+    &crate::performers::FEATURE,
+    &crate::smart_tempo_pane::FEATURE,
+    &crate::movie::FEATURE,
+    &crate::aria_window::FEATURE,
 ];
 
 /// The module that runs `label`.

@@ -9,6 +9,7 @@ mod about;
 mod apple_loops;
 mod aria_track;
 mod aria_voice;
+mod aria_window;
 mod arrangement;
 mod arrangement_ripple;
 mod arrangement_track;
@@ -37,6 +38,7 @@ mod drum_kit;
 mod drum_machine_ui;
 mod ebbtide;
 mod eddy;
+mod editor_pane;
 mod engine_sync;
 mod event_list;
 mod file_browser;
@@ -79,6 +81,9 @@ mod mix_group;
 mod mixer;
 mod model;
 mod mooring;
+mod movie;
+mod movie_decode;
+mod movie_view;
 mod mtc_in;
 mod musical_typing;
 mod native_menu;
@@ -87,6 +92,7 @@ mod new_track_dialog;
 mod note_edit;
 mod patches;
 mod pattern;
+mod performers;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
@@ -108,15 +114,22 @@ mod sampler_load;
 mod score;
 mod score_export;
 mod score_import;
+mod score_pane;
 mod scripter;
 mod semaphore;
+mod session_player;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
 mod signature_track;
 mod skimmer_ui;
+mod smart_controls;
+mod smart_layout;
+mod smart_mapping;
+mod smart_targets;
 mod smart_tempo;
+mod smart_tempo_pane;
 mod soundfonts;
 mod space_designer_ui;
 mod spotlight;
@@ -124,6 +137,7 @@ mod stack_dialog;
 mod start_screen;
 mod stem_splitter;
 mod step_editor;
+mod step_pane;
 mod swell;
 mod sync_menu;
 mod sysex;
@@ -168,6 +182,8 @@ use model::Project;
 pub enum Bottom {
     Mixer,
     PianoRoll,
+    /// An editor of the View menu (see `editor_pane`).
+    Pane(editor_pane::Pane),
 }
 
 pub struct UiState {
@@ -284,6 +300,12 @@ pub struct UiState {
     pub has_path: bool,
     /// The Pattern and Drummer editors, which take the Piano Roll's place for those regions.
     pub steps: step_editor::StepView,
+    /// The editors' own windows (Window > Score Editor, Step Sequencer).
+    pub editors: editor_pane::Windows,
+    /// The Smart Controls pane.
+    pub smart: smart_controls::SmartState,
+    /// The movie's decoder, pictures and window.
+    pub movie: movie_view::MovieState,
     /// True while the pointer is over the Piano Roll (it owns Delete/Cmd+R then).
     pub piano_focus: bool,
     /// Live notes from the Piano Roll, forwarded to the engine every frame.
@@ -306,7 +328,7 @@ pub struct UiState {
     pub cpu_load: f32,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
-    /// Light (white) menu bar and menus, toggled by the Smart Controls button.
+    /// Light (white) menu bar and menus: Option-click the Smart Controls button.
     pub light_menus: bool,
     /// The Project Chooser, while it covers the window (File > New from Template…).
     pub chooser: Option<start_screen::Chooser>,
@@ -409,6 +431,9 @@ impl UiState {
             library: library::LibraryView::default(),
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
+            editors: editor_pane::Windows::default(),
+            smart: smart_controls::SmartState::default(),
+            movie: movie_view::MovieState::default(),
             show_midi_fx: false,
             settings_tab: None,
             track_dialog: None,
@@ -513,6 +538,9 @@ impl UiState {
         self.piano = piano_roll::PianoView::default();
         self.piano_focus = false;
         self.audition.clear();
+        self.editors = editor_pane::Windows::default();
+        self.smart = smart_controls::SmartState::default();
+        self.movie = movie_view::MovieState::default();
     }
 }
 
@@ -1611,7 +1639,9 @@ impl eframe::App for App {
                 .frame(egui::Frame::new())
                 .show(ui, |ui| event_list::show(ui, p, s));
         }
-        if s.show_mixer || s.bottom == Bottom::PianoRoll {
+        // Set again by the editor under the pointer, if one is shown.
+        s.piano_focus = false;
+        if s.show_mixer || s.bottom != Bottom::Mixer {
             // About half of the space under the control bar (500 points at most), so the Tracks
             // area keeps room on short screens, but never less than a whole channel strip tall:
             // a shorter panel cut every strip's fader off at the bottom (issue #36). The Piano
@@ -1630,6 +1660,7 @@ impl eframe::App for App {
             panel.show(ui, |ui| match s.bottom {
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
+                Bottom::Pane(pane) => editor_pane::dock(ui, p, s, pane),
             });
         }
         egui::CentralPanel::default()

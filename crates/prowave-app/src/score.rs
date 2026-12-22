@@ -719,7 +719,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     );
 
     // ---- editing
-    let resp = ui.interact(score, egui::Id::unique(("score", ti, ri)), Sense::click());
+    let resp = ui.interact(score, ui.scope_id().with(("score", ti, ri)), Sense::click());
     let Some(pt) = resp.interact_pointer_pos() else {
         return;
     };

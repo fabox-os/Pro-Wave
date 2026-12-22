@@ -68,6 +68,10 @@ impl FileCmd {
 
 /// The file command whose key command was pressed this frame, if any (consumes the keys).
 pub fn pressed(ctx: &egui::Context) -> Option<FileCmd> {
+    // None uses Alt, which egui ignores when matching: ⌥⌘O is Open Movie, not Open.
+    if ctx.input(|i| i.modifiers.alt) {
+        return None;
+    }
     FileCmd::ALL.into_iter().find(|c| {
         c.shortcut()
             .is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s)))
