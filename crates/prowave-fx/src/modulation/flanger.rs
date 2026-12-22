@@ -90,6 +90,14 @@ impl Processor for Flanger {
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::clear);
         self.lfo.reset();
+        for s in [
+            &mut self.base,
+            &mut self.depth,
+            &mut self.mix,
+            &mut self.output,
+        ] {
+            s.reset();
+        }
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

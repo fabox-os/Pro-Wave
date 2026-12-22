@@ -137,6 +137,8 @@ impl Processor for Distortion2 {
         self.dry.iter_mut().for_each(crate::dsp::Line::clear);
         self.dc_in = [0.0; 2];
         self.dc_out = [0.0; 2];
+        self.pre_gain.reset();
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {
@@ -254,6 +256,8 @@ impl Processor for Bitcrusher {
     fn reset(&mut self) {
         self.held = [0.0; 2];
         self.count = 0.0;
+        self.drive.reset();
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

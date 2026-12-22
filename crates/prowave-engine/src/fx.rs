@@ -86,6 +86,9 @@ pub enum FxKind {
     VoiceTransformer,
     Echo,
     ChromaVerb,
+    DelayDesigner,
+    Pedalboard,
+    MatchEq,
 }
 
 const EQ_PARAMS: [ParamInfo; 5] = [
@@ -551,7 +554,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 36] = [
+    pub const ALL: [FxKind; 39] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -588,6 +591,9 @@ impl FxKind {
         FxKind::VoiceTransformer,
         FxKind::Echo,
         FxKind::ChromaVerb,
+        FxKind::DelayDesigner,
+        FxKind::Pedalboard,
+        FxKind::MatchEq,
     ];
 
     /// The effect of [`prowave_fx`] behind this kind, if it is one of them.
@@ -606,6 +612,9 @@ impl FxKind {
             FxKind::VoiceTransformer => K::Voice,
             FxKind::Echo => K::Echo,
             FxKind::ChromaVerb => K::ChromaVerb,
+            FxKind::DelayDesigner => K::DelayDesigner,
+            FxKind::Pedalboard => K::Pedalboard,
+            FxKind::MatchEq => K::MatchEq,
             _ => return None,
         })
     }
@@ -650,6 +659,9 @@ impl FxKind {
             FxKind::VoiceTransformer => "Voice Transformer",
             FxKind::Echo => "Echo",
             FxKind::ChromaVerb => "ChromaVerb",
+            FxKind::DelayDesigner => "Delay Designer",
+            FxKind::Pedalboard => "Pedalboard",
+            FxKind::MatchEq => "Match EQ",
         }
     }
 
@@ -692,6 +704,9 @@ impl FxKind {
             "subbass" | "sub bass" => FxKind::SubBass,
             "voice transformer" | "vocal transformer" => FxKind::VoiceTransformer,
             "chromaverb" | "chroma verb" => FxKind::ChromaVerb,
+            "delay designer" => FxKind::DelayDesigner,
+            "pedalboard" => FxKind::Pedalboard,
+            "match eq" => FxKind::MatchEq,
             "chorus" => FxKind::Chorus,
             "phaser" => FxKind::Phaser,
             "overdrive" | "distortion" => FxKind::Overdrive,
@@ -761,7 +776,10 @@ impl FxKind {
             | FxKind::SubBass
             | FxKind::VoiceTransformer
             | FxKind::Echo
-            | FxKind::ChromaVerb => self.ext().map_or(&[], prowave_fx::Kind::params),
+            | FxKind::ChromaVerb
+            | FxKind::DelayDesigner
+            | FxKind::Pedalboard
+            | FxKind::MatchEq => self.ext().map_or(&[], prowave_fx::Kind::params),
         }
     }
 
@@ -1209,7 +1227,10 @@ impl Fx {
             | FxKind::SubBass
             | FxKind::VoiceTransformer
             | FxKind::Echo
-            | FxKind::ChromaVerb => State::Ext(
+            | FxKind::ChromaVerb
+            | FxKind::DelayDesigner
+            | FxKind::Pedalboard
+            | FxKind::MatchEq => State::Ext(
                 kind.ext()
                     .map_or_else(|| prowave_fx::Kind::Echo.make(sr), |k| k.make(sr)),
             ),
@@ -1255,6 +1276,14 @@ impl Fx {
         if self.params != self.base {
             self.params = self.base;
             self.apply();
+        }
+    }
+
+    /// The effects with a settings bank (Delay Designer's taps, the Pedalboard's pedals, Match
+    /// EQ's curve): reads `bank` into the effect without allocating. Others ignore it.
+    pub fn set_bank(&mut self, bank: &[f32]) {
+        if let State::Ext(p) = &mut self.state {
+            p.set_bank(bank);
         }
     }
 
@@ -2065,8 +2094,12 @@ mod tests {
         for k in FxKind::ALL.into_iter().filter(|k| k.ext().is_some()) {
             let mut fx = Fx::new(k, k.defaults(), false, SR);
             assert_eq!(fx.latency_samples(), k.latency_samples(SR), "{k:?}");
+            let bank = k
+                .ext()
+                .map_or_else(Vec::new, prowave_fx::Kind::default_bank);
             assert_no_alloc::assert_no_alloc(|| {
                 fx.set(k.defaults(), false);
+                fx.set_bank(&bank);
                 for i in 0..4_800 {
                     let x = (i as f32 * 0.05).sin() * 0.5;
                     let (l, r) = fx.process(x, x);

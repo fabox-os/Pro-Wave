@@ -95,7 +95,7 @@ impl Processor for Echo {
     }
 
     fn process(&mut self, l: f32, r: f32, _key: Option<(f32, f32)>) -> (f32, f32) {
-        let d = self.delay.next().max(1.0);
+        let d = self.delay.next().max(2.0);
         let (repeat, wet, dry) = (self.repeat.next(), self.wet.next(), self.dry.next());
         let color = self.v[idx::COLOR] / 100.0;
         // Negative colour darkens each repeat, positive thins it.
@@ -108,7 +108,8 @@ impl Processor for Echo {
         let input = [l, r];
         let mut out = [0.0f32; 2];
         for ch in 0..2 {
-            let heard = self.lines[ch].read(d);
+            // Read before this sample goes in: one less keeps the period exact.
+            let heard = self.lines[ch].read(d - 1.0);
             self.low[ch] += (heard - self.low[ch]) * k;
             let filtered = if color <= 0.0 {
                 self.low[ch]
@@ -124,7 +125,14 @@ impl Processor for Echo {
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::clear);
         self.low = [0.0; 2];
-        self.delay.reset();
+        for s in [
+            &mut self.delay,
+            &mut self.repeat,
+            &mut self.wet,
+            &mut self.dry,
+        ] {
+            s.reset();
+        }
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

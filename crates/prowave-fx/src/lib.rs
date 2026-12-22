@@ -11,10 +11,13 @@ mod param;
 
 pub mod autofilter;
 pub mod chromaverb;
+pub mod delay_designer;
 pub mod distortion;
 pub mod echo;
 pub mod exciter;
+pub mod match_eq;
 pub mod modulation;
+pub mod pedalboard;
 pub mod ringshifter;
 pub mod subbass;
 pub mod voice;

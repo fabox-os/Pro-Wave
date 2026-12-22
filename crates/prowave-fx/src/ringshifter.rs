@@ -199,6 +199,9 @@ impl Processor for Ringshifter {
         self.phase = 0.0;
         self.env = 0.0;
         self.lfo.reset();
+        self.freq.reset();
+        self.mix.reset();
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

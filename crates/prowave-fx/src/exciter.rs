@@ -98,6 +98,8 @@ impl Processor for Exciter {
             .flatten()
             .chain(self.post.iter_mut().flatten())
             .for_each(|b| *b = b.cleared());
+        self.amount.reset();
+        self.input.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

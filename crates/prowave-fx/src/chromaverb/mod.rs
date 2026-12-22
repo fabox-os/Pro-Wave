@@ -382,6 +382,8 @@ impl Processor for ChromaVerb {
             *f = f.cleared();
         }
         self.predelay.reset();
+        self.dry.reset();
+        self.wet.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

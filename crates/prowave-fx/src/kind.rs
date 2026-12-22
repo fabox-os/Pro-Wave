@@ -15,10 +15,13 @@ pub enum Kind {
     Voice,
     Echo,
     ChromaVerb,
+    DelayDesigner,
+    Pedalboard,
+    MatchEq,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Ensemble,
         Kind::Flanger,
         Kind::Tremolo,
@@ -31,6 +34,9 @@ impl Kind {
         Kind::Voice,
         Kind::Echo,
         Kind::ChromaVerb,
+        Kind::DelayDesigner,
+        Kind::Pedalboard,
+        Kind::MatchEq,
     ];
 
     /// Names, ranges and defaults of the parameters.
@@ -48,6 +54,9 @@ impl Kind {
             Kind::Voice => &crate::voice::PARAMS,
             Kind::Echo => &crate::echo::PARAMS,
             Kind::ChromaVerb => &crate::chromaverb::PARAMS,
+            Kind::DelayDesigner => &crate::delay_designer::PARAMS,
+            Kind::Pedalboard => &crate::pedalboard::PARAMS,
+            Kind::MatchEq => &crate::match_eq::PARAMS,
         }
     }
 
@@ -73,6 +82,8 @@ impl Kind {
             (Kind::Echo, crate::echo::idx::NOTE) => Some(&crate::NOTE_NAMES),
             (Kind::ChromaVerb, crate::chromaverb::idx::ROOM) => Some(&crate::chromaverb::NAMES),
             (Kind::ChromaVerb, crate::chromaverb::idx::FREEZE) => Some(&OFF_ON),
+            (Kind::DelayDesigner, crate::delay_designer::idx::SYNC) => Some(&OFF_ON),
+            (Kind::DelayDesigner, crate::delay_designer::idx::GRID) => Some(&crate::NOTE_NAMES),
             _ => None,
         }
     }
@@ -102,12 +113,30 @@ impl Kind {
             Kind::Voice => Box::new(crate::voice::VoiceTransformer::new(sr)),
             Kind::Echo => Box::new(crate::echo::Echo::new(sr)),
             Kind::ChromaVerb => Box::new(crate::chromaverb::ChromaVerb::new(sr)),
+            Kind::DelayDesigner => Box::new(crate::delay_designer::DelayDesigner::new(sr)),
+            Kind::Pedalboard => Box::new(crate::pedalboard::Pedalboard::new(sr)),
+            Kind::MatchEq => Box::new(crate::match_eq::MatchEq::new(sr)),
         }
     }
 
     /// The settings bank of a new effect (empty for effects without one).
     pub fn default_bank(self) -> Vec<f32> {
-        Vec::new()
+        match self {
+            Kind::DelayDesigner => crate::delay_designer::default_bank(),
+            Kind::Pedalboard => crate::pedalboard::default_bank(),
+            Kind::MatchEq => crate::match_eq::default_bank(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The most numbers a bank of this effect holds (0 for effects without one).
+    pub fn bank_len(self) -> usize {
+        match self {
+            Kind::DelayDesigner => crate::delay_designer::MAX_BANK,
+            Kind::Pedalboard => crate::pedalboard::MAX_BANK,
+            Kind::MatchEq => crate::match_eq::BANK,
+            _ => 0,
+        }
     }
 }
 

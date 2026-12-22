@@ -146,6 +146,8 @@ impl Processor for SubBass {
                 ..Band::default()
             };
         }
+        self.dry.reset();
+        self.wet.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

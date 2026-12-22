@@ -128,6 +128,8 @@ impl Processor for Ensemble {
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::clear);
         self.lfos.iter_mut().for_each(Lfo::reset);
+        self.mix.reset();
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

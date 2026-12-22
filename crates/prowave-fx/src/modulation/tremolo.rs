@@ -113,6 +113,8 @@ impl Processor for Tremolo {
 
     fn reset(&mut self) {
         self.lfo.reset();
+        self.gain.iter_mut().for_each(Smooth::reset);
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

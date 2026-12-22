@@ -204,6 +204,8 @@ impl Processor for AutoFilter {
         self.lfo.reset();
         self.stages.iter_mut().flatten().for_each(Svf::clear);
         self.one_pole = [0.0; 2];
+        self.cutoff.reset();
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {

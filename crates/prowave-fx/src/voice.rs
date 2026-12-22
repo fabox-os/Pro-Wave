@@ -297,6 +297,7 @@ impl Processor for VoiceTransformer {
     fn reset(&mut self) {
         self.channels.iter_mut().for_each(Channel::clear);
         self.dry.iter_mut().for_each(crate::dsp::Line::clear);
+        self.output.reset();
     }
 
     fn clone_box(&self) -> Box<dyn Processor> {
