@@ -222,6 +222,7 @@ mod theme;
 mod tidegauge_ui;
 mod tidemark;
 mod tinge;
+mod to_sampler;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;

@@ -12,8 +12,7 @@ use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
 use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{
-    context_click, context_menu, menu_title, popup_button, stroke, todo_item, BLUE, BTN_BG, TEXT,
-    TEXT_DIM,
+    context_click, context_menu, menu_title, popup_button, stroke, BLUE, BTN_BG, TEXT, TEXT_DIM,
 };
 use crate::{Bottom, UiState};
 use egui::{
@@ -1148,8 +1147,21 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
             crate::region_edit::quantize_selected(p, v);
             ui.close();
         }
-        todo_item(ui, tr("Bounce in Place…"));
-        todo_item(ui, tr("Convert to New Sampler Track…"));
+        if ui
+            .add_enabled(sel.is_some(), egui::Button::new(tr("Bounce in Place…")))
+            .clicked()
+        {
+            s.bounce_region_cmd = true;
+            ui.close();
+        }
+        let convert = egui::Button::new(tr("Convert to New Sampler Track…"));
+        if ui
+            .add_enabled(crate::to_sampler::can_convert(p, v), convert)
+            .clicked()
+        {
+            crate::to_sampler::convert(p, v);
+            ui.close();
+        }
         if ui
             .add_enabled(sel.is_some(), egui::Button::new(tr("Move to Playhead")))
             .clicked()
