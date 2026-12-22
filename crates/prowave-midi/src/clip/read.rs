@@ -22,8 +22,10 @@ pub fn parse(data: &[u8]) -> Result<MidiFile, String> {
         .strip_prefix(HEADER.as_slice())
         .ok_or("not a MIDI clip file")?;
     let words: Vec<u32> = body
-        .chunks_exact(4)
-        .map(|w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_be_bytes(*w))
         .collect();
     let mut file = MidiFile {
         ppq: 480,
