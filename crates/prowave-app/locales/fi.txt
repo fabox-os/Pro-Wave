@@ -2596,3 +2596,6 @@ Bit Rate = Bittinopeus
 Include volume and pan = Sisällytä äänenvoimakkuus ja panorointi
 Drum Pad = Rumpupädi
 A pad with a sound has a channel strip = Pädillä, jossa on ääni, on kanavakaista
+Add Send = Lisää lähetys
+Remove Send = Poista lähetys
+New Bus = Uusi väylä

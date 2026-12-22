@@ -2596,3 +2596,6 @@ Bit Rate = Taxa de bits
 Include volume and pan = Incluir volume e pan
 Drum Pad = Pad de bateria
 A pad with a sound has a channel strip = Um pad com som tem um canal
+Add Send = Adicionar envio
+Remove Send = Remover envio
+New Bus = Novo bus

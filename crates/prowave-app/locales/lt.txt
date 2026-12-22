@@ -2596,3 +2596,6 @@ Bit Rate = Bitų sparta
 Include volume and pan = Įtraukti garsumą ir panoramą
 Drum Pad = Būgnų mygtukas
 A pad with a sound has a channel strip = Mygtukas su garsu turi kanalo juostą
+Add Send = Pridėti siuntimą
+Remove Send = Šalinti siuntimą
+New Bus = Nauja magistralė

@@ -2544,3 +2544,6 @@ Bit Rate = Velocità in bit
 Include volume and pan = Includi volume e pan
 Drum Pad = Pad di batteria
 A pad with a sound has a channel strip = Un pad con un suono ha un canale
+Add Send = Aggiungi mandata
+Remove Send = Rimuovi mandata
+New Bus = Nuovo bus

@@ -2596,3 +2596,6 @@ Bit Rate = Bithastighet
 Include volume and pan = Ta med volym och panorering
 Drum Pad = Trumpad
 A pad with a sound has a channel strip = En pad med ljud har en kanal
+Add Send = Lägg till send
+Remove Send = Ta bort send
+New Bus = Ny buss

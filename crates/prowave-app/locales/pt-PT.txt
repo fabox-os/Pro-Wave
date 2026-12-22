@@ -2596,3 +2596,6 @@ Bit Rate = Débito binário
 Include volume and pan = Incluir o volume e o pan
 Drum Pad = Pad de bateria
 A pad with a sound has a channel strip = Um pad com som tem um canal
+Add Send = Adicionar envio
+Remove Send = Remover envio
+New Bus = Novo bus

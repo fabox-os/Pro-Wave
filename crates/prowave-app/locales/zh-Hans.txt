@@ -2596,3 +2596,6 @@ Bit Rate = 比特率
 Include volume and pan = 包含音量和声像
 Drum Pad = 鼓垫
 A pad with a sound has a channel strip = 有声音的鼓垫带有通道条
+Add Send = 添加发送
+Remove Send = 移除发送
+New Bus = 新建总线

@@ -12,6 +12,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod plugins;
+mod sends;
 mod state;
 use state::{meters_message, perform, state_message};
 
@@ -73,6 +75,12 @@ fn strings() -> String {
         "sends": tr("Sends"),
         "bus": tr("Bus {}"),
         "pre": tr("Pre Fader"),
+        "effects": tr("Audio FX"),
+        "bypass": tr("Bypass"),
+        "close": tr("Close"),
+        "add_send": tr("Add Send"),
+        "remove_send": tr("Remove Send"),
+        "new_bus": tr("New Bus"),
     })
     .to_string()
 }

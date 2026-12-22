@@ -2596,3 +2596,6 @@ Bit Rate = Bit Rate
 Include volume and pan = Isama ang volume at pan
 Drum Pad = Drum Pad
 A pad with a sound has a channel strip = May channel strip ang pad na may tunog
+Add Send = Magdagdag ng send
+Remove Send = Alisin ang send
+New Bus = Bagong bus

@@ -2596,3 +2596,6 @@ Bit Rate = Laju Bit
 Include volume and pan = Sertakan volume dan pan
 Drum Pad = Pad Drum
 A pad with a sound has a channel strip = Pad yang berbunyi memiliki channel strip
+Add Send = Tambah Send
+Remove Send = Hapus Send
+New Bus = Bus Baru

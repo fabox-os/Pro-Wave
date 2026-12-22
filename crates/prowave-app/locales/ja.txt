@@ -2596,3 +2596,6 @@ Bit Rate = ビットレート
 Include volume and pan = ボリュームとパンを含める
 Drum Pad = ドラムパッド
 A pad with a sound has a channel strip = サウンドのあるパッドにはチャンネルストリップがあります
+Add Send = センドを追加
+Remove Send = センドを削除
+New Bus = 新規バス

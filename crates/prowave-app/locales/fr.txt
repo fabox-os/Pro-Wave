@@ -2596,3 +2596,6 @@ Bit Rate = Débit binaire
 Include volume and pan = Inclure le volume et le panoramique
 Drum Pad = Pad de batterie
 A pad with a sound has a channel strip = Un pad qui a un son a sa tranche de console
+Add Send = Ajouter un envoi
+Remove Send = Supprimer l’envoi
+New Bus = Nouveau bus

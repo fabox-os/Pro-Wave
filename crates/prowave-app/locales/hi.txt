@@ -2596,3 +2596,6 @@ Bit Rate = बिट रेट
 Include volume and pan = वॉल्यूम और पैन शामिल करें
 Drum Pad = ड्रम पैड
 A pad with a sound has a channel strip = ध्वनि वाले पैड की अपनी चैनल स्ट्रिप होती है
+Add Send = सेंड जोड़ें
+Remove Send = सेंड हटाएँ
+New Bus = नई बस

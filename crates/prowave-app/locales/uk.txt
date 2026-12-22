@@ -2596,3 +2596,6 @@ Bit Rate = Бітрейт
 Include volume and pan = Включити гучність і панораму
 Drum Pad = Ударний пад
 A pad with a sound has a channel strip = Пад зі звуком має канальну смугу
+Add Send = Додати посил
+Remove Send = Вилучити посил
+New Bus = Нова шина

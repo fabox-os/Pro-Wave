@@ -2596,3 +2596,6 @@ Bit Rate = Bitrate
 Include volume and pan = Lautstärke und Panorama einschließen
 Drum Pad = Drum-Pad
 A pad with a sound has a channel strip = Ein Pad mit Klang hat einen Kanalzug
+Add Send = Send hinzufügen
+Remove Send = Send entfernen
+New Bus = Neuer Bus
