@@ -61,7 +61,7 @@ pub(crate) fn row(
             let button = ui.add_enabled(count > 0, egui::Button::new(arrow));
             button.on_hover_text(hint).clicked().then_some(to)
         };
-        let before = at.map_or(count, |i| i).checked_sub(1);
+        let before = at.unwrap_or(count).checked_sub(1);
         let before = before.unwrap_or(count.saturating_sub(1));
         let after = at.map_or(0, |i| (i + 1) % count.max(1));
         let stepped = step(ui, "◀", tr("Previous Setting"), before).or(step(
