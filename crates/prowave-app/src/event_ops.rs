@@ -128,7 +128,7 @@ pub fn paste(p: &mut Project, into: (usize, usize), at: f64, copied: &Copied) ->
 
 /// Moves the selected events to the nearest line of a grid of `grid` beats of their region.
 pub fn quantize(p: &mut Project, selected: &[At], grid: f32) -> usize {
-    if !(grid > SAME) {
+    if grid.is_nan() || grid <= SAME {
         return 0;
     }
     let snap = |start: f32| ((start / grid).round() * grid).max(0.0);

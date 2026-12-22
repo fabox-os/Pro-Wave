@@ -40,6 +40,7 @@ mod expression;
 mod expression_tests;
 mod latency;
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod send_pdc_tests;
 mod sends;
 
