@@ -1628,3 +1628,7 @@ Blues = Blues
 Quantize Audio to Groove Track = I-quantize ang Audio sa Groove Track
 Show Audio Editor = Ipakita ang Audio Editor
 Audio Editor = Audio Editor
+Multitrack = Multitrack
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Click para magdagdag ng beat, i-drag para ilipat, right-click para burahin, double-click para itakda ang downbeat.
+Analyse Selected Tracks = Suriin ang mga Napiling Track
+Varies from {} to {} BPM = Nag-iiba mula {} hanggang {} BPM

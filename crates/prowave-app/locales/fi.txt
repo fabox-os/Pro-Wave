@@ -1628,3 +1628,7 @@ Blues = Blues
 Quantize Audio to Groove Track = Kvantisoi ääni groove-raitaan
 Show Audio Editor = Näytä äänieditori
 Audio Editor = Äänieditori
+Multitrack = Moniraita
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Napsautus lisää iskun, veto siirtää sen, oikea painike poistaa sen, kaksoisnapsautus asettaa ykkösiskun.
+Analyse Selected Tracks = Analysoi valitut raidat
+Varies from {} to {} BPM = Vaihtelee välillä {}–{} BPM

@@ -153,6 +153,7 @@ mod smart_layout;
 mod smart_mapping;
 mod smart_targets;
 mod smart_tempo;
+mod smart_tempo_editor;
 mod smart_tempo_pane;
 mod sound_library;
 mod soundfonts;

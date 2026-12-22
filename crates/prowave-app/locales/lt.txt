@@ -1628,3 +1628,7 @@ Blues = Bliuzas
 Quantize Audio to Groove Track = Kvantuoti garsą pagal grūvo takelį
 Show Audio Editor = Rodyti garso rengyklę
 Audio Editor = Garso rengyklė
+Multitrack = Daugiatakis
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Spustelėjimas prideda dūžį, vilkimas perkelia, dešinysis spustelėjimas ištrina, dvigubas nustato pirmąjį dūžį.
+Analyse Selected Tracks = Analizuoti pasirinktus takelius
+Varies from {} to {} BPM = Kinta nuo {} iki {} BPM

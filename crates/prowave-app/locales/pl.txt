@@ -1628,3 +1628,7 @@ Blues = Bluesowa
 Quantize Audio to Groove Track = Kwantyzuj audio do ścieżki groove
 Show Audio Editor = Pokaż edytor audio
 Audio Editor = Edytor audio
+Multitrack = Wielościeżkowe
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Kliknięcie dodaje uderzenie, przeciągnięcie je przesuwa, prawy przycisk usuwa, dwuklik ustawia pierwszą miarę.
+Analyse Selected Tracks = Analizuj wybrane ścieżki
+Varies from {} to {} BPM = Zmienia się od {} do {} BPM

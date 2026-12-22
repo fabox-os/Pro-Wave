@@ -1628,3 +1628,7 @@ Blues = Blues
 Quantize Audio to Groove Track = Quantizar áudio pela pista de groove
 Show Audio Editor = Mostrar editor de áudio
 Audio Editor = Editor de áudio
+Multitrack = Multipista
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Clique adiciona um tempo, arrastar move-o, clique direito apaga-o, duplo clique define o primeiro tempo.
+Analyse Selected Tracks = Analisar pistas selecionadas
+Varies from {} to {} BPM = Varia de {} a {} BPM

@@ -1576,3 +1576,7 @@ Blues = Blues
 Quantize Audio to Groove Track = Quantizza l’audio sulla traccia groove
 Show Audio Editor = Mostra editor audio
 Audio Editor = Editor audio
+Multitrack = Multitraccia
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Clic aggiunge un battito, trascina per spostarlo, clic destro per eliminarlo, doppio clic imposta il battere.
+Analyse Selected Tracks = Analizza le tracce scelte
+Varies from {} to {} BPM = Varia da {} a {} BPM
