@@ -489,6 +489,8 @@ impl Drop for Offline {
 fn play_once(copy: &mut Project, start_beat: f64) {
     copy.cycle = false;
     copy.metronome = false;
+    // Every plug-in is in the file, whatever Low Latency Mode bypasses while playing live.
+    copy.low_latency.on = false;
     copy.recording = false;
     copy.counting_in = false;
     copy.playing = false;

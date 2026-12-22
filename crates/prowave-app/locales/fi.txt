@@ -1806,3 +1806,5 @@ Shift-drag a diamond for two curve handles = Vaihto-raahaus vinoneliöstä tekee
 Balance = Balanssi
 Stereo Pan = Stereopanorointi
 Stereo width {} = Stereoleveys {}
+Limit = Raja
+While the mode is on, plug-ins that would make a record-enabled, monitored or selected instrument track later than this are bypassed. = Kun tila on päällä, ohitetaan liitännäiset, jotka viivästyttäisivät äänitysvalmista, monitoroitua tai valittua instrumenttiraitaa tätä enemmän.

@@ -96,6 +96,7 @@ mod logicx;
 mod logicx_import;
 mod lookalike;
 mod lookout_ui;
+mod low_latency;
 mod marker_track;
 mod mastering_assistant;
 mod menu_features;
@@ -319,6 +320,8 @@ pub struct UiState {
     pub audio_info: Option<engine_sync::AudioInfo>,
     /// The output device and buffer size the user chose (remembered in `audio.txt`).
     pub audio_prefs: audio_prefs::AudioPrefs,
+    /// Low Latency Mode, as the control bar and Project Settings set it.
+    pub low_latency: low_latency::LowLatency,
     /// A new output choice from Project Settings > Audio, carried out by `App` after the window.
     pub audio_request: Option<audio_prefs::AudioPrefs>,
     /// The output devices and the buffer sizes the chosen device takes, read when the Audio
@@ -521,6 +524,7 @@ impl UiState {
             stack_dialog: Default::default(),
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
+            low_latency: low_latency::LowLatency::default(),
             audio_request: None,
             audio_devices: Vec::new(),
             audio_buffer_range: None,
@@ -978,6 +982,7 @@ impl App {
         self.bounce = Some(running);
         self.region_bounce = placed;
         if realtime {
+            low_latency::apply(&mut self.project, self.ui.low_latency, true);
             if let Some(sync) = self.sync.as_mut() {
                 sync.sync(&mut self.project);
             }
@@ -1668,6 +1673,8 @@ impl eframe::App for App {
         self.follow_clock(&ctx);
         // Pattern and Drummer regions follow their length and the bars under them.
         self.project.refresh_generated();
+        let bouncing = self.bounce.is_some();
+        low_latency::apply(&mut self.project, self.ui.low_latency, bouncing);
         if let Some(sync) = self.sync.as_mut() {
             sync.sync(&mut self.project);
             automation::tick(&mut self.project);
@@ -2526,6 +2533,7 @@ fn main() -> eframe::Result {
                 project,
                 ui: UiState {
                     audio_prefs: prefs,
+                    low_latency: low_latency::LowLatency::load(),
                     ..UiState::new()
                 },
                 sync,

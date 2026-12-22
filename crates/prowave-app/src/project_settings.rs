@@ -232,6 +232,26 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 ui.end_row();
             }
 
+            row_label(ui, tr("Low Latency Mode"));
+            ui.horizontal(|ui| {
+                let before = s.low_latency;
+                ui.checkbox(&mut s.low_latency.on, tr("On"));
+                ui.label(tr("Limit"));
+                ui.add(
+                    egui::DragValue::new(&mut s.low_latency.limit_ms)
+                        .range(0.0..=crate::low_latency::MAX_LIMIT_MS)
+                        .speed(0.1)
+                        .suffix(" ms"),
+                )
+                .on_hover_text(tr(
+                    "While the mode is on, plug-ins that would make a record-enabled, monitored or selected instrument track later than this are bypassed.",
+                ));
+                if s.low_latency != before {
+                    s.low_latency.save();
+                }
+            });
+            ui.end_row();
+
             row_label(ui, tr("Resulting Latency"));
             match info.as_ref().and_then(|i| i.latency_ms()) {
                 Some(ms) => ui.label(trf("Output {} ms", &[&format!("{ms:.1}")])),

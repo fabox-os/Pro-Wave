@@ -1171,6 +1171,8 @@ pub struct Project {
     pub cycle_end: f64,
     pub position_beats: f64, // 0-based
     pub selected_track: usize,
+    /// Low Latency Mode: a setting of the program, not saved with the project.
+    pub low_latency: crate::low_latency::LowLatency,
     pub master_vol: f32,
     /// The effects on the Stereo Out strip, in order (they process the whole mix).
     pub master_inserts: Vec<Insert>,
@@ -1426,6 +1428,7 @@ impl Project {
             cycle_end: 88.0,
             position_beats: 16.0,
             selected_track: 0,
+            low_latency: Default::default(),
             master_vol: 0.8,
             master_inserts: Vec::new(),
             groups: Vec::new(),

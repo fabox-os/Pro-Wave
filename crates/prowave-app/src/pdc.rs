@@ -7,11 +7,11 @@
 //! signal of the first, wait for the latest strip of the second.
 
 use crate::engine_sync::route_of;
-use crate::model::{Project, Track, TrackKind};
+use crate::model::{Insert, Project, Track, TrackKind};
 
 /// Samples of delay the instrument of `t` adds: its instrument plug-in's, or, for a Drum
 /// Machine whose pads have look-ahead inserts, that of the pads, which are lined up.
-fn instrument_latency(t: &Track, sample_rate: f32) -> usize {
+pub fn instrument_latency(t: &Track, sample_rate: f32) -> usize {
     let hosted = match t.hosted_instrument {
         0 => 0,
         _ if t.kind == TrackKind::ExternalMidi => 0,
@@ -35,20 +35,22 @@ fn instrument_latency(t: &Track, sample_rate: f32) -> usize {
     hosted + pads
 }
 
+/// Samples of delay one effect adds, when it is not bypassed.
+pub fn insert_latency(i: &Insert, sample_rate: f32) -> usize {
+    if i.hosted != 0 {
+        crate::hosted_plugins::latency_samples(i.hosted)
+    } else {
+        i.kind.latency_samples(sample_rate) + i.plugin.map_or(0, crate::plugins::reported_latency)
+    }
+}
+
 /// Samples of delay track `t`'s instrument and effects add.
 pub fn latency_of(t: &Track, sample_rate: f32) -> usize {
     let effects: usize = t
         .inserts
         .iter()
         .filter(|i| !i.bypass)
-        .map(|i| {
-            if i.hosted != 0 {
-                crate::hosted_plugins::latency_samples(i.hosted)
-            } else {
-                i.kind.latency_samples(sample_rate)
-                    + i.plugin.map_or(0, crate::plugins::reported_latency)
-            }
-        })
+        .map(|i| insert_latency(i, sample_rate))
         .sum();
     effects + instrument_latency(t, sample_rate)
 }
@@ -63,17 +65,29 @@ struct Stage {
     latency: usize,
     fed: bool,
     to_bus: bool,
+    /// Low Latency Mode: the strip is played as it comes, nobody waits for it and it waits
+    /// for nobody.
+    live: bool,
 }
 
 fn stages(p: &Project, sample_rate: f32) -> Vec<Option<Stage>> {
+    let low = crate::low_latency::plan(p, sample_rate);
     p.tracks
         .iter()
         .enumerate()
         .map(|(i, t)| {
             sounds(t).then(|| {
                 let route = route_of(p, i);
+                let bypassed: usize = t
+                    .inserts
+                    .iter()
+                    .enumerate()
+                    .filter(|&(slot, x)| !x.bypass && low.bypasses(i, slot))
+                    .map(|(_, x)| insert_latency(x, sample_rate))
+                    .sum();
                 Stage {
-                    latency: latency_of(t, sample_rate),
+                    latency: latency_of(t, sample_rate) - bypassed,
+                    live: low.is_live(i),
                     fed: route.bus_in > 0 || route.input_bus > 0,
                     to_bus: route.output > 0,
                 }
@@ -88,7 +102,7 @@ fn latest(stages: &[Option<Stage>]) -> (usize, usize) {
         stages
             .iter()
             .flatten()
-            .filter(|s| s.fed == fed)
+            .filter(|s| s.fed == fed && !s.live)
             .map(|s| s.latency)
             .max()
             .unwrap_or(0)
@@ -104,9 +118,17 @@ pub fn pdc_plan(p: &Project, sample_rate: f32) -> Vec<(usize, usize)> {
         .iter()
         .map(|stage| match stage {
             None => (0, 0),
+            Some(s) if s.live => (0, 0),
             // The direct signal waits for the second stage; one that goes to a bus does not.
             Some(s) if !s.fed => (first - s.latency, if s.to_bus { 0 } else { second }),
-            Some(s) => (0, if s.to_bus { 0 } else { second - s.latency }),
+            Some(s) => (
+                0,
+                if s.to_bus {
+                    0
+                } else {
+                    second.saturating_sub(s.latency)
+                },
+            ),
         })
         .collect()
 }

@@ -1097,15 +1097,18 @@ impl EngineSync {
         // A plug-in that was missing and is installed now is only in the engine once the chains
         // that use it are built again: those are rebuilt although their kinds did not change.
         let relinked = revision != self.plugin_rev;
-        if !self.sync_master_fx(p, sr, relinked) {
+        let low = crate::low_latency::plan(p, sr);
+        if !self.sync_master_fx(&low.master_inserts(&p.master_inserts), sr, relinked) {
             return;
         }
         for i in 0..n {
-            let want: &[Insert] = p
+            let inserts = p
                 .tracks
                 .get(i)
                 .filter(|_| i < MAX_TRACKS)
-                .map_or(&[], |t| &t.inserts);
+                .map_or(&[][..], |t| &t.inserts);
+            let want = low.inserts(i, inserts);
+            let want: &[Insert] = &want;
             let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
             let same_kinds = !rebuild
                 && self.fx[i].len() == want.len()
@@ -1216,8 +1219,7 @@ impl EngineSync {
     /// The effects of the Stereo Out strip, sent like a track's: a new chain when the kinds
     /// change (or a hosted plug-in was found again, see `sync_strips`), else the changed
     /// settings. Returns false when the engine's queue was full.
-    fn sync_master_fx(&mut self, p: &Project, sr: f32, relinked: bool) -> bool {
-        let want = &p.master_inserts;
+    fn sync_master_fx(&mut self, want: &[Insert], sr: f32, relinked: bool) -> bool {
         let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
         let same_kinds = !rebuild
             && self.master_fx.len() == want.len()

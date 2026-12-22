@@ -1806,3 +1806,5 @@ Shift-drag a diamond for two curve handles = Skift-dra en rombe for to kurvehån
 Balance = Balanse
 Stereo Pan = Stereopanorering
 Stereo width {} = Stereobredde {}
+Limit = Grense
+While the mode is on, plug-ins that would make a record-enabled, monitored or selected instrument track later than this are bypassed. = Når modusen er på, forbikobles plug-ins som ville forsinket et opptaksklart, medhørt eller valgt instrumentspor mer enn dette.

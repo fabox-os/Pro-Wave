@@ -1806,3 +1806,5 @@ Shift-drag a diamond for two curve handles = I-Shift-drag ang diamante para sa d
 Balance = Balanse
 Stereo Pan = Stereo Pan
 Stereo width {} = Lapad ng stereo {}
+Limit = Limitasyon
+While the mode is on, plug-ins that would make a record-enabled, monitored or selected instrument track later than this are bypassed. = Kapag naka-on ang mode, nilalaktawan ang mga plug-in na magpapahuli nang higit dito sa naka-arm, mino-monitor o napiling track ng instrumento.
