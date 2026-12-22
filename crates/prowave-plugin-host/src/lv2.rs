@@ -506,7 +506,7 @@ impl Backend for Lv2Backend {
         &self,
         left: &mut [f32],
         right: &mut [f32],
-        changes: &[(u32, f32)],
+        changes: &[crate::changes::Change],
         _events: &[crate::MidiEvent],
         _pos: &crate::SongPosition,
     ) {
@@ -515,9 +515,10 @@ impl Backend for Lv2Backend {
         if frames == 0 {
             return;
         }
-        // Apply changes.
-        for (idx, norm) in changes {
-            let i = *idx as usize;
+        // Apply changes. A control port holds one value for the whole block, so a move in
+        // the middle of it is made at its start (the last move wins).
+        for change in changes {
+            let (i, norm) = (change.index as usize, change.norm);
             if i >= self.control_ports.len() {
                 continue;
             }

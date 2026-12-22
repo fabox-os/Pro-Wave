@@ -1,7 +1,8 @@
 //! A plug-in loaded in this process, seen from the main thread and from the audio thread.
 
+use crate::changes::{Change, Changes};
 use crate::midi::Events;
-use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition, MAX_CHANGES, QUEUE};
+use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition, QUEUE};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,9 +10,8 @@ use std::sync::{Arc, Mutex};
 /// What the audio thread keeps for one plug-in.
 struct AudioSide {
     moves: rtrb::Consumer<(u32, f32)>,
-    changes: [(u32, f32); MAX_CHANGES],
-    /// Moves made on the audio thread itself (automation), waiting for the next block.
-    pending: usize,
+    /// The moves of the next block: automation's, at their frames, and then the knobs'.
+    changes: Changes,
     /// Where the song is at the next block's first frame.
     position: SongPosition,
     /// The notes and controllers of the next block (instruments).
@@ -89,8 +89,7 @@ impl LocalInstance {
             to_audio: Mutex::new(tx),
             audio: UnsafeCell::new(AudioSide {
                 moves: rx,
-                changes: [(0, 0.0); MAX_CHANGES],
-                pending: 0,
+                changes: Changes::default(),
                 position: SongPosition::default(),
                 events: Events::default(),
             }),
@@ -217,27 +216,27 @@ impl LocalProcessor {
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let shared = Arc::as_ptr(&self.0);
         let audio = self.audio();
-        let mut n = audio.pending;
-        while n < MAX_CHANGES {
-            match audio.moves.pop() {
-                Ok(change) => {
-                    audio.changes[n] = change;
-                    n += 1;
-                }
-                Err(_) => break,
-            }
+        while !audio.changes.is_full() {
+            let Ok((index, norm)) = audio.moves.pop() else {
+                break;
+            };
+            audio.changes.push(Change {
+                offset: 0,
+                index,
+                norm,
+            });
         }
-        audio.pending = 0;
         let frames = left.len().min(right.len());
         // SAFETY: `shared` points into the `Arc` this handle holds.
         let backend = unsafe { &(*shared).backend };
         backend.process(
             &mut left[..frames],
             &mut right[..frames],
-            &audio.changes[..n],
+            audio.changes.block(frames),
             audio.events.block(frames),
             &audio.position,
         );
+        audio.changes.clear();
         audio.events.clear();
     }
 
@@ -251,21 +250,25 @@ impl LocalProcessor {
         self.audio().position = pos.sanitized();
     }
 
-    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the next
-    /// block.
-    pub fn set_param_norm(&mut self, index: usize, norm: f32) {
+    /// Automation, on the audio thread: parameter `index` goes to position `norm` at frame
+    /// `offset` of the next block.
+    pub fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
         if index >= self.0.params.len() || !norm.is_finite() {
             return;
         }
-        let audio = self.audio();
-        if audio.pending < MAX_CHANGES {
-            audio.changes[audio.pending] = (index as u32, norm.clamp(0.0, 1.0));
-            audio.pending += 1;
-        }
+        self.audio().changes.push(Change {
+            offset,
+            index: index as u32,
+            norm: norm.clamp(0.0, 1.0),
+        });
     }
 
     pub fn latency_samples(&self) -> usize {
         self.0.latency.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn format(&self) -> crate::Format {
+        self.0.info.format
     }
 
     /// Clears the plug-in's memory (tails, filter state).

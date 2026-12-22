@@ -6,9 +6,13 @@
 //! bundle). A library is loaded once and never unloaded: unloading code that may still have
 //! threads or static data is where hosts crash.
 
+use crate::changes::Change;
+use crate::clap_events::{
+    midi_event, param_value, InputEvents, InputList, OutputEvents, TransportEvent, DIALECT_CLAP,
+    DIALECT_MIDI,
+};
 use crate::{
     buffer_text, c_text, Backend, EditorParent, Error, Format, MidiEvent, ParamInfo, PluginInfo,
-    MAX_CHANGES, MAX_EVENTS,
 };
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
@@ -27,15 +31,6 @@ const MAX_CHANNELS: u32 = 64;
 /// The largest state read from a plug-in (64 MiB).
 const MAX_STATE: usize = 64 * 1024 * 1024;
 
-const CORE_EVENT_SPACE: u16 = 0;
-const EVENT_NOTE_ON: u16 = 0;
-const EVENT_NOTE_OFF: u16 = 1;
-const EVENT_NOTE_CHOKE: u16 = 2;
-const EVENT_PARAM_VALUE: u16 = 5;
-const EVENT_MIDI: u16 = 10;
-/// `CLAP_NOTE_DIALECT_CLAP` and `CLAP_NOTE_DIALECT_MIDI`.
-const DIALECT_CLAP: u32 = 1;
-const DIALECT_MIDI: u32 = 2;
 const PARAM_IS_STEPPED: u32 = 1 << 0;
 const PARAM_IS_HIDDEN: u32 = 1 << 2;
 const PARAM_IS_READONLY: u32 = 1 << 3;
@@ -135,195 +130,6 @@ struct Process {
     output_count: u32,
     in_events: *const InputEvents,
     out_events: *const OutputEvents,
-}
-
-/// `clap_event_transport`: where the song is (clap/events.h).
-#[repr(C)]
-struct TransportEvent {
-    header: EventHeader,
-    flags: u32,
-    song_pos_beats: i64,
-    song_pos_seconds: i64,
-    tempo: f64,
-    tempo_inc: f64,
-    loop_start_beats: i64,
-    loop_end_beats: i64,
-    loop_start_seconds: i64,
-    loop_end_seconds: i64,
-    bar_start: i64,
-    bar_number: i32,
-    tsig_num: u16,
-    tsig_denom: u16,
-}
-
-/// `CLAP_EVENT_TRANSPORT`.
-const EVENT_TRANSPORT: u16 = 9;
-const TRANSPORT_HAS_TEMPO: u32 = 1;
-const TRANSPORT_HAS_BEATS_TIMELINE: u32 = 1 << 1;
-const TRANSPORT_HAS_SECONDS_TIMELINE: u32 = 1 << 2;
-const TRANSPORT_HAS_TIME_SIGNATURE: u32 = 1 << 3;
-const TRANSPORT_IS_PLAYING: u32 = 1 << 4;
-const TRANSPORT_IS_RECORDING: u32 = 1 << 5;
-const TRANSPORT_IS_LOOP_ACTIVE: u32 = 1 << 6;
-/// `CLAP_BEATTIME_FACTOR` and `CLAP_SECTIME_FACTOR`: beats and seconds are 31-bit fixed point.
-const FIXED_POINT: f64 = 2_147_483_648.0;
-
-impl TransportEvent {
-    /// The song position as a CLAP transport event for the first frame of a block.
-    fn from_position(pos: &crate::SongPosition) -> Self {
-        let fixed = |x: f64| (x * FIXED_POINT) as i64;
-        let (loop_a, loop_b) = pos.cycle.unwrap_or((0.0, 0.0));
-        let mut flags = TRANSPORT_HAS_TEMPO
-            | TRANSPORT_HAS_BEATS_TIMELINE
-            | TRANSPORT_HAS_SECONDS_TIMELINE
-            | TRANSPORT_HAS_TIME_SIGNATURE;
-        if pos.playing {
-            flags |= TRANSPORT_IS_PLAYING;
-        }
-        if pos.recording {
-            flags |= TRANSPORT_IS_RECORDING;
-        }
-        if pos.cycle.is_some() {
-            flags |= TRANSPORT_IS_LOOP_ACTIVE;
-        }
-        TransportEvent {
-            header: EventHeader {
-                size: std::mem::size_of::<TransportEvent>() as u32,
-                time: 0,
-                space: CORE_EVENT_SPACE,
-                kind: EVENT_TRANSPORT,
-                flags: 0,
-            },
-            flags,
-            song_pos_beats: fixed(pos.beat),
-            song_pos_seconds: fixed(pos.seconds),
-            tempo: pos.tempo,
-            tempo_inc: 0.0,
-            loop_start_beats: fixed(loop_a),
-            loop_end_beats: fixed(loop_b),
-            loop_start_seconds: fixed(pos.seconds_of(loop_a)),
-            loop_end_seconds: fixed(pos.seconds_of(loop_b)),
-            bar_start: fixed(pos.bar_start),
-            bar_number: pos.bar_number,
-            tsig_num: pos.sig_num as u16,
-            tsig_denom: pos.sig_den as u16,
-        }
-    }
-}
-
-#[repr(C)]
-struct InputEvents {
-    ctx: *mut c_void,
-    size: unsafe extern "C" fn(*const InputEvents) -> u32,
-    get: unsafe extern "C" fn(*const InputEvents, u32) -> *const EventHeader,
-}
-
-#[repr(C)]
-struct OutputEvents {
-    ctx: *mut c_void,
-    try_push: unsafe extern "C" fn(*const OutputEvents, *const EventHeader) -> bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct EventHeader {
-    size: u32,
-    time: u32,
-    space: u16,
-    kind: u16,
-    flags: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ParamValueEvent {
-    header: EventHeader,
-    param_id: u32,
-    cookie: *mut c_void,
-    note_id: i32,
-    port: i16,
-    channel: i16,
-    key: i16,
-    value: f64,
-}
-
-/// `clap_event_note`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct NoteEvent {
-    header: EventHeader,
-    note_id: i32,
-    port: i16,
-    channel: i16,
-    key: i16,
-    velocity: f64,
-}
-
-/// `clap_event_midi`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MidiData {
-    header: EventHeader,
-    port: u16,
-    data: [u8; 3],
-}
-
-/// One input event of a block; every kind begins with its header.
-#[repr(C)]
-#[derive(Clone, Copy)]
-union Event {
-    header: EventHeader,
-    param: ParamValueEvent,
-    note: NoteEvent,
-    midi: MidiData,
-}
-
-fn header<T>(time: u32, kind: u16) -> EventHeader {
-    EventHeader {
-        size: std::mem::size_of::<T>() as u32,
-        time,
-        space: CORE_EVENT_SPACE,
-        kind,
-        flags: 0,
-    }
-}
-
-/// A MIDI message as the plug-in's note port takes it (`dialects`), if it takes it at all.
-fn midi_event(message: &MidiEvent, dialects: u32) -> Option<Event> {
-    let channel = i16::from(message.channel());
-    let note = |kind, key: i16, velocity: f64| Event {
-        note: NoteEvent {
-            header: header::<NoteEvent>(message.offset, kind),
-            note_id: -1,
-            port: 0,
-            channel,
-            key,
-            velocity,
-        },
-    };
-    let clap = dialects & DIALECT_CLAP != 0;
-    if clap && (message.is_note_on() || message.is_note_off()) {
-        let kind = if message.is_note_on() {
-            EVENT_NOTE_ON
-        } else {
-            EVENT_NOTE_OFF
-        };
-        let velocity = f64::from(message.data[2]) / 127.0;
-        return Some(note(kind, i16::from(message.data[1]), velocity));
-    }
-    if dialects & DIALECT_MIDI != 0 {
-        return Some(Event {
-            midi: MidiData {
-                header: header::<MidiData>(message.offset, EVENT_MIDI),
-                port: 0,
-                data: message.data,
-            },
-        });
-    }
-    // "All sound off" and "all notes off" for a plug-in that takes only CLAP notes: every key
-    // of the channel is choked.
-    (clap && message.kind() == 0xB0 && matches!(message.data[1], 120 | 123))
-        .then(|| note(EVENT_NOTE_CHOKE, -1, 0.0))
 }
 
 /// `clap_plugin_note_ports` and `clap_note_port_info`.
@@ -604,8 +410,7 @@ struct Audio {
     out_ports: Vec<Port>,
     in_buffers: Vec<AudioBuffer>,
     out_buffers: Vec<AudioBuffer>,
-    events: [Event; MAX_CHANGES + MAX_EVENTS],
-    event_count: u32,
+    events: InputList,
     /// An instrument gets silence in, and only its own sound comes out.
     instrument: bool,
     /// What the note port takes (`DIALECT_*`).
@@ -779,27 +584,6 @@ unsafe extern "C" fn host_callback(host: *const Host) {
     }
 }
 
-unsafe extern "C" fn events_size(list: *const InputEvents) -> u32 {
-    // SAFETY: `ctx` is the `Audio` of the block being processed (set in `process`).
-    unsafe { (*(*list).ctx.cast::<Audio>()).event_count }
-}
-
-unsafe extern "C" fn events_get(list: *const InputEvents, index: u32) -> *const EventHeader {
-    // SAFETY: as in `events_size`.
-    let audio = unsafe { &*(*list).ctx.cast::<Audio>() };
-    if index < audio.event_count {
-        // SAFETY: every kind of event begins with its header.
-        unsafe { &audio.events[index as usize].header }
-    } else {
-        std::ptr::null()
-    }
-}
-
-unsafe extern "C" fn events_push(_: *const OutputEvents, _: *const EventHeader) -> bool {
-    // What the plug-in reports back (its own parameter moves) is not followed yet.
-    true
-}
-
 unsafe extern "C" fn stream_write(stream: *const OutStream, data: *const c_void, n: u64) -> i64 {
     // SAFETY: `ctx` is the `Vec<u8>` of the `main_save` call in progress.
     let out = unsafe { &mut *(*stream).ctx.cast::<Vec<u8>>() };
@@ -965,12 +749,9 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         out_ports: Vec::new(),
         in_buffers: Vec::new(),
         out_buffers: Vec::new(),
-        events: [Event {
-            header: header::<EventHeader>(0, 0),
-        }; MAX_CHANGES + MAX_EVENTS],
+        events: InputList::new(),
         instrument: info.instrument,
         dialects,
-        event_count: 0,
     };
     // The first port of each direction carries the strip's sound; a mono port gets the left
     // channel. Every other channel is fed silence or written to the spare buffer.
@@ -1212,7 +993,7 @@ impl Backend for ClapBackend {
         &self,
         left: &mut [f32],
         right: &mut [f32],
-        changes: &[(u32, f32)],
+        changes: &[Change],
         events: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
@@ -1234,45 +1015,22 @@ impl Backend for ClapBackend {
             }
             audio.started = true;
         }
-        let mut count = 0;
-        // Parameter moves first (they are at frame 0), then the notes, which are in time order.
-        let params = changes.iter().filter_map(|(index, norm)| {
-            let param = self.params.get(*index as usize)?;
-            Some(Event {
-                param: ParamValueEvent {
-                    header: header::<ParamValueEvent>(0, EVENT_PARAM_VALUE),
-                    param_id: param.id,
-                    cookie: param.cookie,
-                    note_id: -1,
-                    port: -1,
-                    channel: -1,
-                    key: -1,
-                    value: param.plain(*norm),
-                },
-            })
+        let params = changes.iter().filter_map(|change| {
+            let param = self.params.get(change.index as usize)?;
+            let value = param.plain(change.norm);
+            Some(param_value(change.offset, param.id, param.cookie, value))
         });
         let dialects = audio.dialects;
         let notes = events.iter().filter_map(|m| midi_event(m, dialects));
-        for (slot, event) in audio.events.iter_mut().zip(params.chain(notes)) {
-            *slot = event;
-            count += 1;
-        }
-        audio.event_count = count;
+        audio.events.fill(params, notes);
         if !audio.instrument {
             audio.input[0][..frames].copy_from_slice(&left[..frames]);
             audio.input[1][..frames].copy_from_slice(&right[..frames]);
         }
         // The song position goes to the plug-in as the block's transport (at its first frame).
         let transport = TransportEvent::from_position(pos);
-        let in_events = InputEvents {
-            ctx: std::ptr::from_mut(audio).cast(),
-            size: events_size,
-            get: events_get,
-        };
-        let out_events = OutputEvents {
-            ctx: std::ptr::null_mut(),
-            try_push: events_push,
-        };
+        let in_events = audio.events.clap();
+        let out_events = OutputEvents::ignored();
         let process = Process {
             steady_time: -1,
             frames: frames as u32,

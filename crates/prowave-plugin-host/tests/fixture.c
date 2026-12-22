@@ -185,22 +185,30 @@ static void reach(float *out) {
 #endif
 }
 
+static void p_event(gain_t *g, const event_header_t *h) {
+    const event_param_t *e = (const event_param_t *)h;
+    if (h->space != 0 || h->type != 5) return;
+    if (e->param_id == 42) g->gain = e->value;
+    if (e->param_id == 43 && e->value > 0.5) abort();
+    if (e->param_id == 44 && e->value > 0.5) for (;;) { volatile int stuck = 1; (void)stuck; }
+    if (e->param_id == 45) g->probe = e->value;
+    if (e->param_id == 46) g->reach = e->value;
+}
+
+/* The events are followed to the frame: each one holds from its time on. */
 static int32_t p_process(const plugin_t *p, const process_t *process) {
     gain_t *g = self(p);
-    uint32_t n = process->in_events->size(process->in_events);
-    for (uint32_t i = 0; i < n; i++) {
-        const event_header_t *h = process->in_events->get(process->in_events, i);
-        const event_param_t *e = (const event_param_t *)h;
-        if (h->space != 0 || h->type != 5) continue;
-        if (e->param_id == 42) g->gain = e->value;
-        if (e->param_id == 43 && e->value > 0.5) abort();
-        if (e->param_id == 44 && e->value > 0.5) for (;;) { volatile int stuck = 1; (void)stuck; }
-        if (e->param_id == 45) g->probe = e->value;
-        if (e->param_id == 46) g->reach = e->value;
-    }
-    for (uint32_t c = 0; c < 2; c++)
-        for (uint32_t i = 0; i < process->frames; i++)
+    uint32_t count = process->in_events->size(process->in_events), next = 0;
+    for (uint32_t i = 0; i < process->frames; i++) {
+        while (next < count) {
+            const event_header_t *h = process->in_events->get(process->in_events, next);
+            if (h->time > i) break;
+            p_event(g, h);
+            next++;
+        }
+        for (uint32_t c = 0; c < 2; c++)
             process->outputs[0].data32[c][i] = (float)(process->inputs[0].data32[c][i] * g->gain);
+    }
     /* Probe: the first frames of the left channel say what transport the host sent. */
     if (g->probe > 0.5 && process->frames >= 14) {
         float *out = process->outputs[0].data32[0];

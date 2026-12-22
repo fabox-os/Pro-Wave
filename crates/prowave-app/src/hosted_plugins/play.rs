@@ -50,6 +50,14 @@ impl BlockEffect for Hosted {
         self.0.set_param_norm(index, norm);
     }
 
+    fn sample_accurate(&self) -> bool {
+        self.0.sample_accurate()
+    }
+
+    fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
+        self.0.set_param_at(offset, index, norm);
+    }
+
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         // The plug-in works in place.
         out_l.copy_from_slice(in_l);
@@ -87,6 +95,10 @@ impl BlockEffect for Hosted {
 struct Playing(host::Processor);
 
 impl BlockInstrument for Playing {
+    fn param(&mut self, offset: u32, index: usize, norm: f32) {
+        self.0.set_param_at(offset, index, norm);
+    }
+
     fn midi(&mut self, offset: u32, message: [u8; 3]) {
         self.0.send_midi(host::MidiEvent {
             offset,

@@ -102,7 +102,8 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
         }
         let changes = (shared.change_count.load(Ordering::Relaxed) as usize).min(MAX_CHANGES);
         for slot in &shared.changes[..changes] {
-            processor.set_param_norm(
+            processor.set_param_at(
+                slot[2].load(Ordering::Relaxed),
                 slot[0].load(Ordering::Relaxed) as usize,
                 f32::from_bits(slot[1].load(Ordering::Relaxed)),
             );

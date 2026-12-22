@@ -61,8 +61,9 @@ struct Shared {
     quit: AtomicU32,
     change_count: AtomicU32,
     event_count: AtomicU32,
-    /// Parameter index, position as `f32` bits.
-    changes: [[AtomicU32; 2]; MAX_CHANGES],
+    /// The block's parameter moves, in time order: parameter index, position as `f32` bits,
+    /// frame.
+    changes: [[AtomicU32; 3]; MAX_CHANGES],
     /// MIDI messages of the block ([`crate::MidiEvent::to_word`]).
     events: [AtomicU64; MAX_EVENTS],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.

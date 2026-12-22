@@ -258,3 +258,57 @@ fn telling_a_slot_the_song_does_not_allocate() {
         }
     });
 }
+
+/// A plug-in that takes moves at their frame: notes where each arrived.
+struct Precise {
+    moves: std::sync::Arc<std::sync::Mutex<Vec<(u32, usize, f32)>>>,
+    blocks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl BlockEffect for Precise {
+    fn set_param(&mut self, _index: usize, _norm: f32) {
+        unreachable!("a sample-accurate plug-in is told the frame");
+    }
+    fn sample_accurate(&self) -> bool {
+        true
+    }
+    fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
+        self.moves.lock().expect("lock").push((offset, index, norm));
+    }
+    fn process(&mut self, in_l: &[f32], _: &[f32], _: &mut [f32], _: &mut [f32]) {
+        assert_eq!(in_l.len(), PLUGIN_BLOCK, "its blocks are not split");
+        self.blocks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn reset(&mut self) {}
+}
+
+#[test]
+fn a_sample_accurate_plugin_gets_each_move_at_its_frame() {
+    let moves = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let blocks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut slot = PluginSlot::empty();
+    slot.set_plugin(Box::new(Precise {
+        moves: moves.clone(),
+        blocks: blocks.clone(),
+    }));
+    for i in 0..PLUGIN_BLOCK * 2 {
+        // Automation sends a value again and again; only what is new goes on, and once at
+        // the start of each block.
+        if i % 16 == 3 {
+            slot.set_param(2, if i < 41 { 0.25 } else { 0.5 });
+        }
+        slot.tick(0.0, 0.0);
+    }
+    assert_eq!(
+        *moves.lock().expect("lock"),
+        [
+            (3, 2, 0.25),
+            (19, 2, 0.25),
+            (51, 2, 0.5),
+            (3, 2, 0.5),
+            (19, 2, 0.5),
+        ]
+    );
+    assert_eq!(blocks.load(std::sync::atomic::Ordering::Relaxed), 2);
+}

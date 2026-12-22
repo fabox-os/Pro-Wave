@@ -6,7 +6,7 @@
 //! frame, renders them as one block and plays it one block later. That is [`PLUGIN_BLOCK`]
 //! samples of latency, which delay compensation makes up for.
 
-use crate::plugin::{HostPosition, PLUGIN_BLOCK};
+use crate::plugin::{HostPosition, Moves, PLUGIN_BLOCK};
 use crate::soundfont::PITCH_BEND_CONTROL;
 use prowave_instruments::PRESSURE;
 
@@ -16,6 +16,10 @@ pub trait BlockInstrument: Send {
     /// A MIDI channel message at frame `offset` of the block [`BlockInstrument::process`] gets
     /// next.
     fn midi(&mut self, offset: u32, message: [u8; 3]);
+
+    /// Automation: parameter `index` goes to `norm` (0..1 along its range) at frame `offset`
+    /// of the block [`BlockInstrument::process`] gets next.
+    fn param(&mut self, _offset: u32, _index: usize, _norm: f32) {}
 
     /// Where the song is at that block's first frame.
     fn set_position(&mut self, _pos: &HostPosition) {}
@@ -41,6 +45,8 @@ pub(crate) struct InstrumentSlot {
     pos: usize,
     /// The keys that are down, one bit each.
     held: u128,
+    /// The values automation last gave the parameters.
+    moves: Moves,
     clock: HostPosition,
     rate: f32,
     /// Frames rendered since `clock` was told.
@@ -56,6 +62,7 @@ impl InstrumentSlot {
             right: [0.0; PLUGIN_BLOCK],
             pos: 0,
             held: 0,
+            moves: Moves::NONE,
             clock: HostPosition::default(),
             rate: 48_000.0,
             since: 0,
@@ -80,6 +87,17 @@ impl InstrumentSlot {
         let offset = self.pos as u32;
         if let Some(p) = self.plugin.as_mut() {
             p.midi(offset, message);
+        }
+    }
+
+    /// Automation moves a parameter from the frame being gathered on. Allocation free.
+    pub(crate) fn set_param(&mut self, index: usize, norm: f32) {
+        let norm = norm.clamp(0.0, 1.0);
+        let Some(p) = self.plugin.as_mut() else {
+            return;
+        };
+        if u16::try_from(index).map_or(true, |i| self.moves.tell(self.pos, i, norm)) {
+            p.param(self.pos as u32, index, norm);
         }
     }
 
@@ -157,6 +175,9 @@ mod tests {
     struct Log {
         count: std::sync::atomic::AtomicUsize,
         messages: [std::sync::atomic::AtomicU32; 16],
+        /// Parameter moves, as frame and hundredths, two to a word.
+        moved: std::sync::atomic::AtomicUsize,
+        moves: [std::sync::atomic::AtomicU32; 16],
     }
 
     impl Log {
@@ -172,6 +193,14 @@ mod tests {
     }
 
     impl BlockInstrument for Clicker {
+        fn param(&mut self, offset: u32, _index: usize, norm: f32) {
+            use std::sync::atomic::Ordering::Relaxed;
+            let at = self.log.moved.fetch_add(1, Relaxed);
+            if let Some(slot) = self.log.moves.get(at) {
+                slot.store((offset << 16) | (norm * 100.0) as u32, Relaxed);
+            }
+        }
+
         fn midi(&mut self, offset: u32, message: [u8; 3]) {
             use std::sync::atomic::Ordering::Relaxed;
             if message[0] == 0x90 {
@@ -237,6 +266,25 @@ mod tests {
     }
 
     #[test]
+    fn automation_reaches_the_instrument_at_its_frame() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let clicker = Clicker::default();
+        let log = clicker.log.clone();
+        let mut slot = InstrumentSlot::new(Some(Box::new(clicker)));
+        for i in 0..PLUGIN_BLOCK {
+            if i % 16 == 5 {
+                slot.set_param(0, if i < 60 { 0.25 } else { 0.75 });
+            }
+            slot.render();
+        }
+        let moves: Vec<(u32, u32)> = (0..log.moved.load(Relaxed))
+            .map(|i| log.moves[i].load(Relaxed))
+            .map(|w| (w >> 16, w & 0xffff))
+            .collect();
+        assert_eq!(moves, [(5, 25), (21, 25), (69, 75)]);
+    }
+
+    #[test]
     fn a_slot_without_its_plug_in_is_silent() {
         let mut slot = InstrumentSlot::new(None);
         slot.note_on(60, 100);
@@ -252,6 +300,7 @@ mod tests {
                 if i % 50 == 0 {
                     slot.note_on(60, 100);
                     slot.control(1, 3);
+                    slot.set_param(3, 0.5);
                     slot.all_notes_off();
                 }
                 slot.render();

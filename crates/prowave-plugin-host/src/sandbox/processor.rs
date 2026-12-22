@@ -3,8 +3,9 @@
 
 use super::remote::Remote;
 use super::MAX_BLOCK;
+use crate::changes::{Change, Changes};
 use crate::midi::Events;
-use crate::{MidiEvent, SongPosition, MAX_CHANGES};
+use crate::{Format, MidiEvent, SongPosition};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,19 +22,10 @@ const OFFLINE_WAIT: Duration = Duration::from_secs(30);
 pub(super) struct AudioSide {
     /// A block was not answered in time; none is sent until the plug-in has caught up.
     behind: bool,
-    pending: usize,
-    changes: ChangeList,
+    changes: Changes,
     events: Events,
     /// Where the song is at the next block's first frame.
     position: SongPosition,
-}
-
-struct ChangeList([(u32, f32); MAX_CHANGES]);
-
-impl Default for ChangeList {
-    fn default() -> Self {
-        Self([(0, 0.0); MAX_CHANGES])
-    }
 }
 
 #[derive(Clone)]
@@ -65,18 +57,22 @@ impl RemoteProcessor {
         let asked = shared.asked.load(Ordering::Relaxed);
         if audio.behind {
             if shared.done.load(Ordering::Acquire) != asked {
+                // The block is not sent: its moves go with a later one, in their order.
+                audio.changes.flatten();
                 return;
             }
             audio.behind = false;
         }
-        for (slot, (index, norm)) in shared.changes.iter().zip(&audio.changes.0[..audio.pending]) {
-            slot[0].store(*index, Ordering::Relaxed);
-            slot[1].store(norm.to_bits(), Ordering::Relaxed);
+        let changes = audio.changes.block(frames);
+        for (slot, change) in shared.changes.iter().zip(changes) {
+            slot[0].store(change.index, Ordering::Relaxed);
+            slot[1].store(change.norm.to_bits(), Ordering::Relaxed);
+            slot[2].store(change.offset, Ordering::Relaxed);
         }
         shared
             .change_count
-            .store(audio.pending as u32, Ordering::Relaxed);
-        audio.pending = 0;
+            .store(changes.len() as u32, Ordering::Relaxed);
+        audio.changes.clear();
         let events = audio.events.block(frames);
         for (slot, event) in shared.events.iter().zip(events) {
             slot.store(event.to_word(), Ordering::Relaxed);
@@ -146,15 +142,19 @@ impl RemoteProcessor {
         self.audio().events.push(event);
     }
 
-    pub(crate) fn set_param_norm(&mut self, index: usize, norm: f32) {
+    pub(crate) fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
         if index >= self.0.params.len() || !norm.is_finite() {
             return;
         }
-        let audio = self.audio();
-        if audio.pending < MAX_CHANGES {
-            audio.changes.0[audio.pending] = (index as u32, norm.clamp(0.0, 1.0));
-            audio.pending += 1;
-        }
+        self.audio().changes.push(Change {
+            offset,
+            index: index as u32,
+            norm: norm.clamp(0.0, 1.0),
+        });
+    }
+
+    pub(crate) fn format(&self) -> Format {
+        self.0.info().format
     }
 
     pub(crate) fn latency_samples(&self) -> usize {

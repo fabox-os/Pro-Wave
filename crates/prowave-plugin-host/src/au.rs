@@ -880,18 +880,20 @@ impl Backend for AuBackend {
         &self,
         left: &mut [f32],
         right: &mut [f32],
-        changes: &[(u32, f32)],
+        changes: &[crate::changes::Change],
         events: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
         // What a unit's host callbacks say during this block.
         self.host.position.write(pos);
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                let value = param.min + (param.max - param.min) * norm;
+        for change in changes {
+            if let Some(param) = self.params.get(change.index as usize) {
+                let value = param.min + (param.max - param.min) * change.norm;
+                let at = change.offset;
                 // SAFETY: `unit` is valid until `drop`; setting a parameter is real-time safe
-                // by the Audio Unit contract.
-                unsafe { AudioUnitSetParameter(self.unit, param.id, SCOPE_GLOBAL, 0, value, 0) };
+                // by the Audio Unit contract. The last argument is the frame of the next
+                // render at which the value is reached.
+                unsafe { AudioUnitSetParameter(self.unit, param.id, SCOPE_GLOBAL, 0, value, at) };
             }
         }
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).

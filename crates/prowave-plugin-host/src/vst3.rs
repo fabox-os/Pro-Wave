@@ -7,6 +7,8 @@
 //! `Contents/x86_64-linux`, `Contents/x86_64-win`); the library exports `GetPluginFactory`. As
 //! with CLAP, a library is loaded once and never unloaded.
 
+use crate::changes::Change;
+use crate::vst3_changes::Changes;
 use crate::vst3_events::{EventList, MidiMap, IID_MIDI_MAPPING};
 use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo, MAX_CHANGES};
 use std::cell::UnsafeCell;
@@ -77,8 +79,6 @@ const IID_PROCESSOR: Tuid = iid(0x4204_3F99, 0xB7DA_453C, 0xA569_E79D, 0x9AAE_C3
 const IID_CONTROLLER: Tuid = iid(0xDCD7_BBE3, 0x7742_448D, 0xA874_AACC, 0x979C_759E);
 const IID_CONNECTION: Tuid = iid(0x70A4_156F, 0x6E6E_4026, 0x9891_48BF, 0xAA60_D8D1);
 const IID_STREAM: Tuid = iid(0xC3BF_6EA2, 0x3099_4752, 0x9B6B_F990, 0x1EE3_3E9B);
-const IID_CHANGES: Tuid = iid(0xA477_9663, 0x0BB6_4A56, 0xB443_84A8, 0x466F_EB9D);
-const IID_QUEUE: Tuid = iid(0x0126_3A18, 0xED07_4F6F, 0x98C9_D356, 0x4686_F9BA);
 const IID_HOST: Tuid = iid(0x58E5_95CC, 0xDB2D_4969, 0x8B6A_AF8C, 0x36A6_64E5);
 const IID_HANDLER: Tuid = iid(0x93A0_BEA3, 0x0BD0_45DB, 0x8E89_0B0C, 0xC1E4_6AC6);
 const IID_FRAME: Tuid = iid(0x367F_AF01, 0xAFA9_4693, 0x8D4D_A2A0, 0xED08_82A3);
@@ -535,182 +535,6 @@ unsafe extern "system" fn stream_tell(this: Object, out: *mut i64) -> TResult {
     // SAFETY: as in `stream_read`; `out` is writable for one number.
     unsafe { *out = (*this.cast::<Stream>()).at as i64 };
     OK
-}
-
-#[repr(C)]
-struct QueueTable {
-    unknown: Unknown,
-    id: unsafe extern "system" fn(Object) -> u32,
-    count: unsafe extern "system" fn(Object) -> i32,
-    point: unsafe extern "system" fn(Object, i32, *mut i32, *mut f64) -> TResult,
-    add: unsafe extern "system" fn(Object, i32, f64, *mut i32) -> TResult,
-}
-
-/// An `IParamValueQueue` with one point: a parameter's new value at the start of the block.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Queue {
-    table: *const QueueTable,
-    id: u32,
-    /// The frame of the block at which the value is reached.
-    offset: i32,
-    value: f64,
-}
-
-impl Queue {
-    fn empty() -> Self {
-        Self {
-            table: &QUEUE_TABLE,
-            id: 0,
-            offset: 0,
-            value: 0.0,
-        }
-    }
-}
-
-static QUEUE_TABLE: QueueTable = QueueTable {
-    unknown: Unknown {
-        query: queue_query,
-        add_ref: host_count,
-        release: host_count,
-    },
-    id: queue_id,
-    count: queue_count,
-    point: queue_point,
-    add: queue_add,
-};
-
-unsafe extern "system" fn queue_query(this: Object, id: *const Tuid, out: *mut Object) -> TResult {
-    // SAFETY: the plug-in's `queryInterface` arguments.
-    unsafe { host_query(this, id, out, &IID_QUEUE) }
-}
-
-unsafe extern "system" fn queue_id(this: Object) -> u32 {
-    // SAFETY: `this` is a `Queue` of the block being processed.
-    unsafe { (*this.cast::<Queue>()).id }
-}
-
-unsafe extern "system" fn queue_count(_: Object) -> i32 {
-    1
-}
-
-unsafe extern "system" fn queue_point(
-    this: Object,
-    index: i32,
-    offset: *mut i32,
-    value: *mut f64,
-) -> TResult {
-    if index != 0 || offset.is_null() || value.is_null() {
-        return FALSE;
-    }
-    // SAFETY: `this` is a `Queue` of the block being processed; both out pointers are writable.
-    unsafe {
-        let queue = &*this.cast::<Queue>();
-        *offset = queue.offset;
-        *value = queue.value;
-    }
-    OK
-}
-
-/// Takes a point the plug-in writes and drops it: its own moves are read from its controller.
-unsafe extern "system" fn queue_add(_: Object, _: i32, _: f64, index: *mut i32) -> TResult {
-    if !index.is_null() {
-        // SAFETY: the plug-in's out argument, writable for one number.
-        unsafe { *index = 0 };
-    }
-    OK
-}
-
-#[repr(C)]
-struct ChangesTable {
-    unknown: Unknown,
-    count: unsafe extern "system" fn(Object) -> i32,
-    data: unsafe extern "system" fn(Object, i32) -> Object,
-    add: unsafe extern "system" fn(Object, *const u32, *mut i32) -> Object,
-}
-
-/// An `IParameterChanges`: the parameter moves of one block. The same type with no moves is
-/// the list a plug-in may write its own moves to. Those are not followed, but adding succeeds:
-/// plug-ins built with DPF print an assertion each block otherwise.
-#[repr(C)]
-struct Changes {
-    table: *const ChangesTable,
-    count: i32,
-    queues: [Queue; MAX_CHANGES],
-    /// Where the plug-in's own points go.
-    sink: Queue,
-}
-
-impl Changes {
-    fn new() -> Self {
-        Self {
-            table: &CHANGES_TABLE,
-            count: 0,
-            queues: [Queue::empty(); MAX_CHANGES],
-            sink: Queue::empty(),
-        }
-    }
-}
-
-impl Changes {
-    /// Puts a parameter's value in the list: one queue for each parameter, the latest value
-    /// of a block winning (the queue carries one point).
-    fn set(&mut self, id: u32, offset: i32, value: f64) {
-        let used = (self.count.max(0) as usize).min(MAX_CHANGES);
-        let at = self.queues[..used]
-            .iter()
-            .position(|q| q.id == id)
-            .unwrap_or(used);
-        let Some(queue) = self.queues.get_mut(at) else {
-            return;
-        };
-        (queue.id, queue.offset, queue.value) = (id, offset, value);
-        self.count = self.count.max(at as i32 + 1);
-    }
-}
-
-static CHANGES_TABLE: ChangesTable = ChangesTable {
-    unknown: Unknown {
-        query: changes_query,
-        add_ref: host_count,
-        release: host_count,
-    },
-    count: changes_count,
-    data: changes_data,
-    add: changes_add,
-};
-
-unsafe extern "system" fn changes_query(
-    this: Object,
-    id: *const Tuid,
-    out: *mut Object,
-) -> TResult {
-    // SAFETY: the plug-in's `queryInterface` arguments.
-    unsafe { host_query(this, id, out, &IID_CHANGES) }
-}
-
-unsafe extern "system" fn changes_count(this: Object) -> i32 {
-    // SAFETY: `this` is a `Changes` of the block being processed.
-    unsafe { (*this.cast::<Changes>()).count }
-}
-
-unsafe extern "system" fn changes_data(this: Object, index: i32) -> Object {
-    // SAFETY: as in `changes_count`.
-    let changes = unsafe { &mut *this.cast::<Changes>() };
-    if index < 0 || index >= changes.count {
-        return std::ptr::null_mut();
-    }
-    std::ptr::from_mut(&mut changes.queues[index as usize]).cast()
-}
-
-unsafe extern "system" fn changes_add(this: Object, _: *const u32, index: *mut i32) -> Object {
-    if !index.is_null() {
-        // SAFETY: the plug-in's out argument, writable for one number.
-        unsafe { *index = 0 };
-    }
-    // SAFETY: as in `changes_count`.
-    let changes = unsafe { &mut *this.cast::<Changes>() };
-    std::ptr::from_mut(&mut changes.sink).cast()
 }
 
 #[repr(C)]
@@ -2495,7 +2319,7 @@ impl Backend for Vst3Backend {
         &self,
         left: &mut [f32],
         right: &mut [f32],
-        changes: &[(u32, f32)],
+        changes: &[Change],
         messages: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
@@ -2506,9 +2330,12 @@ impl Backend for Vst3Backend {
             return;
         }
         audio.in_changes.count = 0;
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                audio.in_changes.set(param.id, 0, f64::from(*norm));
+        for change in changes {
+            if let Some(param) = self.params.get(change.index as usize) {
+                let offset = change.offset as i32;
+                audio
+                    .in_changes
+                    .set(param.id, offset, f64::from(change.norm));
             }
         }
         while (audio.in_changes.count as usize) < MAX_CHANGES {

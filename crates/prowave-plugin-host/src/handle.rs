@@ -4,7 +4,7 @@
 use crate::local::{LocalInstance, LocalProcessor};
 #[cfg(any(unix, windows))]
 use crate::sandbox::{Remote, RemoteProcessor};
-use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition};
+use crate::{Backend, Format, MidiEvent, ParamInfo, PluginInfo, SongPosition};
 #[cfg(any(unix, windows))]
 use std::sync::Arc;
 
@@ -223,10 +223,24 @@ impl Processor {
         each_processor!(&mut self.0, p => p.set_position(pos))
     }
 
-    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the next
-    /// block.
+    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the start
+    /// of the next block.
     pub fn set_param_norm(&mut self, index: usize, norm: f32) {
-        each_processor!(&mut self.0, p => p.set_param_norm(index, norm))
+        self.set_param_at(0, index, norm);
+    }
+
+    /// Automation at a frame: parameter `index` goes to position `norm` at frame `offset` of
+    /// the next block (one past the block's end: at its last frame). A plug-in of a format
+    /// that cannot say when ([`Processor::sample_accurate`]) takes it at the block's start. On
+    /// the audio thread; no allocation, no lock.
+    pub fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
+        each_processor!(&mut self.0, p => p.set_param_at(offset, index, norm))
+    }
+
+    /// Whether the plug-in's format takes a parameter move at a frame inside a block: CLAP,
+    /// VST3 and Audio Units do; an LV2 control port holds one value for a whole block.
+    pub fn sample_accurate(&self) -> bool {
+        each_processor!(&self.0, p => p.format() != Format::Lv2)
     }
 
     pub fn latency_samples(&self) -> usize {

@@ -45,7 +45,9 @@ use prowave_wasm::dl;
 
 #[cfg(target_os = "macos")]
 mod au;
+mod changes;
 mod clap;
+mod clap_events;
 mod folders;
 mod handle;
 mod local;
@@ -58,6 +60,7 @@ mod sandbox;
 mod scan;
 mod song_position;
 mod vst3;
+mod vst3_changes;
 mod vst3_events;
 #[cfg(windows)]
 mod win32;
@@ -195,15 +198,15 @@ pub(crate) trait Backend {
     fn main_load(&self, state: &[u8]) -> bool;
     /// Work the plug-in asked to do on the main thread.
     fn main_idle(&self) {}
-    /// One block in place, after applying `changes` (parameter index, position), playing
-    /// `events` (in time order, inside the block; instruments only), at song position `pos`
-    /// (already made sensible, see [`SongPosition::sanitized`]). An instrument's input is
-    /// silence; it writes its sound.
+    /// One block in place, moving the parameters as `changes` says and playing `events`
+    /// (both in time order, inside the block; notes are for instruments only), at song position
+    /// `pos` (already made sensible, see [`SongPosition::sanitized`]). A format that can takes
+    /// each move at its frame. An instrument's input is silence; it writes its sound.
     fn process(
         &self,
         left: &mut [f32],
         right: &mut [f32],
-        changes: &[(u32, f32)],
+        changes: &[changes::Change],
         events: &[MidiEvent],
         pos: &SongPosition,
     );
