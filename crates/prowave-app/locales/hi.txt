@@ -2589,3 +2589,7 @@ Same Track = वही ट्रैक
 {} regions will be bounced. = {} रीजन बाउंस होंगे।
 bounced {} regions in place = {} रीजन उसी जगह बाउंस हुए
 Bouncing regions in place = रीजन उसी जगह बाउंस हो रहे हैं
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3 और M4A फ़ाइलों के लिए ffmpeg प्रोग्राम चाहिए, जो नहीं मिला। FFmpeg इंस्टॉल करें, फिर दोबारा कोशिश करें।
+ffmpeg could not encode the file = ffmpeg फ़ाइल को एन्कोड नहीं कर सका
+Encoding = एन्कोडिंग
+Bit Rate = बिट रेट

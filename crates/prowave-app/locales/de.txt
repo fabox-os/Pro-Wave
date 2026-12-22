@@ -2589,3 +2589,7 @@ Same Track = Dieselbe Spur
 {} regions will be bounced. = {} Regionen werden gebounct.
 bounced {} regions in place = {} Regionen an Ort und Stelle gebounct
 Bouncing regions in place = Regionen werden an Ort und Stelle gebounct
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3- und M4A-Dateien benötigen das Programm ffmpeg, das nicht gefunden wurde. Installiere FFmpeg und versuche es erneut.
+ffmpeg could not encode the file = ffmpeg konnte die Datei nicht codieren
+Encoding = Codierung
+Bit Rate = Bitrate

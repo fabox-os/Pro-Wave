@@ -2589,3 +2589,7 @@ Same Track = Parehong track
 {} regions will be bounced. = {} region ang ibo-bounce.
 bounced {} regions in place = {} region ang na-bounce sa puwesto
 Bouncing regions in place = Bina-bounce ang mga region sa puwesto
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = Kailangan ng mga MP3 at M4A file ang programang ffmpeg, na hindi nahanap. I-install ang FFmpeg, saka subukan muli.
+ffmpeg could not encode the file = Hindi na-encode ng ffmpeg ang file
+Encoding = Encoding
+Bit Rate = Bit Rate

@@ -36,6 +36,8 @@ impl Default for Choices {
                 dither: Dither::Tpdf,
                 normalize: Normalize::OverloadProtection,
                 split: false,
+                bit_rate: 256,
+                lossless: false,
             },
             rate: None,
             realtime: bounce::realtime_requested(),
@@ -200,9 +202,10 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         contents(ui, &mut window, device_rate);
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let range = window.end_bar > window.start_bar;
+            let ready = window.end_bar > window.start_bar
+                && crate::bounce_encode::blocked(&window.choices.output).is_none();
             go = ui
-                .add_enabled(range, egui::Button::new(tr("Bounce…")))
+                .add_enabled(ready, egui::Button::new(tr("Bounce…")))
                 .clicked();
             cancel = ui.button(tr("Cancel")).clicked();
         });
@@ -307,6 +310,8 @@ mod tests {
                     dither: Dither::Shaped,
                     normalize: Normalize::On,
                     split: false,
+                    bit_rate: 256,
+                    lossless: false,
                 },
                 rate: Some(44_100),
                 realtime: false,

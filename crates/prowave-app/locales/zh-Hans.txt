@@ -2589,3 +2589,7 @@ Same Track = 同一轨道
 {} regions will be bounced. = 将并轨 {} 个片段。
 bounced {} regions in place = 已原位并轨 {} 个片段
 Bouncing regions in place = 正在原位并轨片段
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3 和 M4A 文件需要 ffmpeg 程序，但未找到。请安装 FFmpeg 后重试。
+ffmpeg could not encode the file = ffmpeg 无法编码该文件
+Encoding = 编码
+Bit Rate = 比特率

@@ -2589,3 +2589,7 @@ Same Track = Mesma trilha
 {} regions will be bounced. = {} regiões receberão bounce.
 bounced {} regions in place = bounce de {} regiões feito no lugar
 Bouncing regions in place = Fazendo bounce das regiões no lugar
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = Arquivos MP3 e M4A precisam do programa ffmpeg, que não foi encontrado. Instale o FFmpeg e tente novamente.
+ffmpeg could not encode the file = o ffmpeg não conseguiu codificar o arquivo
+Encoding = Codificação
+Bit Rate = Taxa de bits

@@ -2589,3 +2589,7 @@ Same Track = Та сама доріжка
 {} regions will be bounced. = Буде зведено регіонів: {}.
 bounced {} regions in place = Зведено регіонів на місці: {}
 Bouncing regions in place = Зведення регіонів на місці
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = Для файлів MP3 і M4A потрібна програма ffmpeg, яку не знайдено. Установіть FFmpeg і спробуйте ще раз.
+ffmpeg could not encode the file = ffmpeg не зміг закодувати файл
+Encoding = Кодування
+Bit Rate = Бітрейт

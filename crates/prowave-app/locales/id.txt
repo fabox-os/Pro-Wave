@@ -2589,3 +2589,7 @@ Same Track = Track yang Sama
 {} regions will be bounced. = {} region akan di-bounce.
 bounced {} regions in place = {} region di-bounce di tempat
 Bouncing regions in place = Mem-bounce region di tempat
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = File MP3 dan M4A memerlukan program ffmpeg, yang tidak ditemukan. Instal FFmpeg, lalu coba lagi.
+ffmpeg could not encode the file = ffmpeg tidak dapat mengenkode file
+Encoding = Pengodean
+Bit Rate = Laju Bit

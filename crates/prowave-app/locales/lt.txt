@@ -2589,3 +2589,7 @@ Same Track = Tas pats takelis
 {} regions will be bounced. = Bus atliktas {} regionų bounce.
 bounced {} regions in place = Atliktas {} regionų bounce vietoje
 Bouncing regions in place = Atliekamas regionų bounce vietoje
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3 ir M4A failams reikia programos ffmpeg, kuri nerasta. Įdiekite FFmpeg ir bandykite dar kartą.
+ffmpeg could not encode the file = ffmpeg nepavyko užkoduoti failo
+Encoding = Kodavimas
+Bit Rate = Bitų sparta

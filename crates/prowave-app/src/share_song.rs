@@ -1,6 +1,7 @@
 //! File > Share > Song to File… and Song to Mobile Device…: the whole mix, from the start to the
 //! end of the last region, as one audio file. For a mobile device the file goes into a folder of
 //! the device (or of the folder that is synced to it), under a name that is not taken.
+use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::Project;
@@ -31,23 +32,15 @@ impl State {
 struct Options {
     mobile: bool,
     title: String,
-    flac: bool,
+    kind: FileKind,
 }
 
 impl Options {
-    fn extension(&self) -> &'static str {
-        if self.flac {
-            "flac"
-        } else {
-            "wav"
-        }
-    }
-
     fn file_name(&self) -> String {
         format!(
             "{}.{}",
             render_queue::file_stem(&self.title),
-            self.extension()
+            self.kind.extension()
         )
     }
 }
@@ -60,7 +53,7 @@ fn job(p: &Project, path: PathBuf) -> Job {
         start_beat: 0.0,
         end_beat: p.bar_to_beats((p.beats_to_bar(end) - 1e-6).ceil() + 1.0),
         tail: false,
-        output: crate::bounce_output::Output::for_path(&path),
+        output: Output::for_path(&path),
         path,
     }
 }
@@ -80,17 +73,17 @@ fn destination(options: &Options) -> Option<PathBuf> {
         Some(render_queue::free_file(
             &folder,
             &stem,
-            options.extension(),
+            options.kind.extension(),
             &[],
         ))
     } else {
         let path = rfd::FileDialog::new()
             .set_title(tr("Share Song to File"))
             .set_file_name(options.file_name())
-            .add_filter(tr("Audio File"), &[options.extension()])
+            .add_filter(tr("Audio File"), &[options.kind.extension()])
             .save_file()?;
         // The format is the one chosen here, whatever was typed.
-        Some(path.with_extension(options.extension()))
+        Some(path.with_extension(options.kind.extension()))
     }
 }
 
@@ -137,9 +130,19 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         });
         ui.horizontal(|ui| {
             ui.label(tr("Format"));
-            ui.radio_value(&mut o.flac, false, "WAV");
-            ui.radio_value(&mut o.flac, true, "FLAC");
+            let kinds = [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a];
+            for kind in kinds.into_iter().filter(|k| k.offered()) {
+                ui.radio_value(&mut o.kind, kind, kind.name());
+            }
         });
+        let blocked = crate::bounce_encode::blocked(&Output {
+            kind: o.kind,
+            ..Output::for_path(std::path::Path::new("song"))
+        });
+        if let Some(why) = blocked {
+            let text = egui::RichText::new(why).color(ui.visuals().warn_fg_color);
+            ui.add(egui::Label::new(text).wrap());
+        }
         if o.mobile {
             ui.label(tr(
                 "Connect the device, then choose its music folder in the next window.",
@@ -147,7 +150,9 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            go = ui.button(tr("Share…")).clicked();
+            go = ui
+                .add_enabled(blocked.is_none(), egui::Button::new(tr("Share…")))
+                .clicked();
             cancel = ui.button(tr("Cancel")).clicked();
         });
     });
@@ -167,7 +172,11 @@ fn open(p: &mut Project, s: &mut UiState, mobile: bool) {
         mobile,
         title: p.name.clone(),
         // Smaller on a device, without loss.
-        flac: mobile,
+        kind: if mobile {
+            FileKind::Flac
+        } else {
+            FileKind::Wave
+        },
     });
 }
 
@@ -212,13 +221,13 @@ mod tests {
         region.start_bar = 1.0;
         let mut s = UiState::new();
         let mut h = crate::ui_test::Harness::new(900.0, 600.0);
-        for (label, mobile, flac) in [
-            ("Song to File…", false, false),
-            ("Song to Mobile Device…", true, true),
+        for (label, mobile, kind) in [
+            ("Song to File…", false, FileKind::Wave),
+            ("Song to Mobile Device…", true, FileKind::Flac),
         ] {
             crate::menus::apply(label, &mut p, &mut s);
             let o = s.file_menu.share.dialog.clone().unwrap();
-            assert_eq!((o.mobile, o.flac), (mobile, flac));
+            assert_eq!((o.mobile, o.kind), (mobile, kind));
             h.settle(|ui| show(&ui.ctx().clone(), &mut p, &mut s));
             s.file_menu.share.dialog = None;
         }
@@ -237,6 +246,18 @@ mod tests {
             s.status
         );
         assert_eq!(&std::fs::read(&path).unwrap()[..4], b"fLaC");
+        // An MP3 goes through ffmpeg, where there is one.
+        if crate::bounce_encode::encoder().is_some() {
+            let path = dir.path().join("Song.mp3");
+            start(&p, &mut s, path.clone());
+            while s.file_menu.share.running() {
+                h.frame(vec![], |ui| poll(&ui.ctx().clone(), &mut s));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let file = prowave_engine::AudioFile::open(&path).unwrap();
+            let seconds = file.frames as f64 / f64::from(file.sample_rate);
+            assert!((5.9..6.2).contains(&seconds), "{seconds} {:?}", s.status);
+        }
     }
 
     #[test]

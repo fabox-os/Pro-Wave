@@ -2589,3 +2589,7 @@ Same Track = 同じトラック
 {} regions will be bounced. = {}個のリージョンをバウンスします。
 bounced {} regions in place = {}個のリージョンをその場でバウンスしました
 Bouncing regions in place = リージョンをその場でバウンス中
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3とM4Aのファイルにはffmpegプログラムが必要ですが、見つかりませんでした。FFmpegをインストールしてから、もう一度お試しください。
+ffmpeg could not encode the file = ffmpegでファイルをエンコードできませんでした
+Encoding = エンコード
+Bit Rate = ビットレート

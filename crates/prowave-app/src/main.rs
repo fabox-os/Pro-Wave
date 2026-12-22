@@ -46,6 +46,7 @@ mod automation_select;
 mod bench;
 mod bounce;
 mod bounce_dialog;
+mod bounce_encode;
 mod bounce_output;
 mod bounce_regions;
 mod bounce_tail;

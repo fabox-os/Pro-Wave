@@ -2589,3 +2589,7 @@ Same Track = Sama raita
 {} regions will be bounced. = {} aluetta bouncataan.
 bounced {} regions in place = {} aluetta bouncattu paikalleen
 Bouncing regions in place = Bouncataan alueita paikalleen
+MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, then try again. = MP3- ja M4A-tiedostot tarvitsevat ffmpeg-ohjelman, jota ei löytynyt. Asenna FFmpeg ja yritä uudelleen.
+ffmpeg could not encode the file = ffmpeg ei voinut koodata tiedostoa
+Encoding = Koodaus
+Bit Rate = Bittinopeus

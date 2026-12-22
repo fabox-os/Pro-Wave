@@ -146,6 +146,8 @@ fn writes_files_for_outside_readers() {
             dither,
             normalize: Normalize::Off,
             split,
+            bit_rate: 256,
+            lossless: false,
         };
         output.write(&dir.join(name), mix.clone(), RATE).unwrap();
     }

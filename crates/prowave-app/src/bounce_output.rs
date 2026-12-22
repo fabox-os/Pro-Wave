@@ -12,10 +12,29 @@ pub(crate) enum FileKind {
     Aiff,
     Caf,
     Flac,
+    Mp3,
+    M4a,
 }
 
 impl FileKind {
-    pub const ALL: [Self; 4] = [Self::Wave, Self::Aiff, Self::Caf, Self::Flac];
+    pub const ALL: [Self; 6] = [
+        Self::Wave,
+        Self::Aiff,
+        Self::Caf,
+        Self::Flac,
+        Self::Mp3,
+        Self::M4a,
+    ];
+
+    /// Whether this build can offer it: a browser cannot run ffmpeg.
+    pub fn offered(self) -> bool {
+        !(cfg!(target_arch = "wasm32") && self.is_encoded())
+    }
+
+    /// Whether ffmpeg makes the file (see [`crate::bounce_encode`]).
+    pub fn is_encoded(self) -> bool {
+        matches!(self, Self::Mp3 | Self::M4a)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -23,6 +42,8 @@ impl FileKind {
             Self::Aiff => "AIFF",
             Self::Caf => "CAF",
             Self::Flac => "FLAC",
+            Self::Mp3 => "MP3",
+            Self::M4a => "M4A",
         }
     }
 
@@ -32,6 +53,8 @@ impl FileKind {
             Self::Aiff => "aif",
             Self::Caf => "caf",
             Self::Flac => "flac",
+            Self::Mp3 => "mp3",
+            Self::M4a => "m4a",
         }
     }
 
@@ -40,7 +63,7 @@ impl FileKind {
             Self::Wave => Some(Container::Wave),
             Self::Aiff => Some(Container::Aiff),
             Self::Caf => Some(Container::Caf),
-            Self::Flac => None,
+            Self::Flac | Self::Mp3 | Self::M4a => None,
         }
     }
 }
@@ -52,18 +75,33 @@ pub(crate) struct Output {
     pub resolution: Resolution,
     pub dither: Dither,
     pub normalize: Normalize,
-    /// Two mono files, `Name.L` and `Name.R`, instead of one stereo file (not for FLAC).
+    /// Two mono files, `Name.L` and `Name.R`, instead of one stereo file (WAVE, AIFF and CAF).
     pub split: bool,
+    /// MP3 and AAC: the bit rate in kbit/s.
+    pub bit_rate: u16,
+    /// M4A: Apple Lossless instead of AAC.
+    pub lossless: bool,
 }
 
 impl Output {
-    /// What is written when nothing was asked: the mix as heard, 32-bit float WAVE, or 24-bit
-    /// FLAC for a name that ends in `.flac`.
+    /// What is written when nothing was asked: the mix as heard, 32-bit float WAVE, or what the
+    /// name's ending says (FLAC in 24 bits, MP3 or AAC at 256 kbit/s).
     pub fn for_path(path: &Path) -> Self {
-        let flac = crate::bounce::is_flac(path);
+        let kind = if crate::bounce::is_flac(path) {
+            FileKind::Flac
+        } else {
+            let ending = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            [FileKind::Mp3, FileKind::M4a]
+                .into_iter()
+                .find(|k| ending.eq_ignore_ascii_case(k.extension()))
+                .unwrap_or_default()
+        };
         Self {
-            kind: if flac { FileKind::Flac } else { FileKind::Wave },
-            resolution: if flac {
+            kind,
+            resolution: if kind == FileKind::Flac {
                 Resolution::Int24
             } else {
                 Resolution::Float32
@@ -71,12 +109,14 @@ impl Output {
             dither: Dither::None,
             normalize: Normalize::Off,
             split: false,
+            bit_rate: 256,
+            lossless: false,
         }
     }
 
     /// The files [`Output::write`] makes for `path`.
     pub fn paths(&self, path: &Path) -> Vec<PathBuf> {
-        if self.split && self.kind != FileKind::Flac {
+        if self.split && self.kind.container().is_some() {
             prowave_export::split_paths(path).to_vec()
         } else {
             vec![path.to_path_buf()]
@@ -91,6 +131,9 @@ impl Output {
             samples.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
         } else {
             level::normalize(&mut samples, self.normalize);
+        }
+        if self.kind.is_encoded() {
+            return crate::bounce_encode::encode(path, &samples, rate, self);
         }
         if *self == Self::for_path(path) {
             // As bounces have always been written.
@@ -170,7 +213,7 @@ mod tests {
     #[test]
     fn every_type_and_resolution_reads_back_at_the_level_asked() {
         let dir = tempfile::tempdir().unwrap();
-        for kind in FileKind::ALL {
+        for kind in FileKind::ALL.into_iter().filter(|k| !k.is_encoded()) {
             for resolution in [Resolution::Int16, Resolution::Int24, Resolution::Float32] {
                 for normalize in [Normalize::OverloadProtection, Normalize::Off] {
                     let path = dir.path().join(format!("a.{}", kind.extension()));
@@ -179,7 +222,7 @@ mod tests {
                         resolution,
                         dither: Dither::Tpdf,
                         normalize,
-                        split: false,
+                        ..Output::for_path(&path)
                     };
                     out.write(&path, hot(), 44_100).unwrap();
                     let (samples, rate) = read(&path);

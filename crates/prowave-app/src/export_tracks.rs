@@ -47,6 +47,8 @@ impl Default for Options {
                 dither: Dither::Tpdf,
                 normalize: Normalize::Off,
                 split: false,
+                bit_rate: 256,
+                lossless: false,
             },
             bypass_effects: false,
             automation: true,
@@ -170,7 +172,10 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         ui.checkbox(&mut options.automation, tr("Include volume/pan automation"));
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            go = ui.button(tr("Choose Folder…")).clicked();
+            let ready = crate::bounce_encode::blocked(&options.output).is_none();
+            go = ui
+                .add_enabled(ready, egui::Button::new(tr("Choose Folder…")))
+                .clicked();
             cancel = ui.button(tr("Cancel")).clicked();
         });
     });
