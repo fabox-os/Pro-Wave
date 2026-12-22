@@ -157,6 +157,8 @@ pub struct AudioRecorder {
     takes: Vec<Take>,
     /// Numbers the files of this session.
     count: u32,
+    /// The channels the open input was asked for.
+    asked: u16,
     /// Level of each input channel, for the meters.
     levels: Vec<f32>,
     fresh: Vec<f32>,
@@ -183,6 +185,16 @@ pub fn targets(p: &Project) -> Vec<usize> {
     } else {
         Vec::new()
     }
+}
+
+/// The device channels the tracks' inputs reach up to.
+fn channels_needed(p: &Project) -> u16 {
+    p.tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .map(|t| t.input.needs())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether Record means audio now, so that the MIDI recorder leaves it alone.
@@ -420,7 +432,11 @@ impl AudioRecorder {
     ) -> Outcome {
         let changed = std::mem::take(&mut choice.changed);
         let wanted = needs_input(p);
-        if self.takes.is_empty() && (changed || !wanted) {
+        // A track now takes a channel past those the input was opened with.
+        let needs = channels_needed(p);
+        let more =
+            needs > self.asked && self.capture.as_ref().is_some_and(|c| c.channels() < needs);
+        if self.takes.is_empty() && (changed || !wanted || more) {
             self.capture = None;
             self.opened_at = None;
             self.failed = false;
@@ -435,7 +451,8 @@ impl AudioRecorder {
             } else {
                 choice.device.as_deref()
             };
-            match Capture::open(device) {
+            self.asked = needs;
+            match Capture::open_for(device, needs) {
                 Ok(capture) => {
                     tracing::info!(
                         "audio input {} ({} channels at {} Hz)",
@@ -707,6 +724,16 @@ mod tests {
         p.recording = false;
         p.tracks[0].monitor = true;
         assert!(needs_input(&p), "listening to the input");
+    }
+
+    #[test]
+    fn the_input_is_asked_for_the_highest_channel_a_track_takes() {
+        let mut p = project(&[TrackKind::Audio, TrackKind::Audio, TrackKind::Instrument]);
+        assert_eq!(channels_needed(&p), 1);
+        p.tracks[1].input = InputSource::Mono(6);
+        assert_eq!(channels_needed(&p), 7);
+        p.tracks[0].input = InputSource::Stereo(8);
+        assert_eq!(channels_needed(&p), 10);
     }
 
     #[test]

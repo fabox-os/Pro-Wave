@@ -15,6 +15,7 @@ pub mod breakwater;
 pub mod capstone;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+mod capture_config;
 mod clock;
 mod convolver;
 mod core;
