@@ -238,9 +238,9 @@ fn robot(
     for i in 0..FRAME / 2 {
         w.re.swap(i, i + FRAME / 2);
     }
-    for i in 0..FRAME {
-        w.re[i] *= 0.5 - 0.5 * (TAU * i as f32 / FRAME as f32).cos();
-        pulse_energy += w.re[i] * w.re[i];
+    for (i, x) in w.re.iter_mut().enumerate().take(FRAME) {
+        *x *= 0.5 - 0.5 * (TAU * i as f32 / FRAME as f32).cos();
+        pulse_energy += *x * *x;
     }
     // The frame's mean square (the Hann window passes 3/8 of it), per period.
     let want = energy / (FRAME as f32 * 0.375) * period;
@@ -252,9 +252,9 @@ fn robot(
     // Pulses that start inside this hop.
     while c.next_pulse < HOP as f32 {
         let begin = c.write + c.next_pulse as usize;
-        for i in 0..FRAME {
+        for (i, x) in w.re.iter().enumerate().take(FRAME) {
             let at = (begin + i) % (2 * FRAME);
-            c.out[at] += w.re[i] * gain;
+            c.out[at] += *x * gain;
         }
         c.next_pulse += period;
     }

@@ -170,8 +170,8 @@ impl MatchEq {
                 continue;
             }
             let f = Biquad::make(Shape::Peak, hz, Q, 12.0, sr);
-            for j in 0..BANDS {
-                spill[j][i] = f.response_db(band_hz(j), sr) / 12.0;
+            for (j, row) in spill.iter_mut().enumerate() {
+                row[i] = f.response_db(band_hz(j), sr) / 12.0;
             }
         }
         let mut s = Self {

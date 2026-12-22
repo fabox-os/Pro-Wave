@@ -106,9 +106,11 @@ impl SlotSettings {
 
 /// The slots of a bank, in order.
 pub fn slots(bank: &[f32]) -> impl Iterator<Item = SlotSettings> + '_ {
-    bank.chunks_exact(SLOT_FIELDS)
+    bank.as_chunks::<SLOT_FIELDS>()
+        .0
+        .iter()
         .take(MAX_SLOTS)
-        .map(SlotSettings::read)
+        .map(|c| SlotSettings::read(c))
 }
 
 pub fn bank_of(slots: &[SlotSettings]) -> Vec<f32> {

@@ -107,7 +107,11 @@ impl Tap {
 
 /// The taps of a bank.
 pub fn taps(bank: &[f32]) -> impl Iterator<Item = Tap> + '_ {
-    bank.chunks_exact(TAP_FIELDS).take(MAX_TAPS).map(Tap::read)
+    bank.as_chunks::<TAP_FIELDS>()
+        .0
+        .iter()
+        .take(MAX_TAPS)
+        .map(|c| Tap::read(c))
 }
 
 /// A bank of `taps` (at most [`MAX_TAPS`]).
