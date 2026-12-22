@@ -5,7 +5,7 @@
 <text x="129.4" y="33.0" font-size="12" font-weight="600" fill="#fff">100.00%</text>
 <rect x="190.4" y="16" width="68.4" height="24" fill="#555b63"/><rect x="258.8" y="16" width="62" height="24" fill="#2ea043"/>
 <text x="199.4" y="33.0" font-size="12" font-weight="600" fill="#fff">roadmap</text>
-<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">77.92%</text>
+<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">79.22%</text>
 <text x="16.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Menu entries: 100.0% (236/236)</text>
 <rect x="16.0" y="84.0" width="28.7" height="27.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="44.7" y="84.0" width="28.7" height="27.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -261,7 +261,7 @@
 <rect x="484.7" y="445.6" width="37.3" height="40.4" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="484.7" y="324.4" width="37.3" height="161.6" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="489.7" y="338.4" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">Help</text>
-<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 77.9% (60/77)</text>
+<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 79.2% (61/77)</text>
 <rect x="538.0" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="585.4" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="632.8" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -327,7 +327,7 @@
 <rect x="894.6" y="190.1" width="43.6" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="938.2" y="190.1" width="43.6" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="807.4" y="243.1" width="58.1" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
-<rect x="865.5" y="243.1" width="58.1" height="53.0" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
+<rect x="865.5" y="243.1" width="58.1" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="923.6" y="243.1" width="58.1" height="53.0" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="807.4" y="190.1" width="174.3" height="106.1" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="812.4" y="204.1" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">8 UI</text>
