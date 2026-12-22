@@ -24,6 +24,7 @@ const FILE: &[&str] = &[
     "Save As…",
     "Save A Copy As…",
     "Save as Template…",
+    "Project Signature…",
     "Revert to",
     "-",
     "Alternatives",

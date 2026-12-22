@@ -279,7 +279,7 @@ fn open(
 
 /// "Wall clock" text of a time, in UTC (the platforms' local time zones are not read: the
 /// question is only there to tell two copies apart).
-fn time_text(t: SystemTime) -> String {
+pub(crate) fn time_text(t: SystemTime) -> String {
     let secs = unix_secs(t) as i64;
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Civil date from days since 1970 (Howard Hinnant's algorithm).

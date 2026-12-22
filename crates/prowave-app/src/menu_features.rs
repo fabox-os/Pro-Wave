@@ -76,6 +76,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::export_tracks::FEATURE,
     &crate::adm_export::FEATURE,
     &crate::aaf_export::FEATURE,
+    &crate::signing::FEATURE,
     &crate::bounce_tracks::FEATURE,
     &crate::share_song::FEATURE,
     &crate::page_setup::FEATURE,

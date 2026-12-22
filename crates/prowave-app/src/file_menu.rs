@@ -16,6 +16,7 @@ pub(crate) struct FileMenu {
     pub export: crate::export_tracks::State,
     pub in_place: crate::bounce_tracks::State,
     pub share: crate::share_song::State,
+    pub signing: crate::signing::State,
     pub page: crate::page_setup::State,
     pub print: crate::print_project::State,
 }
@@ -51,6 +52,7 @@ impl FileMenu {
             self.export.is_open(),
             self.in_place.is_open(),
             self.share.is_open(),
+            self.signing.is_open(),
             self.page.is_open(),
             self.print.is_open(),
         ]

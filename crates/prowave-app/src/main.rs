@@ -201,6 +201,7 @@ mod shelf_ui;
 mod side_panes;
 mod signal_flow;
 mod signature_track;
+mod signing;
 mod skimmer_ui;
 mod smart_controls;
 mod smart_layout;

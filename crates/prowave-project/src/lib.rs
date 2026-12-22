@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! project.json      the arrangement (tracks, regions, notes, mixer, transport), see ProjectDoc
+//! signature.json    optional Ed25519 signature of the other entries, see `signature`
 //! media/…           audio files used by audio regions, copied in when the project is saved
 //! ```
 //!
@@ -17,6 +18,7 @@ mod live;
 pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
 pub use patch::*;
+pub mod signature;
 
 use std::fs::File;
 use std::io::{Read, Write};

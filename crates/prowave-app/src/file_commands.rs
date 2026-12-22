@@ -314,6 +314,7 @@ impl App {
                 if !warnings.is_empty() {
                     self.ui.status = Some(trf("missing media: {}", &[&warnings.join(", ")]));
                 }
+                crate::signing::opened(&mut self.ui, path);
             }
             Err(e) => {
                 self.ui.recent.remove(path);
@@ -394,6 +395,7 @@ impl App {
         match project_io::save_project(&self.project, path) {
             Ok(path) => {
                 self.ui.status = Some(trf("saved a copy: {}", &[&path.display()]));
+                crate::signing::saved_copy(&mut self.ui, &path);
                 true
             }
             Err(e) => {
@@ -410,10 +412,11 @@ impl App {
                     self.project.name = stem.to_string();
                 }
                 self.ui.recent.add(&path);
-                self.path = Some(path);
+                self.path = Some(path.clone());
                 self.saved = content(&self.project);
                 self.tidemark_drop();
                 self.ui.status = None;
+                crate::signing::saved(&mut self.ui, &path);
                 true
             }
             Err(e) => {
