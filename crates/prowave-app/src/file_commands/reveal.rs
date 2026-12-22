@@ -6,6 +6,22 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
     reveal_command(path).spawn().map(|_| ())
 }
 
+/// Opens `path` with the program the system uses for its kind, such as a sample editor.
+pub fn open_external(path: &Path) -> std::io::Result<()> {
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // The path is one argument of its own: no shell reads it.
+    std::process::Command::new(program)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+}
+
 /// The command that shows `path` in the file manager: Explorer selects the file, Finder
 /// reveals it and `xdg-open` opens the folder that holds it.
 fn reveal_command(path: &Path) -> std::process::Command {

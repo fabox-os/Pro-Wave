@@ -17,6 +17,8 @@ pub(crate) enum Request {
     ExportInfo,
     /// Shows the first selected file in the file manager.
     Reveal,
+    /// Opens the first selected file in the system's editor for it.
+    OpenExternal,
 }
 
 /// What the window shows and has selected.
@@ -47,6 +49,13 @@ fn answer(p: &mut Project, s: &mut UiState, request: Request) {
         Request::Reveal => {
             if let Some(path) = s.browser.project_audio.selected.first().cloned() {
                 if let Err(e) = crate::file_commands::reveal(&path) {
+                    s.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
+                }
+            }
+        }
+        Request::OpenExternal => {
+            if let Some(path) = s.browser.project_audio.selected.first().cloned() {
+                if let Err(e) = crate::file_commands::open_external(&path) {
                     s.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
                 }
             }

@@ -75,6 +75,13 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
             },
             s.chords.shown,
             (s.arrangement.selected, s.library.focus_search),
+            (s.tracks.tools.wave_factor(4.0), s.view.single_global),
+            (
+                s.step_lanes.open,
+                s.step_lanes.selected,
+                s.step_lanes.auto_define,
+                s.step_lanes.describe(),
+            ),
             (
                 &s.key_commands.memory.snapshots,
                 s.key_commands.memory.snapshot_at,

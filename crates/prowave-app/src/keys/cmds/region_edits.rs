@@ -46,10 +46,26 @@ pub(super) fn add(out: &mut Vec<Command>) {
         "Remove Silence from Audio Region",
         remove_silence,
     );
+    reg.cmd("pool.reveal", "Show Audio File in File Manager", |p, s| {
+        with_audio_file(p, s, Request::Reveal)
+    });
     reg.cmd(
-        "pool.reveal",
-        "Show Audio File in File Manager",
-        reveal_file,
+        "pool.external_editor",
+        "Open in External Sample Editor",
+        |p, s| with_audio_file(p, s, Request::OpenExternal),
+    );
+    reg.cmd("view.wave_in", "Waveform Vertical Zoom In", |_, s| {
+        s.tracks.tools.step_wave(true)
+    })
+    .repeats();
+    reg.cmd("view.wave_out", "Waveform Vertical Zoom Out", |_, s| {
+        s.tracks.tools.step_wave(false)
+    })
+    .repeats();
+    reg.cmd(
+        "view.single_global",
+        "Show Single Global Track On/Off",
+        |_, s| crate::global_tracks::toggle_single(s),
     );
     reg.cmd("library.search", "Search in Library", |_, s| {
         s.show_library = true;
@@ -226,7 +242,8 @@ fn remove_silence(p: &mut Project, s: &mut UiState) {
     }
 }
 
-fn reveal_file(p: &mut Project, s: &mut UiState) {
+/// Asks the Project Audio window for `request` on the file of the first selected audio region.
+fn with_audio_file(p: &mut Project, s: &mut UiState, request: Request) {
     let path = selection(p, s).into_iter().find_map(|(t, r)| {
         let a = p.tracks[t].regions[r].audio.as_ref()?;
         Some(crate::flex_edit::recording_path(a).to_path_buf())
@@ -234,7 +251,7 @@ fn reveal_file(p: &mut Project, s: &mut UiState) {
     match path {
         Some(path) => {
             s.browser.project_audio.selected = vec![path];
-            s.browser.project_audio.request = Some(Request::Reveal);
+            s.browser.project_audio.request = Some(request);
         }
         None => s.status = Some(tr("Select an audio region first").into()),
     }

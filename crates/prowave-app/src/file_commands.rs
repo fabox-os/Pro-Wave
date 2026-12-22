@@ -7,7 +7,7 @@ use crate::start_screen::Template;
 use crate::{project_io, App};
 use egui::{Key, KeyboardShortcut, Modifiers};
 use prowave_project::ProjectDoc;
-pub use reveal::reveal;
+pub use reveal::{open_external, reveal};
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
 

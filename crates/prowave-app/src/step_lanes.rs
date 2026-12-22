@@ -8,6 +8,8 @@ use crate::piano_lane::LaneParam;
 use crate::{piano_ops, UiState};
 use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 
+pub(crate) mod ops;
+
 /// Beats in a step.
 const STEP: f32 = 0.25;
 const STEP_W: f32 = 16.0;
@@ -39,6 +41,12 @@ pub struct StepLanes {
     /// The lanes of the region on show.
     lanes: Vec<Lane>,
     shown_for: Option<(usize, usize)>,
+    /// The lane the key commands work on.
+    pub(crate) selected: usize,
+    /// Copy Lane's events, and the lane they came from.
+    pub(crate) copied: Option<ops::Copied>,
+    /// Lanes appear by themselves for the pitches and controllers the region gets.
+    pub(crate) auto_define: bool,
 }
 
 /// The lanes a region starts with: a lane for each pitch and controller it uses.
@@ -151,6 +159,9 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
         state.shown_for = Some((ti, ri));
         state.lanes = lanes_of(&p.tracks[ti].regions[ri]);
     }
+    if state.auto_define {
+        ops::define(&mut state.lanes, &p.tracks[ti].regions[ri]);
+    }
     ui.horizontal(|ui| {
         ui.menu_button(tr("Add Lane"), |ui| {
             ui.menu_button(tr("Note"), |ui| {
@@ -188,6 +199,10 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
                     for (i, &lane) in state.lanes.iter().enumerate() {
                         let size = vec2(LABEL_W, LANE_H);
                         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                        if i == state.selected {
+                            let fill = ui.visuals().selection.bg_fill;
+                            ui.painter().rect_filled(rect, 2.0, fill);
+                        }
                         ui.painter().text(
                             rect.left_center() + vec2(4.0, 0.0),
                             egui::Align2::LEFT_CENTER,
@@ -199,6 +214,10 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
                             pos2(rect.right() - 10.0, rect.center().y),
                             vec2(16.0, 16.0),
                         );
+                        let at = ui.scope_id().with(("step_lane_name", i));
+                        if ui.interact(rect, at, Sense::click()).clicked() {
+                            state.selected = i;
+                        }
                         if ui.put(x, egui::Button::new("×").small()).clicked() {
                             remove = Some(i);
                         }

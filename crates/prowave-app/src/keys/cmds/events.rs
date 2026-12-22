@@ -71,6 +71,8 @@ fn editing(reg: &mut Reg) {
     reg.cmd("events.paste", "Paste Events", |p, s| {
         run(p, s, Edit::Paste)
     });
+    reg.cmd("events.duplicate", "Duplicate Events", duplicate)
+        .repeats();
     reg.cmd("events.delete", "Delete Events", |p, s| {
         run(p, s, Edit::Delete)
     });
@@ -202,4 +204,34 @@ fn step(p: &mut Project, s: &mut UiState, forward: bool, add: bool) {
         }
         s.lists.selected.push(next);
     }
+}
+
+/// Copies the selected events after themselves, in the region of the first one.
+fn duplicate(p: &mut Project, s: &mut UiState) {
+    let selected = s.lists.selected.clone();
+    let Some(&(into, _)) = selected.first() else {
+        return;
+    };
+    let copied = crate::event_ops::copy(p, &selected);
+    let spans: Vec<(f64, f64)> = selected
+        .iter()
+        .filter_map(|&(of, source)| {
+            let r = p.tracks.get(of.0)?.regions.get(of.1)?;
+            let (start, len) = match source {
+                Source::Note(i) => r.notes.get(i).map(|n| (n.start, n.len))?,
+                Source::Control(i, _) => (r.controls.get(i)?.start, 0.0),
+            };
+            let start = p.region_start_beats(r) + f64::from(start);
+            Some((start, start + f64::from(len)))
+        })
+        .collect();
+    let first = spans.iter().fold(f64::INFINITY, |a, x| a.min(x.0));
+    let last = spans.iter().fold(0.0f64, |a, x| a.max(x.1));
+    if !first.is_finite() {
+        return;
+    }
+    // Events without a length follow one beat later.
+    let by = if last > first { last - first } else { 1.0 };
+    s.lists.selected = crate::event_ops::paste(p, into, first + by, &copied);
+    p.song_rev += 1;
 }

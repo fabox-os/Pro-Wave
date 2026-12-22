@@ -19,6 +19,8 @@ pub struct ViewOptions {
     pub advanced_tools: bool,
     /// The global tracks View > Show Global Tracks hid, to bring back.
     pub(crate) hidden_globals: Option<Shown>,
+    /// The global tracks Show Single Global Track put away.
+    pub(crate) single_global: Option<Shown>,
 }
 
 impl Default for ViewOptions {
@@ -30,6 +32,7 @@ impl Default for ViewOptions {
             markers: true,
             advanced_tools: true,
             hidden_globals: None,
+            single_global: None,
         }
     }
 }
