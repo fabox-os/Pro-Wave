@@ -66,6 +66,8 @@ fn song(plugin: u32) -> Project {
         len: 2.0,
         pitch: 69,
         vel: 127,
+        art: 0,
+        chan: 0,
     }];
     let mut track = Track::new("Keys", TrackKind::Instrument);
     track.hosted_instrument = plugin;
