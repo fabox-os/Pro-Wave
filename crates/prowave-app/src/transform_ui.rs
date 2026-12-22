@@ -51,6 +51,17 @@ pub fn preset_name(p: Preset) -> &'static str {
         Preset::Legato => tr("Legato"),
         Preset::Humanize => tr("Humanize"),
         Preset::Quantize => tr("Quantize"),
+        Preset::Crescendo => tr("Crescendo"),
+        Preset::VelocityLimiter => tr("Velocity Limiter"),
+        Preset::RandomVelocity => tr("Random Velocity"),
+        Preset::RandomPitch => tr("Random Pitch"),
+        Preset::ReversePitch => tr("Reverse Pitch"),
+        Preset::ReversePosition => tr("Reverse Position"),
+        Preset::DoubleSpeed => tr("Double Speed"),
+        Preset::HalfSpeed => tr("Half Speed"),
+        Preset::FixedLength => tr("Fixed Note Length"),
+        Preset::MaximumLength => tr("Maximum Note Length"),
+        Preset::MinimumLength => tr("Minimum Note Length"),
     }
 }
 
@@ -73,16 +84,26 @@ fn pick(ui: &mut Ui, id: &str, names: &[&str], current: usize) -> Option<usize> 
 fn pitch_row(ui: &mut Ui, op: &mut PitchOp) {
     ui.horizontal(|ui| {
         ui.label(tr("Pitch:"));
-        let names = [tr("Keep"), tr("Add"), tr("Set")];
+        let names = [
+            tr("Keep"),
+            tr("Add"),
+            tr("Set"),
+            tr("Reverse"),
+            tr("Randomize"),
+        ];
         let current = match op {
             PitchOp::Keep => 0,
             PitchOp::Add(_) => 1,
             PitchOp::Set(_) => 2,
+            PitchOp::Flip => 3,
+            PitchOp::Randomize(_) => 4,
         };
         match pick(ui, "tf_pitch", &names, current) {
             Some(0) => *op = PitchOp::Keep,
             Some(1) => *op = PitchOp::Add(12),
-            Some(_) => *op = PitchOp::Set(60),
+            Some(2) => *op = PitchOp::Set(60),
+            Some(3) => *op = PitchOp::Flip,
+            Some(_) => *op = PitchOp::Randomize(12),
             None => {}
         }
         match op {
@@ -96,7 +117,14 @@ fn pitch_row(ui: &mut Ui, op: &mut PitchOp) {
             PitchOp::Set(p) => {
                 ui.add(DragValue::new(p).range(0..=127));
             }
-            PitchOp::Keep => {}
+            PitchOp::Randomize(most) => {
+                ui.add(
+                    DragValue::new(most)
+                        .range(0..=48)
+                        .suffix(format!(" {}", tr("semitones"))),
+                );
+            }
+            PitchOp::Keep | PitchOp::Flip => {}
         }
     });
 }
@@ -110,6 +138,8 @@ fn velocity_row(ui: &mut Ui, op: &mut VelocityOp) {
             tr("Set"),
             tr("Scale"),
             tr("Randomize"),
+            tr("Limit"),
+            tr("Crescendo"),
         ];
         let current = match op {
             VelocityOp::Keep => 0,
@@ -117,13 +147,17 @@ fn velocity_row(ui: &mut Ui, op: &mut VelocityOp) {
             VelocityOp::Set(_) => 2,
             VelocityOp::Scale(_) => 3,
             VelocityOp::Randomize(_) => 4,
+            VelocityOp::Limit(..) => 5,
+            VelocityOp::Ramp(..) => 6,
         };
         match pick(ui, "tf_velocity", &names, current) {
             Some(0) => *op = VelocityOp::Keep,
             Some(1) => *op = VelocityOp::Add(10),
             Some(2) => *op = VelocityOp::Set(100),
             Some(3) => *op = VelocityOp::Scale(120),
-            Some(_) => *op = VelocityOp::Randomize(8),
+            Some(4) => *op = VelocityOp::Randomize(8),
+            Some(5) => *op = VelocityOp::Limit(1, 100),
+            Some(_) => *op = VelocityOp::Ramp(40, 120),
             None => {}
         }
         match op {
@@ -139,6 +173,17 @@ fn velocity_row(ui: &mut Ui, op: &mut VelocityOp) {
             VelocityOp::Randomize(a) => {
                 ui.add(DragValue::new(a).range(0..=127));
             }
+            VelocityOp::Limit(low, high) => {
+                ui.add(DragValue::new(low).range(1..=127));
+                ui.label(tr("to"));
+                ui.add(DragValue::new(high).range(1..=127));
+                *high = (*high).max(*low);
+            }
+            VelocityOp::Ramp(from, to) => {
+                ui.add(DragValue::new(from).range(1..=127));
+                ui.label(tr("to"));
+                ui.add(DragValue::new(to).range(1..=127));
+            }
             VelocityOp::Keep => {}
         }
     });
@@ -147,22 +192,33 @@ fn velocity_row(ui: &mut Ui, op: &mut VelocityOp) {
 fn length_row(ui: &mut Ui, op: &mut LengthOp) {
     ui.horizontal(|ui| {
         ui.label(tr("Length:"));
-        let names = [tr("Keep"), tr("Set"), tr("Scale"), tr("Legato")];
+        let names = [
+            tr("Keep"),
+            tr("Set"),
+            tr("Scale"),
+            tr("Legato"),
+            tr("At least"),
+            tr("At most"),
+        ];
         let current = match op {
             LengthOp::Keep => 0,
             LengthOp::Set(_) => 1,
             LengthOp::Scale(_) => 2,
             LengthOp::Legato => 3,
+            LengthOp::AtLeast(_) => 4,
+            LengthOp::AtMost(_) => 5,
         };
         match pick(ui, "tf_length", &names, current) {
             Some(0) => *op = LengthOp::Keep,
             Some(1) => *op = LengthOp::Set(0.5),
             Some(2) => *op = LengthOp::Scale(50),
-            Some(_) => *op = LengthOp::Legato,
+            Some(3) => *op = LengthOp::Legato,
+            Some(4) => *op = LengthOp::AtLeast(0.25),
+            Some(_) => *op = LengthOp::AtMost(0.5),
             None => {}
         }
         match op {
-            LengthOp::Set(l) => {
+            LengthOp::Set(l) | LengthOp::AtLeast(l) | LengthOp::AtMost(l) => {
                 ui.add(
                     DragValue::new(l)
                         .range(0.01..=64.0)
@@ -181,12 +237,21 @@ fn length_row(ui: &mut Ui, op: &mut LengthOp) {
 fn position_row(ui: &mut Ui, op: &mut PositionOp) {
     ui.horizontal(|ui| {
         ui.label(tr("Position:"));
-        let names = [tr("Keep"), tr("Shift"), tr("Quantize"), tr("Randomize")];
+        let names = [
+            tr("Keep"),
+            tr("Shift"),
+            tr("Quantize"),
+            tr("Randomize"),
+            tr("Scale"),
+            tr("Reverse"),
+        ];
         let current = match op {
             PositionOp::Keep => 0,
             PositionOp::Shift(_) => 1,
             PositionOp::Quantize { .. } => 2,
             PositionOp::Randomize(_) => 3,
+            PositionOp::Scale(_) => 4,
+            PositionOp::Reverse => 5,
         };
         match pick(ui, "tf_position", &names, current) {
             Some(0) => *op = PositionOp::Keep,
@@ -197,7 +262,9 @@ fn position_row(ui: &mut Ui, op: &mut PositionOp) {
                     strength: 100,
                 }
             }
-            Some(_) => *op = PositionOp::Randomize(0.03),
+            Some(3) => *op = PositionOp::Randomize(0.03),
+            Some(4) => *op = PositionOp::Scale(200),
+            Some(_) => *op = PositionOp::Reverse,
             None => {}
         }
         match op {
@@ -227,7 +294,10 @@ fn position_row(ui: &mut Ui, op: &mut PositionOp) {
                         .suffix(format!(" {}", tr("beats"))),
                 );
             }
-            PositionOp::Keep => {}
+            PositionOp::Scale(pct) => {
+                ui.add(DragValue::new(pct).range(10..=400).suffix(" %"));
+            }
+            PositionOp::Keep | PositionOp::Reverse => {}
         }
     });
 }
@@ -314,9 +384,27 @@ pub fn apply_to(p: &mut Project, s: &mut UiState, ti: usize, ri: usize) {
     let notes = &mut p.tracks[ti].regions[ri].notes;
     let changed = apply(&t, notes, which.as_deref(), len, seed);
     if changed > 0 {
+        lengthen(p, ti, ri);
         p.song_rev += 1;
     }
     s.status = Some(trf("{} notes changed", &[&changed]));
+}
+
+/// Makes the region long enough for notes that were stretched past its end.
+fn lengthen(p: &mut Project, ti: usize, ri: usize) {
+    let r = &p.tracks[ti].regions[ri];
+    let end = r
+        .notes
+        .iter()
+        .map(|n| n.start + n.len)
+        .fold(0.0f32, f32::max);
+    if f64::from(end) <= p.region_len_beats(r) + 1e-3 {
+        return;
+    }
+    let last = p.region_start_beats(r) + f64::from(end);
+    let bars = (p.beats_to_bar(last - 1e-6) - f64::from(r.start_bar - 1.0)).ceil() as f32;
+    let r = &mut p.tracks[ti].regions[ri];
+    r.len_bars = r.len_bars.max(bars);
 }
 
 /// Draws the window when it is open.
@@ -341,11 +429,21 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             let selected = s.piano.selected.len();
             ui.horizontal(|ui| {
                 ui.label(tr("Presets:"));
-                for preset in Preset::ALL {
-                    if ui.button(preset_name(preset)).clicked() {
-                        s.transform.t = preset.transform();
-                    }
-                }
+                let shown = Preset::ALL
+                    .into_iter()
+                    .find(|p| p.transform() == s.transform.t);
+                ComboBox::from_id_salt("tf_presets")
+                    .selected_text(shown.map_or("—", preset_name))
+                    .width(160.0)
+                    .height(420.0)
+                    .show_ui(ui, |ui| {
+                        for preset in Preset::ALL {
+                            let on = shown == Some(preset);
+                            if ui.selectable_label(on, preset_name(preset)).clicked() {
+                                s.transform.t = preset.transform();
+                            }
+                        }
+                    });
             });
             own_presets(ui, &mut s.transform);
             ui.separator();
@@ -432,6 +530,20 @@ mod tests {
                 ..Transform::default()
             },
             Transform {
+                pitch_op: PitchOp::Flip,
+                velocity_op: VelocityOp::Limit(20, 90),
+                length_op: LengthOp::AtLeast(0.5),
+                position_op: PositionOp::Reverse,
+                ..Transform::default()
+            },
+            Transform {
+                pitch_op: PitchOp::Randomize(3),
+                velocity_op: VelocityOp::Ramp(30, 110),
+                length_op: LengthOp::AtMost(0.5),
+                position_op: PositionOp::Scale(150),
+                ..Transform::default()
+            },
+            Transform {
                 velocity_op: VelocityOp::Add(-5),
                 length_op: LengthOp::Legato,
                 position_op: PositionOp::Quantize {
@@ -503,6 +615,22 @@ mod tests {
         let rev = p.song_rev;
         apply_to(&mut p, &mut s, 0, 0);
         assert_eq!(p.song_rev, rev);
+    }
+
+    #[test]
+    fn stretching_notes_lengthens_the_region() {
+        let mut p = Project::demo();
+        let mut s = UiState::new();
+        let bars = p.tracks[0].regions[0].len_bars;
+        s.transform.open_with(Some(Preset::HalfSpeed));
+        apply_to(&mut p, &mut s, 0, 0);
+        let r = &p.tracks[0].regions[0];
+        let end = r
+            .notes
+            .iter()
+            .map(|n| n.start + n.len)
+            .fold(0.0f32, f32::max);
+        assert!(r.len_bars > bars && f64::from(end) <= p.region_len_beats(r) + 1e-3);
     }
 
     #[test]

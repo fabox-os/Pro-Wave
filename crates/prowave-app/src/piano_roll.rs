@@ -474,6 +474,7 @@ fn toolbar(
             (tr("Legato"), Some(Preset::Legato)),
             (tr("Humanize…"), Some(Preset::Humanize)),
             (tr("Fixed Velocity…"), Some(Preset::FixedVelocity)),
+            (tr("Velocity Limiter…"), Some(Preset::VelocityLimiter)),
         ] {
             if ui.button(label).clicked() {
                 act.transform = Some(preset);

@@ -15,6 +15,10 @@ pub enum PitchOp {
     /// Semitones up (or down).
     Add(i8),
     Set(u8),
+    /// Upside down between the lowest and the highest of the notes that match.
+    Flip,
+    /// Up to this many semitones up or down, a different amount for each note.
+    Randomize(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,6 +30,10 @@ pub enum VelocityOp {
     Scale(u16),
     /// Up to this much louder or softer, a different amount for each note.
     Randomize(u8),
+    /// Kept between the first and the second.
+    Limit(u8, u8),
+    /// From the first velocity at the first note that matches to the second at the last.
+    Ramp(u8, u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +45,10 @@ pub enum LengthOp {
     Scale(u16),
     /// Held until the next note starts (or, for the last, as it is).
     Legato,
+    /// Shorter notes are made this long (beats); longer ones are left.
+    AtLeast(f32),
+    /// Longer notes are cut to this; shorter ones are left.
+    AtMost(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,6 +63,10 @@ pub enum PositionOp {
     },
     /// Up to this many beats early or late, a different amount for each note.
     Randomize(f32),
+    /// The distance from the first note that matches, in percent (10 - 400).
+    Scale(u16),
+    /// Back to front: the note that ended last starts where the first one did.
+    Reverse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,15 +122,37 @@ pub enum Preset {
     Legato,
     Humanize,
     Quantize,
+    Crescendo,
+    VelocityLimiter,
+    RandomVelocity,
+    RandomPitch,
+    ReversePitch,
+    ReversePosition,
+    DoubleSpeed,
+    HalfSpeed,
+    FixedLength,
+    MaximumLength,
+    MinimumLength,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 5] = [
+    pub const ALL: [Preset; 16] = [
         Self::Transpose,
         Self::FixedVelocity,
         Self::Legato,
         Self::Humanize,
         Self::Quantize,
+        Self::Crescendo,
+        Self::VelocityLimiter,
+        Self::RandomVelocity,
+        Self::RandomPitch,
+        Self::ReversePitch,
+        Self::ReversePosition,
+        Self::DoubleSpeed,
+        Self::HalfSpeed,
+        Self::FixedLength,
+        Self::MaximumLength,
+        Self::MinimumLength,
     ];
 
     pub fn transform(self) -> Transform {
@@ -142,6 +180,52 @@ impl Preset {
                     grid: 0.25,
                     strength: 100,
                 },
+                ..base
+            },
+            Self::Crescendo => Transform {
+                velocity_op: VelocityOp::Ramp(40, 120),
+                ..base
+            },
+            Self::VelocityLimiter => Transform {
+                velocity_op: VelocityOp::Limit(1, 100),
+                ..base
+            },
+            Self::RandomVelocity => Transform {
+                velocity_op: VelocityOp::Randomize(32),
+                ..base
+            },
+            Self::RandomPitch => Transform {
+                pitch_op: PitchOp::Randomize(12),
+                ..base
+            },
+            Self::ReversePitch => Transform {
+                pitch_op: PitchOp::Flip,
+                ..base
+            },
+            Self::ReversePosition => Transform {
+                position_op: PositionOp::Reverse,
+                ..base
+            },
+            Self::DoubleSpeed => Transform {
+                position_op: PositionOp::Scale(50),
+                length_op: LengthOp::Scale(50),
+                ..base
+            },
+            Self::HalfSpeed => Transform {
+                position_op: PositionOp::Scale(200),
+                length_op: LengthOp::Scale(200),
+                ..base
+            },
+            Self::FixedLength => Transform {
+                length_op: LengthOp::Set(0.25),
+                ..base
+            },
+            Self::MaximumLength => Transform {
+                length_op: LengthOp::AtMost(0.5),
+                ..base
+            },
+            Self::MinimumLength => Transform {
+                length_op: LengthOp::AtLeast(0.25),
                 ..base
             },
         }
@@ -173,6 +257,44 @@ fn noise(seed: u32, index: usize, salt: u32) -> f32 {
     (x >> 40) as f32 / 16_777_216.0 * 2.0 - 1.0
 }
 
+/// Where the notes that match lie: what Flip, Ramp, Scale and Reverse work between.
+struct Span {
+    low: u8,
+    high: u8,
+    first: f32,
+    last: f32,
+    end: f32,
+}
+
+impl Span {
+    fn of(notes: &[Note], which: &[usize]) -> Self {
+        let mut span = Self {
+            low: 127,
+            high: 0,
+            first: f32::MAX,
+            last: 0.0,
+            end: 0.0,
+        };
+        for n in which.iter().filter_map(|&i| notes.get(i)) {
+            span.low = span.low.min(n.pitch);
+            span.high = span.high.max(n.pitch);
+            span.first = span.first.min(n.start);
+            span.last = span.last.max(n.start);
+            span.end = span.end.max(n.start + n.len);
+        }
+        span
+    }
+
+    /// How far `start` is from the first note (0) to the last (1).
+    fn along(&self, start: f32) -> f32 {
+        if self.last - self.first > SAME_START {
+            ((start - self.first) / (self.last - self.first)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Applies `t` to the notes at `which` (all of them when `None`) that meet its conditions.
 /// Returns how many were changed. `region_len` (beats) is where notes are kept inside.
 pub fn apply(
@@ -190,17 +312,25 @@ pub fn apply(
     let mut starts: Vec<f32> = notes.iter().map(|n| n.start).collect();
     starts.sort_by(f32::total_cmp);
     starts.dedup_by(|a, b| (*a - *b).abs() < SAME_START);
+    let matched: Vec<usize> = chosen
+        .into_iter()
+        .filter(|&i| t.matches(&notes[i]))
+        .collect();
+    let span = Span::of(notes, &matched);
     let mut changed = 0;
-    for i in chosen {
+    for i in matched {
         let before = notes[i];
-        if !t.matches(&before) {
-            continue;
-        }
         let mut n = before;
         n.pitch = match t.pitch_op {
             PitchOp::Keep => n.pitch,
             PitchOp::Add(d) => (i16::from(n.pitch) + i16::from(d)).clamp(0, 127) as u8,
             PitchOp::Set(p) => p.min(127),
+            PitchOp::Flip => (i16::from(span.low) + i16::from(span.high) - i16::from(n.pitch))
+                .clamp(0, 127) as u8,
+            PitchOp::Randomize(most) => {
+                let shift = (noise(seed, i, 3) * f32::from(most.min(127))).round() as i16;
+                (i16::from(n.pitch) + shift).clamp(0, 127) as u8
+            }
         };
         n.vel = match t.velocity_op {
             VelocityOp::Keep => n.vel,
@@ -213,6 +343,16 @@ pub fn apply(
                 + noise(seed, i, 1) * f32::from(amount))
             .round()
             .clamp(1.0, 127.0) as u8,
+            VelocityOp::Limit(low, high) => {
+                let high = high.clamp(1, 127);
+                n.vel.clamp(low.clamp(1, high), high)
+            }
+            VelocityOp::Ramp(from, to) => {
+                let along = span.along(before.start);
+                (f32::from(from) + (f32::from(to) - f32::from(from)) * along)
+                    .round()
+                    .clamp(1.0, 127.0) as u8
+            }
         };
         // Position first, then length (legato looks at where the note now starts).
         n.start = match t.position_op {
@@ -229,8 +369,16 @@ pub fn apply(
             PositionOp::Randomize(amount) => {
                 n.start + noise(seed, i, 2) * if amount.is_finite() { amount } else { 0.0 }
             }
+            PositionOp::Scale(pct) => {
+                span.first + (n.start - span.first) * f32::from(pct.clamp(10, 400)) / 100.0
+            }
+            PositionOp::Reverse => span.first + span.end - (n.start + n.len),
         }
-        .clamp(0.0, region_len.max(0.0));
+        .max(0.0);
+        // Stretching the notes apart may take them past the region's end.
+        if !matches!(t.position_op, PositionOp::Scale(_)) {
+            n.start = n.start.min(region_len.max(0.0));
+        }
         n.len = match t.length_op {
             LengthOp::Keep => n.len,
             LengthOp::Set(l) => {
@@ -243,6 +391,9 @@ pub fn apply(
             LengthOp::Scale(pct) => {
                 (n.len * f32::from(pct.clamp(10, 400)) / 100.0).max(1.0 / 960.0)
             }
+            LengthOp::AtLeast(l) if l.is_finite() => n.len.max(l),
+            LengthOp::AtMost(l) if l.is_finite() => n.len.min(l.max(1.0 / 960.0)),
+            LengthOp::AtLeast(_) | LengthOp::AtMost(_) => n.len,
             LengthOp::Legato => {
                 match starts
                     .iter()
@@ -266,239 +417,5 @@ pub fn apply(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn n(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
-        Note {
-            start,
-            len,
-            pitch,
-            vel,
-            art: 0,
-            chan: 0,
-        }
-    }
-
-    fn song() -> Vec<Note> {
-        vec![
-            n(0.0, 0.5, 60, 100),
-            n(1.0, 0.5, 64, 80),
-            n(1.0, 0.5, 67, 80),
-            n(3.0, 0.25, 72, 40),
-        ]
-    }
-
-    #[test]
-    fn conditions_pick_the_notes() {
-        let t = Transform {
-            pitch: (62, 70),
-            ..Transform::default()
-        };
-        let hits: Vec<bool> = song().iter().map(|x| t.matches(x)).collect();
-        assert_eq!(hits, [false, true, true, false]);
-        let t = Transform {
-            velocity: (50, 90),
-            length: (0.4, 1.0),
-            ..Transform::default()
-        };
-        let hits: Vec<bool> = song().iter().map(|x| t.matches(x)).collect();
-        assert_eq!(hits, [false, true, true, false]);
-        assert!(Transform::default().matches(&n(0.0, 99.0, 0, 1)));
-    }
-
-    #[test]
-    fn position_and_channel_pick_and_change_notes() {
-        let mut notes = song();
-        notes[3].chan = 2;
-        let t = Transform {
-            position: (0.5, 2.0),
-            channel_op: ChannelOp::Set(5),
-            ..Transform::default()
-        };
-        assert_eq!(apply(&t, &mut notes, None, 8.0, 1), 2);
-        assert_eq!(
-            notes.iter().map(|x| x.chan).collect::<Vec<_>>(),
-            [0, 5, 5, 2]
-        );
-        let t = Transform {
-            channel: (2, 2),
-            ..Transform::default()
-        };
-        let hits = notes.iter().filter(|x| t.matches(x)).count();
-        assert_eq!(hits, 1);
-    }
-
-    #[test]
-    fn pitch_velocity_and_length_operations() {
-        let mut notes = song();
-        let changed = apply(&Preset::Transpose.transform(), &mut notes, None, 8.0, 1);
-        assert_eq!(changed, 4);
-        assert_eq!(
-            notes.iter().map(|x| x.pitch).collect::<Vec<_>>(),
-            [72, 76, 79, 84]
-        );
-        // Only the notes that match, and only the ones asked for.
-        let mut notes = song();
-        let t = Transform {
-            pitch: (0, 65),
-            pitch_op: PitchOp::Set(10),
-            ..Transform::default()
-        };
-        assert_eq!(apply(&t, &mut notes, Some(&[0, 1, 3, 99]), 8.0, 1), 2);
-        assert_eq!(
-            notes.iter().map(|x| x.pitch).collect::<Vec<_>>(),
-            [10, 10, 67, 72]
-        );
-        // The top and bottom of the range stop.
-        let mut notes = vec![n(0.0, 1.0, 125, 120), n(1.0, 1.0, 2, 3)];
-        let t = Transform {
-            pitch_op: PitchOp::Add(12),
-            velocity_op: VelocityOp::Add(30),
-            ..Transform::default()
-        };
-        apply(&t, &mut notes, None, 8.0, 1);
-        assert_eq!(
-            (notes[0].pitch, notes[0].vel, notes[1].pitch),
-            (127, 127, 14)
-        );
-        let mut notes = song();
-        apply(&Preset::FixedVelocity.transform(), &mut notes, None, 8.0, 1);
-        assert!(notes.iter().all(|x| x.vel == 100));
-        let mut notes = song();
-        let t = Transform {
-            velocity_op: VelocityOp::Scale(50),
-            length_op: LengthOp::Scale(200),
-            ..Transform::default()
-        };
-        apply(&t, &mut notes, None, 8.0, 1);
-        assert_eq!((notes[0].vel, notes[0].len), (50, 1.0));
-        let mut notes = song();
-        let t = Transform {
-            length_op: LengthOp::Set(2.0),
-            ..Transform::default()
-        };
-        apply(&t, &mut notes, None, 8.0, 1);
-        assert!(notes.iter().all(|x| x.len == 2.0));
-        // Nothing to do: nothing is counted.
-        assert_eq!(apply(&Transform::default(), &mut song(), None, 8.0, 1), 0);
-    }
-
-    #[test]
-    fn legato_holds_each_note_until_the_next_one_starts() {
-        let mut notes = song();
-        apply(&Preset::Legato.transform(), &mut notes, None, 8.0, 1);
-        // The note at 0 reaches the chord at 1; the chord reaches the note at 3; the last
-        // note has nothing after it.
-        assert_eq!(
-            notes.iter().map(|x| x.len).collect::<Vec<_>>(),
-            [1.0, 2.0, 2.0, 0.25]
-        );
-    }
-
-    #[test]
-    fn position_operations_keep_notes_inside_the_region() {
-        let mut notes = vec![
-            n(0.1, 0.5, 60, 90),
-            n(1.37, 0.5, 60, 90),
-            n(7.9, 0.5, 60, 90),
-        ];
-        let t = Transform {
-            position_op: PositionOp::Quantize {
-                grid: 0.25,
-                strength: 100,
-            },
-            ..Transform::default()
-        };
-        apply(&t, &mut notes, None, 8.0, 1);
-        assert_eq!(
-            notes.iter().map(|x| x.start).collect::<Vec<_>>(),
-            [0.0, 1.25, 8.0]
-        );
-        let mut notes = vec![n(1.0, 1.0, 60, 90)];
-        let half = Transform {
-            position_op: PositionOp::Quantize {
-                grid: 1.0,
-                strength: 50,
-            },
-            ..Transform::default()
-        };
-        notes[0].start = 1.4;
-        apply(&half, &mut notes, None, 8.0, 1);
-        assert!((notes[0].start - 1.2).abs() < 1e-6);
-        let mut notes = vec![n(0.2, 1.0, 60, 90), n(7.9, 1.0, 60, 90)];
-        let shift = Transform {
-            position_op: PositionOp::Shift(-0.5),
-            ..Transform::default()
-        };
-        apply(&shift, &mut notes, None, 8.0, 1);
-        assert_eq!(notes[0].start, 0.0, "not before the start");
-        let shift = Transform {
-            position_op: PositionOp::Shift(5.0),
-            ..Transform::default()
-        };
-        apply(&shift, &mut notes, None, 8.0, 1);
-        assert_eq!(notes[1].start, 8.0, "not past the end");
-        // Wild numbers do nothing wild.
-        for op in [
-            PositionOp::Shift(f32::NAN),
-            PositionOp::Quantize {
-                grid: 0.0,
-                strength: 255,
-            },
-            PositionOp::Quantize {
-                grid: f32::NAN,
-                strength: 5,
-            },
-            PositionOp::Randomize(f32::INFINITY),
-        ] {
-            let mut notes = song();
-            apply(
-                &Transform {
-                    position_op: op,
-                    ..Transform::default()
-                },
-                &mut notes,
-                None,
-                8.0,
-                1,
-            );
-            assert!(
-                notes.iter().all(|x| x.start.is_finite() && x.start >= 0.0),
-                "{op:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn humanize_is_random_but_the_same_every_time_and_within_its_limits() {
-        let notes: Vec<Note> = (0..50).map(|i| n(i as f32 + 1.0, 0.5, 60, 90)).collect();
-        let t = Preset::Humanize.transform();
-        let mut a = notes.clone();
-        apply(&t, &mut a, None, 100.0, 5);
-        let mut b = notes.clone();
-        apply(&t, &mut b, None, 100.0, 5);
-        assert_eq!(a, b);
-        let mut c = notes.clone();
-        apply(&t, &mut c, None, 100.0, 6);
-        assert_ne!(a, c, "another seed, another take");
-        assert!(a.iter().all(|x| (82..=98).contains(&x.vel)));
-        assert!(a
-            .iter()
-            .zip(&notes)
-            .all(|(x, y)| (x.start - y.start).abs() <= 0.03 + 1e-6));
-        assert!(
-            a.iter().any(|x| x.vel != 90) && a.iter().zip(&notes).any(|(x, y)| x.start != y.start)
-        );
-    }
-
-    #[test]
-    fn the_presets_are_all_there() {
-        for p in Preset::ALL {
-            let t = p.transform();
-            assert_ne!(t, Transform::default(), "{p:?} does something");
-            let mut notes = song();
-            apply(&t, &mut notes, None, 8.0, 1);
-        }
-    }
-}
+#[path = "transform_tests.rs"]
+mod tests;
