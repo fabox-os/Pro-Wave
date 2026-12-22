@@ -1,7 +1,8 @@
 /* Tiny CLAP plug-ins for the host's tests.
  *
  * "Test Gain", an effect: a stereo gain with a parameter "Gain" (0..2, default 1), a latency of
- * 7 samples (reported, not applied) and a state of one double. Its second parameter, "Crash",
+ * 7 samples (reported, not applied) and a state of one double. Its second input port is a
+ * side chain, which it adds to its output as it is. Its second parameter, "Crash",
  * ends the process when it is moved past half, and its third, "Hang", makes the audio thread
  * stop for good: what a broken plug-in does while playing. Its fourth, "Probe", makes it write
  * the transport it was given into its output (see p_process), and its fifth, "Reach", makes it
@@ -206,8 +207,11 @@ static int32_t p_process(const plugin_t *p, const process_t *process) {
             p_event(g, h);
             next++;
         }
-        for (uint32_t c = 0; c < 2; c++)
-            process->outputs[0].data32[c][i] = (float)(process->inputs[0].data32[c][i] * g->gain);
+        for (uint32_t c = 0; c < 2; c++) {
+            float side = process->input_count > 1 ? process->inputs[1].data32[c][i] : 0.0f;
+            process->outputs[0].data32[c][i] =
+                (float)(process->inputs[0].data32[c][i] * g->gain) + side;
+        }
     }
     /* Probe: the first frames of the left channel say what transport the host sent. */
     if (g->probe > 0.5 && process->frames >= 14) {
@@ -367,13 +371,14 @@ static const struct {
     void (*flush)(const plugin_t *, const void *, const void *);
 } PARAMS = {params_count, params_info, params_value, params_text, params_from_text, params_flush};
 
-static uint32_t ports_count(const plugin_t *p, bool input) { (void)p; (void)input; return 1; }
+static uint32_t ports_count(const plugin_t *p, bool input) { (void)p; return input ? 2 : 1; }
 static bool ports_get(const plugin_t *p, uint32_t index, bool input, port_info_t *info) {
-    (void)p; (void)input;
-    if (index != 0) return false;
+    (void)p;
+    if (index > (input ? 1u : 0u)) return false;
     memset(info, 0, sizeof *info);
     info->channel_count = 2;
-    info->flags = 1;
+    info->id = index;
+    info->flags = index == 0;
     info->port_type = "stereo";
     info->in_place_pair = UINT32_MAX;
     return true;

@@ -266,3 +266,42 @@ fn a_move_of_an_instruments_parameter_is_written_and_kept() {
     crate::instruments::clear(&mut p.tracks[0]);
     assert!(p.tracks[0].auto.lane(lane).is_empty());
 }
+
+#[test]
+fn a_bus_feeds_a_plug_ins_side_chain_and_is_kept_with_the_song() {
+    let Some(path) = fixture() else {
+        return;
+    };
+    let effect = prowave_plugin_host::scan_file(Format::Clap, path)
+        .expect("the test plug-ins scan")
+        .into_iter()
+        .find(|i| !i.instrument)
+        .expect("an effect");
+    // A silent audio track through the effect (which adds its side input), and the synth on
+    // another, sending only to bus 2.
+    let mut p = song(plugins::add(&synth().expect("the synth"), None));
+    p.tracks[0].volume_db = -96.0;
+    p.tracks[0].sends = vec![crate::model::SendSlot {
+        bus: Some(2),
+        level: 1.0,
+        pre: true,
+        ..Default::default()
+    }];
+    let mut ducked = Track::new("Pad", TrackKind::Audio);
+    let mut insert = crate::model::Insert::new_hosted(plugins::add(&effect, None));
+    insert.side = 2;
+    ducked.inserts = vec![insert];
+    p.tracks.push(ducked);
+    let heard = bounce(p.clone());
+    assert!(peak(&heard[4_800..23_000]) > 0.1, "{}", peak(&heard));
+
+    let (doc, _) = crate::project_io::to_doc(&p);
+    let (read, _) =
+        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    assert_eq!(read.tracks[1].inserts[0].side, 2);
+
+    p.tracks[1].inserts[0].side = 0;
+    // Only what the synth's fader, at its lowest, lets through.
+    let unfed = peak(&bounce(p));
+    assert!(unfed < 1e-4, "no bus, nothing from the side chain: {unfed}");
+}

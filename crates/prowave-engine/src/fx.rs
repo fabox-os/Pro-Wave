@@ -923,6 +923,8 @@ pub struct Fx {
     state: State,
     /// Makes the side chain wait for the signal (see `key_delay.rs`).
     pub(crate) key_delay: KeyDelay,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    side_bus: u16,
 }
 
 impl Fx {
@@ -1012,6 +1014,7 @@ impl Fx {
             base: kind.defaults(),
             bypass,
             state,
+            side_bus: 0,
             key_delay: KeyDelay::new(
                 kind == FxKind::Gate || kind.ext().and_then(prowave_fx::Kind::key_param).is_some(),
             ),
@@ -1085,8 +1088,15 @@ impl Fx {
     pub fn set_plugin(&mut self, plugin: Box<dyn BlockEffect>) {
         if let State::Plugin(s) = &mut self.state {
             s.set_plugin(plugin);
+            self.key_delay = KeyDelay::new(s.has_side_chain());
             self.apply();
         }
+    }
+
+    /// The bus the side chain of a hosted plug-in listens to (0: none). The built-in effects
+    /// with a side chain have a parameter for theirs, and ignore this.
+    pub fn set_side_bus(&mut self, bus: usize) {
+        self.side_bus = bus.min(crate::routing::MAX_BUSES) as u16;
     }
 
     /// Passes offline rendering on to a hosted plug-in (see [`BlockEffect::set_offline`]).
@@ -1223,6 +1233,10 @@ impl Fx {
     /// The bus this effect's side chain listens to, if it has one and one is chosen.
     #[inline]
     pub fn key_bus(&self) -> Option<usize> {
+        if let State::Plugin(s) = &self.state {
+            let bus = usize::from(self.side_bus);
+            return (bus >= 1 && s.has_side_chain()).then_some(bus);
+        }
         let param = match self.kind {
             FxKind::Gate => Some(GATE_SIDE_CHAIN),
             kind => kind.ext().and_then(prowave_fx::Kind::key_param),
@@ -1399,7 +1413,7 @@ impl Fx {
                 (out[0], out[1])
             }
             State::Filter(f) => (f[0].tick(l), f[1].tick(r)),
-            State::Plugin(s) => s.tick(l, r),
+            State::Plugin(s) => s.tick(l, r, key),
             State::PultEq(s) => s.process(&pr, l, r),
             State::KestrelEq(s) => s.process(&pr, l, r),
             State::Mosaic(s) => s.process(l, r),

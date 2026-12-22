@@ -172,6 +172,11 @@ impl Instance {
         })
     }
 
+    /// Whether the plug-in has a side-chain input.
+    pub fn has_side_chain(&self) -> bool {
+        each!(self, x => x.has_side_chain())
+    }
+
     /// Whether the plug-in's own window can be shown (it runs in a process of its own and the
     /// system has a window system).
     pub fn has_editor(&self) -> bool {
@@ -221,6 +226,18 @@ impl Processor {
     /// before [`Processor::process`]; no allocation, no lock.
     pub fn set_position(&mut self, pos: &SongPosition) {
         each_processor!(&mut self.0, p => p.set_position(pos))
+    }
+
+    /// Whether the plug-in has a side-chain input.
+    pub fn has_side_chain(&self) -> bool {
+        each_processor!(&self.0, p => p.has_side_chain())
+    }
+
+    /// The side chain's signal (left, right) for the next [`Processor::process`], as long as
+    /// its block. A plug-in without the input ignores it; one that is not given it hears
+    /// silence there. On the audio thread; no allocation, no lock.
+    pub fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        each_processor!(&mut self.0, p => p.set_side_chain(left, right))
     }
 
     /// Automation, on the audio thread: parameter `index` goes to position `norm` at the start

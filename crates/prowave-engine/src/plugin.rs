@@ -108,6 +108,17 @@ pub trait BlockEffect: Send {
     /// with the parameter set between them. Called on the audio thread.
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]);
 
+    /// Whether the plug-in has a side-chain input.
+    fn has_side_chain(&self) -> bool {
+        false
+    }
+
+    /// The side chain's signal, as long as the block [`BlockEffect::process`] is about to
+    /// get. Only a plug-in that [has the input](BlockEffect::has_side_chain) is asked, and only
+    /// when a bus feeds it; one that is not given it hears silence there. Called on the audio
+    /// thread.
+    fn set_side_chain(&mut self, _left: &[f32], _right: &[f32]) {}
+
     /// Where the song is at the first frame of the block [`BlockEffect::process`] is about to
     /// get: its tempo, position, time signature, bar, cycle and whether it plays. Called on the
     /// audio thread just before `process`; it must not allocate or block. A plug-in that does
@@ -221,6 +232,25 @@ pub(crate) struct PluginSlot {
     /// Where the song is at the first frame of the block being gathered.
     block_start: HostPosition,
     moves: Moves,
+    /// The side chain gathered beside the input, for a plug-in that has one.
+    side: Option<Box<SideBlock>>,
+}
+
+/// The side chain's block being gathered.
+#[derive(Clone, Copy)]
+struct SideBlock {
+    left: [f32; PLUGIN_BLOCK],
+    right: [f32; PLUGIN_BLOCK],
+    /// A bus fed some frame of this block.
+    fed: bool,
+}
+
+impl SideBlock {
+    const SILENT: Self = Self {
+        left: [0.0; PLUGIN_BLOCK],
+        right: [0.0; PLUGIN_BLOCK],
+        fed: false,
+    };
 }
 
 impl PluginSlot {
@@ -239,6 +269,7 @@ impl PluginSlot {
             since: 0,
             block_start: HostPosition::default(),
             moves: Moves::NONE,
+            side: None,
         }
     }
 
@@ -251,6 +282,7 @@ impl PluginSlot {
     }
 
     pub(crate) fn set_plugin(&mut self, plugin: Box<dyn BlockEffect>) {
+        self.side = plugin.has_side_chain().then(|| Box::new(SideBlock::SILENT));
         self.plugin = Some(plugin);
         self.moves = Moves::NONE;
         self.clear();
@@ -258,6 +290,10 @@ impl PluginSlot {
 
     pub(crate) fn has_plugin(&self) -> bool {
         self.plugin.is_some()
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.side.is_some()
     }
 
     /// The plug-in's own latency, in samples (not counting the block).
@@ -316,6 +352,9 @@ impl PluginSlot {
                 .min()
                 .unwrap_or(PLUGIN_BLOCK);
             p.set_position(&self.block_start.advanced(start as u32, self.rate));
+            if let Some(side) = self.side.as_ref().filter(|s| s.fed) {
+                p.set_side_chain(&side.left[start..end], &side.right[start..end]);
+            }
             p.process(
                 &self.in_l[start..end],
                 &self.in_r[start..end],
@@ -331,6 +370,9 @@ impl PluginSlot {
             start = end;
         }
         self.moves.queued = 0;
+        if let Some(side) = self.side.as_mut() {
+            side.fed = false;
+        }
     }
 
     /// Offline rendering on or off for the plug-in (see [`BlockEffect::set_offline`]).
@@ -340,9 +382,16 @@ impl PluginSlot {
         }
     }
 
-    /// One frame in, one frame out ([`PLUGIN_BLOCK`] frames late).
+    /// One frame in, one frame out ([`PLUGIN_BLOCK`] frames late), with the side chain's
+    /// frame when a bus feeds it.
     #[inline]
-    pub(crate) fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+    pub(crate) fn tick(&mut self, l: f32, r: f32, key: Option<(f32, f32)>) -> (f32, f32) {
+        if let Some(side) = self.side.as_mut() {
+            let (left, right) = key.unwrap_or_default();
+            side.left[self.pos] = left;
+            side.right[self.pos] = right;
+            side.fed |= key.is_some();
+        }
         let out = (self.out_l[self.pos], self.out_r[self.pos]);
         if self.pos == 0 {
             // A new block starts here: this is where the plug-in will be told the song is.
@@ -366,6 +415,9 @@ impl PluginSlot {
         self.out_r.fill(0.0);
         self.pos = 0;
         self.moves.queued = 0;
+        if let Some(side) = self.side.as_mut() {
+            **side = SideBlock::SILENT;
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -382,6 +434,7 @@ impl Clone for PluginSlot {
     fn clone(&self) -> Self {
         let mut copy = Self::empty();
         copy.plugin = self.plugin.as_ref().and_then(|p| p.boxed_clone());
+        copy.side = copy.plugin.as_ref().and_then(|_| self.side.clone());
         copy
     }
 }

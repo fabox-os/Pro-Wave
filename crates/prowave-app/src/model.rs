@@ -316,6 +316,8 @@ pub struct Insert {
     /// The settings that do not fit in `params` (see [`crate::fx_banks`]); `None` for an
     /// effect without any, or one that has the settings it started with.
     pub bank: Option<crate::fx_banks::BankId>,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    pub side: u16,
 }
 
 impl Insert {
@@ -329,6 +331,7 @@ impl Insert {
             plugin: None,
             hosted: 0,
             bank: None,
+            side: 0,
         }
     }
 
@@ -342,6 +345,7 @@ impl Insert {
             plugin: Some(plugin),
             hosted: 0,
             bank: None,
+            side: 0,
         }
     }
 
@@ -352,6 +356,15 @@ impl Insert {
             hosted,
             ..Self::new(prowave_engine::FxKind::Plugin)
         }
+    }
+
+    /// Whether the engine can go from one to the other by moving settings, without making
+    /// the effect anew.
+    pub(crate) fn same_processor(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.plugin == other.plugin
+            && self.hosted == other.hosted
+            && self.side == other.side
     }
 
     /// The effect's kind name; for a plug-in see [`Insert::label`].

@@ -2,10 +2,14 @@
 
 use crate::changes::{Change, Changes};
 use crate::midi::Events;
-use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition, QUEUE};
+use crate::side::SideBuffer;
+use crate::{Backend, Block, MidiEvent, ParamInfo, PluginInfo, SongPosition, QUEUE};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// The longest block a plug-in in this process is played with (see [`crate::load`]).
+const MAX_SIDE_BLOCK: usize = 8192;
 
 /// What the audio thread keeps for one plug-in.
 struct AudioSide {
@@ -16,6 +20,8 @@ struct AudioSide {
     position: SongPosition,
     /// The notes and controllers of the next block (instruments).
     events: Events,
+    /// The next block's side chain, for a plug-in that has the input.
+    side: Option<SideBuffer>,
 }
 
 /// A parameter's position, as the main thread knows it and as the plug-in last gave it. The two
@@ -81,6 +87,9 @@ impl LocalInstance {
             .collect();
         let (tx, rx) = rtrb::RingBuffer::new(QUEUE);
         let latency = backend.main_latency();
+        let side = backend
+            .main_has_side_chain()
+            .then(|| SideBuffer::new(MAX_SIDE_BLOCK));
         Self(Arc::new(Shared {
             backend,
             info,
@@ -92,6 +101,7 @@ impl LocalInstance {
                 changes: Changes::default(),
                 position: SongPosition::default(),
                 events: Events::default(),
+                side,
             }),
             latency: AtomicUsize::new(latency),
         }))
@@ -198,6 +208,10 @@ impl LocalInstance {
         &*self.0.backend
     }
 
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.0.backend.main_has_side_chain()
+    }
+
     /// The handle the audio thread plays.
     pub fn processor(&self) -> LocalProcessor {
         LocalProcessor(Arc::clone(&self.0))
@@ -229,15 +243,26 @@ impl LocalProcessor {
         let frames = left.len().min(right.len());
         // SAFETY: `shared` points into the `Arc` this handle holds.
         let backend = unsafe { &(*shared).backend };
-        backend.process(
-            &mut left[..frames],
-            &mut right[..frames],
-            audio.changes.block(frames),
-            audio.events.block(frames),
-            &audio.position,
-        );
+        let block = Block {
+            changes: audio.changes.block(frames),
+            events: audio.events.block(frames),
+            pos: &audio.position,
+            side: audio.side.as_mut().and_then(|s| s.take(frames)),
+        };
+        backend.process(&mut left[..frames], &mut right[..frames], &block);
         audio.changes.clear();
         audio.events.clear();
+    }
+
+    /// The side chain's signal for the next block, on the audio thread.
+    pub fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        if let Some(side) = self.audio().side.as_mut() {
+            side.set(left, right);
+        }
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.0.backend.main_has_side_chain()
     }
 
     /// A note or controller for the next block, on the audio thread.

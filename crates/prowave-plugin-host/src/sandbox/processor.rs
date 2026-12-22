@@ -5,6 +5,7 @@ use super::remote::Remote;
 use super::MAX_BLOCK;
 use crate::changes::{Change, Changes};
 use crate::midi::Events;
+use crate::side::SideBuffer;
 use crate::{Format, MidiEvent, SongPosition};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -26,6 +27,8 @@ pub(super) struct AudioSide {
     events: Events,
     /// Where the song is at the next block's first frame.
     position: SongPosition,
+    /// The next block's side chain, for a plug-in that has the input.
+    pub(super) side: Option<SideBuffer>,
 }
 
 #[derive(Clone)]
@@ -85,6 +88,18 @@ impl RemoteProcessor {
             shared.audio[0][i].store(l.to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(r.to_bits(), Ordering::Relaxed);
         }
+        let side = audio.side.as_mut().and_then(|s| s.take(frames));
+        if let Some(side) = side {
+            for (channel, samples) in shared.side.iter().zip(side) {
+                for (slot, sample) in channel.iter().zip(samples) {
+                    slot.store(sample.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+        shared.side_frames.store(
+            if side.is_some() { frames as u32 } else { 0 },
+            Ordering::Relaxed,
+        );
         for (slot, word) in shared.position.iter().zip(audio.position.to_words()) {
             slot.store(word, Ordering::Relaxed);
         }
@@ -132,6 +147,16 @@ impl RemoteProcessor {
 
     pub(crate) fn set_offline(&mut self, offline: bool) {
         self.0.offline.store(offline, Ordering::Relaxed);
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.0.has_side_chain()
+    }
+
+    pub(crate) fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        if let Some(side) = self.audio().side.as_mut() {
+            side.set(left, right);
+        }
     }
 
     pub(crate) fn set_position(&mut self, pos: &SongPosition) {

@@ -637,6 +637,13 @@ pub struct InsertDoc {
     /// formats keep theirs in `PluginDoc::state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginDoc>,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    #[serde(skip_serializing_if = "is_no_bus")]
+    pub side_chain: u16,
+}
+
+fn is_no_bus(n: &u16) -> bool {
+    *n == 0
 }
 
 /// A hosted plug-in in an effect slot: which one, and for most formats its own state.

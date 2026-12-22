@@ -68,6 +68,10 @@ struct Shared {
     events: [AtomicU64; MAX_EVENTS],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.
     audio: [[AtomicU32; MAX_BLOCK]; 2],
+    /// Frames of side chain in `side` for this block (0: none).
+    side_frames: AtomicU32,
+    /// The side chain's signal, as `f32` bits.
+    side: [[AtomicU32; MAX_BLOCK]; 2],
     /// Where the song is at the block's first frame ([`crate::SongPosition::to_words`]).
     position: [AtomicU64; crate::song_position::WORDS],
 }

@@ -534,6 +534,7 @@ fn plugin_window(
         .inner_margin(egui::Margin::ZERO);
     let mut edits: Vec<Edit> = Vec::new();
     let mut to_editor = false;
+    let mut side = insert.side;
     egui::Window::new(format!("{owner} · {}", insert.name()))
         .id(egui::Id::unique("plugin_window"))
         .open(&mut open)
@@ -590,6 +591,10 @@ fn plugin_window(
                         ui.label(RichText::new(text).color(DIM));
                         return;
                     };
+                    if instance.has_side_chain() {
+                        crate::plugin_side_chain::row(ui, &mut side);
+                        ui.add_space(6.0);
+                    }
                     ui.add(
                         egui::TextEdit::singleline(&mut s.mixer.plugin_search)
                             .hint_text(tr("Search"))
@@ -625,6 +630,7 @@ fn plugin_window(
             }
         }
     }
+    let insert = Insert { side, ..insert };
     apply_plugin_window(p, s, ti, slot, insert, bypass, open, reload);
 }
 
@@ -648,6 +654,7 @@ fn apply_plugin_window(
     };
     if let Some(found) = inserts.and_then(|list| list.get_mut(slot)) {
         found.bypass = bypass;
+        found.side = insert.side;
         if reload {
             if let Some(fresh) = crate::hosted_plugins::again(insert.hosted) {
                 found.hosted = fresh;

@@ -4,7 +4,7 @@
 //! The system keeps the list of Audio Units, so scanning runs no plug-in code. An effect unit
 //! pulls its input through a callback and is asked for its output with `AudioUnitRender`.
 
-use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo};
+use crate::{Backend, Error, Format, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -876,14 +876,8 @@ impl Backend for AuBackend {
         }
     }
 
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[crate::changes::Change],
-        events: &[MidiEvent],
-        pos: &crate::SongPosition,
-    ) {
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &crate::Block) {
+        let (changes, events, pos) = (block.changes, block.events, block.pos);
         // What a unit's host callbacks say during this block.
         self.host.position.write(pos);
         for change in changes {

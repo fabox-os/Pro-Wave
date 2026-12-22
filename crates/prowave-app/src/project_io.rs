@@ -170,6 +170,7 @@ pub(crate) fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc
             .map(|b| crate::fx_banks::get(b).to_vec())
             .unwrap_or_default(),
         plugin: hosted.or_else(|| s.plugin.and_then(crate::plugins::to_doc)),
+        side_chain: s.side,
     }
 }
 
@@ -179,9 +180,14 @@ fn is_hosted_doc(d: &prowave_project::PluginDoc) -> bool {
 }
 
 /// A hosted effect from a file (see [`crate::hosted_plugins::docs::from_doc`]).
-fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate::model::Insert> {
+fn hosted_from_doc(
+    d: &prowave_project::PluginDoc,
+    bypass: bool,
+    side: u16,
+) -> Option<crate::model::Insert> {
     let plugin = crate::hosted_plugins::docs::from_doc(d, false)?;
     let mut insert = crate::model::Insert::new_hosted(plugin);
+    insert.side = side.min(prowave_engine::MAX_BUSES as u16);
     insert.bypass = bypass;
     Some(insert)
 }
@@ -193,7 +199,7 @@ pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<cra
         .filter_map(|d| {
             let d = &*d;
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
-                return hosted_from_doc(plugin, d.bypass);
+                return hosted_from_doc(plugin, d.bypass, d.side_chain);
             }
             let kind = prowave_engine::FxKind::from_name(&d.kind)?;
             // A plug-in effect with no plug-in named is no effect at all, and the other way round.
@@ -231,6 +237,7 @@ pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<cra
                 plugin,
                 hosted: 0,
                 bank: crate::fx_banks::from_doc(kind, &d.bank),
+                side: 0,
             })
         })
         .take(prowave_engine::MAX_INSERTS)

@@ -28,7 +28,7 @@ fn an_empty_slot_passes_the_sound_one_block_late() {
     let mut slot = PluginSlot::empty();
     let mut heard = Vec::new();
     for i in 0..PLUGIN_BLOCK * 2 {
-        heard.push(slot.tick(i as f32, -(i as f32)).0);
+        heard.push(slot.tick(i as f32, -(i as f32), None).0);
     }
     assert!(heard[..PLUGIN_BLOCK].iter().all(|x| *x == 0.0));
     for i in 0..PLUGIN_BLOCK {
@@ -70,7 +70,7 @@ fn a_parameter_that_moves_inside_a_block_splits_it() {
         if i % 32 == 0 {
             slot.set_param(0, (i / 32).min(3) as f32 / 4.0);
         }
-        heard.push(slot.tick(0.0, 0.0).0);
+        heard.push(slot.tick(0.0, 0.0, None).0);
     }
     // Each part of the first block, one block later.
     for (part, value) in [0.0, 0.25, 0.5, 0.75].into_iter().enumerate() {
@@ -96,7 +96,7 @@ fn moving_parameters_does_not_allocate() {
             for param in 0..MAX_MOVES + 4 {
                 slot.set_param(param, (i % 101) as f32 / 101.0);
             }
-            slot.tick(0.1, 0.1);
+            slot.tick(0.1, 0.1, None);
         }
     });
 }
@@ -109,13 +109,13 @@ fn a_plugin_processes_whole_blocks_and_hears_its_parameters() {
     assert_eq!(slot.reported_latency(), 7);
     let mut last = (0.0, 0.0);
     for _ in 0..PLUGIN_BLOCK * 2 {
-        last = slot.tick(0.25, 0.25);
+        last = slot.tick(0.25, 0.25, None);
     }
     assert_eq!(last, (0.5, 0.25));
     // A position outside 0..1 is put into range.
     slot.set_param(0, 7.0);
     for _ in 0..PLUGIN_BLOCK * 2 {
-        last = slot.tick(0.25, 0.25);
+        last = slot.tick(0.25, 0.25, None);
     }
     assert_eq!(last, (0.5, 0.5));
 }
@@ -134,7 +134,14 @@ fn the_slot_does_not_allocate_while_it_runs() {
     assert_no_alloc::assert_no_alloc(|| {
         for i in 0..PLUGIN_BLOCK * 4 {
             slot.set_param(0, 0.5);
-            slot.tick(i as f32 * 0.001, 0.0);
+            slot.tick(i as f32 * 0.001, 0.0, None);
+        }
+        slot.reset();
+    });
+    slot.set_plugin(adder());
+    assert_no_alloc::assert_no_alloc(|| {
+        for i in 0..PLUGIN_BLOCK * 4 {
+            slot.tick(i as f32 * 0.001, 0.0, Some((0.5, 0.5)));
         }
         slot.reset();
     });
@@ -206,13 +213,13 @@ fn a_plugin_is_told_the_song_at_the_first_frame_of_each_of_its_blocks() {
     // plug-in's blocks)...
     slot.set_clock(&playing(8.0, 120.0), 48_000.0);
     for _ in 0..PLUGIN_BLOCK * 4 {
-        slot.tick(0.0, 0.0);
+        slot.tick(0.0, 0.0, None);
     }
     // ...the next buffer starts 512 frames later, and says so again.
     let moved = playing(8.0, 120.0).advanced(512, 48_000.0);
     slot.set_clock(&moved, 48_000.0);
     for _ in 0..PLUGIN_BLOCK {
-        slot.tick(0.0, 0.0);
+        slot.tick(0.0, 0.0, None);
     }
     let told = told.lock().map(|t| t.clone()).unwrap_or_default();
     let beat_of = |block: u32| 8.0 + f64::from(block * 128) / 48_000.0 * 2.0;
@@ -253,7 +260,7 @@ fn telling_a_slot_the_song_does_not_allocate() {
         for _ in 0..4 {
             slot.set_clock(&clock, 44_100.0);
             for _ in 0..PLUGIN_BLOCK {
-                slot.tick(0.1, 0.1);
+                slot.tick(0.1, 0.1, None);
             }
         }
     });
@@ -298,7 +305,7 @@ fn a_sample_accurate_plugin_gets_each_move_at_its_frame() {
         if i % 16 == 3 {
             slot.set_param(2, if i < 41 { 0.25 } else { 0.5 });
         }
-        slot.tick(0.0, 0.0);
+        slot.tick(0.0, 0.0, None);
     }
     assert_eq!(
         *moves.lock().expect("lock"),
@@ -311,4 +318,67 @@ fn a_sample_accurate_plugin_gets_each_move_at_its_frame() {
         ]
     );
     assert_eq!(blocks.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+/// Adds its side chain to the sound, as the test plug-in in C does.
+#[derive(Default)]
+struct Adder {
+    side: Vec<f32>,
+    given: usize,
+}
+
+impl BlockEffect for Adder {
+    fn set_param(&mut self, _index: usize, _norm: f32) {}
+    fn has_side_chain(&self) -> bool {
+        true
+    }
+    fn set_side_chain(&mut self, left: &[f32], _right: &[f32]) {
+        self.given = left.len();
+        self.side[..left.len()].copy_from_slice(left);
+    }
+    fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+        let given = std::mem::take(&mut self.given);
+        for i in 0..in_l.len() {
+            out_l[i] = in_l[i] + if i < given { self.side[i] } else { 0.0 };
+            out_r[i] = in_r[i];
+        }
+    }
+    fn reset(&mut self) {}
+}
+
+fn adder() -> Box<Adder> {
+    Box::new(Adder {
+        side: vec![0.0; PLUGIN_BLOCK],
+        given: 0,
+    })
+}
+
+#[test]
+fn a_side_chain_arrives_beside_the_frame_it_was_played_with() {
+    let mut slot = PluginSlot::empty();
+    slot.set_plugin(adder());
+    assert!(slot.has_side_chain());
+    let key = |i: usize| (i < PLUGIN_BLOCK).then_some((i as f32, 0.0));
+    let heard: Vec<f32> = (0..PLUGIN_BLOCK * 3)
+        .map(|i| slot.tick(1.0, 0.0, key(i)).0)
+        .collect();
+    // One block late: the first block carried the key, the second none.
+    for i in 0..PLUGIN_BLOCK {
+        assert_eq!(heard[PLUGIN_BLOCK + i], 1.0 + i as f32);
+        assert_eq!(heard[PLUGIN_BLOCK * 2 + i], 1.0);
+    }
+}
+
+#[test]
+fn a_plugins_side_chain_listens_to_the_bus_chosen_for_its_slot() {
+    use crate::fx::{Fx, FxKind};
+    let mut fx = Fx::new(FxKind::Plugin, [0.0; crate::MAX_FX_PARAMS], false, 48_000.0);
+    fx.set_side_bus(3);
+    assert_eq!(fx.key_bus(), None, "no plug-in yet");
+    fx.set_plugin(Box::new(Doubler { param: 0.0 }));
+    assert_eq!(fx.key_bus(), None, "a plug-in without the input");
+    fx.set_plugin(adder());
+    assert_eq!(fx.key_bus(), Some(3));
+    fx.set_side_bus(0);
+    assert_eq!(fx.key_bus(), None);
 }

@@ -265,7 +265,9 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
             .iter()
             .map(|i| {
                 if i.hosted != 0 {
-                    crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate)
+                    let mut fx = crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate);
+                    fx.set_side_bus(usize::from(i.side));
+                    fx
                 } else {
                     let mut fx = Fx::new(i.kind, i.params, i.bypass, sample_rate);
                     if i.bank.is_some() {
@@ -1149,7 +1151,7 @@ impl EngineSync {
                 && self.fx[i]
                     .iter()
                     .zip(want)
-                    .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+                    .all(|(a, b)| a.same_processor(b));
             if !same_kinds {
                 let chain = chain_of(want, sr);
                 if !self.send(Command::SetInserts {
@@ -1252,7 +1254,7 @@ impl EngineSync {
                 .master_fx
                 .iter()
                 .zip(want)
-                .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+                .all(|(a, b)| a.same_processor(b));
         if !same_kinds {
             if !self.send(Command::SetMasterInserts(chain_of(want, sr))) {
                 return false;

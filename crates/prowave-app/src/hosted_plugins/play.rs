@@ -58,6 +58,14 @@ impl BlockEffect for Hosted {
         self.0.set_param_at(offset, index, norm);
     }
 
+    fn has_side_chain(&self) -> bool {
+        self.0.has_side_chain()
+    }
+
+    fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        self.0.set_side_chain(left, right);
+    }
+
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         // The plug-in works in place.
         out_l.copy_from_slice(in_l);

@@ -6,13 +6,12 @@
 //! bundle). A library is loaded once and never unloaded: unloading code that may still have
 //! threads or static data is where hosts crash.
 
-use crate::changes::Change;
 use crate::clap_events::{
     midi_event, param_value, InputEvents, InputList, OutputEvents, TransportEvent, DIALECT_CLAP,
     DIALECT_MIDI,
 };
 use crate::{
-    buffer_text, c_text, Backend, EditorParent, Error, Format, MidiEvent, ParamInfo, PluginInfo,
+    buffer_text, c_text, Backend, Block, EditorParent, Error, Format, ParamInfo, PluginInfo,
 };
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
@@ -406,6 +405,8 @@ struct Audio {
     /// Silence for the inputs nobody feeds, and a place for the outputs nobody hears.
     silence: Vec<f32>,
     spare: Vec<f32>,
+    /// What the side chain's port reads, for a plug-in that has one.
+    side: Option<[Vec<f32>; 2]>,
     in_ports: Vec<Port>,
     out_ports: Vec<Port>,
     in_buffers: Vec<AudioBuffer>,
@@ -745,6 +746,9 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         output: [vec![0.0; block], vec![0.0; block]],
         silence: vec![0.0; block],
         spare: vec![0.0; block],
+        // An effect's second input is its side chain.
+        side: (!info.instrument && ins.get(1).is_some_and(|c| (1..=2).contains(c)))
+            .then(|| [vec![0.0; block], vec![0.0; block]]),
         in_ports: Vec::new(),
         out_ports: Vec::new(),
         in_buffers: Vec::new(),
@@ -754,12 +758,17 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         dialects,
     };
     // The first port of each direction carries the strip's sound; a mono port gets the left
-    // channel. Every other channel is fed silence or written to the spare buffer.
+    // channel. The side chain's port reads its own buffers. Every other channel is fed
+    // silence or written to the spare buffer.
     for (index, channels) in ins.iter().enumerate() {
         let list = (0..*channels)
             .map(|c| match (index, c) {
                 (0, 0) => audio.input[0].as_mut_ptr(),
                 (0, 1) => audio.input[1].as_mut_ptr(),
+                (1, c) => match audio.side.as_mut() {
+                    Some(side) if c < 2 => side[c as usize].as_mut_ptr(),
+                    _ => audio.silence.as_mut_ptr(),
+                },
                 _ => audio.silence.as_mut_ptr(),
             })
             .collect();
@@ -989,14 +998,12 @@ impl Backend for ClapBackend {
         Some((width, height))
     }
 
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[Change],
-        events: &[MidiEvent],
-        pos: &crate::SongPosition,
-    ) {
+    fn main_has_side_chain(&self) -> bool {
+        // SAFETY: `side` is set at load and never changed.
+        unsafe { &*self.audio.get() }.side.is_some()
+    }
+
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &Block) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);
@@ -1015,20 +1022,24 @@ impl Backend for ClapBackend {
             }
             audio.started = true;
         }
-        let params = changes.iter().filter_map(|change| {
+        let params = block.changes.iter().filter_map(|change| {
             let param = self.params.get(change.index as usize)?;
             let value = param.plain(change.norm);
             Some(param_value(change.offset, param.id, param.cookie, value))
         });
         let dialects = audio.dialects;
-        let notes = events.iter().filter_map(|m| midi_event(m, dialects));
+        let notes = block.events.iter().filter_map(|m| midi_event(m, dialects));
         audio.events.fill(params, notes);
         if !audio.instrument {
             audio.input[0][..frames].copy_from_slice(&left[..frames]);
             audio.input[1][..frames].copy_from_slice(&right[..frames]);
         }
         // The song position goes to the plug-in as the block's transport (at its first frame).
-        let transport = TransportEvent::from_position(pos);
+        let transport = TransportEvent::from_position(block.pos);
+        if let Some(side) = audio.side.as_mut() {
+            let mono = audio.in_ports.get(1).is_some_and(|p| p.channels.len() == 1);
+            crate::fill_side(side, block.side, mono, frames);
+        }
         let in_events = audio.events.clap();
         let out_events = OutputEvents::ignored();
         let process = Process {

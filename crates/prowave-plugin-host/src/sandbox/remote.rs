@@ -5,6 +5,7 @@ use super::ipc::{names, Map, Wake};
 use super::launch::{fail, Launch, Pipes};
 use super::processor::AudioSide;
 use super::{field, hex, unhex};
+use crate::side::SideBuffer;
 use crate::{Error, ParamInfo, PluginInfo, Revival};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
@@ -53,6 +54,9 @@ pub(crate) struct Remote {
     wake_name: String,
     pub(super) params: Vec<ParamInfo>,
     has_editor: AtomicBool,
+    /// Fixed for as long as the plug-in is the same one (the audio side's buffer is made
+    /// for it).
+    has_side_chain: bool,
     pub(super) mirror: Arc<Mirror>,
     /// The plug-in's wording of each parameter, for the position it was asked at.
     texts: Mutex<HashMap<usize, (u32, String)>>,
@@ -113,6 +117,8 @@ impl Remote {
             *values = hello.values;
         }
         mirror.latency.store(hello.latency, Ordering::Relaxed);
+        let mut audio = AudioSide::default();
+        audio.side = hello.has_side_chain.then(|| SideBuffer::new(block));
         Ok(Arc::new(Remote {
             info: info.clone(),
             program: program.to_path_buf(),
@@ -127,7 +133,8 @@ impl Remote {
             pipes: Mutex::new(pipes),
             map,
             wake,
-            audio: UnsafeCell::new(AudioSide::default()),
+            has_side_chain: hello.has_side_chain,
+            audio: UnsafeCell::new(audio),
             offline: AtomicBool::new(false),
             waiting: Mutex::new(None),
             reviving: AtomicBool::new(false),
@@ -247,6 +254,10 @@ impl Remote {
 
     pub(crate) fn crashed(&self) -> bool {
         self.mirror.crashed()
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.has_side_chain
     }
 
     pub(crate) fn has_editor(&self) -> bool {

@@ -7,10 +7,9 @@
 //! `Contents/x86_64-linux`, `Contents/x86_64-win`); the library exports `GetPluginFactory`. As
 //! with CLAP, a library is loaded once and never unloaded.
 
-use crate::changes::Change;
 use crate::vst3_changes::Changes;
 use crate::vst3_events::{EventList, MidiMap, IID_MIDI_MAPPING};
-use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo, MAX_CHANGES};
+use crate::{Backend, Block, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -1439,6 +1438,8 @@ struct Audio {
     output: [Vec<f32>; 2],
     silence: Vec<f32>,
     spare: Vec<f32>,
+    /// What the side chain's bus reads, for a plug-in that has one.
+    side: Option<[Vec<f32>; 2]>,
     /// The channel pointers of each bus; `in_buses` and `out_buses` point into these.
     _in_channels: Vec<Vec<*mut f32>>,
     _out_channels: Vec<Vec<*mut f32>>,
@@ -2049,6 +2050,12 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
             (comp.activate_bus)(component, AUDIO, INPUT, 0, 1);
         }
         (comp.activate_bus)(component, AUDIO, OUTPUT, 0, 1);
+        // An effect's second input is its side chain (buses are switched on before the
+        // component is made active).
+        let has_side = !info.instrument && ins.get(1).is_some_and(|c| (1..=2).contains(c));
+        if has_side {
+            (comp.activate_bus)(component, AUDIO, INPUT, 1, 1);
+        }
         if (comp.bus_count)(component, EVENT, INPUT) > 0 {
             (comp.activate_bus)(component, EVENT, INPUT, 0, 1);
         } else if info.instrument {
@@ -2121,6 +2128,8 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
             }
         }
 
+        let side = has_side.then(|| [vec![0.0; block], vec![0.0; block]]);
+
         let mut audio = Audio {
             instrument: info.instrument,
             events: EventList::new(),
@@ -2130,6 +2139,7 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
             output: [vec![0.0; block], vec![0.0; block]],
             silence: vec![0.0; block],
             spare: vec![0.0; block],
+            side,
             _in_channels: Vec::new(),
             _out_channels: Vec::new(),
             in_buses: Vec::new(),
@@ -2144,8 +2154,9 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
         audio.context.tempo = 120.0;
         audio.context.numerator = 4;
         audio.context.denominator = 4;
-        // The first bus of each direction carries the strip's sound; every other channel is
-        // fed silence or written to the spare buffer.
+        // The first bus of each direction carries the strip's sound and the side chain's bus
+        // reads its own buffers; every other channel is fed silence or written to the spare
+        // buffer.
         let mut in_channels: Vec<Vec<*mut f32>> = ins
             .iter()
             .enumerate()
@@ -2154,6 +2165,10 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
                     .map(|c| match (bus, c) {
                         (0, 0) => audio.input[0].as_mut_ptr(),
                         (0, 1) => audio.input[1].as_mut_ptr(),
+                        (1, c) => match audio.side.as_mut() {
+                            Some(side) if c < 2 => side[c as usize].as_mut_ptr(),
+                            _ => audio.silence.as_mut_ptr(),
+                        },
                         _ => audio.silence.as_mut_ptr(),
                     })
                     .collect()
@@ -2315,14 +2330,13 @@ impl Backend for Vst3Backend {
         ok
     }
 
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[Change],
-        messages: &[MidiEvent],
-        pos: &crate::SongPosition,
-    ) {
+    fn main_has_side_chain(&self) -> bool {
+        // SAFETY: `side` is set at load and never changed.
+        unsafe { &*self.audio.get() }.side.is_some()
+    }
+
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &Block) {
+        let (changes, messages, pos) = (block.changes, block.events, block.pos);
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);
@@ -2355,6 +2369,10 @@ impl Backend for Vst3Backend {
             audio.input[1][..frames].copy_from_slice(&right[..frames]);
         }
         audio.context.set_position(pos);
+        if let Some(side) = audio.side.as_mut() {
+            let mono = audio._in_channels.get(1).is_some_and(|c| c.len() == 1);
+            crate::fill_side(side, block.side, mono, frames);
+        }
         let mut data = ProcessData {
             mode: 0,
             sample_size: 0,
