@@ -18,7 +18,6 @@
 2752 crates/prowave-app/src/mixer.rs
 2694 crates/prowave-app/src/model.rs
 737 crates/prowave-app/src/musical_typing.rs
-957 crates/prowave-app/src/pattern.rs
 1792 crates/prowave-app/src/piano_roll.rs
 1052 crates/prowave-app/src/plugins.rs
 1251 crates/prowave-app/src/plumbline_ui.rs
@@ -31,7 +30,7 @@
 668 crates/prowave-app/src/shelf_ui.rs
 566 crates/prowave-app/src/smart_targets.rs
 1916 crates/prowave-app/src/space_designer_ui.rs
-1013 crates/prowave-app/src/step_editor.rs
+694 crates/prowave-app/src/step_editor.rs
 753 crates/prowave-app/src/tidemark.rs
 963 crates/prowave-app/src/track_icons.rs
 4377 crates/prowave-app/src/tracks_area.rs

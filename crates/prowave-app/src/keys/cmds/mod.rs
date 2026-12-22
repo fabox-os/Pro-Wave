@@ -20,6 +20,7 @@ mod score;
 pub(crate) mod screensets;
 mod select;
 pub(crate) mod step_input;
+mod step_rows;
 mod step_values;
 mod steps;
 mod takes;

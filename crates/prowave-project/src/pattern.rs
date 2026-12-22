@@ -17,6 +17,9 @@ pub struct PatternDoc {
     /// "forward", "backward", "ping_pong" or "random".
     pub direction: String,
     pub seed: u32,
+    /// At most one row is on in each step.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mono: bool,
 }
 
 impl Default for PatternDoc {
@@ -29,6 +32,7 @@ impl Default for PatternDoc {
             rows: Vec::new(),
             direction: "forward".into(),
             seed: 1,
+            mono: false,
         }
     }
 }
@@ -45,6 +49,28 @@ pub struct PatternRowDoc {
     pub tie: Vec<bool>,
     /// How many times each step repeats; empty when none does.
     pub repeat: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opts: Option<RowOptionsDoc>,
+}
+
+/// A row's settings and per-step values beyond the steps.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct RowOptionsDoc {
+    pub name: String,
+    pub mute: bool,
+    pub solo: bool,
+    /// "" is the pattern's rate and playback mode.
+    pub rate: String,
+    pub direction: String,
+    pub loop_start: usize,
+    pub loop_end: usize,
+    pub offset: usize,
+    pub gate: Vec<u8>,
+    pub note: Vec<i8>,
+    pub octave: Vec<i8>,
+    pub skip: Vec<bool>,
+    pub subrows: bool,
 }
 
 /// The settings of a Drummer region.

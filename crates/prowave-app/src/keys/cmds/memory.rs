@@ -18,6 +18,8 @@ pub(crate) struct Memory {
     pub nudge: Nudge,
     /// The Step Sequencer's cursor and the row Copy Row took.
     pub step: StepCursor,
+    /// Where a selection of steps started (Shift with the arrows or the pointer).
+    pub step_anchor: Option<StepCursor>,
     pub row: Option<crate::pattern::PatternRow>,
     /// How many times values were randomized, so each time gives others.
     pub random: u32,

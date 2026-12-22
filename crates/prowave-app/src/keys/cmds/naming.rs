@@ -16,6 +16,10 @@ pub(crate) enum What {
     Signature(u32),
     /// The version of this track on show.
     Alternative(usize),
+    /// A row of the pattern on show.
+    PatternRow(usize),
+    /// Saving the pattern on show to the library; `true` as a template without its steps.
+    SavePattern(bool),
 }
 
 /// The window while it is open.
@@ -35,7 +39,8 @@ pub(super) fn ask(s: &mut UiState, what: What, text: impl Into<String>) {
 /// Does what the window was opened for with the text typed.
 pub(crate) fn apply(p: &mut Project, s: &mut UiState, naming: &Naming) {
     let text: String = naming.text.trim().chars().take(100).collect();
-    if text.is_empty() {
+    // An empty row name shows the drum's or note's name again.
+    if text.is_empty() && !matches!(naming.what, What::PatternRow(_)) {
         return;
     }
     match &naming.what {
@@ -72,6 +77,28 @@ pub(crate) fn apply(p: &mut Project, s: &mut UiState, naming: &Naming) {
                 t.extra.alternative_name = text;
             }
         }
+        What::PatternRow(row) => {
+            let row = *row;
+            super::steps::edit(p, s, |pat, _| {
+                if let Some(r) = pat.rows.get_mut(row) {
+                    r.opts.name = text;
+                }
+            });
+        }
+        What::SavePattern(template) => save_pattern(p, s, &text, *template),
+    }
+}
+
+fn save_pattern(p: &Project, s: &mut UiState, name: &str, template: bool) {
+    let at = super::steps::region(p, s);
+    let Some(mut pat) = at.and_then(|at| super::steps::pattern_of(p, at)) else {
+        return;
+    };
+    if template {
+        pat = pat.template();
+    }
+    if s.steps.library.add(name, pat).is_err() {
+        s.status = Some(tr("Could not save the pattern library").into());
     }
 }
 
@@ -111,6 +138,9 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         What::FindTrack => (tr("Search and Select Track"), tr("OK")),
         What::Signature(_) => (tr("Time Signature"), tr("OK")),
         What::Alternative(_) => (tr("Rename Track Alternative"), tr("Rename")),
+        What::PatternRow(_) => (tr("Rename Row"), tr("Rename")),
+        What::SavePattern(false) => (tr("Save Pattern"), tr("Save")),
+        What::SavePattern(true) => (tr("Save Pattern Template"), tr("Save")),
     };
     match crate::prompts::name_window(ctx, "key-command", title, &mut naming.text, ok, None) {
         Some(Reply::Ok) => apply(p, s, &naming),

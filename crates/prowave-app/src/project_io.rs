@@ -15,7 +15,7 @@ use crate::model::{
     MIN_REGION_GAIN, MIN_TUNING_HZ,
 };
 mod extras_io;
-mod generated;
+pub(crate) mod generated;
 use egui::Color32;
 use generated::{drummer_to_doc, generated_from_doc, pattern_to_doc};
 use prowave_engine::InputSource;
@@ -2118,16 +2118,16 @@ pub(crate) mod tests {
             swing: f32::NAN,
             gate: -4.0,
             direction: "sideways".into(),
-            seed: 3,
             rows: (0..40)
                 .map(|_| prowave_project::PatternRowDoc {
                     pitch: 200,
                     steps: vec![255; 500],
                     chance: vec![255; 500],
                     tie: vec![true; 500],
-                    repeat: vec![0; 500],
+                    ..Default::default()
                 })
                 .collect(),
+            ..Default::default()
         });
         bad.tracks[drums].regions[d].drummer = Some(prowave_project::DrummerDoc {
             style: "polka".into(),

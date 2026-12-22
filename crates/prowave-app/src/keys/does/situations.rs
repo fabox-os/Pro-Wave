@@ -253,6 +253,8 @@ fn pattern(p: &mut Project, s: &mut UiState) {
             }
         }
         params.rows[1].steps[2] = 70;
+        let row = &mut params.rows[1].opts;
+        (row.loop_start, row.loop_end, row.subrows) = (1, 8, true);
         s.key_commands.memory.row = Some(params.rows[0].clone());
     }
 }

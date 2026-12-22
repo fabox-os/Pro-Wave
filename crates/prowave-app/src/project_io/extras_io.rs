@@ -1,6 +1,7 @@
 //! Screensets, hidden and alternative tracks, Project Audio, the score's layout and signs and
 //! the Audio File Editor's backups to and from the project file. A file is untrusted: numbers
 //! are clamped, lists cut short and only the project's own media paths followed.
+use super::generated::{pattern_from_doc, pattern_to_doc};
 use crate::model::{
     Articulation, AudioBackup, Beaming, Enharmonic, Forced, Layout, Note, NoteScore, ProjectExtras,
     Region, RegionExtra, ScoreSign, SignKind, TrackAlternative, TrackExtra, DYNAMICS,
@@ -350,6 +351,7 @@ pub(super) fn project_to_doc(
             explode_polyphony: e.score.explode_polyphony,
             explode_folders: e.score.explode_folders,
         },
+        pattern_default: e.pattern_default.as_ref().map(pattern_to_doc),
     })
 }
 
@@ -403,6 +405,7 @@ pub(super) fn project_from_doc(
         explode_polyphony: d.score.explode_polyphony,
         explode_folders: d.score.explode_folders,
     };
+    e.pattern_default = d.pattern_default.as_ref().map(pattern_from_doc);
     e
 }
 

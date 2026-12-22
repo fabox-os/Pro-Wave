@@ -15,6 +15,8 @@ pub struct ProjectExtras {
     pub audio_pool: crate::project_audio::Pool,
     /// How the Score Editor lays the page out.
     pub score: crate::score::page::ScoreSettings,
+    /// The Step Sequencer's default pattern template, for new Pattern regions.
+    pub pattern_default: Option<crate::pattern::PatternParams>,
 }
 
 /// What a track keeps.

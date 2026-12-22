@@ -48,6 +48,9 @@ pub struct ProjectExtrasDoc {
     pub pool: Vec<PoolFileDoc>,
     pub pool_groups: Vec<String>,
     pub score: ScoreLayoutDoc,
+    /// The Step Sequencer's default pattern template.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_default: Option<crate::PatternDoc>,
 }
 
 /// An inactive version of a track.

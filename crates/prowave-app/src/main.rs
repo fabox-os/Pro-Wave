@@ -1088,9 +1088,9 @@ impl App {
         if self.ui.quick_access.holding() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        // The computer keyboard, when Musical Typing is on, makes the same live notes.
-        self.ui.typing.read_keys(ctx);
+        self.ui.typing.read_keys(ctx); // Musical Typing makes the same live notes.
         input.extend(self.ui.typing.take());
+        step_editor::hear(&mut self.project, &mut self.ui, &input);
         let p = &mut self.project;
         let s = &mut self.ui;
         let track = s.rec.target().map_or(p.selected_track, |(t, _)| t);

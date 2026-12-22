@@ -2076,10 +2076,10 @@ impl Project {
                 "Drummer",
                 Generator::Drummer(DrummerParams::new(DrumStyle::Rock)),
             )
-        } else if drums {
-            ("Pattern", Generator::Pattern(PatternParams::drums()))
         } else {
-            ("Pattern", Generator::Pattern(PatternParams::melodic()))
+            let made = self.extras.pattern_default.clone();
+            let made = made.unwrap_or_else(|| PatternParams::factory(drums));
+            ("Pattern", Generator::Pattern(made))
         };
         track.regions.push(Region {
             name: name.into(),
