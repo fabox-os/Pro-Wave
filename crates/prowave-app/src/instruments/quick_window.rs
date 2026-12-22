@@ -251,7 +251,7 @@ pub(super) fn record_button(ui: &mut Ui) -> bool {
 
 /// Starts recording the input chosen for the program; says why when it cannot.
 pub(super) fn begin_recording(s: &mut UiState) -> Option<Recording> {
-    let device = s.mixer.inputs.device.as_deref();
+    let device = s.mixer.inputs.effective();
     match Recording::start(device, s.instruments.open_input.as_deref_mut()) {
         Ok(recording) => {
             s.instruments.error = None;

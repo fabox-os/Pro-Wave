@@ -211,7 +211,7 @@ pub(crate) fn window(ctx: &Context, p: &Project, s: &mut UiState) {
     s.recording_delay.window = open;
     if measure {
         let output = s.audio_prefs.device.clone();
-        let input = s.mixer.inputs.device.clone();
+        let input = s.mixer.inputs.effective().map(String::from);
         let buffer = s.audio_prefs.buffer;
         s.recording_delay.start(output, input, buffer, ctx);
     }

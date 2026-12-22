@@ -36,6 +36,7 @@ mod arrangement_track;
 mod audio_editor;
 mod audio_editor_pitch;
 mod audio_editor_wave;
+mod audio_engine;
 mod audio_prefs;
 mod audio_rec;
 mod audio_takes;
@@ -119,6 +120,7 @@ mod hydrogen_archive;
 mod i18n;
 mod import;
 mod inkwave;
+mod input_choice;
 mod inspector;
 mod instrument_automation;
 mod instrument_slot;
@@ -341,6 +343,7 @@ pub struct UiState {
     pub rec: recorder::Recorder,
     /// The audio recording in progress, and the open audio input.
     pub audio_rec: audio_rec::AudioRecorder,
+    pub audio_watch: audio_engine::Watch,
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
@@ -557,6 +560,7 @@ impl UiState {
             lists: event_list::ListView::default(),
             rec: recorder::Recorder::default(),
             audio_rec: audio_rec::AudioRecorder::default(),
+            audio_watch: Default::default(),
             capture_cmd: false,
             show_quick_help: false,
 
@@ -754,56 +758,6 @@ struct App {
 }
 
 impl App {
-    /// Project Settings > Audio chose another output device or buffer size: the engine restarts
-    /// on it. Playback stops and the playhead stays where it was; the MIDI sender and the audio
-    /// input are started again on the new engine. Refused while recording or bouncing. If the
-    /// new output cannot be opened, the current one keeps playing.
-    fn restart_audio(&mut self, prefs: audio_prefs::AudioPrefs) {
-        if prefs == self.ui.audio_prefs {
-            return;
-        }
-        if self.bounce.is_some() || self.ui.rec.active() || self.ui.audio_rec.active() {
-            self.ui.status = Some(
-                i18n::tr("Stop the recording or the bounce before changing the audio output.")
-                    .to_string(),
-            );
-            return;
-        }
-        let engine = match start_engine(&prefs) {
-            Ok(engine) => engine,
-            Err(e) => {
-                tracing::warn!("audio output change refused: {e}");
-                self.ui.status = Some(i18n::trf(
-                    "Cannot use that audio output: {}. The current output keeps playing.",
-                    &[&e],
-                ));
-                return;
-            }
-        };
-        // The new engine starts stopped, so the transport stops here too; the playhead is kept.
-        if self.project.playing {
-            if let Some(old) = self.sync.as_mut() {
-                self.project.position_beats = old.engine.state().position_beats;
-            }
-            self.project.playing = false;
-            self.project.counting_in = false;
-        }
-        // The MIDI sender goes first: its Drop ends its thread before the old engine is dropped.
-        self.midi_out = None;
-        let mut sync = engine_sync::EngineSync::new(engine, &self.project);
-        self.midi_out = start_midi_out(&mut sync);
-        // Dropping the old engine stops its stream.
-        let _ = self.sync.replace(sync);
-        self.ui.live.engine_changed();
-        // The monitoring feed of an open input went to the old engine: the input is opened again.
-        self.ui.audio_rec.forget_input();
-        self.ui.audio_info = self.sync.as_mut().map(|s| s.audio_info());
-        self.ui.audio_buffer_range = prowave_engine::buffer_range(prefs.device.as_deref());
-        self.ui.audio_prefs = prefs;
-        self.ui.audio_prefs.save();
-        self.ui.audition.clear();
-    }
-
     /// File > Show in File Manager: opens the folder that holds the project file, with the
     /// project selected where the system supports it.
     fn reveal_project(&mut self) {
@@ -1322,27 +1276,17 @@ impl App {
                 if kept.is_some() {
                     s.tracks.set_primary(kept);
                 }
-                if warning.is_some() {
+                // A server that stopped cut the take: its message says more.
+                if warning.is_some() && !s.audio_watch.server_is_away() {
                     s.status = warning;
                 }
             }
             audio_rec::Outcome::Failed(message) => s.status = Some(message),
             audio_rec::Outcome::Nothing => {}
         }
-        // On Slipstream the engine monitors the device's own input, so the recorder's feed (on
-        // another clock) is dropped instead of replacing it.
         let recorder_feed = s.audio_rec.take_feed();
-        if let Some(sync) = self.sync.as_mut() {
-            let feed = match sync.engine.take_slipstream_feed() {
-                Some(feed) => Some(feed),
-                None if sync.engine.is_slipstream() => None,
-                None => recorder_feed,
-            };
-            if let Some(feed) = feed {
-                sync.engine
-                    .send(prowave_engine::Command::SetInput(Some(feed)));
-            }
-        }
+        self.feed_input(recorder_feed);
+        let s = &self.ui;
         if s.audio_rec.active() {
             redraw::next_frame(ctx);
         } else if s.audio_rec.listening() {
@@ -1628,6 +1572,7 @@ impl eframe::App for App {
         if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
             self.history.record(&self.project);
         }
+        self.watch_audio(&ctx);
         self.record_audio(&ctx);
         self.run_bounce(&ctx);
         self.play_and_record_midi(&ctx);
@@ -1790,47 +1735,6 @@ fn top_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
             .frame(frame)
             .show(ui, |ui| ui.horizontal(|ui| menus::status_line(ui, p, s)));
     }
-}
-
-/// Starts the engine as the choice says: on Slipstream when asked for (macOS, Windows and Linux,
-/// default output), falling back to the usual way if that cannot start.
-fn start_engine(
-    prefs: &audio_prefs::AudioPrefs,
-) -> Result<prowave_engine::Engine, prowave_engine::EngineError> {
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    if prefs.slipstream && prefs.device.is_none() {
-        match prowave_engine::Engine::start_slipstream(prefs.buffer) {
-            Ok(engine) => return Ok(engine),
-            Err(e) => tracing::warn!("Slipstream could not start ({e}); using the usual output"),
-        }
-    }
-    prowave_engine::Engine::start_on(prefs.device.as_deref(), prefs.buffer)
-}
-
-/// Opens the output the saved choice asks for. A saved device that is gone, or will not start,
-/// gives the system's default output instead; the flag tells the caller that happened.
-fn open_output(
-    prefs: &audio_prefs::AudioPrefs,
-) -> Result<(prowave_engine::Engine, bool), prowave_engine::EngineError> {
-    match start_engine(prefs) {
-        Ok(engine) => Ok((engine, false)),
-        Err(e) if prefs.device.is_some() => {
-            tracing::warn!("saved audio output failed ({e}); using the system default");
-            prowave_engine::Engine::start_on(None, prefs.buffer).map(|engine| (engine, true))
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// The MIDI sender for one engine: it plays the engine's note, time code and clock queues out
-/// on the project's ports.
-fn start_midi_out(sync: &mut engine_sync::EngineSync) -> Option<midi_out::MidiOut> {
-    sync.take_midi_out()
-        .zip(sync.take_mtc_out())
-        .zip(sync.take_clock_out())
-        .map(|((notes, mtc), clock)| {
-            midi_out::MidiOut::start(midi_out::Queues { notes, mtc, clock })
-        })
 }
 
 /// Log to stderr; `RUST_LOG` overrides the default (warnings, plus info from ProWave; the
@@ -2319,7 +2223,7 @@ fn main() -> eframe::Result {
             let mut audio_error = None;
             let mut midi_out = None;
             let prefs = audio_prefs::AudioPrefs::load();
-            let sync = match open_output(&prefs) {
+            let sync = match audio_engine::open_output(&prefs) {
                 Ok((e, fell_back)) => {
                     if fell_back {
                         audio_error = Some(
@@ -2331,7 +2235,7 @@ fn main() -> eframe::Result {
                     }
                     let mut sync = engine_sync::EngineSync::new(e, &project);
                     if !measuring {
-                        midi_out = start_midi_out(&mut sync);
+                        midi_out = audio_engine::start_midi_out(&mut sync);
                     }
                     Some(sync)
                 }
