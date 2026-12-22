@@ -9,11 +9,12 @@ use crate::{cmd, root, run, Step};
 
 const PORT: u16 = 8080;
 
-/// `RUSTFLAGS` for the browser: those of the environment, and the choice of random source
-/// `getrandom` 0.3 wants there.
+/// `RUSTFLAGS` for the browser: those of the environment, the choice of random source
+/// `getrandom` 0.3 wants there, and the 128-bit vector instructions every current browser
+/// runs, which the engine's loops need to keep up on one thread.
 pub fn rustflags() -> String {
     let set = std::env::var("RUSTFLAGS").unwrap_or_default();
-    format!("{set} --cfg getrandom_backend=\"wasm_js\"")
+    format!("{set} --cfg getrandom_backend=\"wasm_js\" -C target-feature=+simd128")
         .trim()
         .to_string()
 }
