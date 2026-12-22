@@ -9,6 +9,7 @@ pub mod dsp;
 mod kind;
 mod param;
 
+pub mod amp;
 pub mod autofilter;
 pub mod chromaverb;
 pub mod delay_designer;

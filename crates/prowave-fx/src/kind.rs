@@ -18,10 +18,11 @@ pub enum Kind {
     DelayDesigner,
     Pedalboard,
     MatchEq,
+    AmpDesigner,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 16] = [
         Kind::Ensemble,
         Kind::Flanger,
         Kind::Tremolo,
@@ -37,6 +38,7 @@ impl Kind {
         Kind::DelayDesigner,
         Kind::Pedalboard,
         Kind::MatchEq,
+        Kind::AmpDesigner,
     ];
 
     /// Names, ranges and defaults of the parameters.
@@ -57,6 +59,7 @@ impl Kind {
             Kind::DelayDesigner => &crate::delay_designer::PARAMS,
             Kind::Pedalboard => &crate::pedalboard::PARAMS,
             Kind::MatchEq => &crate::match_eq::PARAMS,
+            Kind::AmpDesigner => &crate::amp::PARAMS,
         }
     }
 
@@ -84,6 +87,9 @@ impl Kind {
             (Kind::ChromaVerb, crate::chromaverb::idx::FREEZE) => Some(&OFF_ON),
             (Kind::DelayDesigner, crate::delay_designer::idx::SYNC) => Some(&OFF_ON),
             (Kind::DelayDesigner, crate::delay_designer::idx::GRID) => Some(&crate::NOTE_NAMES),
+            (Kind::AmpDesigner, crate::amp::idx::AMP) => Some(&crate::amp::AMP_MODELS),
+            (Kind::AmpDesigner, crate::amp::idx::CABINET) => Some(&crate::amp::AMP_CABS),
+            (Kind::AmpDesigner, crate::amp::idx::MIC_TYPE) => Some(&crate::amp::MIC_TYPES),
             _ => None,
         }
     }
@@ -93,6 +99,7 @@ impl Kind {
         match self {
             Kind::Distortion2 => crate::dsp::HALFBAND_PAIR_LATENCY,
             Kind::Voice => crate::voice::FRAME,
+            Kind::AmpDesigner => crate::amp::LATENCY,
             _ => 0,
         }
     }
@@ -116,6 +123,7 @@ impl Kind {
             Kind::DelayDesigner => Box::new(crate::delay_designer::DelayDesigner::new(sr)),
             Kind::Pedalboard => Box::new(crate::pedalboard::Pedalboard::new(sr)),
             Kind::MatchEq => Box::new(crate::match_eq::MatchEq::new(sr)),
+            Kind::AmpDesigner => Box::new(crate::amp::AmpDesigner::new(sr)),
         }
     }
 
