@@ -1,6 +1,10 @@
 //! The windows of the software instruments and the Electric Piano, one for each track (Logic
 //! opens a plug-in window from the instrument slot). Which are open is kept in egui's memory,
 //! so that the mixer and the Inspector can open one.
+mod hosted;
+
+pub(crate) use hosted::close_editor;
+
 use crate::i18n::tr;
 use crate::instrument_slot::{current, has_window, pick, Instrument};
 use crate::menu_features::Feature;
@@ -41,6 +45,7 @@ fn close(ctx: &Context, ti: usize) {
 pub(crate) fn shown(t: &Track) -> String {
     match current(t) {
         Instrument::Plugin(kind) => kind.name().to_string(),
+        Instrument::Hosted(plugin) => crate::hosted_plugins::name(plugin).to_string(),
         _ => tr("None").to_string(),
     }
 }
@@ -91,8 +96,10 @@ pub(crate) fn electric_piano(ui: &mut Ui, piano: &mut EPianoUse) {
 }
 
 /// The content of the window of `t`. `beat` is the playhead while the song plays.
-fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
-    if let (Instrument::Plugin(_), Some(before)) = (current(t), t.synth.as_ref()) {
+pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
+    if let Instrument::Hosted(plugin) = current(t) {
+        hosted::content(ui, t, plugin);
+    } else if let (Instrument::Plugin(_), Some(before)) = (current(t), t.synth.as_ref()) {
         let mut edited = before.clone();
         crate::synth_views::show(ui, &mut edited, beat);
         if t.synth.as_ref() != Some(&edited) {
@@ -120,16 +127,29 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
         let title = format!("{name} · {}", t.name);
         let mut open = true;
         let most = ctx.content_rect().size() - egui::vec2(40.0, 90.0);
+        let sliders = matches!(now, Instrument::Hosted(_));
+        // A plug-in's sliders need less room than a panel of knobs.
+        let size = if sliders {
+            egui::vec2(520.0, 420.0)
+        } else {
+            egui::vec2(1_040.0, 720.0)
+        };
         egui::Window::new(title)
-            .id(Id::unique(("instrument_window", ti)))
+            .id(Id::unique(("instrument_window", ti, sliders)))
             .open(&mut open)
-            .default_size(most.min(egui::vec2(1_040.0, 720.0)))
+            .default_size(most.min(size))
             .default_pos(egui::pos2(200.0, 60.0))
             .show(ctx, |ui| {
-                egui::ScrollArea::both().show(ui, |ui| content(ui, t, beat));
+                // A plug-in's sliders scroll on their own.
+                if sliders {
+                    content(ui, t, beat);
+                } else {
+                    egui::ScrollArea::both().show(ui, |ui| content(ui, t, beat));
+                }
             });
         if !open {
             close(ctx, ti);
+            hosted::close_editor(t.hosted_instrument);
         }
     }
 }

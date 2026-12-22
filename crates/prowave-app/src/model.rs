@@ -858,6 +858,9 @@ pub struct Track {
     pub drums: Option<crate::drum_kit::DrumsUse>,
     /// The Drum Kit Designer's acoustic kit, when the track plays one.
     pub acoustic: Option<prowave_engine::drumkit::KitSettings>,
+    /// The instrument plug-in the track plays (its number in `crate::hosted_plugins`), or 0;
+    /// it wins over every other instrument.
+    pub hosted_instrument: u32,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -989,6 +992,7 @@ impl Track {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             midi_channel: 1,
             midi_program: None,
@@ -1240,6 +1244,7 @@ impl Project {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1315,6 +1320,7 @@ impl Project {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             summing_stack: false,
             smart: None,

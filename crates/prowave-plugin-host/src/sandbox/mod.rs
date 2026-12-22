@@ -3,7 +3,7 @@
 //! sound passing through the slot.
 //!
 //! Two halves. [`Remote`] (`remote.rs`, with the audio thread's [`RemoteProcessor`] in
-//! `processor.rs`) is the side inside Pro Wave. [`serve`] (`serve.rs`) is the plug-in's process:
+//! `processor.rs`, and `launch.rs`, which starts the process) is the side inside Pro Wave. [`serve`] (`serve.rs`) is the plug-in's process:
 //! it restricts itself (`restrict.rs`), loads the plug-in the ordinary way ([`crate::load`]) and
 //! answers.
 //!
@@ -22,6 +22,8 @@
 
 #[cfg(any(unix, windows))]
 mod ipc;
+#[cfg(any(unix, windows))]
+mod launch;
 #[cfg(any(unix, windows))]
 mod processor;
 #[cfg(any(unix, windows))]

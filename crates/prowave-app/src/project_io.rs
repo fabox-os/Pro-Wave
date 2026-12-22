@@ -156,41 +156,10 @@ fn inserts_from_doc(t: &prowave_project::TrackDoc) -> Vec<crate::model::Insert> 
     inserts_from_fx_docs(&t.fx)
 }
 
-/// The largest plug-in state read from a project file (64 MiB, as the host reads).
-const MAX_PLUGIN_STATE: usize = 64 * 1024 * 1024;
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
-
-/// The bytes of `text` written by [`hex`]; `None` for anything else or a state too large.
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() / 2 > MAX_PLUGIN_STATE {
-        return None;
-    }
-    (0..text.len() / 2)
-        .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok())
-        .collect()
-}
-
 /// One effect as a file keeps it: Pro Wave's own with its settings, a LADSPA plug-in with its
 /// library and settings, a hosted plug-in with what finds it again and its state.
 pub(crate) fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
-    let hosted = crate::hosted_plugins::info(s.hosted).map(|info| prowave_project::PluginDoc {
-        format: info.format.name().into(),
-        id: info.id,
-        name: info.name,
-        vendor: info.vendor,
-        path: info.path.to_string_lossy().into_owned(),
-        state: crate::hosted_plugins::state(s.hosted)
-            .map(|state| hex(&state))
-            .unwrap_or_default(),
-        ..Default::default()
-    });
+    let hosted = crate::hosted_plugins::docs::doc(s.hosted);
     prowave_project::InsertDoc {
         kind: s.name().into(),
         bypass: s.bypass,
@@ -209,24 +178,10 @@ fn is_hosted_doc(d: &prowave_project::PluginDoc) -> bool {
     !d.format.eq_ignore_ascii_case("ladspa")
 }
 
-/// A hosted plug-in from a file, put in the session's rack with its state. The plug-in is
-/// found by its format and id among the installed ones when the scan knows it, else at the
-/// path the file names; one that is not installed keeps its slot (and its state, for the next
-/// save) and passes the sound through. A format this version does not know is left out.
+/// A hosted effect from a file (see [`crate::hosted_plugins::docs::from_doc`]).
 fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate::model::Insert> {
-    let format = crate::hosted_plugins::Format::from_name(&d.format)?;
-    let info = crate::hosted_plugins::find(format, &d.id).unwrap_or_else(|| {
-        crate::hosted_plugins::PluginInfo {
-            format,
-            id: d.id.clone(),
-            name: d.name.clone(),
-            vendor: d.vendor.clone(),
-            path: std::path::PathBuf::from(&d.path),
-            instrument: false,
-        }
-    });
-    let state = unhex(&d.state).filter(|state| !state.is_empty());
-    let mut insert = crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, state));
+    let plugin = crate::hosted_plugins::docs::from_doc(d, false)?;
+    let mut insert = crate::model::Insert::new_hosted(plugin);
     insert.bypass = bypass;
     Some(insert)
 }
@@ -489,6 +444,7 @@ fn doc_of(
             group: t.group,
             instrument: t.instrument.map(str::to_string),
             no_instrument: t.no_instrument,
+            instrument_plugin: crate::hosted_plugins::docs::doc(t.hosted_instrument),
             category: t.category.map(str::to_string),
             transpose: t.params.transpose,
             velocity: t.params.velocity,
@@ -1028,6 +984,11 @@ fn project_of(
             inserts: inserts_from_doc(t),
             instrument: t.instrument.as_deref().map(intern),
             no_instrument: t.no_instrument,
+            hosted_instrument: t
+                .instrument_plugin
+                .as_ref()
+                .and_then(|d| crate::hosted_plugins::docs::from_doc(d, true))
+                .unwrap_or(0),
             regions,
             params: TrackParams {
                 transpose: t.transpose,
@@ -3069,8 +3030,6 @@ pub(crate) mod tests {
             "the unknown format is left out"
         );
         assert_eq!(plugins::state(r.master_inserts[0].hosted), None);
-        assert_eq!(unhex(&hex(&[7, 0, 255])), Some(vec![7, 0, 255]));
-        assert_eq!(unhex("abc"), None);
     }
 }
 

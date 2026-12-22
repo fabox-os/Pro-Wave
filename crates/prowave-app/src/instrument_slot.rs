@@ -1,6 +1,7 @@
 //! The instrument slot of a software instrument strip (Logic: the green Instrument slot). Its
-//! menu lists only instruments Pro Wave really plays, and "No Instrument", which silences the
-//! track.
+//! menu lists only instruments Pro Wave really plays, the installed instrument plug-ins and
+//! "No Instrument", which silences the track.
+use crate::hosted_plugins::{self, PluginInfo};
 use crate::i18n::tr;
 use crate::instruments::quick::QuickDef;
 use crate::model::{DeepwaterUse, EPianoUse, SamplerUse, Track};
@@ -27,6 +28,10 @@ pub enum Instrument {
     SoundFont,
     /// One of the software instruments of `prowave_instruments`.
     Plugin(Kind),
+    /// The instrument plug-in the track plays (its number in `crate::hosted_plugins`).
+    Hosted(u32),
+    /// Not the instrument in the slot: the menu line of an installed instrument plug-in.
+    Installed(&'static PluginInfo),
     /// Not an instrument: the menu line that opens the window of the one in the slot.
     Window,
 }
@@ -45,6 +50,8 @@ impl Instrument {
             Self::SoundFont => "SoundFont",
             // Instrument names are not translated, as in Logic.
             Self::Plugin(kind) => kind.name(),
+            Self::Hosted(plugin) => hosted_plugins::name(plugin),
+            Self::Installed(info) => &info.name,
             Self::Window => tr("Open Instrument Window"),
         }
     }
@@ -52,7 +59,9 @@ impl Instrument {
 
 /// What the track plays, in the order the engine gives the instruments.
 pub fn current(t: &Track) -> Instrument {
-    if t.acoustic.is_some() {
+    if t.hosted_instrument != 0 {
+        Instrument::Hosted(t.hosted_instrument)
+    } else if t.acoustic.is_some() {
         Instrument::DrumKit
     } else if t.drums.is_some() {
         Instrument::DrumMachine
@@ -114,14 +123,58 @@ pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
     }
     items.push(Item::Separator);
     items.extend(Kind::ALL.map(Instrument::Plugin).map(line));
+    items.extend(plugin_lines(current, &hosted_plugins::instruments()));
     items
+}
+
+/// The installed instrument plug-ins in a submenu for each manufacturer (Logic: AU
+/// Instruments), after the track's own when it is not among them.
+fn plugin_lines(current: Instrument, installed: &[PluginInfo]) -> Vec<Item<Instrument>> {
+    let playing = match current {
+        Instrument::Hosted(plugin) => hosted_plugins::info(plugin),
+        _ => None,
+    };
+    let same = |a: &PluginInfo, b: &PluginInfo| a.format == b.format && a.id == b.id;
+    let mut lines = Vec::new();
+    if let Some(info) = &playing {
+        if !installed.iter().any(|i| same(i, info)) {
+            lines.push(Item::checked(&info.name, true, current));
+        }
+    }
+    if !installed.is_empty() {
+        // The catalog is sorted by manufacturer, so each one's instruments are together.
+        let vendors = installed
+            .chunk_by(|a, b| a.vendor.eq_ignore_ascii_case(&b.vendor))
+            .map(|group| {
+                let vendor = match group[0].vendor.as_str() {
+                    "" => "—",
+                    vendor => vendor,
+                };
+                let instruments = group
+                    .iter()
+                    .map(|info| {
+                        let checked = playing.as_ref().is_some_and(|p| same(p, info));
+                        let name = format!("{} ({})", info.name, info.format.name());
+                        let line = Instrument::Installed(hosted_plugins::keep(info));
+                        Item::checked(name, checked, line)
+                    })
+                    .collect();
+                Item::sub(vendor, instruments)
+            })
+            .collect();
+        lines.push(Item::sub(tr("Plug-in Instruments"), vendors));
+    }
+    if !lines.is_empty() {
+        lines.insert(0, Item::Separator);
+    }
+    lines
 }
 
 /// Whether `instrument` has a window of its own (`synth_window.rs`).
 pub fn has_window(instrument: Instrument) -> bool {
     matches!(
         instrument,
-        Instrument::Plugin(_) | Instrument::ElectricPiano
+        Instrument::Plugin(_) | Instrument::Hosted(_) | Instrument::ElectricPiano
     )
 }
 
@@ -130,6 +183,15 @@ pub fn pick(t: &mut Track, pick: Instrument) {
     if current(t) == pick || pick == Instrument::Window {
         return;
     }
+    // The plug-in the track plays already keeps its settings.
+    if let (Instrument::Hosted(plugin), Instrument::Installed(info)) = (current(t), pick) {
+        if hosted_plugins::info(plugin).is_some_and(|i| i.format == info.format && i.id == info.id)
+        {
+            return;
+        }
+    }
+    // The old plug-in's own window goes with it.
+    crate::synth_window::close_editor(t.hosted_instrument);
     crate::instruments::clear(t);
     t.no_instrument = pick == Instrument::None;
     match pick {
@@ -145,7 +207,12 @@ pub fn pick(t: &mut Track, pick: Instrument) {
             let empty = SamplerSource::Quick(Box::new(QuickDef::new("")));
             t.sampler = Some(SamplerUse::new(empty));
         }
-        Instrument::None | Instrument::Synth | Instrument::SoundFont | Instrument::Window => {}
+        Instrument::Installed(info) => t.hosted_instrument = hosted_plugins::add(info, None),
+        Instrument::None
+        | Instrument::Synth
+        | Instrument::SoundFont
+        | Instrument::Hosted(_)
+        | Instrument::Window => {}
     }
 }
 
@@ -215,6 +282,58 @@ mod tests {
         assert!(t.synth.is_some(), "opening the window changes nothing");
         pick(&mut t, Instrument::ElectricPiano);
         assert!(t.synth.is_none() && t.epiano.is_some());
+    }
+
+    fn installed(name: &str) -> &'static PluginInfo {
+        hosted_plugins::keep(&PluginInfo {
+            format: hosted_plugins::Format::Clap,
+            id: format!("org.test.slot.{name}"),
+            name: name.to_string(),
+            vendor: "Test".to_string(),
+            path: "/nonexistent/slot.clap".into(),
+            instrument: true,
+        })
+    }
+
+    #[test]
+    fn an_installed_instrument_plug_in_is_picked_kept_and_replaced() {
+        let mut t = keys();
+        let info = installed("One");
+        pick(&mut t, Instrument::Installed(info));
+        let plugin = t.hosted_instrument;
+        assert_eq!(current(&t), Instrument::Hosted(plugin));
+        assert_eq!(label(&t), Some("One"));
+        assert!(has_window(current(&t)));
+        // Picking it again keeps the one that is there, with its settings.
+        pick(&mut t, Instrument::Installed(info));
+        assert_eq!(t.hosted_instrument, plugin);
+        pick(&mut t, Instrument::Installed(installed("Two")));
+        assert_ne!(t.hosted_instrument, plugin);
+        pick(&mut t, Instrument::ElectricPiano);
+        assert_eq!(
+            (t.hosted_instrument, current(&t)),
+            (0, Instrument::ElectricPiano)
+        );
+    }
+
+    #[test]
+    fn the_menu_lists_instrument_plug_ins_by_manufacturer() {
+        let mut t = keys();
+        let info = installed("Listed");
+        let lines = plugin_lines(current(&t), std::slice::from_ref(info));
+        assert!(matches!(
+            lines.as_slice(),
+            [Item::Separator, Item::Sub { items, .. }]
+                if matches!(items.as_slice(), [Item::Sub { text, .. }] if text == "Test")
+        ));
+        assert!(plugin_lines(current(&t), &[]).is_empty());
+        // One that is in the slot but no longer installed is still listed, checked.
+        pick(&mut t, Instrument::Installed(info));
+        let lines = plugin_lines(current(&t), &[]);
+        assert!(matches!(
+            lines.as_slice(),
+            [Item::Separator, Item::Action { checked: true, text, .. }] if text == "Listed"
+        ));
     }
 
     #[test]

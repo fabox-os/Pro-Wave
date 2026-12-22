@@ -32,6 +32,7 @@ struct Mix {
 }
 
 mod forget;
+mod hosted;
 mod kit;
 
 use forget::Playing;
@@ -68,6 +69,7 @@ pub struct EngineSync {
     sampler_jobs: std::collections::HashMap<usize, SamplerJob>,
     /// The acoustic drum kits the tracks play, as last sent or being built (see `kit.rs`).
     kits: kit::Kits,
+    hosted: hosted::HostedInstruments,
     /// The Deepwater each track was last given, by track (`None`: none).
     deepwaters: Vec<Option<crate::model::DeepwaterUse>>,
     /// Deepwaters being built off the UI thread, by track.
@@ -326,9 +328,15 @@ fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
     it.next().is_none()
 }
 
-/// The delay every effect of the strip puts on the sound, in samples.
+/// The delay the strip's instrument plug-in and every effect put on the sound, in samples.
 fn latency_of(t: &Track, sample_rate: f32) -> usize {
-    t.inserts
+    let instrument = match t.hosted_instrument {
+        0 => 0,
+        _ if t.kind == TrackKind::ExternalMidi => 0,
+        plugin => crate::hosted_plugins::latency_samples(plugin),
+    };
+    let effects: usize = t
+        .inserts
         .iter()
         .filter(|i| !i.bypass)
         .map(|i| {
@@ -339,7 +347,8 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
                     + i.plugin.map_or(0, crate::plugins::reported_latency)
             }
         })
-        .sum()
+        .sum();
+    instrument + effects
 }
 
 /// Delay compensation for every track: (before the fader and sends, after them), in samples.
@@ -777,6 +786,7 @@ impl EngineSync {
             samplers: Vec::new(),
             sampler_jobs: std::collections::HashMap::new(),
             kits: Default::default(),
+            hosted: Default::default(),
             pianos: Vec::new(),
             synths: Default::default(),
             externals: Vec::new(),
@@ -950,6 +960,14 @@ impl EngineSync {
         let sample_rate = self.engine.sample_rate() as f32;
         for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
             let external = t.kind == TrackKind::ExternalMidi;
+            // An instrument plug-in wins over everything.
+            if t.hosted_instrument != 0 && !external {
+                if !self.sync_hosted(i, t.hosted_instrument) {
+                    break;
+                }
+                self.forget_others(i, Playing::Hosted);
+                continue;
+            }
             let synth = t.synth.as_ref().filter(|_| !external);
             if let Some(synth) = synth.filter(|_| !crate::synth_use::overridden(t)) {
                 if !self
@@ -1005,11 +1023,13 @@ impl EngineSync {
             let deep_were = self.forget_deepwater(i);
             let synth_were = self.synths.forget(i);
             let kit_were = self.kits.forget(i);
+            let hosted_were = self.hosted.forget(i);
             let force = self.samplers.get_mut(i).is_some_and(|s| s.take().is_some())
                 || drums_were
                 || deep_were
                 || synth_were
-                || kit_were;
+                || kit_were
+                || hosted_were;
             self.sampler_jobs.remove(&i);
             let want = if external { None } else { t.soundfont.as_ref() };
             let want_piano = if external {
@@ -1860,6 +1880,7 @@ mod tests {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             summing_stack: false,
             smart: None,
             midi_channel: 1,
@@ -1971,6 +1992,30 @@ mod tests {
         // The effects as the audio thread gets them.
         let chain = chain_of(&p.tracks[0].inserts, 48_000.0);
         assert_eq!(chain.fx.len(), p.tracks[0].inserts.len());
+    }
+
+    #[test]
+    fn a_plug_in_instruments_block_delays_the_other_strips() {
+        let sr = 48_000.0;
+        let mut p = Project::empty();
+        let keys = p.add_track(TrackKind::Instrument);
+        let audio = p.add_track(TrackKind::Audio);
+        let info = crate::hosted_plugins::PluginInfo {
+            format: crate::hosted_plugins::Format::Clap,
+            id: "org.test.pdc".into(),
+            name: "Delayed".into(),
+            vendor: String::new(),
+            path: "/nonexistent/pdc.clap".into(),
+            instrument: true,
+        };
+        p.tracks[keys].hosted_instrument = crate::hosted_plugins::add(&info, None);
+        assert_eq!(
+            latency_of(&p.tracks[keys], sr),
+            prowave_engine::PLUGIN_BLOCK
+        );
+        let plan = pdc_plan(&p, sr);
+        assert_eq!(plan[keys], (0, 0));
+        assert_eq!(plan[audio], (prowave_engine::PLUGIN_BLOCK, 0));
     }
 
     #[test]

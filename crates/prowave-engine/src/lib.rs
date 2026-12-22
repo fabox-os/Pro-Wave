@@ -44,6 +44,7 @@ pub mod mosaic;
 mod mtc;
 mod output;
 pub mod plugin;
+pub mod plugin_instrument;
 pub mod plumbline;
 pub mod pult_eq;
 pub mod riptide;
@@ -118,6 +119,7 @@ pub use crate::output::{
     BUFFER_CHOICES,
 };
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
+pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{
     curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec,
     MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,

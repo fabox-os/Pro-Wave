@@ -61,7 +61,8 @@ pub use handle::{Instance, Processor, Revival};
 pub use midi::{MidiEvent, MAX_EVENTS};
 pub use sandbox::restrict_this_process;
 pub use scan::{
-    scan_audio_units, scan_file, scan_in_child, serve_scan_if_requested, ScanOutcome, SCAN_ARG,
+    info_line, parse_info_line, scan_audio_units, scan_file, scan_in_child,
+    serve_scan_if_requested, ScanOutcome, SCAN_ARG,
 };
 pub use song_position::SongPosition;
 

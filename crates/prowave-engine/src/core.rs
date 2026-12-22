@@ -1195,6 +1195,9 @@ impl EngineCore {
         for chain in self.chains.iter_mut().flatten() {
             chain.set_offline(offline);
         }
+        for player in self.sf.iter_mut().flatten() {
+            player.set_offline(offline);
+        }
     }
 
     /// Tells every hosted plug-in where the song is at the first frame of this buffer: the
@@ -1221,6 +1224,9 @@ impl EngineCore {
         }
         for chain in self.chains.iter_mut().flatten() {
             chain.set_clock(&clock, rate);
+        }
+        for player in self.sf.iter_mut().flatten() {
+            player.set_host_clock(&clock, rate);
         }
     }
 
@@ -1978,7 +1984,10 @@ impl EngineCore {
                         *slot = patch.sanitized();
                     }
                 }
-                Command::SetTrackSoundFont { track, player } => {
+                Command::SetTrackSoundFont { track, mut player } => {
+                    if let Some(player) = player.as_mut() {
+                        player.set_offline(self.offline);
+                    }
                     let t = track as usize;
                     if t < MAX_TRACKS {
                         self.sf_stop_track(track);

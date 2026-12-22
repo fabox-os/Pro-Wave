@@ -382,6 +382,9 @@ pub struct TrackDoc {
     pub instrument: Option<String>,
     /// No Instrument was chosen: the track's synth patch is silent.
     pub no_instrument: bool,
+    /// The instrument plug-in the track plays (none: it plays one of the others).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_plugin: Option<PluginDoc>,
     /// Library category of the loaded patch.
     pub category: Option<String>,
     pub transpose: i8,
@@ -661,6 +664,7 @@ impl Default for TrackDoc {
             inserts: Vec::new(),
             instrument: None,
             no_instrument: false,
+            instrument_plugin: None,
             category: None,
             transpose: 0,
             velocity: 0,

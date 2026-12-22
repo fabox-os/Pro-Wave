@@ -653,7 +653,7 @@ fn apply_plugin_window(
 /// the strip is playing a lane for shows the lane's value and cannot be moved (as a built-in
 /// effect's knob); moves of the others are added to `edits`, or go straight to the plug-in when
 /// they cannot be automated (the Stereo Out strip, a parameter past the 256th).
-fn plugin_controls(
+pub(crate) fn plugin_controls(
     ui: &mut Ui,
     instance: &crate::hosted_plugins::Instance,
     search: &str,

@@ -1,33 +1,37 @@
 //! The third-party plug-ins of the session (Logic: Audio Units): the list of what is installed,
-//! and the ones a channel strip uses.
+//! and the ones the channel strips and instrument slots use.
 //!
 //! `prowave-plugin-host` does the hosting. This module keeps what the app needs around it:
 //!
-//! - The **catalog**: every installed CLAP, VST3 and Audio Unit effect, for the Audio FX picker
-//!   and the Plug-in Manager. Listing a CLAP or VST3 file runs its code, so each file is scanned
-//!   in a child process (`prowave --scan-plugin`): a plug-in that crashes or hangs there costs
-//!   one file, not the session. The result is kept in the configuration folder and a file is
-//!   scanned again only when it changes. Every start reads that cache at once, so the menus
-//!   list the last run's plug-ins before the scan has looked at anything, then the scan adds
-//!   the new files, redoes the changed ones and drops the removed ones.
+//! - The **catalog**: every installed CLAP, VST3, LV2 and Audio Unit effect and instrument,
+//!   for the pickers and the Plug-in Manager, from the scan ([`scan`]), less what the user
+//!   blocked ([`lists`]).
 //! - A plug-in runs in a **process of its own** (`prowave --plugin-host`, served by the host
-//!   crate): one that crashes while playing leaves its slot passing the sound, and [`again`]
-//!   starts it afresh with the state put aside a few seconds before.
-//! - The **rack**: the plug-ins in use. An `Insert` holds a number; the rack holds the loaded
-//!   plug-in behind it. A plug-in is loaded the first time the engine needs it (the engine
-//!   knows the sample rate) and stays loaded while the app runs, so Undo can bring a removed
-//!   plug-in back with its settings.
-use prowave_engine::{BlockEffect, Fx, PLUGIN_BLOCK};
-use prowave_plugin_host as host;
-pub use prowave_plugin_host::{Format, Instance, PluginInfo};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+//!   crate): one that crashes while playing leaves its slot passing the sound (an instrument
+//!   goes silent) and is started again with the state put aside a few seconds before. One
+//!   that keeps crashing is left off, and [`again`] starts it afresh.
+//! - The **rack**: the plug-ins in use. An `Insert` or a track holds a number; the rack holds
+//!   the loaded plug-in behind it. A plug-in is loaded the first time the engine needs it (the
+//!   engine knows the sample rate) and stays loaded while the app runs, so Undo can bring a
+//!   removed plug-in back with its settings. [`play`] is how the engine plays one.
+pub mod docs;
+mod lists;
+mod play;
+mod scan;
+#[cfg(test)]
+mod tests_plugin;
 
-/// The command-line flag of the scanning child process: `--scan-plugin <format> <path>`.
-pub const SCAN_ARG: &str = "--scan-plugin";
-/// The longest one file may take to list its plug-ins.
-#[cfg(not(test))]
-const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub use lists::{Failure, Reason, MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS};
+pub use play::{fx, instrument, private_instances};
+pub use prowave_plugin_host::{Format, Instance, PluginInfo};
+pub use scan::{run_scan_if_requested, scan, Scan};
+
+use lists::Lists;
+use prowave_engine::PLUGIN_BLOCK;
+use prowave_plugin_host as host;
+use scan::Scanned;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// One plug-in a channel strip uses (or used: see the module comment).
 struct Slot {
@@ -48,16 +52,6 @@ struct Slot {
     checked: Option<u64>,
 }
 
-/// How far the scan of the installed plug-ins is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Scan {
-    #[default]
-    NotStarted,
-    /// Files done, files in all.
-    Running(usize, usize),
-    Done,
-}
-
 #[derive(Default)]
 struct Rack {
     slots: Vec<Slot>,
@@ -67,6 +61,8 @@ struct Rack {
     files: Vec<Scanned>,
     /// The Audio Units of the system's own list, as the last scan found them.
     audio_units: Vec<PluginInfo>,
+    /// The time limit, the blocked plug-ins and the files that failed.
+    lists: Lists,
     /// Counts the changes to `catalog`: a missing plug-in is looked for again after one.
     generation: u64,
     /// Counts the slots that became loadable again: the engine rebuilds the chains that use
@@ -83,7 +79,6 @@ impl Rack {
     fn rebuild(&mut self) {
         let mut catalog = self.audio_units.clone();
         catalog.extend(self.files.iter().flat_map(|f| f.plugins.iter().cloned()));
-        catalog.retain(|info| !info.instrument);
         sort(&mut catalog);
         if catalog != self.catalog {
             self.catalog = catalog;
@@ -150,58 +145,6 @@ fn installed_in(catalog: &[PluginInfo], info: &PluginInfo) -> Option<PluginInfo>
         .or_else(|| (info.format != Format::AudioUnit && info.path.exists()).then(|| info.clone()))
 }
 
-/// A hosted plug-in as the engine's effect: the engine's trait on the host's processor.
-struct Hosted(host::Processor);
-
-impl BlockEffect for Hosted {
-    fn set_param(&mut self, index: usize, norm: f32) {
-        self.0.set_param_norm(index, norm);
-    }
-
-    fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-        // The plug-in works in place.
-        out_l.copy_from_slice(in_l);
-        out_r.copy_from_slice(in_r);
-        self.0.process(out_l, out_r);
-    }
-
-    fn set_position(&mut self, pos: &prowave_engine::HostPosition) {
-        self.0.set_position(&host::SongPosition {
-            playing: pos.playing,
-            recording: pos.recording,
-            beat: pos.beat,
-            seconds: pos.seconds,
-            tempo: pos.tempo,
-            sig_num: pos.sig_num,
-            sig_den: pos.sig_den,
-            bar_start: pos.bar_start,
-            bar_number: pos.bar_number,
-            cycle: pos.cycle,
-        });
-    }
-
-    fn latency_samples(&self) -> usize {
-        self.0.latency_samples()
-    }
-
-    fn reset(&mut self) {
-        self.0.reset();
-    }
-
-    /// A hosted plug-in keeps its own settings; only automation moves them.
-    fn takes_settings(&self) -> bool {
-        false
-    }
-
-    fn boxed_clone(&self) -> Option<Box<dyn BlockEffect>> {
-        Some(Box::new(Hosted(self.0.clone())))
-    }
-
-    fn set_offline(&mut self, offline: bool) {
-        self.0.set_offline(offline);
-    }
-}
-
 /// Puts `info` in the rack, with the state a project file had for it, and returns its number
 /// for an `Insert`. The plug-in is loaded when the engine first plays it.
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
@@ -260,65 +203,14 @@ pub fn latency_samples(plugin: u32) -> usize {
     PLUGIN_BLOCK + own
 }
 
-/// Plug-in `plugin` as an effect the engine can run at `sample_rate`, loading it the first time
-/// (and again, keeping its settings, when the sample rate changed). A plug-in that cannot be
-/// loaded gives an effect that passes the sound through.
-pub fn fx(plugin: u32, bypass: bool, sample_rate: f32) -> Fx {
-    let loaded = with_slot(plugin, |slot| {
-        if slot.instance.is_none() || slot.rate != sample_rate {
-            let state = match &slot.instance {
-                Some(old) => old.save_state(),
-                None => slot.saved.clone(),
-            };
-            match load(&slot.info, sample_rate) {
-                Ok(instance) => {
-                    if let Some(state) = &state {
-                        instance.load_state(state);
-                    }
-                    slot.instance = Some(instance);
-                    slot.error = None;
-                }
-                Err(error) => {
-                    tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
-                    slot.instance = None;
-                    slot.saved = state;
-                    slot.error = Some(error.to_string());
-                }
-            }
-            slot.rate = sample_rate;
-        }
-        slot.instance.as_ref().map(Instance::processor)
-    })
-    .flatten();
-    let mut fx = Fx::new(
-        prowave_engine::FxKind::Plugin,
-        [0.0; prowave_engine::MAX_FX_PARAMS],
-        bypass,
-        sample_rate,
-    );
-    if let Some(processor) = loaded {
-        fx.set_plugin(Box::new(Hosted(processor)));
-    }
-    fx
-}
-
-/// Loads a plug-in in a process of its own, started from this program (`main` hands such a
-/// start to the host first thing), so that a plug-in that crashes while playing takes its
-/// process with it and not Pro Wave. Tests have no app program to start: they load in-process.
-fn load(info: &PluginInfo, sample_rate: f32) -> Result<Instance, host::Error> {
-    let rate = f64::from(sample_rate);
-    #[cfg(not(test))]
-    if let Ok(program) = std::env::current_exe() {
-        return host::load_sandboxed(info, rate, PLUGIN_BLOCK, &program);
-    }
-    host::load(info, rate, PLUGIN_BLOCK)
-}
-
 /// How often a running plug-in's state is put aside, so that one that crashes can be loaded
 /// again with nearly the settings it had.
 const KEEP_STATE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// How often the missing plug-ins are looked for again (see [`retry_missing`]).
 const RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How often a picture is asked for while a plug-in is loaded: its process can end, or hang,
+/// while nothing else draws, and it is [`idle`] that notices.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Whether `every` has passed since `last` last said yes; a yes starts the wait again.
 fn due(last: &Mutex<Option<std::time::Instant>>, every: std::time::Duration) -> bool {
@@ -374,8 +266,20 @@ pub fn idle() {
         .enumerate()
         .filter_map(|(i, slot)| Some((i, slot.instance.clone()?)))
         .collect();
-    for (_, instance) in &instances {
+    if !instances.is_empty() {
+        if let Some(ctx) = &rack().repaint {
+            ctx.request_repaint_after(WATCH_EVERY);
+        }
+    }
+    for (index, instance) in &instances {
         instance.idle();
+        if instance.crashed() {
+            let saved = rack().slots.get(*index).and_then(|slot| slot.saved.clone());
+            // Said once a crash: the next call finds it starting or given up.
+            if instance.revive(saved) == host::Revival::Starting {
+                tracing::debug!("a plug-in that stopped is being started again");
+            }
+        }
     }
     if due(&LAST_KEPT, KEEP_STATE_EVERY) {
         // Asked without the rack's lock held: the answer comes from another process.
@@ -446,9 +350,115 @@ pub fn loaded() -> Vec<(String, Format, usize)> {
         .collect()
 }
 
-/// The installed plug-ins found so far, sorted by vendor and name.
+/// The installed plug-ins found so far, sorted by vendor and name, blocked ones included.
 pub fn catalog() -> Vec<PluginInfo> {
     rack().catalog.clone()
+}
+
+/// The effects or the instruments of the catalog that may be used.
+fn usable(instrument: bool) -> Vec<PluginInfo> {
+    let rack = rack();
+    rack.catalog
+        .iter()
+        .filter(|info| info.instrument == instrument && !rack.lists.blocks(info))
+        .cloned()
+        .collect()
+}
+
+/// The installed effects, for the Audio FX menu.
+pub fn effects() -> Vec<PluginInfo> {
+    usable(false)
+}
+
+/// The installed instruments, for the Instrument slot's menu.
+pub fn instruments() -> Vec<PluginInfo> {
+    usable(true)
+}
+
+/// The entry as a menu keeps it: one copy of each, kept for the life of the app, so that a
+/// menu line can name it while the scan goes on changing the catalog.
+pub fn keep(info: &PluginInfo) -> &'static PluginInfo {
+    static KEPT: Mutex<Vec<&'static PluginInfo>> = Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(found) = kept.iter().find(|k| **k == info) {
+        return found;
+    }
+    let new: &'static PluginInfo = Box::leak(Box::new(info.clone()));
+    kept.push(new);
+    new
+}
+
+/// Whether the user blocked this plug-in.
+pub fn blocked(info: &PluginInfo) -> bool {
+    rack().lists.blocks(info)
+}
+
+/// Lets a plug-in be used, or blocks it (the Plug-in Manager's Use column). A file that holds
+/// only this plug-in is blocked by its path, so that the scan leaves it alone too.
+pub fn set_blocked(info: &PluginInfo, block: bool) {
+    let mut rack = rack();
+    if block {
+        let alone = !info.path.as_os_str().is_empty()
+            && rack.catalog.iter().filter(|c| c.path == info.path).count() == 1;
+        let line = if alone {
+            info.path.to_string_lossy().into_owned()
+        } else {
+            info.id.clone()
+        };
+        rack.lists.block(&line);
+    } else {
+        rack.lists.allow(info);
+    }
+    rack.revision += 1;
+    rack.wake();
+}
+
+/// The lines of the blocked list, and where the file is.
+pub fn blocked_list() -> (Vec<String>, Option<PathBuf>) {
+    let rack = rack();
+    let lines = rack.lists.blocked().map(str::to_string).collect();
+    (lines, rack.lists.blocked_file())
+}
+
+/// Adds a line (a file's path or name, a plug-in's ID or name) to the blocked list.
+pub fn block(line: &str) {
+    let mut rack = rack();
+    rack.lists.block(line);
+    rack.revision += 1;
+    rack.wake();
+}
+
+/// Takes a line off the blocked list.
+pub fn unblock(line: &str) {
+    let mut rack = rack();
+    rack.lists.unblock(line);
+    rack.revision += 1;
+    rack.wake();
+}
+
+/// The files that did not list when last scanned.
+pub fn failures() -> Vec<Failure> {
+    rack().lists.failures.clone()
+}
+
+/// Forgets that a file failed (it is out of quarantine) and scans again.
+pub fn forgive(path: &std::path::Path) {
+    {
+        let mut rack = rack();
+        rack.lists.forgive(path);
+        // Not in the cache any more, so the scan lists it again.
+        rack.files.retain(|f| f.path != path);
+    }
+    scan(true);
+}
+
+/// How long one file may take to list its plug-ins, in seconds.
+pub fn scan_timeout_seconds() -> u32 {
+    rack().lists.timeout_seconds()
+}
+
+pub fn set_scan_timeout_seconds(seconds: u32) {
+    rack().lists.set_timeout_seconds(seconds);
 }
 
 pub fn scan_status() -> Scan {
@@ -474,594 +484,5 @@ fn sort(catalog: &mut [PluginInfo]) {
     });
 }
 
-/// One line of the scan's output and of the cache: tabs and line ends in a name become spaces.
-fn field(text: &str) -> String {
-    text.replace(['\t', '\n', '\r'], " ")
-}
-
-fn plugin_line(info: &PluginInfo) -> String {
-    format!(
-        "plugin\t{}\t{}\t{}",
-        field(&info.id),
-        field(&info.name),
-        field(&info.vendor)
-    )
-}
-
-fn parse_plugin_line(line: &str, format: Format, path: &Path) -> Option<PluginInfo> {
-    let mut parts = line.split('\t');
-    if parts.next() != Some("plugin") {
-        return None;
-    }
-    Some(PluginInfo {
-        format,
-        id: parts.next()?.to_string(),
-        name: parts.next()?.to_string(),
-        vendor: parts.next().unwrap_or_default().to_string(),
-        path: path.to_path_buf(),
-        instrument: false,
-    })
-}
-
-/// The scanning child process: when the arguments are `--scan-plugin <format> <path>`, lists
-/// that file's plug-ins on standard output and returns true (the caller then exits).
-pub fn run_scan_if_requested(args: &[std::ffi::OsString]) -> bool {
-    let Some(at) = args.iter().position(|a| a == SCAN_ARG) else {
-        return false;
-    };
-    let format = args
-        .get(at + 1)
-        .and_then(|f| Format::from_name(&f.to_string_lossy()));
-    if let (Some(format), Some(path)) = (format, args.get(at + 2)) {
-        match host::scan_file(format, Path::new(path)) {
-            Ok(found) => {
-                for info in &found {
-                    println!("{}", plugin_line(info));
-                }
-                println!("done");
-            }
-            Err(error) => eprintln!("{error}"),
-        }
-    }
-    true
-}
-
-#[cfg(not(test))]
-/// When `path` was last changed, in seconds (0 when unknown), to tell a new version of a
-/// plug-in from the one in the cache. A bundle is a folder: its program is what changes.
-fn stamp(path: &Path) -> u64 {
-    let of = |p: &Path| {
-        std::fs::metadata(p)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs())
-    };
-    let inner = path.join("Contents");
-    of(path).max(if inner.is_dir() { of(&inner) } else { 0 })
-}
-
-/// One scanned file as the cache keeps it.
-#[derive(Clone, Debug, PartialEq)]
-struct Scanned {
-    format: Format,
-    path: PathBuf,
-    stamp: u64,
-    plugins: Vec<PluginInfo>,
-}
-
-/// A plug-in file on disk now, with the stamp that tells whether it changed.
-#[derive(Clone, Debug, PartialEq)]
-struct Found {
-    format: Format,
-    path: PathBuf,
-    stamp: u64,
-}
-
-/// What a scan does with the cache and the files on disk: the files to list anew (the new ones,
-/// and those whose stamp changed, or all of them for a rescan) and the cached files that are gone.
-#[derive(Debug, Default, PartialEq)]
-struct Plan {
-    scan: Vec<Found>,
-    forget: Vec<(Format, PathBuf)>,
-}
-
-fn plan(known: &[Scanned], on_disk: &[Found], rescan_all: bool) -> Plan {
-    let scan = on_disk
-        .iter()
-        .filter(|f| {
-            rescan_all
-                || !known
-                    .iter()
-                    .any(|k| k.format == f.format && k.path == f.path && k.stamp == f.stamp)
-        })
-        .cloned()
-        .collect();
-    let forget = known
-        .iter()
-        .filter(|k| {
-            !on_disk
-                .iter()
-                .any(|f| f.format == k.format && f.path == k.path)
-        })
-        .map(|k| (k.format, k.path.clone()))
-        .collect();
-    Plan { scan, forget }
-}
-
-fn cache_text(files: &[Scanned]) -> String {
-    let mut out = String::new();
-    for file in files {
-        out.push_str(&format!(
-            "file\t{}\t{}\t{}\n",
-            file.format.name(),
-            file.stamp,
-            field(&file.path.to_string_lossy())
-        ));
-        for info in &file.plugins {
-            out.push_str(&plugin_line(info));
-            out.push('\n');
-        }
-    }
-    out
-}
-
-fn parse_cache(text: &str) -> Vec<Scanned> {
-    let mut files: Vec<Scanned> = Vec::new();
-    for line in text.lines() {
-        let mut parts = line.split('\t');
-        if parts.next() == Some("file") {
-            let format = parts.next().and_then(Format::from_name);
-            let stamp = parts.next().and_then(|s| s.parse().ok());
-            if let (Some(format), Some(stamp), Some(path)) = (format, stamp, parts.next()) {
-                files.push(Scanned {
-                    format,
-                    path: PathBuf::from(path),
-                    stamp,
-                    plugins: Vec::new(),
-                });
-            }
-        } else if let Some(file) = files.last_mut() {
-            if let Some(info) = parse_plugin_line(line, file.format, &file.path) {
-                file.plugins.push(info);
-            }
-        }
-    }
-    files
-}
-
-#[cfg(not(test))]
-fn cache_file() -> Option<PathBuf> {
-    Some(crate::recent_files::config_dir()?.join("plugins.txt"))
-}
-
-/// The cache of the last scan, as far as it reads. Tests never touch the configuration folder.
-#[cfg(not(test))]
-fn read_cache() -> Vec<Scanned> {
-    cache_file()
-        .and_then(|file| std::fs::read_to_string(file).ok())
-        .map(|text| parse_cache(&text))
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
-fn read_cache() -> Vec<Scanned> {
-    Vec::new()
-}
-
-/// The CLAP and VST3 files on disk now, with their stamps. Audio Units are not files.
-#[cfg(not(test))]
-fn on_disk_files() -> Vec<Found> {
-    [Format::Clap, Format::Vst3, Format::Lv2]
-        .into_iter()
-        .flat_map(|format| {
-            host::installed(format).into_iter().map(move |path| Found {
-                format,
-                stamp: stamp(&path),
-                path,
-            })
-        })
-        .collect()
-}
-
-/// Lists one file's plug-ins in a child process. A crash, a refusal or a file that takes
-/// longer than [`SCAN_TIMEOUT`] gives no plug-ins.
-#[cfg(not(test))]
-fn scan_in_child(format: Format, path: &Path) -> Vec<PluginInfo> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    let Ok(exe) = std::env::current_exe() else {
-        return Vec::new();
-    };
-    let child = Command::new(exe)
-        .arg(SCAN_ARG)
-        .arg(format.name())
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return Vec::new();
-    };
-    // The output is read on its own thread so a chatty plug-in cannot fill the pipe and stall.
-    let reader = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = out.read_to_string(&mut text);
-            text
-        })
-    });
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < SCAN_TIMEOUT => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            _ => {
-                tracing::warn!(file = %path.display(), "plug-in scan timed out");
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
-    let text = reader.and_then(|r| r.join().ok()).unwrap_or_default();
-    // Without the last line the child did not finish: what it listed is not trusted.
-    if !text.lines().any(|line| line == "done") {
-        tracing::warn!(file = %path.display(), "plug-in scan failed");
-        return Vec::new();
-    }
-    text.lines()
-        .filter_map(|line| parse_plugin_line(line, format, path))
-        .collect()
-}
-
-/// Starts the scan of the installed plug-ins on a background thread, unless one runs or (without
-/// `again`) one has finished. Without `again` the cache of the last run is read here first, so
-/// the menus list its plug-ins at once. With `again`, every file is scanned anew (the Plug-in
-/// Manager's Rescan), and the catalog stays as it is until each file is done.
-pub fn scan(again: bool) {
-    {
-        let mut rack = rack();
-        match rack.scan {
-            Scan::Running(..) => return,
-            Scan::Done if !again => return,
-            _ => rack.scan = Scan::Running(0, 0),
-        }
-    }
-    if !again {
-        // The cache is small, so reading it here is quick. A file that is gone is left out now.
-        let cached: Vec<Scanned> = read_cache()
-            .into_iter()
-            .filter(|f| f.path.exists())
-            .collect();
-        let mut rack = rack();
-        rack.files = cached;
-        rack.rebuild();
-    }
-    // Tests have no app program to run as the scanning child; they see an empty catalog.
-    #[cfg(test)]
-    {
-        rack().scan = Scan::Done;
-    }
-    #[cfg(not(test))]
-    std::thread::spawn(move || run_scan(again));
-}
-
-/// The scan on its thread: the plug-in files on disk that are new or changed since the cache was
-/// written are listed in child processes, and the catalog follows as each one is done. The
-/// cache is written at the end, without the files that are gone.
-#[cfg(not(test))]
-fn run_scan(again: bool) {
-    let found = on_disk_files();
-    let known = rack().files.clone();
-    let plan = plan(&known, &found, again);
-    // Audio Units come from the system's own list: no plug-in code runs.
-    let audio_units = host::scan_audio_units();
-    {
-        let mut rack = rack();
-        rack.audio_units = audio_units;
-        rack.files
-            .retain(|f| !plan.forget.contains(&(f.format, f.path.clone())));
-        rack.rebuild();
-    }
-    let total = plan.scan.len();
-    for (done, file) in plan.scan.into_iter().enumerate() {
-        // Listed outside the rack's lock: a child process can take a while.
-        let plugins = scan_in_child(file.format, &file.path);
-        let entry = Scanned {
-            format: file.format,
-            path: file.path,
-            stamp: file.stamp,
-            plugins,
-        };
-        let mut rack = rack();
-        match rack
-            .files
-            .iter()
-            .position(|f| f.format == entry.format && f.path == entry.path)
-        {
-            Some(at) => rack.files[at] = entry,
-            None => rack.files.push(entry),
-        }
-        rack.rebuild();
-        rack.scan = Scan::Running(done + 1, total);
-    }
-    let files = rack().files.clone();
-    if let Some(file) = cache_file() {
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(file, cache_text(&files));
-    }
-    let mut rack = rack();
-    rack.scan = Scan::Done;
-    // A plug-in that was missing may be installed now, and the menus show the final list.
-    rack.retry();
-    rack.wake();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn info(name: &str) -> PluginInfo {
-        PluginInfo {
-            format: Format::Clap,
-            id: format!("org.test.{name}"),
-            name: name.to_string(),
-            vendor: "Test\tVendor".to_string(),
-            path: PathBuf::from("/plug-ins/test.clap"),
-            instrument: false,
-        }
-    }
-
-    #[test]
-    fn the_cache_reads_back_what_it_wrote() {
-        let files = vec![
-            Scanned {
-                format: Format::Clap,
-                path: PathBuf::from("/plug-ins/test.clap"),
-                stamp: 42,
-                plugins: vec![info("One"), info("Two")],
-            },
-            Scanned {
-                format: Format::Vst3,
-                path: PathBuf::from("/plug-ins/broken.vst3"),
-                stamp: 7,
-                plugins: Vec::new(),
-            },
-        ];
-        let read = parse_cache(&cache_text(&files));
-        assert_eq!(read.len(), 2);
-        assert_eq!(read[0].plugins.len(), 2);
-        assert_eq!(read[0].plugins[1].name, "Two");
-        assert_eq!(
-            read[0].plugins[0].vendor, "Test Vendor",
-            "a tab becomes a space"
-        );
-        assert_eq!(read[0].plugins[0].path, files[0].path);
-        assert_eq!((read[1].format, read[1].stamp), (Format::Vst3, 7));
-        assert!(read[1].plugins.is_empty(), "a file that failed stays known");
-    }
-
-    #[test]
-    fn a_damaged_cache_is_read_as_far_as_it_makes_sense() {
-        let read = parse_cache("plugin\tlost\tLost\n\nfile\tNo Format\t1\t/x\nfile\tCLAP\tx\t/y\n");
-        assert!(read.is_empty());
-    }
-
-    #[test]
-    fn a_plugin_that_is_not_installed_passes_the_sound_and_keeps_its_state() {
-        let mut missing = info("Missing");
-        missing.path = PathBuf::from("/nonexistent/missing.clap");
-        let plugin = add(&missing, Some(vec![1, 2, 3]));
-        assert_eq!(name(plugin), "Missing");
-        let mut fx = fx(plugin, false, 48_000.0);
-        // Without its plug-in the slot passes the sound, one block late like a loaded one.
-        let last = (0..=PLUGIN_BLOCK).map(|_| fx.process(0.5, -0.5)).last();
-        assert_eq!(last, Some((0.5, -0.5)));
-        assert_eq!(fx.latency_samples(), PLUGIN_BLOCK);
-        assert!(error(plugin).is_some());
-        assert!(instance(plugin).is_none());
-        assert_eq!(
-            state(plugin),
-            Some(vec![1, 2, 3]),
-            "saving keeps what was loaded"
-        );
-        assert_eq!(latency_samples(plugin), PLUGIN_BLOCK);
-    }
-
-    #[test]
-    fn an_unknown_number_is_a_plain_plug_in() {
-        assert_eq!(name(0), "Plug-in");
-        assert_eq!(name(u32::MAX), "Plug-in");
-        assert!(info_of_none());
-    }
-
-    fn info_of_none() -> bool {
-        super::info(u32::MAX).is_none() && state(0).is_none()
-    }
-
-    fn found(format: Format, path: &str, stamp: u64) -> Found {
-        Found {
-            format,
-            path: PathBuf::from(path),
-            stamp,
-        }
-    }
-
-    fn cached(format: Format, path: &str, stamp: u64, plugins: Vec<PluginInfo>) -> Scanned {
-        Scanned {
-            format,
-            path: PathBuf::from(path),
-            stamp,
-            plugins,
-        }
-    }
-
-    /// A rack as the app has it after a scan: the given slots and the catalog they are built from.
-    fn rack_with(slots: Vec<Slot>, catalog: Vec<PluginInfo>) -> Rack {
-        Rack {
-            slots,
-            catalog,
-            scan: Scan::Done,
-            ..Rack::default()
-        }
-    }
-
-    fn slot_for(info: PluginInfo, error: Option<&str>) -> Slot {
-        Slot {
-            info,
-            name: "Test",
-            instance: None,
-            rate: 0.0,
-            saved: Some(vec![9]),
-            error: error.map(str::to_string),
-            checked: None,
-        }
-    }
-
-    #[test]
-    fn a_launch_lists_new_and_changed_files_and_forgets_removed_ones() {
-        let known = vec![
-            cached(Format::Clap, "/plug-ins/same.clap", 1, vec![info("Same")]),
-            cached(Format::Clap, "/plug-ins/changed.clap", 2, vec![info("Old")]),
-            cached(Format::Vst3, "/plug-ins/gone.vst3", 3, vec![info("Gone")]),
-        ];
-        let on_disk = vec![
-            found(Format::Clap, "/plug-ins/same.clap", 1),
-            found(Format::Clap, "/plug-ins/changed.clap", 5),
-            found(Format::Clap, "/plug-ins/new.clap", 4),
-        ];
-        let plan = plan(&known, &on_disk, false);
-        assert_eq!(
-            plan.scan,
-            vec![
-                found(Format::Clap, "/plug-ins/changed.clap", 5),
-                found(Format::Clap, "/plug-ins/new.clap", 4),
-            ],
-            "the unchanged file is read from the cache"
-        );
-        assert_eq!(
-            plan.forget,
-            vec![(Format::Vst3, PathBuf::from("/plug-ins/gone.vst3"))]
-        );
-    }
-
-    #[test]
-    fn a_rescan_lists_every_file_again_and_still_forgets_removed_ones() {
-        let known = vec![
-            cached(Format::Clap, "/plug-ins/a.clap", 1, vec![info("A")]),
-            cached(Format::Clap, "/plug-ins/b.clap", 2, vec![info("B")]),
-        ];
-        let on_disk = vec![found(Format::Clap, "/plug-ins/a.clap", 1)];
-        let plan = plan(&known, &on_disk, true);
-        assert_eq!(plan.scan, on_disk);
-        assert_eq!(
-            plan.forget,
-            vec![(Format::Clap, PathBuf::from("/plug-ins/b.clap"))]
-        );
-    }
-
-    #[test]
-    fn an_empty_cache_and_an_empty_folder_plan_nothing() {
-        assert_eq!(plan(&[], &[], false), Plan::default());
-    }
-
-    #[test]
-    fn the_catalog_lists_the_cache_and_the_audio_units_and_counts_its_changes() {
-        let mut rack = Rack {
-            scan: Scan::Running(0, 2),
-            ..Rack::default()
-        };
-        rack.files = vec![cached(
-            Format::Clap,
-            "/plug-ins/a.clap",
-            1,
-            vec![info("Zed")],
-        )];
-        rack.rebuild();
-        assert_eq!(rack.catalog.len(), 1, "the cache is listed before any scan");
-        let generation = rack.generation;
-        rack.rebuild();
-        assert_eq!(rack.generation, generation, "no change, no new generation");
-        rack.audio_units = vec![info("Alpha")];
-        rack.rebuild();
-        assert_eq!(rack.generation, generation + 1);
-        let names: Vec<&str> = rack.catalog.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["Alpha", "Zed"], "sorted by name within a vendor");
-    }
-
-    #[test]
-    fn a_plug_in_is_missing_only_after_the_scan_and_when_it_is_not_installed() {
-        let missing = info("Missing");
-        let mut rack = rack_with(vec![slot_for(missing.clone(), Some("no file"))], Vec::new());
-        assert!(rack.is_missing(&rack.slots[0]));
-        rack.scan = Scan::Running(1, 3);
-        assert!(
-            !rack.is_missing(&rack.slots[0]),
-            "not yet: the scan may still find it"
-        );
-        rack.scan = Scan::Done;
-        rack.catalog = vec![missing.clone()];
-        assert!(!rack.is_missing(&rack.slots[0]), "listed: installed");
-        rack.catalog.clear();
-        rack.slots[0].error = None;
-        assert!(
-            !rack.is_missing(&rack.slots[0]),
-            "a plug-in that loads is not missing"
-        );
-    }
-
-    #[test]
-    fn a_plug_in_whose_file_is_still_there_is_not_missing() {
-        // The crate's own manifest is a file that is certainly there.
-        let mut here = info("Here");
-        here.path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let rack = rack_with(vec![slot_for(here, Some("not listed"))], Vec::new());
-        assert!(!rack.is_missing(&rack.slots[0]));
-    }
-
-    #[test]
-    fn a_missing_plug_in_is_found_again_once_and_loaded_with_its_state() {
-        let mut rack = rack_with(vec![slot_for(info("Back"), Some("no file"))], Vec::new());
-        rack.retry();
-        assert_eq!(rack.revision, 0, "still not installed: nothing to rebuild");
-        assert!(rack.slots[0].error.is_some());
-
-        // Reinstalled: the catalog lists it and the next look takes it over.
-        let mut back = info("Back");
-        back.path = PathBuf::from("/plug-ins/reinstalled.clap");
-        rack.catalog = vec![back.clone()];
-        rack.generation = 1;
-        rack.retry();
-        assert_eq!(rack.revision, 1, "the engine must rebuild its chains");
-        assert!(rack.slots[0].error.is_none());
-        assert_eq!(rack.slots[0].info, back, "the installed entry is used");
-        assert_eq!(
-            rack.slots[0].saved,
-            Some(vec![9]),
-            "the state from the project is kept for the load"
-        );
-
-        // Loading failed again (it is in the catalog but would not start): no retry at the same
-        // catalog, so no rebuild loop.
-        rack.slots[0].error = Some("would not start".into());
-        rack.retry();
-        assert_eq!(rack.revision, 1);
-        // A new catalog gives it another try.
-        rack.generation = 2;
-        rack.retry();
-        assert_eq!(rack.revision, 2);
-    }
-
-    #[test]
-    fn a_plug_in_that_is_loaded_is_never_retried() {
-        let mut rack = rack_with(vec![slot_for(info("Loaded"), None)], vec![info("Loaded")]);
-        rack.retry();
-        assert_eq!(rack.revision, 0);
-    }
-}
+mod tests;

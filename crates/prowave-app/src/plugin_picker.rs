@@ -116,7 +116,7 @@ fn label(pick: &Pick) -> String {
 pub fn items(recent: &[Pick], filled: bool) -> Vec<Item<Choice>> {
     // The first time a menu opens, the installed plug-ins are listed in the background.
     crate::hosted_plugins::scan(false);
-    let catalog = crate::hosted_plugins::catalog();
+    let catalog = crate::hosted_plugins::effects();
     let mut items = vec![
         Item::checked(tr("No Plug-in"), !filled, Choice::NoPlugin),
         Item::Separator,

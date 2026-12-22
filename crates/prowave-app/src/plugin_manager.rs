@@ -8,7 +8,12 @@
 //! library that could not be read, or that was left alone after failing three times, is listed
 //! at the bottom with the folders the scan looks in.
 //!
-//! Not done: Logic's Version, Compatibility and Use columns (turning single plug-ins off).
+//! The Use box of a hosted plug-in blocks it (Logic's Use column); the scan's time limit,
+//! the blocked list and the files that did not scan are in [`scan_section`].
+//!
+//! Not done: Logic's Version and Compatibility columns.
+mod scan_section;
+
 use crate::hosted_plugins::{self, Scan};
 use crate::i18n::{tr, trf};
 use crate::mixer::PLUGIN_NOT_FOUND;
@@ -20,11 +25,41 @@ use crate::UiState;
 
 const ROW: f32 = 18.0;
 /// The widths of the Type, Manufacturer and Latency columns; Name takes the rest.
-const COLUMNS: [f32; 3] = [78.0, 150.0, 64.0];
+const COLUMNS: [f32; 3] = [118.0, 150.0, 64.0];
+/// The width of the Use column.
+const USE: f32 = 30.0;
+/// The most height the sections on the scans take.
+const SCANS: f32 = 220.0;
 
-/// One row of the table: four cells, the first as wide as what is left.
-fn row(ui: &mut egui::Ui, cells: [egui::RichText; 4]) {
+/// The first cell of a row: the Use box of a hosted plug-in, the column's title, or nothing.
+enum Use<'a> {
+    Head,
+    Box(&'a hosted_plugins::PluginInfo),
+    Nothing,
+}
+
+/// One row of the table: the Use column, then four cells, the first as wide as what is left.
+fn row(ui: &mut egui::Ui, used: Use, cells: [egui::RichText; 4]) {
     ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(USE, ROW),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(USE);
+                match used {
+                    Use::Head => {
+                        ui.label(egui::RichText::new(tr("Use")).weak());
+                    }
+                    Use::Box(info) => {
+                        let mut on = !hosted_plugins::blocked(info);
+                        if ui.checkbox(&mut on, "").changed() {
+                            hosted_plugins::set_blocked(info, !on);
+                        }
+                    }
+                    Use::Nothing => {}
+                }
+            },
+        );
         let name = (ui.available_width() - COLUMNS.iter().sum::<f32>() - 24.0).max(80.0);
         let widths = [name, COLUMNS[0], COLUMNS[1], COLUMNS[2]];
         for (cell, width) in cells.into_iter().zip(widths) {
@@ -73,6 +108,8 @@ struct Entry {
     format: String,
     vendor: String,
     latency: String,
+    /// A CLAP, VST3, LV2 or Audio Unit plug-in, which can be turned off.
+    hosted: Option<hosted_plugins::PluginInfo>,
 }
 
 /// Everything installed: hosted plug-ins, LADSPA effects and Vamp analysers, by manufacturer.
@@ -90,8 +127,13 @@ fn entries(
                 .find(|(name, format, _)| name == &info.name && *format == info.format)
                 .map_or(String::new(), |(_, _, samples)| samples.to_string()),
             name: info.name.clone(),
-            format: info.format.name().to_string(),
+            format: if info.instrument {
+                format!("{} · {}", info.format.name(), tr("Instrument"))
+            } else {
+                info.format.name().to_string()
+            },
             vendor: info.vendor.clone(),
+            hosted: Some(info.clone()),
         })
         .collect();
     all.extend(ladspa.effects().map(|info| Entry {
@@ -99,12 +141,14 @@ fn entries(
         format: "LADSPA".to_string(),
         vendor: info.maker.clone(),
         latency: String::new(),
+        hosted: None,
     }));
     all.extend(vamp_catalog.plugins.iter().map(|info| Entry {
         name: info.name.clone(),
         format: "Vamp".to_string(),
         vendor: info.maker.clone(),
         latency: String::new(),
+        hosted: None,
     }));
     all.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
     all
@@ -279,6 +323,23 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                             }
                         });
                 });
+            // Below the table, which takes all the height it is given.
+            egui::Panel::bottom("plugin_manager_scans").show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("plugin_manager_scans_list")
+                    .max_height(SCANS)
+                    // Without this the panel keeps the height of the closed headers.
+                    .min_scrolled_height(SCANS)
+                    .show(ui, |ui| {
+                        scan_section::show(ui);
+                        egui::CollapsingHeader::new(tr("LADSPA scan"))
+                            .id_salt("plugin_manager_ladspa")
+                            .show(ui, |ui| ladspa_problems(ui, &ladspa));
+                        egui::CollapsingHeader::new(tr("Vamp scan"))
+                            .id_salt("plugin_manager_vamp")
+                            .show(ui, |ui| vamp_problems(ui, &vamp_catalog));
+                    });
+            });
             egui::CentralPanel::default().show(ui, |ui| {
                 // The project's plug-ins that are not installed: they keep their place in the
                 // project and pass the sound through, until the plug-in is installed again.
@@ -310,6 +371,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                 let head = |text: &str| egui::RichText::new(text).weak();
                 row(
                     ui,
+                    Use::Head,
                     [
                         head(tr("Name")),
                         head(tr("Type")),
@@ -332,6 +394,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         for info in &rows[range] {
                             row(
                                 ui,
+                                info.hosted.as_ref().map_or(Use::Nothing, Use::Box),
                                 [
                                     egui::RichText::new(&info.name),
                                     egui::RichText::new(&info.format),
@@ -341,13 +404,6 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                             );
                         }
                     });
-                ui.add_space(6.0);
-                egui::CollapsingHeader::new(tr("LADSPA scan"))
-                    .id_salt("plugin_manager_ladspa")
-                    .show(ui, |ui| ladspa_problems(ui, &ladspa));
-                egui::CollapsingHeader::new(tr("Vamp scan"))
-                    .id_salt("plugin_manager_vamp")
-                    .show(ui, |ui| vamp_problems(ui, &vamp_catalog));
             });
         });
     if !open || done {
