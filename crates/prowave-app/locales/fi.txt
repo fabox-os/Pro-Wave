@@ -1962,7 +1962,7 @@ Q-Sampler = Q-Sampler
 Pad {} = Padi {}
 Exporting AAF = Viedään AAF:ää
 Project as AAF File = Projekti AAF-tiedostona
-Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R. = Vain ääniraidat. Jokaisesta alueesta tulee leike, johon sen vahvistus, häivytykset ja luupit on laskettu; äänenvoimakkuus, panorointi ja liitännäiset eivät sisälly. Stereoraidasta tulee kaksi monoraitaa, .L ja .R.
+Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R. = Vain ääniraidat. Jokaisesta alueesta tulee leike, johon sen vahvistus, häivytykset ja luupit on laskettu; liitännäiset ja lähetykset eivät sisälly. Stereoraidasta tulee kaksi monoraitaa, .L ja .R.
 exported {} regions to {} = {} aluetta viety kohteeseen {}
 Exporting ADM BWF = Viedään ADM BWF:ää
 Project as ADM BWF = Projekti ADM BWF -tiedostona
@@ -2593,3 +2593,4 @@ MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, 
 ffmpeg could not encode the file = ffmpeg ei voinut koodata tiedostoa
 Encoding = Koodaus
 Bit Rate = Bittinopeus
+Include volume and pan = Sisällytä äänenvoimakkuus ja panorointi

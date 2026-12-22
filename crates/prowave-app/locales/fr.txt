@@ -1962,7 +1962,7 @@ Q-Sampler = Q-Sampler
 Pad {} = Pad {}
 Exporting AAF = Exportation AAF
 Project as AAF File = Projet en fichier AAF
-Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R. = Pistes audio uniquement. Chaque région devient un clip qui intègre son gain, ses fondus et ses boucles ; le volume, le panoramique et les modules ne sont pas inclus. Une piste stéréo devient deux pistes mono, .L et .R.
+Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R. = Pistes audio uniquement. Chaque région devient un clip qui intègre son gain, ses fondus et ses boucles ; les modules et les départs ne sont pas inclus. Une piste stéréo devient deux pistes mono, .L et .R.
 exported {} regions to {} = {} régions exportées vers {}
 Exporting ADM BWF = Exportation ADM BWF
 Project as ADM BWF = Projet en ADM BWF
@@ -2593,3 +2593,4 @@ MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, 
 ffmpeg could not encode the file = ffmpeg n’a pas pu encoder le fichier
 Encoding = Encodage
 Bit Rate = Débit binaire
+Include volume and pan = Inclure le volume et le panoramique

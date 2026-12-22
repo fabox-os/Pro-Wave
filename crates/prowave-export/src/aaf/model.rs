@@ -2,7 +2,9 @@
 //! for each clip a source mob with its essence, a master mob naming it, and a place in a track
 //! of the one composition mob.
 use super::cfb::{ClassId, Placed};
-use super::object::{text, Object, Value};
+use super::mix::{self, Mix};
+pub(super) use super::object::Object;
+use super::object::{text, Value};
 
 // Property identifiers.
 pub(super) const DICTIONARY: u16 = 0x3B04;
@@ -13,7 +15,7 @@ const MOB_ID: u16 = 0x4401;
 const ESSENCE_MOB_ID: u16 = 0x2701;
 
 /// A GUID as stored: its first three fields little-endian.
-const fn auid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
+pub(super) const fn auid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
     let (a, b, c) = (a.to_le_bytes(), b.to_le_bytes(), c.to_le_bytes());
     [
         a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6],
@@ -22,7 +24,7 @@ const fn auid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
 }
 
 /// The class of an object of the object model.
-const fn class(n: u8) -> ClassId {
+pub(super) const fn class(n: u8) -> ClassId {
     auid(
         0x0D01_0101,
         0x0101,
@@ -75,7 +77,7 @@ const TIMELINE_SLOT: u8 = 0x3B;
 const PCM_DESCRIPTOR: u8 = 0x48;
 
 const ISO: [u8; 8] = [0x06, 0x0E, 0x2B, 0x34, 0x04, 0x01, 0x01, 0x01];
-const SOUND: [u8; 16] = auid(0x0103_0202, 0x0200, 0x0000, ISO);
+pub(super) const SOUND: [u8; 16] = auid(0x0103_0202, 0x0200, 0x0000, ISO);
 const TIME_CODE: [u8; 16] = auid(0x0103_0201, 0x0100, 0x0000, ISO);
 const TOP_LEVEL: [u8; 16] = auid(
     0x0D01_0102,
@@ -141,16 +143,17 @@ fn rational(numerator: u32) -> Vec<u8> {
     [numerator.to_le_bytes(), 1u32.to_le_bytes()].concat()
 }
 
-fn data_definition(object: Object, definition: [u8; 16]) -> Object {
+/// `object` with a reference to a data definition in its property `pid`.
+pub(super) fn data_definition(object: Object, definition: [u8; 16], pid: u16) -> Object {
     object.with(
-        0x0201,
+        pid,
         // Table 0: Header / Dictionary / DataDefinitions.
         Value::Weak(0, IDENTIFICATION, definition.to_vec()),
     )
 }
 
-fn component(kind: u8, definition: [u8; 16], length: u64) -> Object {
-    data_definition(Object::new(class(kind)), definition)
+pub(super) fn component(kind: u8, definition: [u8; 16], length: u64) -> Object {
+    data_definition(Object::new(class(kind)), definition, 0x0201)
         .data(0x0202, (length as i64).to_le_bytes())
 }
 
@@ -201,6 +204,8 @@ pub(super) struct Session {
     pub bits: u32,
     /// The names of the audio tracks.
     pub tracks: Vec<String>,
+    /// Each track's volume and pan, where they are stated.
+    pub mixes: Vec<Option<Mix>>,
     pub clips: Vec<Essence>,
     pub composition: [u8; 32],
     /// Identifiers of this writing of the file.
@@ -234,7 +239,11 @@ fn composition(session: &Session) -> Object {
         }
         let sequence =
             component(SEQUENCE, SOUND, total).with(0x1001, Value::Vector("Components-1001", parts));
-        slots.push(slot(track as u32 + 1, name, rate, sequence));
+        let segment = match session.mixes.get(track).and_then(Option::as_ref) {
+            Some(setting) => mix::wrap(sequence, total, setting),
+            None => sequence,
+        };
+        slots.push(slot(track as u32 + 1, name, rate, segment));
     }
     let frames = (total * u64::from(TIMECODE_RATE)).div_ceil(u64::from(rate.max(1)));
     let timecode = component(TIMECODE, TIME_CODE, frames)
@@ -313,7 +322,7 @@ fn content(session: &Session) -> Object {
         )
 }
 
-fn dictionary() -> Object {
+fn dictionary(with_mix: bool) -> Object {
     let definitions = [
         (SOUND, "DataDef_Sound", "Sound data"),
         (TIME_CODE, "DataDef_Timecode", "Timecode data"),
@@ -325,10 +334,18 @@ fn dictionary() -> Object {
             .data(0x1B03, text(description));
         (id.to_vec(), object)
     });
-    Object::new(class(DICTIONARY_CLASS)).with(
+    let mut dictionary = Object::new(class(DICTIONARY_CLASS)).with(
         DATA_DEFINITIONS,
         Value::Set("DataDefinitions-2605", IDENTIFICATION, definitions.into()),
-    )
+    );
+    if with_mix {
+        dictionary.properties.extend(mix::definitions());
+    }
+    dictionary
+}
+
+fn has_mix(session: &Session) -> bool {
+    session.mixes.iter().any(Option::is_some)
 }
 
 /// The definition of InterchangeObject, the root of every class (its own parent), without its
@@ -347,8 +364,8 @@ fn root_class_definition() -> (Vec<u8>, Object) {
     (id.to_vec(), definition)
 }
 
-/// The root object: the meta dictionary (only classes of the specification are used)
-/// and the header.
+/// The root object: the meta dictionary (only classes of the specification are used) and the
+/// header.
 pub(super) fn root(session: &Session) -> Object {
     let identification = Object::new(class(IDENTIFICATION_CLASS))
         .data(0x3C01, text("Pro Wave"))
@@ -366,7 +383,7 @@ pub(super) fn root(session: &Session) -> Object {
         )
         .with(
             DICTIONARY,
-            Value::Strong("Dictionary-3b04", Box::new(dictionary())),
+            Value::Strong("Dictionary-3b04", Box::new(dictionary(has_mix(session)))),
         )
         // Version 1.1 of the specification, object model 1.
         .data(0x3B05, [1, 1])
@@ -387,12 +404,21 @@ pub(super) fn root(session: &Session) -> Object {
 }
 
 /// The `referenced properties` stream: the property paths weak references point into.
-pub(super) fn referenced_properties() -> Vec<u8> {
-    // Table 0 holds the data definitions, table 1 the classes of the meta dictionary. Each
-    // path goes from the root and ends with a zero.
-    let ids = [HEADER, DICTIONARY, DATA_DEFINITIONS, 0, 1, 3, 0];
+pub(super) fn referenced_properties(session: &Session) -> Vec<u8> {
+    // Table 0 holds the data definitions, table 1 the classes of the meta dictionary.
+    let mut paths = vec![[HEADER, DICTIONARY, DATA_DEFINITIONS].to_vec(), vec![1, 3]];
+    if has_mix(session) {
+        for set in [mix::OPERATION_DEFINITIONS, mix::INTERPOLATION_DEFINITIONS] {
+            paths.push(vec![HEADER, DICTIONARY, set]);
+        }
+    }
+    // Each path goes from the root and ends with a zero.
+    let ids: Vec<u16> = paths
+        .iter()
+        .flat_map(|path| path.iter().copied().chain([0]))
+        .collect();
     let mut out = vec![0x4C];
-    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&(paths.len() as u16).to_le_bytes());
     out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
     out.extend(ids.iter().flat_map(|n| n.to_le_bytes()));
     out

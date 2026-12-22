@@ -1962,7 +1962,7 @@ Q-Sampler = Q-Sampler
 Pad {} = Pad {}
 Exporting AAF = Ine-export ang AAF
 Project as AAF File = Proyekto bilang AAF File
-Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R. = Mga audio track lang. Ang bawat region ay nagiging clip na nakapaloob ang sarili nitong gain, mga fade at loop; hindi kasama ang volume, pan at mga plug-in. Ang stereo track ay nagiging dalawang mono track, .L at .R.
+Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R. = Mga audio track lang. Ang bawat region ay nagiging clip na nakapaloob ang sarili nitong gain, mga fade at loop; hindi kasama ang mga plug-in at send. Ang stereo track ay nagiging dalawang mono track, .L at .R.
 exported {} regions to {} = {} region ang na-export sa {}
 Exporting ADM BWF = Ine-export ang ADM BWF
 Project as ADM BWF = Proyekto bilang ADM BWF
@@ -2593,3 +2593,4 @@ MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, 
 ffmpeg could not encode the file = Hindi na-encode ng ffmpeg ang file
 Encoding = Encoding
 Bit Rate = Bit Rate
+Include volume and pan = Isama ang volume at pan

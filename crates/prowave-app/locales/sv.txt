@@ -1962,7 +1962,7 @@ Q-Sampler = Q-Sampler
 Pad {} = Pad {}
 Exporting AAF = Exporterar AAF
 Project as AAF File = Projekt som AAF-fil
-Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R. = Endast ljudspår. Varje region blir ett klipp med sin egen gain, toningar och loopar inräknade; volym, panorering och plugin-program följer inte med. Ett stereospår blir två monospår, .L och .R.
+Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R. = Endast ljudspår. Varje region blir ett klipp med sin egen gain, toningar och loopar inräknade; plugin-program och sends följer inte med. Ett stereospår blir två monospår, .L och .R.
 exported {} regions to {} = {} regioner exporterade till {}
 Exporting ADM BWF = Exporterar ADM BWF
 Project as ADM BWF = Projekt som ADM BWF
@@ -2593,3 +2593,4 @@ MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, 
 ffmpeg could not encode the file = ffmpeg kunde inte koda filen
 Encoding = Kodning
 Bit Rate = Bithastighet
+Include volume and pan = Ta med volym och panorering

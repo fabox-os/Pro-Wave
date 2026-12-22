@@ -8,6 +8,7 @@
 //! `mix.wav` is the reference: the other audio files hold the same mix.
 use crate::bounce_output::{FileKind, Output};
 use crate::model::{AudioRegion, Project, Region, TrackKind};
+use prowave_engine::{AutoPoint, AutoTarget};
 use prowave_export::{Dither, Normalize, Resolution};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -63,6 +64,12 @@ fn audio_song(p: &Project, dir: &std::path::Path) -> Project {
             p.tracks[track].regions.push(r);
         }
     }
+    // A fader and a knob to state, and a fade by automation: 0 to -20 dB over three bars.
+    p.tracks[0].volume_db = -3.0;
+    p.tracks[0].pan = 0.5;
+    p.tracks[1].pan = -0.5;
+    let lane = p.tracks[1].auto.lane_mut(AutoTarget::Volume);
+    lane.extend([AutoPoint::new(0.0, 0.0), AutoPoint::new(12.0, -20.0)]);
     p
 }
 

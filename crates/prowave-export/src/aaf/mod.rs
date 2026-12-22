@@ -3,17 +3,20 @@
 //!
 //! The layout follows the AAF Object Specification and Stored Format Specification: one
 //! composition mob with a slot for each track and a timecode slot, a master mob and a source mob
-//! for each clip, mono PCM essence. There is no volume, pan or effect information. Only classes of
-//! the specification are used, and the meta dictionary defines just the root one.
+//! for each clip, mono PCM essence. A track can state its volume and pan ([`Writer::set_mix`]);
+//! there is no effect information. Only classes of the specification are used, and the meta
+//! dictionary defines just the root one.
 //!
 //! Clips are written as they are added, so only one is held in memory at a time.
 mod cfb;
+mod mix;
 mod model;
 mod object;
 
 use crate::dither::Dither;
 use crate::pcm::{Encoder, Resolution};
 use cfb::{Compound, ROOT};
+pub use mix::{Level, Mix, MAX_POINTS};
 use model::{Essence, Session, Stamp};
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
@@ -84,6 +87,7 @@ impl Writer {
                 sample_rate,
                 bits: resolution.bits(),
                 tracks: Vec::new(),
+                mixes: Vec::new(),
                 clips: Vec::new(),
                 composition: model::mob_id(unique()),
                 product: unique(),
@@ -101,8 +105,18 @@ impl Writer {
             return Err(io::Error::other("too many tracks for an AAF file"));
         }
         self.session.tracks.push(short(name));
+        self.session.mixes.push(None);
         self.ends.push(0);
         Ok(self.ends.len() - 1)
+    }
+
+    /// The volume and pan of `track`. Values out of range are brought into it.
+    pub fn set_mix(&mut self, track: usize, mix: Mix) -> io::Result<()> {
+        let Some(slot) = self.session.mixes.get_mut(track) else {
+            return Err(io::Error::other("there is no such track"));
+        };
+        *slot = Some(mix.checked());
+        Ok(())
     }
 
     /// A mono clip on `track` from frame `start`. Clips of a track are added in order and do
@@ -164,7 +178,7 @@ impl Writer {
         };
         let root = model::root(&self.session);
         object::write(&mut file, ROOT, root)?;
-        let table = file.place(&model::referenced_properties())?;
+        let table = file.place(&model::referenced_properties(&self.session))?;
         file.stream(ROOT, "referenced properties", table)?;
         let mut out = file.finish(model::FILE_CLASS)?;
         out.flush()?;
@@ -231,11 +245,34 @@ mod tests {
         assert_eq!(&bytes[root..root + 6], &[b'R', 0, b'o', 0, b'o', 0]);
         assert!(!dir.path().join("a.aaf.part").exists());
         // LibAAF refuses a file whose meta dictionary has no class definition.
-        let name: Vec<u8> = "InterchangeObject"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        assert!(bytes.windows(name.len()).any(|w| w == name));
+        assert!(holds(&bytes, "InterchangeObject"));
+        assert!(!holds(&bytes, "LinearInterp"));
+    }
+
+    fn holds(bytes: &[u8], text: &str) -> bool {
+        let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.windows(text.len()).any(|w| w == text)
+    }
+
+    #[test]
+    fn a_mixed_track_defines_the_operations_it_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.aaf");
+        let mut writer = Writer::create(&path, "Song", 48_000, Resolution::Int24).unwrap();
+        let track = writer.add_track("Voice").unwrap();
+        writer.add_clip(track, "one", 0, &[0.5; 100]).unwrap();
+        let mix = |gain| Mix {
+            gain,
+            pan: Level::Fixed(0.5),
+        };
+        let ramp = Level::Moving(vec![(0, 1.0), (100, 0.0)]);
+        assert!(writer.set_mix(track + 1, mix(Level::Fixed(1.0))).is_err());
+        writer.set_mix(track, mix(ramp)).unwrap();
+        writer.finish().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        for name in ["MonoAudioGain", "MonoAudioPan", "LinearInterp"] {
+            assert!(holds(&bytes, name), "{name}");
+        }
     }
 
     #[test]

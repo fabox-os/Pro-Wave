@@ -1962,7 +1962,7 @@ Q-Sampler = Q-Sampler
 Pad {} = Pad {}
 Exporting AAF = Mengekspor AAF
 Project as AAF File = Proyek sebagai File AAF
-Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R. = Hanya trek audio. Setiap region menjadi klip dengan gain, fade, dan loop-nya sudah tertanam; volume, pan, dan plug-in tidak disertakan. Trek stereo menjadi dua trek mono, .L dan .R.
+Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R. = Hanya trek audio. Setiap region menjadi klip dengan gain, fade, dan loop-nya sudah tertanam; plug-in dan send tidak disertakan. Trek stereo menjadi dua trek mono, .L dan .R.
 exported {} regions to {} = {} region diekspor ke {}
 Exporting ADM BWF = Mengekspor ADM BWF
 Project as ADM BWF = Proyek sebagai ADM BWF
@@ -2593,3 +2593,4 @@ MP3 and M4A files need the ffmpeg program, which was not found. Install FFmpeg, 
 ffmpeg could not encode the file = ffmpeg tidak dapat mengenkode file
 Encoding = Pengodean
 Bit Rate = Laju Bit
+Include volume and pan = Sertakan volume dan pan

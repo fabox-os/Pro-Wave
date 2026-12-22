@@ -290,7 +290,7 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
 
 /// What is added to a lane's value: the VCA's level on a fader lane, and the offset of a Trim
 /// pass.
-fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
+pub(crate) fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
     let trim = crate::trim::offset(&p.tracks[i], target).map_or(0.0, |(offset, _)| offset);
     let vca = match target {
         AutoTarget::Volume => p.vca_of(i).map_or(0.0, |v| v.volume_db),

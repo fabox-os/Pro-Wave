@@ -21,6 +21,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 extern crate prowave_wasm as rfd;
 
 mod aaf_export;
+mod aaf_mix;
 mod about;
 mod adm_export;
 mod alternatives;
