@@ -9,6 +9,9 @@
 use crate::file_commands::FileCmd;
 use egui::Key;
 
+#[cfg(any(target_os = "macos", test))]
+mod report;
+
 /// What a menu-list entry becomes in the system menu bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -115,6 +118,8 @@ mod mac {
         labels: Vec<(&'static str, Label)>,
         /// The language the labels are in.
         lang: Lang,
+        /// The check CI runs on the installed menu bar, when asked for (`report`).
+        report: Option<super::report::Report>,
     }
 
     /// A menu-bar item whose text follows the interface language.
@@ -338,6 +343,7 @@ mod mac {
                 recent_shown: vec![PathBuf::from("\0")],
                 labels,
                 lang: i18n::current(),
+                report: super::report::Report::from_env(),
             };
             native.refresh_recent(&[]);
             native
@@ -418,6 +424,9 @@ mod mac {
             }
             let paths = s.recent.paths().to_vec();
             self.refresh_recent(&paths);
+            if let Some(report) = &mut self.report {
+                report.frame(ctx, s);
+            }
         }
     }
 }
