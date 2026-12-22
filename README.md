@@ -158,6 +158,7 @@ not a Rust tier-1 target; a report from a build there is welcome.
 | [`crates/prowave-engine`](crates/prowave-engine) | Real-time audio engine: transport, tempo map, synth, mixer, disk streaming, cpal output |
 | [`crates/prowave-app`](crates/prowave-app) | The desktop app (egui): every view and editor |
 | [`crates/prowave-project`](crates/prowave-project) | The `.prowave` project file format |
+| [`crates/prowave-instruments`](crates/prowave-instruments) | Software instruments (ES2, Vintage B3 and Clav, Retro Synth, Sculpture, Alchemy, Ultrabeat, Studio Strings and Horns): pure DSP, no UI, builds for wasm32 |
 | [`crates/prowave-hydrogen-import`](crates/prowave-hydrogen-import) | Hydrogen `.h2song` session reading: kit, instruments, patterns and sequence |
 | [`crates/prowave-exs`](crates/prowave-exs) | EXS24 `.exs` sampler instrument reading: zones, groups, samples, loops and round-robin |
 | [`crates/prowave-sfz`](crates/prowave-sfz) | SFZ sampler instrument reading: regions, groups, sample paths and loops |

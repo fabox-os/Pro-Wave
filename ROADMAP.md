@@ -391,7 +391,7 @@ limitations at the end of the section). Still open, in the order the work would 
 - **0.3.1:** the Audio FX plug-in menu scrolls and keeps open on a click in its search field (issue #163),
   VST3 bundles whose library has another name are found on Linux, the Library names only the
   instruments a track plays (issue #167), Reverse Region works (issue #171).
-  Not done from #167: a Vintage B3 panel and Sampler content for the Library.
+  Not done from #167: Sampler content for the Library (the Vintage B3 and its panel came on 2026-12-22).
 - **0.3.2:** Italian (18 languages), recordings that came out empty because of an absurd reported
   input delay, downloaded Hydrogen `.h2drumkit` kits can be chosen. Not tried on real input
   hardware here: if a take is still empty, the message names the input and its frame count.
@@ -644,16 +644,16 @@ test of all the features above on Windows and macOS.
 - [ ] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim
 - [ ] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip
 - [ ] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls)
-- [ ] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise
-- [ ] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-11-23, #167: the Library no longer names a B3 it does not create; the panel is still to do)
-- [ ] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI
+- [~] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise (2026-12-22: the synth is done, with its window and saved with the project. The preset requirement cannot be met: Apple's presets are not available to this project and must not be copied, and the parameters are Pro Wave's own, so no Logic preset loads or matches)
+- [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. The Library patches of these names still play synth sounds instead of loading them)
+- [x] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI (2026-12-22)
 - **DoD:** Load Sampler instrument, play with MIDI, patch saving
 
 ### Phase 6: Instruments - Part 2 & FX Suite (Weeks 41-50)
-- [ ] Sculpture: physical modeling (string model with Object, Material, Pick, etc.)
-- [ ] Alchemy-Lite: 2 sources (VA + Sampler), Morph pad, MSEG, Arp, Granular basic (for v1.0)
-- [ ] Ultrabeat: 25 voices drum synth, built-in step sequencer
-- [ ] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity)
+- [x] Sculpture: physical modeling (string model with Object, Material, Pick, etc.) (2026-12-22)
+- [x] Alchemy-Lite: 2 sources (VA + Sampler), Morph pad, MSEG, Arp, Granular basic (for v1.0) (2026-12-22: the sampler source plays one sample, loaded from a file or built in)
+- [x] Ultrabeat: 25 voices drum synth, built-in step sequencer (2026-12-22: one pattern of up to 32 steps per track, synthesized voices only)
+- [x] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity) (2026-12-22: the ensembles are synthesized, not sampled; the articulation of a note cannot yet be edited in the Piano Roll)
 - [x] Guitar and bass amp emulation (tester request, 2026-10-30; done 2026-11-03): *Amp Designer* in the Audio FX slots. Five amplifier models (Clean Combo, Tweed, British Crunch, Plexi Lead, Bass Amp), four valve stages with asymmetric soft clipping at twice the sample rate, a tone stack (Gain, Bass, Mid, Treble, Presence, Master), three speaker cabinets (1x12 Combo, 4x12 British, 4x10 Bass) or none, and a microphone position from the edge of the cone to its centre. Every setting is automatable; a *Guitar Amp* set of Library patches loads it. Pending: a pedal board, impulse-response cabinets, and listening on real guitar recordings.
 - [~] FX full suite: Space Designer (convolution reverb: window, six built-in IRs, envelopes, filter, length and master-bus use done 2026-11-09; loading the user's own IR files not done), Multi-Band Compressor (done 2026-11-09), ChromaVerb (14 models), Delay Designer (visual tap editor, 26 taps, pitch/filter per tap), Tape Delay, Echo, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Overdrive, Pedalboard (35 pedals), Amp Designer (amps + cabs + mics), Match EQ, Multipressor, Exciter, SubBass, Voice Transformer, etc.
 - [x] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS (done: Mix > Mastering, measured with Pro Wave's own BS.1770 meter instead of the `ebur128` crate)
