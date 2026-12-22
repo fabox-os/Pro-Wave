@@ -475,6 +475,7 @@ fn midi_regions(p: &Project, strip: &logic::Track, tpq: u32, unread: &mut Unread
                 params: RegionParams::default(),
                 generated: None,
                 aria: None,
+                auto: Default::default(),
             }
         })
         .collect()
@@ -536,6 +537,7 @@ fn audio_region_of(
         params: RegionParams::default(),
         generated: None,
         aria: None,
+        auto: Default::default(),
     }
 }
 

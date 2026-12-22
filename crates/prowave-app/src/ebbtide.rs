@@ -124,6 +124,7 @@ mod tests {
                 params: Default::default(),
                 generated: None,
                 aria: None,
+                auto: Default::default(),
             });
         }
         p.add_empty_region(1, 1.0).unwrap();

@@ -698,6 +698,7 @@ pub fn import(p: &mut Project, file: &MidiFile) -> usize {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         made += 1;
     }
@@ -1447,6 +1448,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         let out = write(&export(&q, None));
         let again = parse(&out).expect("the exported file reads");

@@ -114,6 +114,8 @@ pub struct Region {
     pub generated: Option<Generated>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<crate::aria_voice::AriaPart>,
+    /// Automation kept in the region.
+    pub auto: crate::region_automation::RegionAuto,
 }
 
 /// What makes the notes of a Pattern or Drummer region (see `pattern.rs`).
@@ -1196,6 +1198,7 @@ impl Project {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1914,6 +1917,7 @@ impl Project {
             params: RegionParams::default(),
             generated: Some(Generated::new(source)),
             aria: None,
+            auto: Default::default(),
         });
         let ri = track.regions.len() - 1;
         self.regenerate(ti, ri);
@@ -1938,6 +1942,7 @@ impl Project {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         self.song_rev += 1;
         Some(track.regions.len() - 1)
@@ -1964,6 +1969,7 @@ impl Project {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         let ri = track.regions.len() - 1;
         self.song_rev += 1;
@@ -2916,6 +2922,7 @@ mod tests {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: Some(test_audio()),
                 params: RegionParams::default(),
             });

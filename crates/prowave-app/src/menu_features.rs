@@ -36,7 +36,13 @@ impl Feature {
 }
 
 /// Every module with menu entries of its own.
-pub(crate) const FEATURES: &[&Feature] = &[&crate::lookalike::FEATURE];
+pub(crate) const FEATURES: &[&Feature] = &[
+    &crate::lookalike::FEATURE,
+    &crate::automation_lanes::FEATURE,
+    &crate::automation_menu::FEATURE,
+    &crate::mix_group::FEATURE,
+    &crate::pre_fader::FEATURE,
+];
 
 /// The module that runs `label`.
 pub(crate) fn of(label: &str) -> Option<&'static Feature> {

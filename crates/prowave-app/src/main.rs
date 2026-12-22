@@ -11,6 +11,8 @@ mod aria_voice;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
+mod automation_lanes;
+mod automation_menu;
 mod bench;
 mod bounce;
 mod capstone_ui;
@@ -63,6 +65,7 @@ mod midi_fx;
 mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
+mod mix_group;
 mod mixer;
 mod model;
 mod mooring;
@@ -80,11 +83,13 @@ mod plugin_picker;
 mod plugin_ui_prefs;
 mod plugins;
 mod plumbline_ui;
+mod pre_fader;
 mod project_io;
 mod project_settings;
 mod recent_files;
 mod recorder;
 mod redraw;
+mod region_automation;
 mod region_edit;
 mod rex_import;
 mod ripplegrid;
@@ -300,6 +305,10 @@ pub struct UiState {
     pub can_redo: bool,
     /// Mix > Edit Groups… window is open.
     pub show_groups: bool,
+    /// Mix > Pre-Fader Metering.
+    pub pre_fader_metering: bool,
+    /// Track or region automation drawn over the tracks.
+    pub auto_lanes: automation_lanes::LaneView,
     /// Musical Typing: the computer keyboard as a MIDI keyboard (Window > Show Musical Typing).
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
@@ -422,6 +431,8 @@ impl UiState {
             can_undo: false,
             can_redo: false,
             show_groups: false,
+            auto_lanes: Default::default(),
+            pre_fader_metering: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
@@ -992,6 +1003,7 @@ impl App {
             folder: None,
             generated: None,
             aria: None,
+            auto: Default::default(),
             audio: Some(audio),
             params: crate::model::RegionParams::default(),
         });
@@ -1103,6 +1115,7 @@ mod file_name_tests {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
             });
@@ -1510,6 +1523,9 @@ impl eframe::App for App {
             },
             None => mixer::Meters::default(),
         };
+        if let Some(sync) = self.sync.as_mut() {
+            pre_fader::fill(&mut meters, sync, &self.ui);
+        }
         self.ui
             .audio_rec
             .show_levels(&self.project, &mut meters.tracks);

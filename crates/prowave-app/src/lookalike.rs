@@ -192,6 +192,7 @@ mod tests {
             params: crate::model::RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         }
     }
 

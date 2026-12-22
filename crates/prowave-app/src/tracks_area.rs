@@ -3889,6 +3889,24 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     if moved {
         p.song_rev += 1;
     }
+    // Track or region automation over the tracks (View > Show Track/Region Automation).
+    if s.auto_lanes.shown.is_some() {
+        let bands: Vec<(usize, Rect)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, &(_, h))| h > 0.0)
+            .map(|(i, &(top, h))| {
+                let y = lanes.top() + top - scroll_y;
+                let bottom = y + h - take_rows_height(&p.tracks[i]) - 1.0;
+                let head = y + 1.0 + 14.0f32.min(h * 0.4);
+                (
+                    i,
+                    Rect::from_min_max(pos2(lanes.left(), head), pos2(lanes.right(), bottom)),
+                )
+            })
+            .collect();
+        crate::automation_lanes::show(ui, p, &mut s.auto_lanes, lanes, &bands, &x_of, &beat_of);
+    }
 
     if marker_h > 0.0 {
         let top = ruler_y + RULER_H;
@@ -4775,6 +4793,7 @@ mod flex_marker_tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         p.tracks.push(track);
         p

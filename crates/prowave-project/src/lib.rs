@@ -135,6 +135,21 @@ pub struct RegionDoc {
     pub flex: Option<FlexDoc>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<AriaDoc>,
+    /// Automation kept in the region (older files have none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<RegionLaneDoc>,
+}
+
+/// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
+/// `param` name the effect's setting) or "send" (then `slot` is the send).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct RegionLaneDoc {
+    pub lane: String,
+    pub slot: u8,
+    pub param: u8,
+    /// Points as [beat from the region's start, value, curve].
+    pub points: Vec<[f64; 3]>,
 }
 
 /// The words and the voice of a region of an Aria track (the sound is made again from them

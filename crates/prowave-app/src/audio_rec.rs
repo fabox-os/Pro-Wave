@@ -435,6 +435,7 @@ impl AudioRecorder {
                         folder: None,
                         generated: None,
                         aria: None,
+                        auto: Default::default(),
                         audio: None,
                         params: RegionParams::default(),
                     });
@@ -705,6 +706,7 @@ mod tests {
             folder: None,
             generated: None,
             aria: None,
+            auto: Default::default(),
             audio: None,
             params: RegionParams::default(),
         });
@@ -736,6 +738,7 @@ mod tests {
             folder: None,
             generated: None,
             aria: None,
+            auto: Default::default(),
             audio: None,
             params: RegionParams::default(),
         });

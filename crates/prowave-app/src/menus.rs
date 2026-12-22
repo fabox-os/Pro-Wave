@@ -46,9 +46,26 @@ const FILE: &[&str] = &[
     "Project Alternatives…",
 ];
 
+/// Mix > Create Automation and View > Create Track Automation open the same entries.
+const BORDER_POINTS: &[&str] = &[
+    "Create 1 Automation Point at Region Borders",
+    "Create 2 Automation Points at Region Borders",
+];
+
 /// Entries that open a submenu (▸), as in Logic, and what is in each. "Open Recent" is filled
 /// with the remembered projects instead.
 const SUBMENUS: &[(&str, &[&str])] = &[
+    ("Create Automation", BORDER_POINTS),
+    ("Create Track Automation", BORDER_POINTS),
+    (
+        "Convert Automation",
+        &[
+            "Convert Visible Track Automation to Region Automation",
+            "Convert Visible Region Automation to Track Automation",
+            "Convert All Track Automation to Region Automation",
+            "Convert All Region Automation to Track Automation",
+        ],
+    ),
     ("Revert to", &["Revert to Saved"]),
     (
         "Alternatives",
@@ -1428,7 +1445,9 @@ mod tests {
                             s.tidegauge.open,
                             s.chartroom.open,
                             s.skimmer.open,
-                            s.crest.open
+                            s.crest.open,
+                            s.auto_lanes.shown,
+                            s.pre_fader_metering
                         )
                     )
                 ),

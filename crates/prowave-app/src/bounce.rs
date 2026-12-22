@@ -806,6 +806,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         }
     }
 

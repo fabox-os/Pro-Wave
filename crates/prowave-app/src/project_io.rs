@@ -399,7 +399,7 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
 const MAX_FX_LANES: usize = prowave_engine::MAX_INSERTS * prowave_engine::MAX_FX_PARAMS;
 
 /// Points as the file keeps them: [beat, value, curve].
-fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
+pub(crate) fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
     points
         .iter()
         .map(|p| [p.beat, f64::from(p.value), f64::from(p.curve)])
@@ -408,7 +408,7 @@ fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
 
 /// The points of a lane from a file: only finite ones, values and bends in range, in order of
 /// beat, one at each beat, and no more than a lane keeps.
-fn points_from_doc(
+pub(crate) fn points_from_doc(
     target: crate::model::AutoTarget,
     doc: &[[f64; 3]],
 ) -> Vec<crate::model::AutoPoint> {
@@ -637,6 +637,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                         }
                     }),
                     aria: r.aria.as_ref().map(aria_to_doc),
+                    automation: r.auto.to_doc(),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
                     audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
                     mute: r.params.mute,
@@ -909,6 +910,7 @@ pub fn from_doc_by(
                 folder: None,
                 generated: generated_from_doc(r),
                 aria: r.aria.as_ref().map(aria_from_doc),
+                auto: crate::region_automation::RegionAuto::from_doc(&r.automation),
                 audio,
                 params: RegionParams {
                     mute: r.mute,
@@ -1844,6 +1846,7 @@ pub(crate) mod tests {
             controls: Vec::new(),
             folder: None,
             audio: None,
+            auto: Default::default(),
             params: RegionParams::default(),
             generated: None,
             aria: Some(AriaPart {
