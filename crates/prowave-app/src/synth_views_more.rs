@@ -114,68 +114,86 @@ pub(crate) fn ultrabeat_view(ui: &mut Ui, s: &mut SynthUse, beat: Option<f64>) {
             (beat.max(0.0) / ultrabeat::RATE_BEATS[rate]) as usize % length
         });
     ui.horizontal_top(|ui| {
-        panel(ui, tr("Voices and Steps"), |ui| {
-            ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
-            for (v, drum) in ultrabeat::KIT.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.allocate_ui(vec2(100.0, 14.0), |ui| {
-                        ui.set_min_width(100.0);
-                        let name = format!("{:>2} {}", v + 1, drum.name);
-                        let text = egui::RichText::new(name).size(10.0);
-                        if ui.selectable_label(v == voice, text).clicked() {
-                            voice = v;
-                        }
-                    });
-                    for step in 0..length {
-                        let at = ultrabeat::step_param(v, step);
-                        let clicked = w::step(
-                            ui,
-                            vec2(16.0, 14.0),
-                            s.get(at),
-                            step % 4 == 0,
-                            playing == Some(step),
-                        );
-                        if clicked {
-                            let on = s.get(at) >= 1.0;
-                            s.set(at, if on { 0.0 } else { 100.0 });
-                            voice = v;
-                        }
-                    }
-                });
-            }
-        });
+        voice = step_grid(ui, s, voice, length, playing);
+        voice_editor(ui, s, voice, length);
     });
     ui.data_mut(|d| d.insert_temp(id, voice));
+}
+
+/// Every voice and its steps. Returns the voice to edit.
+fn step_grid(
+    ui: &mut Ui,
+    s: &mut SynthUse,
+    mut voice: usize,
+    length: usize,
+    playing: Option<usize>,
+) -> usize {
+    panel(ui, tr("Voices and Steps"), |ui| {
+        ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
+        for (v, drum) in ultrabeat::KIT.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.allocate_ui(vec2(100.0, 14.0), |ui| {
+                    ui.set_min_width(100.0);
+                    let name = format!("{:>2} {}", v + 1, drum.name);
+                    let text = egui::RichText::new(name).size(10.0);
+                    if ui.selectable_label(v == voice, text).clicked() {
+                        voice = v;
+                    }
+                });
+                for step in 0..length {
+                    let at = ultrabeat::step_param(v, step);
+                    let beat = step % 4 == 0;
+                    let now = playing == Some(step);
+                    if w::step(ui, vec2(13.0, 14.0), s.get(at), beat, now) {
+                        let on = s.get(at) >= 1.0;
+                        s.set(at, if on { 0.0 } else { 100.0 });
+                        voice = v;
+                    }
+                }
+            });
+        }
+    });
+    voice
+}
+
+/// The sound of one voice and the velocity of each of its steps.
+fn voice_editor(ui: &mut Ui, s: &mut SynthUse, voice: usize, length: usize) {
+    const PER_ROW: usize = 5;
     let title = trf("Voice {}: {}", &[&(voice + 1), &ultrabeat::KIT[voice].name]);
     panel(ui, &title, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(tr("Step Velocity:"));
-            for step in 0..length {
-                let at = ultrabeat::step_param(voice, step);
-                let mut v = s.get(at);
-                let drag = egui::DragValue::new(&mut v).range(0.0..=127.0).speed(1.0);
-                if ui.add(drag).changed() {
-                    s.set(at, v);
-                }
-            }
-        });
-        if ui.button(tr("Clear Pattern")).clicked() {
-            for v in 0..ultrabeat::VOICE_COUNT {
-                for step in 0..ultrabeat::STEPS {
-                    s.set(ultrabeat::step_param(v, step), 0.0);
-                }
-            }
-        }
-        for chunk in 0..2 {
+        for row in 0..ultrabeat::FIELDS.div_ceil(PER_ROW) {
             ui.horizontal_top(|ui| {
-                let half = ultrabeat::FIELDS.div_ceil(2);
-                let fields = chunk * half..((chunk + 1) * half).min(ultrabeat::FIELDS);
+                let fields = row * PER_ROW..((row + 1) * PER_ROW).min(ultrabeat::FIELDS);
                 for field in fields {
                     ui.push_id((voice, field), |ui| {
                         crate::synth_views::control(ui, s, ultrabeat::voice_param(voice, field));
                     });
                 }
             });
+        }
+        ui.label(tr("Step Velocity:"));
+        for row in 0..length.div_ceil(8) {
+            ui.horizontal(|ui| {
+                for step in row * 8..((row + 1) * 8).min(length) {
+                    let at = ultrabeat::step_param(voice, step);
+                    let mut v = s.get(at);
+                    let drag = egui::DragValue::new(&mut v)
+                        .range(0.0..=127.0)
+                        .speed(1.0)
+                        .max_decimals(0);
+                    ui.add(egui::Label::new(egui::RichText::new(format!("{}", step + 1)).weak()));
+                    if ui.add(drag).changed() {
+                        s.set(at, v);
+                    }
+                }
+            });
+        }
+        if ui.button(tr("Clear Pattern")).clicked() {
+            for v in 0..ultrabeat::VOICE_COUNT {
+                for step in 0..ultrabeat::STEPS {
+                    s.set(ultrabeat::step_param(v, step), 0.0);
+                }
+            }
         }
     });
 }

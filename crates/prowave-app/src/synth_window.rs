@@ -123,7 +123,7 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
         egui::Window::new(title)
             .id(Id::unique(("instrument_window", ti)))
             .open(&mut open)
-            .default_size(most.min(egui::vec2(840.0, 640.0)))
+            .default_size(most.min(egui::vec2(1_040.0, 720.0)))
             .default_pos(egui::pos2(200.0, 60.0))
             .show(ctx, |ui| {
                 egui::ScrollArea::both().show(ui, |ui| content(ui, t, beat));

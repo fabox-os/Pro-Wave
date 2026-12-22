@@ -226,9 +226,11 @@ pub(crate) fn xy_pad(
     (x, y): (f32, f32),
 ) -> (Response, Option<(f32, f32)>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
+    // The dot stays inside the pad, so the ends of the range are a dot's radius in.
+    let area = rect.shrink(7.0);
     let next = resp.interact_pointer_pos().and_then(|p| {
-        let nx = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        let ny = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        let nx = ((p.x - area.left()) / area.width()).clamp(0.0, 1.0);
+        let ny = ((p.y - area.top()) / area.height()).clamp(0.0, 1.0);
         ((nx, ny) != (x, y)).then_some((nx, ny))
     });
     let (x, y) = next.unwrap_or((x, y));
@@ -252,8 +254,8 @@ pub(crate) fn xy_pad(
         g.text(at, align, name, FontId::proportional(10.0), TEXT);
     }
     let dot = pos2(
-        rect.left() + rect.width() * x,
-        rect.top() + rect.height() * y,
+        area.left() + area.width() * x,
+        area.top() + area.height() * y,
     );
     g.circle(dot, 6.0, ACCENT, (1.5, Color32::WHITE));
     (resp, next)

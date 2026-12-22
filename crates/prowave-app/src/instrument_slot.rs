@@ -79,7 +79,13 @@ pub fn label(t: &Track) -> Option<&'static str> {
 /// the track has one.
 pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
     let line = |i: Instrument| Item::checked(i.name(), current == i, i);
-    let mut items = vec![line(Instrument::None), Item::Separator];
+    let mut items = Vec::new();
+    if has_window(current) {
+        // First, where a long menu cannot hide it.
+        items.push(Item::action(Instrument::Window.name(), Instrument::Window));
+        items.push(Item::Separator);
+    }
+    items.extend([line(Instrument::None), Item::Separator]);
     items.extend(
         [
             Instrument::Synth,
@@ -94,10 +100,6 @@ pub fn items(current: Instrument) -> Vec<Item<Instrument>> {
     }
     items.push(Item::Separator);
     items.extend(Kind::ALL.map(Instrument::Plugin).map(line));
-    if has_window(current) {
-        items.push(Item::Separator);
-        items.push(Item::action(Instrument::Window.name(), Instrument::Window));
-    }
     items
 }
 

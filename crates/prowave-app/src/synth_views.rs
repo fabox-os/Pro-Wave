@@ -9,7 +9,9 @@ use prowave_instruments::{es2, organ, retro, sculpture, Kind, ParamKind, ParamSp
 use std::ops::Range;
 
 /// The widest a row of sections gets.
-const ROW_WIDTH: f32 = 800.0;
+const ROW_WIDTH: f32 = 1_000.0;
+/// The width of a list and its caption.
+const LIST_WIDTH: f32 = 112.0;
 
 /// The whole window's content. `beat` is the playhead while the song plays.
 pub(crate) fn show(ui: &mut Ui, s: &mut SynthUse, beat: Option<f64>) {
@@ -63,12 +65,13 @@ pub(crate) fn control(ui: &mut Ui, s: &mut SynthUse, index: usize) {
         ParamKind::Knob(_) | ParamKind::Log(_) | ParamKind::Int(_) => {
             w::knob(ui, name, spec, value)
         }
-        ParamKind::Choice(names) => labelled(ui, |ui| {
+        ParamKind::Choice(names) => labelled(ui, LIST_WIDTH, |ui| {
             caption(ui, name);
             let mut picked = value as usize;
             let shown = names.get(picked).map_or("", |n| tr(n));
             egui::ComboBox::from_id_salt(("synth-choice", index))
-                .width(w::KNOB_SIZE.x - 8.0)
+                .width(LIST_WIDTH - 8.0)
+                .truncate()
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (i, n) in names.iter().enumerate() {
@@ -77,7 +80,7 @@ pub(crate) fn control(ui: &mut Ui, s: &mut SynthUse, index: usize) {
                 });
             (picked != value as usize).then_some(picked as f32)
         }),
-        ParamKind::Toggle => labelled(ui, |ui| {
+        ParamKind::Toggle => labelled(ui, w::KNOB_SIZE.x, |ui| {
             caption(ui, name);
             let mut on = value >= 0.5;
             ui.checkbox(&mut on, "")
@@ -91,11 +94,20 @@ pub(crate) fn control(ui: &mut Ui, s: &mut SynthUse, index: usize) {
     }
 }
 
-/// A column as wide as a knob.
-fn labelled<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.allocate_ui(w::KNOB_SIZE, |ui| {
-        ui.set_min_size(w::KNOB_SIZE);
-        ui.set_max_width(w::KNOB_SIZE.x);
+/// The width a setting takes in its section.
+fn width_of(spec: &ParamSpec) -> f32 {
+    match spec.kind {
+        ParamKind::Choice(_) => LIST_WIDTH,
+        _ => w::KNOB_SIZE.x,
+    }
+}
+
+/// A column `width` wide and as high as a knob.
+fn labelled<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = egui::vec2(width, w::KNOB_SIZE.y);
+    ui.allocate_ui(size, |ui| {
+        ui.set_min_size(size);
+        ui.set_max_width(width);
         ui.vertical_centered(content).inner
     })
     .inner
@@ -136,11 +148,11 @@ pub(crate) fn sections(
             None => groups.push((spec.section, vec![i])),
         }
     }
-    let cell = w::KNOB_SIZE.x + ui.spacing().item_spacing.x;
+    let gap = ui.spacing().item_spacing.x;
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut used = ROW_WIDTH;
     for (g, (_, list)) in groups.iter().enumerate() {
-        let width = list.len() as f32 * cell + 22.0;
+        let width = list.iter().map(|&i| width_of(&specs[i]) + gap).sum::<f32>() + 22.0;
         match rows.last_mut() {
             Some(row) if used + width <= ROW_WIDTH => {
                 row.push(g);
@@ -230,10 +242,12 @@ pub(crate) fn number(ui: &mut Ui, s: &mut SynthUse, index: usize, speed: f64) {
         return;
     };
     let mut v = s.get(index);
+    // A setting that moves by ones or more is a whole number.
+    let decimals = if speed >= 0.1 && speed != 0.2 { 0 } else { 2 };
     let drag = egui::DragValue::new(&mut v)
         .range(spec.min..=spec.max)
         .speed(speed)
-        .max_decimals(2);
+        .max_decimals(decimals);
     if ui.add(drag).changed() {
         s.set(index, v);
     }
