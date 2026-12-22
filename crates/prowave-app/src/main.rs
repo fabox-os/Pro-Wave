@@ -47,6 +47,7 @@ mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
 mod drum_pad_ui;
+mod drummers;
 mod ebbtide;
 mod eddy;
 mod editor_pane;

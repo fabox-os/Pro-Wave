@@ -1301,6 +1301,8 @@ fn drummer_to_doc(d: &DrummerParams) -> DrummerDoc {
         fills: d.fills,
         parts: d.parts,
         seed: d.seed,
+        drummer: d.drummer,
+        follow: d.follow.clone(),
     }
 }
 
@@ -1340,6 +1342,8 @@ fn generated_from_doc(r: &RegionDoc) -> Option<Generated> {
             fills: d.fills,
             parts: d.parts,
             seed: d.seed,
+            drummer: d.drummer,
+            follow: d.follow.clone(),
         };
         p.tidy();
         Generated::new(Generator::Drummer(p))

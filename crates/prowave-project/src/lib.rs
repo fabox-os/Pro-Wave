@@ -346,6 +346,10 @@ pub struct DrummerDoc {
     /// The kit pieces that play, one bit each: kick, snare, hi-hat, toms, cymbals, percussion.
     pub parts: u8,
     pub seed: u32,
+    /// Who plays (0 or 1).
+    pub drummer: u8,
+    /// The name of the track whose rhythm the kick follows.
+    pub follow: Option<String>,
 }
 
 impl Default for DrummerDoc {
@@ -358,6 +362,8 @@ impl Default for DrummerDoc {
             fills: 30,
             parts: 63,
             seed: 1,
+            drummer: 0,
+            follow: None,
         }
     }
 }

@@ -1898,7 +1898,8 @@ impl Project {
     }
 
     /// What a generated region's notes are made for: a number that changes with the bars the
-    /// region covers (their lengths and signatures), and so with its length.
+    /// region covers (their lengths and signatures), and so with its length, and with the notes
+    /// a drummer follows.
     pub fn generated_key(&self, r: &Region) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         let mut mix = |word: u64| {
@@ -1907,6 +1908,11 @@ impl Project {
         for bar in self.region_bars(r) {
             mix(bar.beats.to_bits());
             mix(u64::from(bar.num) << 8 | u64::from(bar.den));
+        }
+        if let Some(Generator::Drummer(d)) = r.generated.as_ref().map(|g| &g.source) {
+            for beat in self.follow_onsets(r, d) {
+                mix(beat.to_bits());
+            }
         }
         hash
     }
@@ -1922,7 +1928,9 @@ impl Project {
         };
         let notes = match &generated.source {
             Generator::Pattern(p) => p.notes(self.region_len_beats(r)),
-            Generator::Drummer(d) => drummer_notes(d, &self.region_bars(r)),
+            Generator::Drummer(d) => {
+                drummer_notes(d, &self.region_bars(r), &self.follow_onsets(r, d))
+            }
         };
         let key = self.generated_key(r);
         let region = &mut self.tracks[ti].regions[ri];
