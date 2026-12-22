@@ -9,6 +9,7 @@ use crate::drag_feedback::{drag_feedback, pan_text, volume_text};
 use crate::i18n::{tr, trf};
 use crate::model::HeaderPart;
 use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::note_lines::draw_note_lines;
 use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{
@@ -519,8 +520,8 @@ fn row_layout(p: &Project, row_h: f32) -> Vec<(f32, f32)> {
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            // The tracks of a folded folder take no room (every loop below skips them).
-            let h = if p.hidden_by_fold(i) {
+            // Folded and hidden tracks take no room (every loop below skips them).
+            let h = if p.row_hidden(i) {
                 0.0
             } else {
                 (row_h * t.height).round().max(1.0) + take_rows_height(t)
@@ -2235,6 +2236,7 @@ fn take_rows_height(t: &Track) -> f32 {
         .filter(|f| f.open)
         .map(|f| f.takes.len() as f32 * TAKE_ROW_H)
         .fold(0.0, f32::max)
+        + crate::track_alternatives::lanes_height(t)
 }
 
 /// The triangle that opens and closes a take folder, at the left of its header.
@@ -2250,37 +2252,6 @@ fn take_row_rect(full: Rect, takes: usize, take: usize) -> Rect {
         pos2(full.left(), full.bottom() + 1.0 + k as f32 * TAKE_ROW_H),
         vec2(full.width(), TAKE_ROW_H - 2.0),
     )
-}
-
-/// Thin note lines (pitch up, time right) of `notes` in `inner`, clipped to `clip`.
-#[allow(clippy::too_many_arguments)]
-fn draw_note_lines<'a>(
-    g: &Painter,
-    inner: Rect,
-    left: f32,
-    beat_px: f32,
-    notes: impl Iterator<Item = &'a crate::model::Note>,
-    lo: f32,
-    hi: f32,
-    ink: Color32,
-) {
-    let step = (2.0f32).min((inner.height() - 4.0) / (hi - lo).max(1.0));
-    let mid = (lo + hi) / 2.0;
-    for n in notes {
-        let nx = left + n.start * beat_px;
-        if nx > inner.right() || nx + n.len * beat_px < inner.left() {
-            continue;
-        }
-        let ny = inner.center().y - (n.pitch as f32 - mid) * step;
-        let nr = Rect::from_min_max(
-            pos2(nx.max(inner.left()), ny - 0.75),
-            pos2(
-                (nx + (n.len * beat_px).max(2.0)).min(inner.right()),
-                ny + 0.75,
-            ),
-        );
-        g.rect_filled(nr, 0.0, ink);
-    }
 }
 
 /// The waveform of audio take `take` between the folder's beats `range`, inside `body`.
@@ -3636,6 +3607,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             continue;
         }
         let base_h = row_h - take_rows_height(&p.tracks[ti]);
+        crate::track_alternatives::show(ui, &g, p, ti, (lanes, y + row_h), &x_of);
         for ri in 0..p.tracks[ti].regions.len() {
             let start_beat = p.region_start_beats(&p.tracks[ti].regions[ri]);
             let len_beats = p.region_len_beats(&p.tracks[ti].regions[ri]);

@@ -4,7 +4,7 @@
 use crate::model::{
     Articulation, AudioBackup, Beaming, Enharmonic, Forced, Layout, Note, NoteScore, ProjectExtras,
     Region, RegionExtra, ScoreSign, SignKind, TrackAlternative, TrackExtra, DYNAMICS,
-    MAX_SCREENSET,
+    MAX_SCREENSET, MAX_TRACK_ALTERNATIVES,
 };
 use crate::project_audio::{PoolFile, MAX_FILES, MAX_GROUPS};
 use crate::score::page::ScoreSettings;
@@ -16,8 +16,7 @@ use prowave_project::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The most versions a track keeps and signs a region keeps.
-pub(crate) const MAX_TRACK_ALTERNATIVES: usize = 32;
+/// The most signs a region keeps.
 const MAX_SIGNS: usize = 512;
 /// The longest name or score text, in characters.
 const MAX_TEXT: usize = 200;

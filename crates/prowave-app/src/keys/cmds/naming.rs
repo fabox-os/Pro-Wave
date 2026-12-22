@@ -14,6 +14,8 @@ pub(crate) enum What {
     FindTrack,
     /// The time signature from the 1-based bar.
     Signature(u32),
+    /// The version of this track on show.
+    Alternative(usize),
 }
 
 /// The window while it is open.
@@ -65,6 +67,11 @@ pub(crate) fn apply(p: &mut Project, s: &mut UiState, naming: &Naming) {
             }
             None => s.status = Some(tr("Type a time signature such as 3/4").into()),
         },
+        What::Alternative(i) => {
+            if let Some(t) = p.tracks.get_mut(*i) {
+                t.extra.alternative_name = text;
+            }
+        }
     }
 }
 
@@ -103,6 +110,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         What::MarkerNumber => (tr("Go to Marker Number"), tr("OK")),
         What::FindTrack => (tr("Search and Select Track"), tr("OK")),
         What::Signature(_) => (tr("Time Signature"), tr("OK")),
+        What::Alternative(_) => (tr("Rename Track Alternative"), tr("Rename")),
     };
     match crate::prompts::name_window(ctx, "key-command", title, &mut naming.text, ok, None) {
         Some(Reply::Ok) => apply(p, s, &naming),

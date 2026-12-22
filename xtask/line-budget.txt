@@ -11,12 +11,12 @@
 831 crates/prowave-app/src/hornet_ui.rs
 1426 crates/prowave-app/src/inspector.rs
 1358 crates/prowave-app/src/logicx.rs
-2393 crates/prowave-app/src/main.rs
+2101 crates/prowave-app/src/main.rs
 1333 crates/prowave-app/src/menus.rs
 740 crates/prowave-app/src/midi_fx.rs
 613 crates/prowave-app/src/midi_out.rs
-2780 crates/prowave-app/src/mixer.rs
-2715 crates/prowave-app/src/model.rs
+2752 crates/prowave-app/src/mixer.rs
+2694 crates/prowave-app/src/model.rs
 737 crates/prowave-app/src/musical_typing.rs
 957 crates/prowave-app/src/pattern.rs
 1792 crates/prowave-app/src/piano_roll.rs
@@ -34,7 +34,7 @@
 1013 crates/prowave-app/src/step_editor.rs
 753 crates/prowave-app/src/tidemark.rs
 963 crates/prowave-app/src/track_icons.rs
-4405 crates/prowave-app/src/tracks_area.rs
+4377 crates/prowave-app/src/tracks_area.rs
 1117 crates/prowave-app/src/transport.rs
 1350 crates/prowave-app/src/updater.rs
 905 crates/prowave-app/src/vortex_ui.rs

@@ -20,7 +20,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 12] = [
+pub(super) const SITUATIONS: [Situation; 13] = [
     |_, _| {},
     arrangement,
     changed,
@@ -33,6 +33,7 @@ pub(super) const SITUATIONS: [Situation; 12] = [
     score,
     automation,
     live,
+    versions,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -319,4 +320,18 @@ fn live(p: &mut Project, s: &mut UiState) {
     s.tracks.track_extra = vec![0];
     let group = p.add_group("Keys").unwrap();
     p.assign_group(0, Some(group));
+}
+
+/// Track versions, a hidden track and nine groups.
+fn versions(p: &mut Project, s: &mut UiState) {
+    arrangement(p, s);
+    p.new_alternative(1, true);
+    p.new_alternative(1, true);
+    p.tracks[3].extra.hidden = true;
+    for i in 0..9 {
+        let group = p.add_group(&format!("G{i}")).unwrap();
+        let t = p.add_track(TrackKind::Instrument);
+        p.assign_group(t, Some(group));
+    }
+    p.selected_track = 1;
 }

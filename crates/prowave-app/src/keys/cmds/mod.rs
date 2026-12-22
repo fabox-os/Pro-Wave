@@ -24,6 +24,7 @@ mod step_values;
 mod steps;
 mod takes;
 mod tools;
+mod track_views;
 mod tracks;
 mod transport;
 mod views;
@@ -140,6 +141,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     regions::add(out);
     takes::add(out);
     tracks::add(out);
+    track_views::add(out);
     select::add(out);
     mixer::add(out);
     automation::add(out);

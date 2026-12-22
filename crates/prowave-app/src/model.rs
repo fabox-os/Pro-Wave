@@ -6,6 +6,7 @@ mod events;
 mod extras;
 mod note_score;
 mod screensets;
+mod track_views;
 use crate::pattern::{drummer_notes, BarSpec, DrumStyle, DrummerParams, PatternParams};
 use egui::Color32;
 pub use events::*;
@@ -14,6 +15,7 @@ pub use note_score::*;
 use prowave_engine::AudioFile;
 pub use screensets::*;
 use std::sync::{Arc, OnceLock};
+pub use track_views::MAX_TRACK_ALTERNATIVES;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrackKind {
@@ -2215,29 +2217,6 @@ impl Project {
             Some(t) if valid && t.kind != TrackKind::Vca && t.vca != vca => {
                 self.tracks[i].vca = vca;
                 true
-            }
-            _ => false,
-        }
-    }
-
-    /// Makes a mix group named `name` (with every attribute on) and returns its index, or
-    /// `None` at the limit.
-    pub fn add_group(&mut self, name: &str) -> Option<usize> {
-        if self.groups.len() >= MAX_GROUPS {
-            return None;
-        }
-        self.groups.push(MixGroup::new(name));
-        Some(self.groups.len() - 1)
-    }
-
-    /// Puts track `i` in group `g` (or in none). Folders and VCA tracks have no strip to group.
-    pub fn assign_group(&mut self, i: usize, g: Option<usize>) -> bool {
-        let valid = g.is_none_or(|g| g < self.groups.len());
-        match self.tracks.get_mut(i) {
-            Some(t) if valid && !matches!(t.kind, TrackKind::Folder | TrackKind::Vca) => {
-                let changed = t.group != g;
-                t.group = g;
-                changed
             }
             _ => false,
         }

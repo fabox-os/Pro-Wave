@@ -798,36 +798,6 @@ pub fn send_rows_for(p: &Project, keys: &[StripKey]) -> usize {
         + 1
 }
 
-/// The strips the mixer shows, in order: the tracks (or only the selected one), then the
-/// Stereo Out and the Master when their filter buttons are on.
-fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
-    let mut keys: Vec<StripKey> = if p.tracks.is_empty() {
-        Vec::new()
-    } else {
-        match v.mode {
-            MixerMode::Single => vec![StripKey::Track(p.selected_track.min(p.tracks.len() - 1))],
-            MixerMode::Tracks | MixerMode::All => {
-                let flow = v
-                    .signal_flow
-                    .then(|| crate::signal_flow::path(p, p.selected_track.min(p.tracks.len() - 1)));
-                (0..p.tracks.len())
-                    .filter(|i| strip_visible(p.tracks[*i].kind, &v.filters))
-                    .filter(|&i| !pad_stack::hidden(p, i))
-                    .filter(|i| flow.as_ref().is_none_or(|f| f.contains(i)))
-                    .map(StripKey::Track)
-                    .collect()
-            }
-        }
-    };
-    if v.filters[5] {
-        keys.push(StripKey::StereoOut);
-    }
-    if v.filters[6] && v.mode != MixerMode::Single {
-        keys.push(StripKey::Master);
-    }
-    keys
-}
-
 /// How tall the Mixer's bottom panel must be for its channel strips to be whole: the toolbar,
 /// the rows from Setting to dB, a fader of at least [`MIN_FADER_H`], and the M/S buttons and
 /// name label at the bottom. A shorter panel cuts the fader off (issue #36).
@@ -2777,6 +2747,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 }
 
 mod pad_stack;
+mod strip_keys;
+use strip_keys::strip_keys;
 
 #[cfg(test)]
 mod tests {
