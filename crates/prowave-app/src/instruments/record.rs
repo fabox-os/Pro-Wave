@@ -2,9 +2,13 @@
 
 use std::path::PathBuf;
 
-use prowave_engine::{Capture, InputSource};
+use prowave_engine::{Capture, CaptureError, InputSource};
 
 use crate::i18n::trf;
+
+/// Opens the input a recording reads. Recording uses the audio device; a test gives a
+/// synthetic one.
+pub type OpenInput = dyn FnMut(Option<&str>) -> Result<Capture, CaptureError>;
 
 /// A recording in progress.
 pub struct Recording {
@@ -15,22 +19,35 @@ pub struct Recording {
     peaks: Vec<f32>,
 }
 
-/// The first free `Quick Sampler N.wav` in the recordings folder.
+/// A new `Quick Sampler N.wav`, in a folder of its own among the session's assets: saving the
+/// project takes such a file into the project (a recording left elsewhere is removed when the
+/// program closes, and the sound with it).
 fn new_file() -> Result<PathBuf, String> {
-    let dir = crate::project_io::recordings_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    (1..10_000)
-        .map(|n| dir.join(format!("Quick Sampler {n}.wav")))
-        .find(|p| !p.exists())
-        .ok_or_else(|| dir.display().to_string())
+    let assets = crate::project_io::session_media_dir().join(crate::project_assets::ASSET_DIR);
+    std::fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
+    for n in 1..10_000 {
+        let name = format!("Quick Sampler {n}");
+        let folder = assets.join(&name);
+        // Creating the folder takes the number, also against another recording starting now.
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder.join(format!("{name}.wav"))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(assets.display().to_string())
 }
 
 impl Recording {
-    /// Starts recording the input `device` (`None`: the system's default).
-    pub fn start(device: Option<&str>) -> Result<Self, String> {
+    /// Starts recording the input `device` (`None`: the system's default), opened with `open`.
+    pub fn start(device: Option<&str>, open: Option<&mut OpenInput>) -> Result<Self, String> {
         let fail = |e: String| trf("Cannot record: {}", &[&e]);
         let file = new_file().map_err(fail)?;
-        let mut capture = Capture::open(device).map_err(|e| fail(e.to_string()))?;
+        let mut capture = match open {
+            Some(open) => open(device),
+            None => Capture::open(device),
+        }
+        .map_err(|e| fail(e.to_string()))?;
         let source = if capture.channels() >= 2 {
             InputSource::Stereo(0)
         } else {

@@ -114,6 +114,13 @@ fn window_width(kind: FxKind) -> f32 {
 
 /// Draws the effect window for the insert the Mixer opened, if any.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Meters) {
+    // A Drum Machine pad's insert has the same window, unless a strip's slot took its place.
+    if let Some(target) = s.instruments.pad_fx {
+        if s.mixer.fx_window.is_none() {
+            return crate::drum_pad_fx::show(ctx, p, s, target);
+        }
+        s.instruments.pad_fx = None;
+    }
     let Some((ti, slot)) = s.mixer.fx_window else {
         forget_editor(s, None);
         return;

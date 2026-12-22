@@ -25,7 +25,7 @@ pub(super) const WAVE_SIZE: egui::Vec2 = vec2(640.0, 150.0);
 
 /// A handle on the waveform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Handle {
+pub(super) enum Handle {
     Start,
     End,
     LoopStart,
@@ -37,10 +37,10 @@ enum Handle {
 pub struct View {
     recording: Option<Recording>,
     drag: Option<Handle>,
-    by_beat: bool,
-    sensitivity: f32,
+    pub(super) by_beat: bool,
+    pub(super) sensitivity: f32,
     /// The slice length in quarter notes.
-    beats: f64,
+    pub(super) beats: f64,
 }
 
 impl Default for View {
@@ -189,31 +189,50 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize) {
         }
         match &mut s.instruments.quick_view.recording {
             None => {
-                if ui.button(format!("⏺ {}", tr("Record"))).clicked() {
-                    match Recording::start(s.mixer.inputs.device.as_deref()) {
-                        Ok(r) => {
-                            s.instruments.quick_view.recording = Some(r);
-                            s.instruments.error = None;
-                        }
-                        Err(e) => s.instruments.error = Some(e),
-                    }
+                if record_button(ui) {
+                    s.instruments.quick_view.recording = begin_recording(s);
                 }
             }
             Some(recording) => {
-                let (seconds, level) = (recording.seconds(), recording.level());
-                let stop = ui.button(format!("⏹ {}", tr("Stop"))).clicked();
-                ui.add(
-                    egui::ProgressBar::new(level.min(1.0))
-                        .desired_width(120.0)
-                        .text(format!("{seconds:.1} s")),
-                );
-                crate::redraw::next_frame(ui.ctx());
-                if stop {
+                if recording_meter(ui, recording) {
                     finish_recording(p, s, ti);
                 }
             }
         }
     });
+}
+
+/// The Record button; whether it was pressed.
+pub(super) fn record_button(ui: &mut Ui) -> bool {
+    ui.button(format!("⏺ {}", tr("Record"))).clicked()
+}
+
+/// Starts recording the input chosen for the program; says why when it cannot.
+pub(super) fn begin_recording(s: &mut UiState) -> Option<Recording> {
+    let device = s.mixer.inputs.device.as_deref();
+    match Recording::start(device, s.instruments.open_input.as_deref_mut()) {
+        Ok(recording) => {
+            s.instruments.error = None;
+            Some(recording)
+        }
+        Err(e) => {
+            s.instruments.error = Some(e);
+            None
+        }
+    }
+}
+
+/// The Stop button and the level of a running recording; whether Stop was pressed.
+pub(super) fn recording_meter(ui: &mut Ui, recording: &mut Recording) -> bool {
+    let (seconds, level) = (recording.seconds(), recording.level());
+    let stop = ui.button(format!("⏹ {}", tr("Stop"))).clicked();
+    ui.add(
+        egui::ProgressBar::new(level.min(1.0))
+            .desired_width(120.0)
+            .text(format!("{seconds:.1} s")),
+    );
+    crate::redraw::next_frame(ui.ctx());
+    stop
 }
 
 /// Which handle is within reach of `x`, the nearest one.
@@ -227,7 +246,7 @@ fn handle_at(q: &QuickDef, wave: &Wave, axis: &waveform::Axis, x: f32) -> Option
 }
 
 /// The handles shown and where they are.
-fn handles(q: &QuickDef, wave: &Wave) -> Vec<(Handle, u32)> {
+pub(super) fn handles(q: &QuickDef, wave: &Wave) -> Vec<(Handle, u32)> {
     let len = wave.frames();
     let end = if q.end == 0 { len } else { q.end.min(len) };
     let mut all = vec![(Handle::Start, q.start), (Handle::End, end)];
@@ -248,7 +267,7 @@ fn handles(q: &QuickDef, wave: &Wave) -> Vec<(Handle, u32)> {
 }
 
 /// Moves a handle to `frame`, keeping the start before the end.
-fn move_handle(q: &mut QuickDef, wave: &Wave, handle: Handle, frame: u32) {
+pub(super) fn move_handle(q: &mut QuickDef, wave: &Wave, handle: Handle, frame: u32) {
     let len = wave.frames();
     let end = if q.end == 0 { len } else { q.end.min(len) };
     match handle {
@@ -269,7 +288,13 @@ fn move_handle(q: &mut QuickDef, wave: &Wave, handle: Handle, frame: u32) {
 
 /// The waveform with its handles. Dragging a handle moves it; in Slice mode a press on a slice
 /// plays it, a double click cuts there and a right click on a cut removes it.
-fn waveform_area(ui: &mut Ui, s: &mut UiState, ti: usize, q: &mut QuickDef, wave: &Wave) {
+pub(super) fn waveform_area(
+    ui: &mut Ui,
+    s: &mut UiState,
+    ti: usize,
+    q: &mut QuickDef,
+    wave: &Wave,
+) {
     let (response, axis) = waveform::draw(ui, wave, WAVE_SIZE, q.start, q.end);
     let pointer = response.interact_pointer_pos().or(response.hover_pos());
     let pressed = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
@@ -446,7 +471,7 @@ fn to_pads(p: &mut Project, s: &mut UiState, ti: usize, q: &QuickDef, wave: &Wav
 }
 
 /// Moves the trim to the first and last sound above -60 dB.
-fn trim_silence(q: &mut QuickDef, wave: &Wave) {
+pub(super) fn trim_silence(q: &mut QuickDef, wave: &Wave) {
     let loud = |f: &[f32; 2]| f[0].abs().max(f[1].abs()) > 0.001;
     let frames = &wave.sample.frames;
     let Some(first) = frames.iter().position(loud) else {
@@ -471,61 +496,4 @@ fn sound(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use prowave_engine::sample_file::SampleData;
-    use std::sync::Arc;
-
-    /// Silence, a second of sound, silence.
-    fn wave() -> Arc<Wave> {
-        let mut frames = vec![[0.0f32; 2]; 30_000];
-        for f in &mut frames[5_000..20_000] {
-            *f = [0.5, -0.5];
-        }
-        Arc::new(Wave::new(Arc::new(SampleData::new(frames, 48_000))))
-    }
-
-    #[test]
-    fn handles_move_within_their_bounds_and_trim_silence_finds_the_sound() {
-        let wave = wave();
-        let mut q = QuickDef::new("/a.wav");
-        q.mode = QuickMode::Slice;
-        q.slices = vec![8_000];
-        move_handle(&mut q, &wave, Handle::End, 25_000);
-        move_handle(&mut q, &wave, Handle::Start, 29_000);
-        assert_eq!((q.start, q.end), (25_000 - 16, 25_000));
-        move_handle(&mut q, &wave, Handle::Start, 1_000);
-        move_handle(&mut q, &wave, Handle::End, u32::MAX);
-        assert_eq!((q.start, q.end), (1_000, 0), "the end of the file is 0");
-        move_handle(&mut q, &wave, Handle::Slice(0), 0);
-        assert_eq!(q.slices, [1_000]);
-        q.mode = QuickMode::Classic;
-        q.looped = true;
-        move_handle(&mut q, &wave, Handle::LoopStart, 12_000);
-        move_handle(&mut q, &wave, Handle::LoopEnd, 2_000);
-        assert_eq!((q.loop_start, q.loop_end), (12_000, 12_016));
-        assert_eq!(handles(&q, &wave).len(), 4);
-        trim_silence(&mut q, &wave);
-        assert_eq!((q.start, q.end), (5_000, 20_000));
-    }
-
-    #[test]
-    fn slices_go_onto_the_pads_of_a_new_drum_machine() {
-        let wave = wave();
-        let mut p = Project::empty();
-        let mut s = UiState::new();
-        let tracks = p.tracks.len();
-        let mut q = QuickDef::new("/a.wav");
-        q.mode = QuickMode::Slice;
-        q.slices = vec![15_000];
-        to_pads(&mut p, &mut s, 0, &q, &wave);
-        assert_eq!(p.tracks.len(), tracks + 1);
-        let new = s.show_drum_machine.expect("its window opens");
-        let kit = p.tracks[new].drums.as_ref().expect("a drum machine");
-        let st = |i: usize| (kit.pads[i].settings.start, kit.pads[i].settings.end);
-        assert_eq!(st(0), (0.0, 0.5));
-        assert_eq!(st(1), (0.5, 1.0));
-        assert_eq!(kit.pads[1].sample.as_deref(), Some(Path::new("/a.wav")));
-        assert_eq!(kit.pads[2].sample, None);
-    }
-}
+mod tests;

@@ -13,6 +13,7 @@ pub mod import;
 mod kit_window;
 mod map_view;
 pub mod mapping;
+pub mod pad_quick;
 pub mod patch;
 pub mod quick;
 mod quick_window;
@@ -52,6 +53,15 @@ pub struct State {
     pub error: Option<String>,
     /// The end of a drum pad's sound being dragged.
     pub pad_trim: Option<crate::drum_pad_ui::Trim>,
+    /// The drum pad insert whose effect window is open.
+    pub pad_fx: Option<crate::drum_pad_fx::Target>,
+    /// The tracks whose Drum Machine shows its pads' strips in the Mixer.
+    pub pad_stacks: Vec<usize>,
+    /// The track and pad whose Quick Sampler window is open.
+    pub pad_quick: Option<(usize, usize)>,
+    pub pad_quick_view: pad_quick::View,
+    /// What opens the input the Quick Sampler records, instead of the audio device.
+    pub open_input: Option<Box<record::OpenInput>>,
 }
 
 pub(crate) const FEATURE: Feature = Feature {
@@ -63,6 +73,7 @@ pub(crate) const FEATURE: Feature = Feature {
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     sampler_window::show(ctx, p, s);
     quick_window::show(ctx, p, s);
+    pad_quick::show(ctx, p, s);
     kit_window::show(ctx, p, s);
     common::release_keys(ctx, s);
 }
@@ -124,6 +135,26 @@ pub fn open_kit(p: &mut Project, s: &mut UiState, ti: usize) {
     s.instruments.kit = Some(ti);
 }
 
+/// Hands the files dropped on the program in this frame to the open instrument window and
+/// returns those it does not take.
+pub fn take_drops(
+    ctx: &egui::Context,
+    p: &mut Project,
+    s: &mut UiState,
+) -> Vec<std::path::PathBuf> {
+    let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .collect()
+    });
+    dropped
+        .into_iter()
+        .filter(|path| !drop_file(p, s, path))
+        .collect()
+}
+
 /// A file dropped on the program while an instrument window is open goes into that
 /// instrument. Returns whether it was taken (otherwise it is imported as usual).
 pub fn drop_file(p: &mut Project, s: &mut UiState, path: &Path) -> bool {
@@ -147,6 +178,10 @@ pub fn drop_file(p: &mut Project, s: &mut UiState, path: &Path) -> bool {
             }
         }
         return midi;
+    }
+    if let Some((ti, pad)) = s.instruments.pad_quick.filter(|_| common::is_audio(path)) {
+        pad_quick::load(p, s, ti, pad, path);
+        return true;
     }
     if let Some(ti) = s.instruments.quick.filter(|_| common::is_audio(path)) {
         quick_window::load(p, s, ti, path);

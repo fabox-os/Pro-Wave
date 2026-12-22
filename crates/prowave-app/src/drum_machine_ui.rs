@@ -62,11 +62,17 @@ pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState)
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.set_width(300.0);
-                    let pad = &mut edited.pads[s.drum_pad.min(PADS - 1)];
+                    let index = s.drum_pad.min(PADS - 1);
+                    let pad = &mut edited.pads[index];
                     crate::drum_pad_ui::sample(ui, s, pad);
+                    if pad.settings.kind == PadKind::Sample
+                        && ui.button(tr("Quick Sampler…")).clicked()
+                    {
+                        crate::instruments::pad_quick::open(s, ti, index);
+                    }
                     crate::drum_pad_ui::playback(ui, &mut pad.settings);
                     ui.separator();
-                    crate::drum_pad_ui::strip(ui, pad);
+                    crate::drum_pad_ui::strip(ui, s, ti, index, pad);
                 });
             });
         });

@@ -131,8 +131,14 @@ const MASTER_KEY: usize = usize::MAX;
 /// A Drum Machine being built on a background thread.
 struct DrumJob {
     kit: DrumsUse,
-    rx: Option<std::sync::mpsc::Receiver<prowave_engine::drum_machine::DrumMachine>>,
+    rx: Option<std::sync::mpsc::Receiver<BuiltDrums>>,
 }
+
+/// A built Drum Machine and the meters its pads fill.
+type BuiltDrums = (
+    prowave_engine::drum_machine::DrumMachine,
+    std::sync::Arc<prowave_engine::drum_machine::PadMeters>,
+);
 
 /// A Deepwater being built on a background thread (it reads its one-shot, if it has one).
 struct DeepwaterJob {
@@ -1292,7 +1298,7 @@ impl EngineSync {
         }
         if let Some(sent) = self.drum_kits[i].clone() {
             if sent.sample_pads() == want.sample_pads()
-                && sent.insert_kinds() == want.insert_kinds()
+                && sent.insert_shape() == want.insert_shape()
                 && sent
                     .pads
                     .iter()
@@ -1342,7 +1348,10 @@ impl EngineSync {
             let spawned = std::thread::Builder::new()
                 .name("drum-kit-load".into())
                 .spawn(move || {
-                    let _ = tx.send(crate::drum_kit::build_machine(&kit, sr));
+                    let mut machine = crate::drum_kit::build_machine(&kit, sr);
+                    let meters = std::sync::Arc::default();
+                    machine.set_meters(std::sync::Arc::clone(&meters));
+                    let _ = tx.send((machine, meters));
                 });
             self.drum_jobs.insert(
                 i,
@@ -1363,7 +1372,7 @@ impl EngineSync {
             }
             _ => None,
         };
-        if let Some(machine) = machine {
+        if let Some((machine, meters)) = machine {
             let kit = job.kit.clone();
             let cmd = Command::SetTrackSoundFont {
                 track: i as u16,
@@ -1374,6 +1383,7 @@ impl EngineSync {
                 self.drum_jobs.remove(&i);
                 return false;
             }
+            crate::drum_kit::set_meters(i, meters);
             self.drum_kits[i] = Some(kit);
             if self.soundfonts.len() <= i {
                 self.soundfonts.resize(i + 1, None);
