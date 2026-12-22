@@ -2,7 +2,7 @@
 //! all be picked: a capture stream is given whatever number it asks for. The registry of the
 //! server is read once; the declarations follow `pipewire/core.h` and `spa/utils/hook.h`.
 
-use super::pipewire_api::api;
+use super::pipewire_api::{api, Hook};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -22,20 +22,6 @@ struct Interface {
     version: u32,
     funcs: *const c_void,
     data: *mut c_void,
-}
-
-/// `struct spa_hook`, filled in by the library.
-#[repr(C)]
-struct Hook {
-    opaque: [*mut c_void; 6],
-}
-
-impl Hook {
-    fn new() -> Self {
-        Self {
-            opaque: [std::ptr::null_mut(); 6],
-        }
-    }
 }
 
 type AddListener =

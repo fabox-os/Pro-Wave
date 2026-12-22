@@ -198,11 +198,12 @@ fn jack_monitors_its_input_without_delay_of_its_own() {
 /// stream, as the app does, and the probe goes through PipeWire's JACK library.
 #[test]
 #[ignore = "needs a running PipeWire server; run with `pw-jack`"]
-fn pwjack_measures_the_monitoring_delay_of_pipewire() {
+fn pwjack_measures_the_monitoring_delay() {
     for period in [128u32, 256, 1024] {
         let mut engine = start(PIPEWIRE_DEVICE, Some(period));
         let mut capture = open(PIPEWIRE_DEVICE);
-        let feed = capture.take_monitor_feed();
+        let mut feed = capture.take_monitor_feed();
+        feed.as_mut().map(|f| f.same_graph());
         assert!(feed.is_some() && engine.send(Command::SetInput(feed)));
         let song = Song::new(Vec::new(), vec![TrackMix::default()]);
         assert!(engine.send(Command::SetSong(Box::new(song))));
@@ -229,6 +230,32 @@ fn pwjack_measures_the_monitoring_delay_of_pipewire() {
             let most = found.buffer as usize + period as usize + 1_440;
             assert!(found.round_trip <= most, "{found:?}");
         }
+    }
+}
+
+#[test]
+#[ignore = "needs a running JACK server"]
+fn jack_answers_the_recording_delay_measurement() {
+    // No cable on the dummy driver: the two ports are joined while the probe is up.
+    let cable = std::thread::spawn(|| {
+        run(
+            "jack_connect",
+            &["prowave-latency:out_1", "prowave-latency:in_1"],
+        );
+    });
+    let found = crate::measure_loopback(Some(JACK_DEVICE), None, 0, None)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(cable.join().is_ok());
+    println!("{found:?}");
+    assert!(found.reported_frames > 0 && found.confidence > 0.9);
+    // Without the cable nothing comes back.
+    assert_eq!(
+        crate::measure_loopback(Some(JACK_DEVICE), None, 0, None),
+        Err(crate::LoopbackError::NotHeard)
+    );
+    for (output, input) in [(Some(PIPEWIRE_DEVICE), None), (None, Some(JACK_DEVICE))] {
+        let refused = crate::measure_loopback(output, input, 0, None);
+        assert!(matches!(refused, Err(crate::LoopbackError::Backend(_))));
     }
 }
 

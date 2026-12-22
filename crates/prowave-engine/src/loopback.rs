@@ -294,6 +294,11 @@ pub fn measure_loopback(
     channel: u16,
     buffer: Option<u32>,
 ) -> Result<Measurement, LoopbackError> {
+    // Our own JACK and PipeWire clients are not cpal devices.
+    #[cfg(target_os = "linux")]
+    if let Some(found) = crate::linux_audio::loopback(output, input, channel) {
+        return found;
+    }
     let host = cpal::default_host();
     let out_device = match output {
         Some(id) => crate::output::find_output(id),

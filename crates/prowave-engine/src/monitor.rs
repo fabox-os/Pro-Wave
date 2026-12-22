@@ -26,8 +26,10 @@ pub struct InputFeed {
     ring: Consumer<f32>,
     /// Whether nothing was heard from it yet: what waits then is old.
     fresh: bool,
-    /// Whether the input and the output come in one callback, block for block.
-    lock_step: bool,
+    /// Set when the input runs on the output's clock: the blocks of input that may wait.
+    spare_blocks: Option<usize>,
+    /// For how many output frames more than the block about to be heard has been waiting.
+    behind: usize,
     channels: usize,
     rate: f32,
     step: f64,
@@ -42,7 +44,8 @@ impl InputFeed {
         Self {
             ring,
             fresh: true,
-            lock_step: false,
+            spare_blocks: None,
+            behind: 0,
             channels: channels.max(1),
             rate: rate.max(1) as f32,
             step: 1.0,
@@ -62,7 +65,13 @@ impl InputFeed {
     /// as JACK's): nothing more is ever kept waiting.
     #[cfg(target_os = "linux")]
     pub(crate) fn lock_step(&mut self) {
-        self.lock_step = true;
+        self.spare_blocks = Some(0);
+    }
+
+    /// Says that the input runs in the same server graph as the output (PipeWire), a block a
+    /// cycle each, in either order: one block more than the next may wait, never more.
+    pub fn same_graph(&mut self) {
+        self.spare_blocks = Some(1);
     }
 
     /// Sets the output's sample rate.
@@ -79,8 +88,21 @@ impl InputFeed {
         let fresh = std::mem::take(&mut self.fresh);
         let excess = if !listening {
             waiting
-        } else if fresh || self.lock_step {
+        } else if fresh {
             waiting.saturating_sub(block)
+        } else if let Some(spare) = self.spare_blocks {
+            // A spare block that is there for a whole second is not jitter: it is delay.
+            self.behind = if waiting > block {
+                self.behind + frames
+            } else {
+                0
+            };
+            if waiting > block * (1 + spare) || self.behind as f32 >= self.rate {
+                self.behind = 0;
+                waiting.saturating_sub(block)
+            } else {
+                0
+            }
         } else if waiting > block + (self.rate * MAX_BACKLOG) as usize {
             waiting - block - (self.rate * TARGET_BACKLOG) as usize
         } else {
@@ -215,6 +237,41 @@ mod tests {
                 feed.advance();
             }
         }
+    }
+
+    #[test]
+    fn in_one_graph_a_block_of_order_jitter_is_kept_and_no_more() {
+        let (mut tx, rx) = RingBuffer::new(8_192);
+        let mut feed = InputFeed::new(rx, 1, 48_000);
+        feed.set_output_rate(48_000.0);
+        feed.same_graph();
+        feed.trim(true, 256);
+        for (arrived, left) in [(512, 512), (0, 256), (512, 512), (512, 256)] {
+            for _ in 0..arrived {
+                tx.push(0.1).unwrap();
+            }
+            feed.trim(true, 256);
+            assert_eq!(feed.waiting_frames(), left, "after {arrived} frames");
+            for _ in 0..256 {
+                feed.advance();
+            }
+        }
+        // A spare block that stays for a second is dropped.
+        for _ in 0..256 {
+            tx.push(0.1).unwrap();
+        }
+        let mut left = Vec::new();
+        for _ in 0..200 {
+            for _ in 0..256 {
+                tx.push(0.1).unwrap();
+            }
+            feed.trim(true, 256);
+            left.push(feed.waiting_frames());
+            for _ in 0..256 {
+                feed.advance();
+            }
+        }
+        assert_eq!((left[0], left[199]), (512, 256));
     }
 
     #[test]

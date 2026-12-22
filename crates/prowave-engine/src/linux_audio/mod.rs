@@ -9,6 +9,7 @@
 //! not run a client's link to itself).
 
 pub mod latency;
+pub(crate) use latency::loopback;
 
 pub(crate) mod jack;
 mod jack_api;

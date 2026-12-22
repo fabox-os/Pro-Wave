@@ -2,6 +2,7 @@
 //! output devices beside the ones cpal finds.
 
 use super::{CommandQueue, Engine, EngineError, Output, OutputDevice, Renderer, GARBAGE_CAPACITY};
+use super::{JACK_DEVICE, PIPEWIRE_DEVICE};
 use crate::core::{Command, EngineCore, Garbage, Shared};
 use crate::disk::DiskThread;
 use crate::linux_audio::{jack, pipewire};
@@ -10,10 +11,6 @@ use crate::slipstream::{Bridge, Format};
 use rtrb::RingBuffer;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-
-/// The device ids of the two, as the app keeps them.
-pub const JACK_DEVICE: &str = "native:jack";
-pub const PIPEWIRE_DEVICE: &str = "native:pipewire";
 
 enum Client {
     Jack(#[allow(dead_code)] jack::Stream),
@@ -35,6 +32,17 @@ impl Running {
 }
 
 impl Engine {
+    /// [`JACK_DEVICE`] or [`PIPEWIRE_DEVICE`] when the engine plays through our own client.
+    pub fn native_device(&self) -> Option<&'static str> {
+        match &self._output {
+            Output::Native(client, _) => Some(match client.client {
+                Client::Jack(_) => JACK_DEVICE,
+                Client::PipeWire(_) => PIPEWIRE_DEVICE,
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether the audio server this engine plays through has gone away (JACK and PipeWire):
     /// nothing is heard any more, and a new engine has to be started once it is back.
     pub fn is_lost(&self) -> bool {

@@ -103,6 +103,20 @@ pub(super) struct Time {
     pub size: u64,
 }
 
+/// `struct spa_hook`, filled in by the library; it must stay where it is while it listens.
+#[repr(C)]
+pub(super) struct Hook {
+    opaque: [*mut c_void; 6],
+}
+
+impl Hook {
+    pub fn new() -> Self {
+        Self {
+            opaque: [std::ptr::null_mut(); 6],
+        }
+    }
+}
+
 macro_rules! api {
     ($($field:ident: $symbol:literal => $type:ty,)*) => {
         pub(super) struct Api {
@@ -152,9 +166,10 @@ api! {
     loop_unlock: b"pw_thread_loop_unlock\0" => unsafe extern "C" fn(*mut ThreadLoop),
     properties_new: b"pw_properties_new\0"
         => unsafe extern "C" fn(*const c_char, ...) -> *mut Properties,
-    stream_new: b"pw_stream_new_simple\0"
-        => unsafe extern "C" fn(*mut Loop, *const c_char, *mut Properties, *const Events,
-            *mut c_void) -> *mut Stream,
+    stream_new: b"pw_stream_new\0"
+        => unsafe extern "C" fn(*mut c_void, *const c_char, *mut Properties) -> *mut Stream,
+    stream_add_listener: b"pw_stream_add_listener\0"
+        => unsafe extern "C" fn(*mut Stream, *mut Hook, *const Events, *mut c_void),
     stream_connect: b"pw_stream_connect\0"
         => unsafe extern "C" fn(*mut Stream, c_int, u32, c_int, *const *const u32, u32) -> c_int,
     stream_state: b"pw_stream_get_state\0"

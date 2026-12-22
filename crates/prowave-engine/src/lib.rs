@@ -132,7 +132,6 @@ pub use crate::output::{
     buffer_choices, buffer_range, output_devices, peak_of, Engine, EngineError, OutputDevice,
     BUFFER_CHOICES,
 };
-#[cfg(target_os = "linux")]
 pub use crate::output::{JACK_DEVICE, PIPEWIRE_DEVICE};
 pub use crate::pan::pan_gains;
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};

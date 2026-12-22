@@ -66,6 +66,10 @@ static EVENTS: ffi::Events = ffi::Events {
 pub(crate) struct Stream {
     api: &'static Api,
     thread: *mut ffi::ThreadLoop,
+    context: *mut c_void,
+    core: *mut c_void,
+    /// Listens to the stream until the stream is destroyed; its address is PipeWire's.
+    hook: *mut ffi::Hook,
     state: *mut State,
 }
 
@@ -127,14 +131,52 @@ impl Stream {
             lost,
         }));
         // From here `Self`'s drop stops the loop and frees everything.
-        let stream = Self { api, thread, state };
+        let mut stream = Self {
+            api,
+            thread,
+            context: std::ptr::null_mut(),
+            core: std::ptr::null_mut(),
+            hook: Box::into_raw(Box::new(ffi::Hook::new())),
+            state,
+        };
         // SAFETY: the loop is not running yet, so nothing else touches it.
-        unsafe { stream.connect(&latency, direction)? };
+        unsafe {
+            stream.connect_server()?;
+            stream.connect(&latency, direction)?;
+        }
         Ok(stream)
     }
 
+    /// Joins the server with the configuration that gives the data thread real-time priority
+    /// (`client-rt.conf`, where there is one; newer PipeWire does so in `client.conf`).
+    ///
     /// # Safety
     /// The thread loop is not running.
+    unsafe fn connect_server(&mut self) -> Result<(), String> {
+        let api = self.api;
+        let pw_loop = (api.loop_get)(self.thread);
+        let properties = (api.properties_new)(
+            c"config.name".as_ptr(),
+            c"client-rt.conf".as_ptr(),
+            std::ptr::null::<c_char>(),
+        );
+        // The context takes the properties over.
+        self.context = (api.context_new)(pw_loop, properties, 0);
+        if self.context.is_null() {
+            self.context = (api.context_new)(pw_loop, std::ptr::null_mut(), 0);
+        }
+        if self.context.is_null() {
+            return Err("PipeWire made no context".into());
+        }
+        self.core = (api.context_connect)(self.context, std::ptr::null_mut(), 0);
+        if self.core.is_null() {
+            return Err("PipeWire does not answer (is the server running?)".into());
+        }
+        Ok(())
+    }
+
+    /// # Safety
+    /// The thread loop is not running and the server is joined.
     unsafe fn connect(&self, latency: &CString, direction: Direction) -> Result<(), String> {
         let api = self.api;
         let (category, node, port_direction) = match direction {
@@ -156,17 +198,12 @@ impl Stream {
             std::ptr::null::<c_char>(),
         );
         // The stream takes the properties over.
-        let stream = (api.stream_new)(
-            (api.loop_get)(self.thread),
-            c"Pro Wave".as_ptr(),
-            properties,
-            &EVENTS,
-            self.state.cast(),
-        );
+        let stream = (api.stream_new)(self.core, c"Pro Wave".as_ptr(), properties);
         if stream.is_null() {
-            return Err("PipeWire made no stream (is the server running?)".into());
+            return Err("PipeWire made no stream".into());
         }
         (*self.state).stream = stream;
+        (api.stream_add_listener)(stream, self.hook, &EVENTS, self.state.cast());
         let format = f32_format(RATE, direction.channels());
         let params = [format.as_ptr()];
         let flags = ffi::AUTOCONNECT | ffi::MAP_BUFFERS | ffi::RT_PROCESS;
@@ -225,7 +262,14 @@ impl Drop for Stream {
             if !stream.is_null() {
                 (self.api.stream_destroy)(stream);
             }
+            if !self.core.is_null() {
+                (self.api.core_disconnect)(self.core);
+            }
+            if !self.context.is_null() {
+                (self.api.context_destroy)(self.context);
+            }
             (self.api.loop_destroy)(self.thread);
+            drop(Box::from_raw(self.hook));
             drop(Box::from_raw(self.state));
         }
     }
