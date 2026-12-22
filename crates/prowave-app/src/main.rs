@@ -7,6 +7,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 
 mod about;
 mod alternatives;
+mod adm_export;
 mod alternatives_ui;
 mod apple_loops;
 mod aria_track;
@@ -61,6 +62,9 @@ mod editor_pane;
 mod engine_sync;
 mod event_edit;
 mod event_list;
+mod export_job;
+#[cfg(test)]
+mod export_samples_tests;
 mod export_tracks;
 mod file_browser;
 mod file_commands;

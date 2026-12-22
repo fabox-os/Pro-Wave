@@ -55,7 +55,7 @@ impl Default for Options {
 }
 
 /// The tracks that have something to export.
-fn tracks(p: &Project) -> Vec<usize> {
+pub(crate) fn tracks(p: &Project) -> Vec<usize> {
     let strip_only = |kind| {
         matches!(
             kind,

@@ -16,20 +16,35 @@ fn chunk_len(data: u64) -> u64 {
     8 + data + (data & 1)
 }
 
-fn fmt_chunk(audio: &Audio, resolution: Resolution) -> Vec<u8> {
-    let float = resolution == Resolution::Float32;
-    let block = audio.channels * resolution.bytes() as u16;
-    let mut b = Vec::with_capacity(18);
-    b.extend_from_slice(&if float { 3u16 } else { 1 }.to_le_bytes());
-    b.extend_from_slice(&audio.channels.to_le_bytes());
-    b.extend_from_slice(&audio.sample_rate.to_le_bytes());
-    b.extend_from_slice(&(audio.sample_rate * u32::from(block)).to_le_bytes());
-    b.extend_from_slice(&block.to_le_bytes());
-    b.extend_from_slice(&(resolution.bits() as u16).to_le_bytes());
-    if float {
-        b.extend_from_slice(&0u16.to_le_bytes());
+/// What the header of a WAVE file says about its sample data.
+#[derive(Clone, Copy)]
+pub(crate) struct Layout {
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub resolution: Resolution,
+    pub frames: u64,
+}
+
+impl Layout {
+    pub(crate) fn data_len(&self) -> u64 {
+        self.frames * u64::from(self.channels) * self.resolution.bytes() as u64
     }
-    b
+
+    fn fmt_chunk(&self) -> Vec<u8> {
+        let float = self.resolution == Resolution::Float32;
+        let block = self.channels * self.resolution.bytes() as u16;
+        let mut b = Vec::with_capacity(18);
+        b.extend_from_slice(&if float { 3u16 } else { 1 }.to_le_bytes());
+        b.extend_from_slice(&self.channels.to_le_bytes());
+        b.extend_from_slice(&self.sample_rate.to_le_bytes());
+        b.extend_from_slice(&(self.sample_rate * u32::from(block)).to_le_bytes());
+        b.extend_from_slice(&block.to_le_bytes());
+        b.extend_from_slice(&(self.resolution.bits() as u16).to_le_bytes());
+        if float {
+            b.extend_from_slice(&0u16.to_le_bytes());
+        }
+        b
+    }
 }
 
 fn put(out: &mut impl Write, id: &[u8; 4], size: u32, body: &[u8]) -> io::Result<()> {
@@ -40,6 +55,56 @@ fn put(out: &mut impl Write, id: &[u8; 4], size: u32, body: &[u8]) -> io::Result
         out.write_all(&[0])?;
     }
     Ok(())
+}
+
+/// Writes everything up to the first sample. The caller writes [`Layout::data_len`] bytes and a
+/// pad byte when that is odd. `limit` is the size over which the 64-bit form is used.
+fn write_header(
+    out: &mut impl Write,
+    layout: &Layout,
+    chunks: &[Chunk],
+    limit: u64,
+) -> io::Result<()> {
+    let data = layout.data_len();
+    let fmt = layout.fmt_chunk();
+    let extra: u64 = chunks.iter().map(|(_, b)| chunk_len(b.len() as u64)).sum();
+    let float = layout.resolution == Resolution::Float32;
+    let fact = if float { 12 } else { 0 };
+    let size = 4 + chunk_len(fmt.len() as u64) + fact + extra + chunk_len(data);
+    let large = size > limit;
+    if large {
+        out.write_all(b"BW64")?;
+        out.write_all(&u32::MAX.to_le_bytes())?;
+        out.write_all(b"WAVE")?;
+        // ds64: the riff, data and "sample count" sizes, and an empty table.
+        let mut ds64 = Vec::with_capacity(28);
+        ds64.extend_from_slice(&(size + chunk_len(28)).to_le_bytes());
+        ds64.extend_from_slice(&data.to_le_bytes());
+        ds64.extend_from_slice(&layout.frames.to_le_bytes());
+        ds64.extend_from_slice(&0u32.to_le_bytes());
+        put(out, b"ds64", 28, &ds64)?;
+    } else {
+        out.write_all(b"RIFF")?;
+        out.write_all(&(size as u32).to_le_bytes())?;
+        out.write_all(b"WAVE")?;
+    }
+    put(out, b"fmt ", fmt.len() as u32, &fmt)?;
+    if float {
+        let frames = u32::try_from(layout.frames).unwrap_or(u32::MAX);
+        put(out, b"fact", 4, &frames.to_le_bytes())?;
+    }
+    for (id, body) in chunks {
+        let len = u32::try_from(body.len()).map_err(|_| io::Error::other("a chunk is too long"))?;
+        put(out, id, len, body)?;
+    }
+    out.write_all(b"data")?;
+    let declared = if large { u32::MAX } else { data as u32 };
+    out.write_all(&declared.to_le_bytes())
+}
+
+/// [`write_header`] with the limit of the 32-bit form.
+pub(crate) fn header(out: &mut impl Write, layout: &Layout, chunks: &[Chunk]) -> io::Result<()> {
+    write_header(out, layout, chunks, RIFF_LIMIT)
 }
 
 /// Writes `audio` to `path` with the extra `chunks`.
@@ -55,7 +120,6 @@ pub fn write(
     })
 }
 
-/// [`write`], with the size over which the 64-bit form is used.
 fn write_to(
     out: &mut impl Write,
     audio: &Audio,
@@ -65,42 +129,15 @@ fn write_to(
     limit: u64,
 ) -> io::Result<()> {
     audio.check()?;
-    let data = audio.data_len(resolution);
-    let fmt = fmt_chunk(audio, resolution);
-    let extra: u64 = chunks.iter().map(|(_, b)| chunk_len(b.len() as u64)).sum();
-    let fact = if resolution == Resolution::Float32 { 12 } else { 0 };
-    let size = 4 + chunk_len(fmt.len() as u64) + fact + extra + chunk_len(data);
-    let large = size > limit;
-    if large {
-        out.write_all(b"BW64")?;
-        out.write_all(&u32::MAX.to_le_bytes())?;
-        out.write_all(b"WAVE")?;
-        // ds64: the riff, data and "sample count" sizes, and an empty table.
-        let mut ds64 = Vec::with_capacity(28);
-        ds64.extend_from_slice(&(size + chunk_len(28)).to_le_bytes());
-        ds64.extend_from_slice(&data.to_le_bytes());
-        ds64.extend_from_slice(&audio.frames().to_le_bytes());
-        ds64.extend_from_slice(&0u32.to_le_bytes());
-        put(out, b"ds64", 28, &ds64)?;
-    } else {
-        out.write_all(b"RIFF")?;
-        out.write_all(&(size as u32).to_le_bytes())?;
-        out.write_all(b"WAVE")?;
-    }
-    put(out, b"fmt ", fmt.len() as u32, &fmt)?;
-    if fact > 0 {
-        let frames = u32::try_from(audio.frames()).unwrap_or(u32::MAX);
-        put(out, b"fact", 4, &frames.to_le_bytes())?;
-    }
-    for (id, body) in chunks {
-        let len = u32::try_from(body.len()).map_err(|_| io::Error::other("a chunk is too long"))?;
-        put(out, id, len, body)?;
-    }
-    out.write_all(b"data")?;
-    let declared = if large { u32::MAX } else { data as u32 };
-    out.write_all(&declared.to_le_bytes())?;
+    let layout = Layout {
+        channels: audio.channels,
+        sample_rate: audio.sample_rate,
+        resolution,
+        frames: audio.frames(),
+    };
+    write_header(out, &layout, chunks, limit)?;
     write_data(out, audio, resolution, dither, false)?;
-    if data % 2 == 1 {
+    if layout.data_len() % 2 == 1 {
         out.write_all(&[0])?;
     }
     Ok(())

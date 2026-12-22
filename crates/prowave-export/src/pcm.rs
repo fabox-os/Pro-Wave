@@ -85,7 +85,64 @@ impl<'a> Audio<'a> {
 }
 
 /// Frames turned into bytes at a time.
-const BLOCK: usize = 4096;
+pub(crate) const BLOCK: usize = 4096;
+
+/// Turns interleaved samples into the bytes of a file, block after block: each channel keeps its
+/// own dither.
+pub(crate) struct Encoder {
+    quantizers: Vec<Quantizer>,
+    resolution: Resolution,
+    big_endian: bool,
+}
+
+impl Encoder {
+    pub(crate) fn new(
+        channels: u16,
+        sample_rate: u32,
+        first_channel: u16,
+        resolution: Resolution,
+        dither: Dither,
+        big_endian: bool,
+    ) -> Self {
+        Self {
+            quantizers: (0..usize::from(channels.max(1)))
+                .map(|c| {
+                    let channel = usize::from(first_channel) + c;
+                    Quantizer::new(dither, resolution.bits(), sample_rate, channel)
+                })
+                .collect(),
+            resolution,
+            big_endian,
+        }
+    }
+
+    /// Appends the bytes of the whole frames of `samples` to `bytes`.
+    pub(crate) fn encode(&mut self, samples: &[f32], bytes: &mut Vec<u8>) {
+        for frame in samples.chunks(self.quantizers.len()) {
+            for (sample, quantizer) in frame.iter().zip(&mut self.quantizers) {
+                match self.resolution {
+                    Resolution::Float32 => {
+                        let v = if sample.is_finite() { *sample } else { 0.0 };
+                        bytes.extend_from_slice(&if self.big_endian {
+                            v.to_be_bytes()
+                        } else {
+                            v.to_le_bytes()
+                        });
+                    }
+                    Resolution::Int16 | Resolution::Int24 => {
+                        let v = quantizer.next(*sample);
+                        let n = self.resolution.bytes();
+                        if self.big_endian {
+                            bytes.extend_from_slice(&v.to_be_bytes()[4 - n..]);
+                        } else {
+                            bytes.extend_from_slice(&v.to_le_bytes()[..n]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Writes the sample data of `audio` (whole frames) to `out`, dithering 16 and 24 bits.
 pub fn write_data(
@@ -96,39 +153,19 @@ pub fn write_data(
     big_endian: bool,
 ) -> std::io::Result<()> {
     let channels = usize::from(audio.channels.max(1));
-    let mut quantizers: Vec<Quantizer> = (0..channels)
-        .map(|c| {
-            let channel = usize::from(audio.first_channel) + c;
-            Quantizer::new(dither, resolution.bits(), audio.sample_rate, channel)
-        })
-        .collect();
+    let mut encoder = Encoder::new(
+        audio.channels,
+        audio.sample_rate,
+        audio.first_channel,
+        resolution,
+        dither,
+        big_endian,
+    );
     let whole = audio.frames() as usize * channels;
     let mut bytes = Vec::with_capacity(BLOCK * channels * resolution.bytes());
     for block in audio.samples[..whole].chunks(BLOCK * channels) {
         bytes.clear();
-        for frame in block.chunks(channels) {
-            for (sample, quantizer) in frame.iter().zip(&mut quantizers) {
-                match resolution {
-                    Resolution::Float32 => {
-                        let v = if sample.is_finite() { *sample } else { 0.0 };
-                        bytes.extend_from_slice(&if big_endian {
-                            v.to_be_bytes()
-                        } else {
-                            v.to_le_bytes()
-                        });
-                    }
-                    Resolution::Int16 | Resolution::Int24 => {
-                        let v = quantizer.next(*sample);
-                        let n = resolution.bytes();
-                        if big_endian {
-                            bytes.extend_from_slice(&v.to_be_bytes()[4 - n..]);
-                        } else {
-                            bytes.extend_from_slice(&v.to_le_bytes()[..n]);
-                        }
-                    }
-                }
-            }
-        }
+        encoder.encode(block, &mut bytes);
         out.write_all(&bytes)?;
     }
     Ok(())
