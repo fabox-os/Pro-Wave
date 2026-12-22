@@ -80,6 +80,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::synth_window::FEATURE,
     &crate::mpe_input::FEATURE,
     &crate::quick_access::FEATURE,
+    &crate::punch::FEATURE,
 ];
 
 /// The module that runs `label`.

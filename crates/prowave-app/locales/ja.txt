@@ -1815,3 +1815,4 @@ No controller is assigned. = コントローラが割り当てられていませ
 Move a knob or fader of your controller now. = コントローラのノブかフェーダーを今動かしてください。
 It moves: {} – {} = 操作対象: {} – {}
 Forget = 解除
+Autopunch = オートパンチ

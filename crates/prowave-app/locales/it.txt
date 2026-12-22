@@ -1763,3 +1763,4 @@ No controller is assigned. = Nessun controller assegnato.
 Move a knob or fader of your controller now. = Muovi ora una manopola o un fader del controller.
 It moves: {} – {} = Muove: {} – {}
 Forget = Dimentica
+Autopunch = Autopunch

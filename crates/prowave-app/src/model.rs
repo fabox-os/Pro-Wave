@@ -1189,6 +1189,10 @@ pub struct Project {
     /// Cycle (left/right) locators, in beats.
     pub cycle_start: f64,
     pub cycle_end: f64,
+    /// Autopunch: recording keeps only what is between the punch beats.
+    pub autopunch: bool,
+    pub punch_start: f64,
+    pub punch_end: f64,
     pub position_beats: f64, // 0-based
     pub selected_track: usize,
     /// Low Latency Mode: a setting of the program, not saved with the project.
@@ -1446,6 +1450,9 @@ impl Project {
             notes: String::new(),
             cycle_start: 8.0,
             cycle_end: 88.0,
+            autopunch: false,
+            punch_start: 0.0,
+            punch_end: 0.0,
             position_beats: 16.0,
             selected_track: 0,
             low_latency: Default::default(),

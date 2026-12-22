@@ -767,6 +767,10 @@ pub struct ProjectDoc {
     pub cycle: bool,
     pub cycle_start: f64,
     pub cycle_end: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub autopunch: bool,
+    pub punch_start: f64,
+    pub punch_end: f64,
     pub metronome: bool,
     pub count_in: bool,
     /// The Note Pad's text.
@@ -892,6 +896,9 @@ impl Default for ProjectDoc {
             cycle: false,
             cycle_start: 0.0,
             cycle_end: 16.0,
+            autopunch: false,
+            punch_start: 0.0,
+            punch_end: 0.0,
             metronome: false,
             count_in: true,
             notes: String::new(),

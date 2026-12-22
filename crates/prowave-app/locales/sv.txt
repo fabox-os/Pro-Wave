@@ -1815,3 +1815,4 @@ No controller is assigned. = Ingen kontroller är tilldelad.
 Move a knob or fader of your controller now. = Rör nu på en ratt eller fader på din kontroller.
 It moves: {} – {} = Styr: {} – {}
 Forget = Glöm
+Autopunch = Autopunch

@@ -1815,3 +1815,4 @@ No controller is assigned. = Aucun contrôleur n’est assigné.
 Move a knob or fader of your controller now. = Bougez maintenant un potentiomètre ou un fader de votre contrôleur.
 It moves: {} – {} = Il déplace : {} – {}
 Forget = Oublier
+Autopunch = Autopunch

@@ -153,6 +153,7 @@ mod project_assets;
 mod project_io;
 mod project_settings;
 mod prompts;
+mod punch;
 mod quick_access;
 mod recent_files;
 mod recorder;

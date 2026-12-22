@@ -1815,3 +1815,4 @@ No controller is assigned. = Nepriskirtas joks valdiklis.
 Move a knob or fader of your controller now. = Dabar pajudinkite valdiklio rankenėlę ar šliaužiklį.
 It moves: {} – {} = Valdo: {} – {}
 Forget = Pamiršti
+Autopunch = Autopunch

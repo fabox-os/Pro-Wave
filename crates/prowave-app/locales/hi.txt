@@ -1815,3 +1815,4 @@ No controller is assigned. = कोई कंट्रोलर असाइन 
 Move a knob or fader of your controller now. = अब अपने कंट्रोलर का कोई नॉब या फ़ेडर घुमाएँ।
 It moves: {} – {} = यह चलाता है: {} – {}
 Forget = भूल जाएँ
+Autopunch = ऑटोपंच

@@ -4306,6 +4306,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 p.position_beats = beat_of(pt.x);
             }
         }
+        crate::punch::ruler(ui, &gr, p, lower, &x_of, &beat_of, &snap_pos);
         if s.view.markers {
             crate::view_options::ruler_markers(ui, &gr, p, ruler, x_of);
         }

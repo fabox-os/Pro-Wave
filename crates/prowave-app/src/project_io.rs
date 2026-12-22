@@ -679,6 +679,9 @@ fn doc_of(
         cycle: p.cycle,
         cycle_start: p.cycle_start,
         cycle_end: p.cycle_end,
+        autopunch: p.autopunch,
+        punch_start: p.punch_start,
+        punch_end: p.punch_end,
         metronome: p.metronome,
         count_in: p.count_in,
         notes: p.notes.clone(),
@@ -1215,6 +1218,9 @@ fn project_of(
     p.cycle = doc.cycle;
     p.cycle_start = doc.cycle_start.max(0.0);
     p.cycle_end = doc.cycle_end.max(p.cycle_start);
+    p.autopunch = doc.autopunch;
+    p.punch_start = doc.punch_start.max(0.0);
+    p.punch_end = doc.punch_end.max(p.punch_start);
     p.metronome = doc.metronome;
     p.count_in = doc.count_in;
     p.notes = doc

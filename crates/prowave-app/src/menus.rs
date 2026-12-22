@@ -237,6 +237,7 @@ const RECORD: &[&str] = &[
     "-",
     "Capture Recording",
     "MPE Input",
+    "Autopunch",
     "-",
     "New Take",
     "Delete Take",

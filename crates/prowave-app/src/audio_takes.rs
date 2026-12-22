@@ -31,6 +31,8 @@ pub struct Times {
     pub first_pass: f64,
     /// The length of the cycle.
     pub cycle: f64,
+    /// The part of the cycle that is kept (Autopunch), from and to, from the cycle's start.
+    pub window: (f64, f64),
 }
 
 /// The stretch of the recording (first frame, frames) and where it goes in its take (frame),
@@ -60,9 +62,24 @@ fn layout(frames: u64, rate: u32, t: Times) -> Vec<(u64, u64, u64)> {
     out
 }
 
+/// The part of each pass inside the window, with its place in a take as long as the window.
+/// Passes with nothing in it are dropped.
+fn windowed(passes: Vec<(u64, u64, u64)>, from: u64, to: u64, least: u64) -> Vec<(u64, u64, u64)> {
+    passes
+        .into_iter()
+        .filter_map(|(src, len, into)| {
+            let start = into.max(from);
+            let end = (into + len).min(to);
+            (end > start && end - start >= least.min(to - from))
+                .then(|| (src + (start - into), end - start, start - from))
+        })
+        .collect()
+}
+
 /// Cuts the recording in `file`, whose first `skip` frames are the devices' delay, into the
 /// takes of a cycle recording, written next to it. `None` when the cycle never came round:
-/// the recording is then an ordinary one.
+/// the recording is then an ordinary one. The takes cover the window, and there may be fewer
+/// than two of them when the recording stopped before reaching it.
 pub fn split_passes(
     file: &AudioFile,
     skip: u64,
@@ -75,14 +92,18 @@ pub fn split_passes(
     if passes.len() < 2 {
         return Ok(None);
     }
+    let at =
+        |secs: f64| (secs.clamp(0.0, times.cycle) * f64::from(file.sample_rate)).round() as u64;
+    let (from, to) = (at(times.window.0), at(times.window.1));
+    let passes = windowed(passes, from, to, at(MIN_PASS));
     let samples = file
         .read_stereo_up_to(MAX_SECONDS, |_, _| true)
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    let cycle = (times.cycle * f64::from(file.sample_rate)).round() as usize;
+    let length = to.saturating_sub(from) as usize;
     let mut out = Vec::new();
     for (k, &(from, len, into)) in passes.iter().enumerate() {
-        let mut take = vec![0.0f32; cycle * 2];
+        let mut take = vec![0.0f32; length * 2];
         let src = ((skip + from) as usize * 2).min(samples.len());
         let end = (src + len as usize * 2).min(samples.len());
         let dst = (into as usize * 2).min(take.len());
@@ -274,11 +295,22 @@ mod tests {
     const RATE: u32 = 1000;
 
     #[test]
+    fn autopunch_keeps_only_the_window_of_each_pass() {
+        let passes = vec![(0, 1500, 500), (1500, 2000, 0), (3500, 200, 0)];
+        assert_eq!(
+            windowed(passes, 1000, 1500, 100),
+            vec![(500, 500, 0), (2500, 500, 0)],
+            "the last pass stopped before the window"
+        );
+    }
+
+    #[test]
     fn a_recording_is_cut_where_the_cycle_comes_round() {
         let inside = Times {
             from_cycle_start: 0.5,
             first_pass: 1.5,
             cycle: 2.0,
+            window: (0.0, 2.0),
         };
         // Started a quarter of the way into the cycle, two full passes and a bit.
         assert_eq!(
@@ -297,6 +329,7 @@ mod tests {
             from_cycle_start: -1.0,
             first_pass: 3.0,
             cycle: 2.0,
+            window: (0.0, 2.0),
         };
         assert_eq!(
             layout(5000, RATE, before),
@@ -315,6 +348,7 @@ mod tests {
             from_cycle_start: 0.0,
             first_pass: 2.0,
             cycle: 2.0,
+            window: (0.0, 2.0),
         };
         split_passes(&file, 0, times, dir, "Vox").unwrap().unwrap()
     }

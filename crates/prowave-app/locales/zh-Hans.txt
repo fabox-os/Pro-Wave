@@ -1815,3 +1815,4 @@ No controller is assigned. = 尚未指定控制器。
 Move a knob or fader of your controller now. = 现在请转动控制器上的旋钮或推子。
 It moves: {} – {} = 控制对象：{} – {}
 Forget = 忘记
+Autopunch = 自动插录
