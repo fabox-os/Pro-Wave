@@ -7,6 +7,15 @@ use crate::message::Message;
 use crate::mpe::Zone;
 use crate::ump::{self, scale_up, Packet, Voice};
 
+/// Where a Flex Data text goes and what it is.
+struct TextKind {
+    group: u8,
+    chan: u8,
+    address: u8,
+    bank: u8,
+    status: u8,
+}
+
 /// The packets waiting to be written, as (tick, order, packet).
 #[derive(Default)]
 struct Events(Vec<(u64, u8, Packet)>);
@@ -17,16 +26,7 @@ impl Events {
     }
 
     /// Flex Data text, in packets of 12 bytes.
-    fn text(
-        &mut self,
-        tick: u64,
-        group: u8,
-        chan: u8,
-        address: u8,
-        bank: u8,
-        status: u8,
-        text: &str,
-    ) {
+    fn text(&mut self, tick: u64, kind: TextKind, text: &str) {
         let text: String = text.chars().take(64).collect();
         let chunks: Vec<&[u8]> = text.as_bytes().chunks(12).collect();
         for (i, chunk) in chunks.iter().enumerate() {
@@ -39,12 +39,12 @@ impl Events {
                 (false, true) => 3,
             };
             let packet = Packet::Flex {
-                group,
+                group: kind.group,
                 part,
-                address,
-                chan,
-                bank,
-                status,
+                address: kind.address,
+                chan: kind.chan,
+                bank: kind.bank,
+                status: kind.status,
                 data,
             };
             self.push(tick, 0, packet);
@@ -123,7 +123,14 @@ fn track(t: &FileTrack, group: u8, extra_chan: u8, ev: &mut Events) {
         }
     };
     let midi2 = |chan, voice| Packet::Midi2 { group, chan, voice };
-    ev.text(0, group, 0, 1, BANK_METADATA, CLIP_NAME, &t.name);
+    let name = TextKind {
+        group,
+        chan: 0,
+        address: 1,
+        bank: BANK_METADATA,
+        status: CLIP_NAME,
+    };
+    ev.text(0, name, &t.name);
     if t.mpe {
         let zone = Zone {
             upper: t.channel == 15,
@@ -152,15 +159,14 @@ fn track(t: &FileTrack, group: u8, extra_chan: u8, ev: &mut Events) {
         ev.push(0, 0, midi2(channel(t.channel), voice));
     }
     for (tick, text) in &t.lyrics {
-        ev.text(
-            *tick,
+        let words = TextKind {
             group,
-            channel(t.channel),
-            0,
-            BANK_PERFORMANCE,
-            LYRICS,
-            text,
-        );
+            chan: channel(t.channel),
+            address: 0,
+            bank: BANK_PERFORMANCE,
+            status: LYRICS,
+        };
+        ev.text(*tick, words, text);
     }
     for n in &t.notes {
         let chan = channel(n.chan);

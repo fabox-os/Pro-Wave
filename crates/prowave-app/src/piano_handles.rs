@@ -16,10 +16,13 @@ pub enum Part {
     End,
 }
 
+/// A selected note as it was when a drag began: its index, start and length.
+type Before = (usize, f32, f32);
+
 /// A drag of the handles: the selected notes as they were, their span, and where it began.
 #[derive(Default)]
 pub struct Handles {
-    drag: Option<(Part, Vec<(usize, f32, f32)>, f32)>,
+    drag: Option<(Part, Vec<Before>, f32)>,
 }
 
 /// The beats from the first selected note's start to the last one's end.
@@ -33,14 +36,7 @@ pub fn span(notes: &[Note], sel: &[usize]) -> Option<(f32, f32)> {
 }
 
 /// Stretches or moves the notes of a drag so that the grabbed point is at beat `at`.
-fn apply(
-    notes: &mut [Note],
-    part: Part,
-    orig: &[(usize, f32, f32)],
-    grabbed: f32,
-    at: f32,
-    step: f32,
-) {
+fn apply(notes: &mut [Note], part: Part, orig: &[Before], grabbed: f32, at: f32, step: f32) {
     let t0 = orig.iter().map(|o| o.1).fold(f32::MAX, f32::min);
     let t1 = orig.iter().map(|o| o.1 + o.2).fold(f32::MIN, f32::max);
     let delta = at - grabbed;
