@@ -3594,6 +3594,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-drumkit"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+]
+
+[[package]]
 name = "prowave-dsp-kit"
 version = "0.1.0"
 dependencies = [
@@ -3617,6 +3624,7 @@ dependencies = [
  "audio_thread_priority",
  "cpal",
  "memmap2",
+ "prowave-drumkit",
  "prowave-instruments",
  "prowave-stretch",
  "rtrb",

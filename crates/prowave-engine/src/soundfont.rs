@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::deepwater::Deepwater;
 use crate::drum_machine::DrumMachine;
+use crate::drumkit::{AcousticKit, MicSettings, PieceSettings};
 use crate::epiano::EPiano;
 use crate::sampler::Sampler;
 use prowave_instruments::{Clock, Instrument};
@@ -99,6 +100,8 @@ pub struct SfPlayer {
     piano: Option<Box<EPiano>>,
     /// The Drum Machine, when this player is one (`SfPlayer::drum_machine`).
     drums: Option<Box<DrumMachine>>,
+    /// The acoustic drum kit, when this player is one (`SfPlayer::acoustic_kit`).
+    kit: Option<Box<AcousticKit>>,
     /// Deepwater, when this player is one (`SfPlayer::deepwater`).
     deep: Option<Box<Deepwater>>,
     /// One of `prowave_instruments`, when this player is one (`SfPlayer::instrument`).
@@ -132,6 +135,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            kit: None,
             deep: None,
             other: None,
             song_pedal: false,
@@ -148,6 +152,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: Some(Box::new(drums)),
+            kit: None,
             deep: None,
             other: None,
             song_pedal: false,
@@ -161,6 +166,38 @@ impl SfPlayer {
     pub fn set_drum_pad(&mut self, pad: usize, settings: crate::drum_machine::PadSettings) {
         if let Some(d) = self.drums.as_mut() {
             d.set_pad(pad, settings);
+        }
+    }
+
+    /// A player that plays an [`AcousticKit`] (synthesized off the audio thread) in place of a
+    /// SoundFont.
+    pub fn acoustic_kit(kit: AcousticKit) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            kit: Some(Box::new(kit)),
+            deep: None,
+            other: None,
+            song_pedal: false,
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    /// New settings for one piece of the acoustic kit (nothing for any other player).
+    /// Allocation free.
+    pub fn set_kit_piece(&mut self, piece: usize, settings: PieceSettings) {
+        if let Some(k) = self.kit.as_mut() {
+            k.set_piece(piece, settings);
+        }
+    }
+
+    /// New microphone settings for the acoustic kit. Allocation free.
+    pub fn set_kit_mics(&mut self, mics: MicSettings) {
+        if let Some(k) = self.kit.as_mut() {
+            k.set_mics(mics);
         }
     }
 
@@ -191,6 +228,7 @@ impl SfPlayer {
             sampler: Some(Box::new(sampler)),
             piano: None,
             drums: None,
+            kit: None,
             deep: None,
             other: None,
             song_pedal: false,
@@ -224,6 +262,7 @@ impl SfPlayer {
             sampler: None,
             piano: Some(Box::new(EPiano::new(rate as f32, params))),
             drums: None,
+            kit: None,
             deep: None,
             other: None,
             song_pedal: false,
@@ -247,6 +286,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            kit: None,
             deep: None,
             other: Some(instrument),
             song_pedal: false,
@@ -302,6 +342,7 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            kit: None,
             deep: Some(Box::new(deep)),
             other: None,
             song_pedal: false,
@@ -331,6 +372,9 @@ impl SfPlayer {
         }
         if let Some(p) = self.piano.as_mut() {
             p.note_on(pitch, vel);
+        }
+        if let Some(k) = self.kit.as_mut() {
+            k.note_on(pitch, vel);
         }
         if let Some(d) = self.drums.as_mut() {
             d.note_on(pitch, vel);
@@ -412,6 +456,9 @@ impl SfPlayer {
         if let Some(d) = self.drums.as_mut() {
             d.all_notes_off();
         }
+        if let Some(k) = self.kit.as_mut() {
+            k.all_notes_off();
+        }
         if let Some(d) = self.deep.as_mut() {
             d.all_notes_off();
         }
@@ -436,6 +483,9 @@ impl SfPlayer {
         }
         if let Some(d) = self.drums.as_mut() {
             return d.render();
+        }
+        if let Some(k) = self.kit.as_mut() {
+            return k.render();
         }
         if let Some(d) = self.deep.as_mut() {
             return d.render();

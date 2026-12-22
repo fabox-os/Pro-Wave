@@ -505,6 +505,18 @@ pub enum Command {
         index: u16,
         value: f32,
     },
+    /// Changes one piece of the acoustic drum kit on `track` while it plays (no allocation; a new
+    /// model is heard after the kit is rebuilt). Ignored when the track has no kit.
+    SetKitPiece {
+        track: u16,
+        piece: u8,
+        settings: crate::drumkit::PieceSettings,
+    },
+    /// Changes the microphones of the acoustic drum kit on `track` (no allocation).
+    SetKitMics {
+        track: u16,
+        mics: crate::drumkit::MicSettings,
+    },
     /// Changes one insert effect of a pad's channel strip in the Drum Machine on `track` while
     /// it plays (no allocation). Ignored when the track has no such pad or effect.
     SetPadFx {
@@ -1911,6 +1923,20 @@ impl EngineCore {
                         player.set_instrument_param(usize::from(index), value);
                     }
                 }
+                Command::SetKitPiece {
+                    track,
+                    piece,
+                    settings,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_kit_piece(usize::from(piece), settings);
+                    }
+                }
+                Command::SetKitMics { track, mics } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_kit_mics(mics);
+                    }
+                }
                 Command::SetPadFx {
                     track,
                     pad,
@@ -3270,6 +3296,51 @@ mod tests {
             .is_ok());
         e.process(&mut buf);
         assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn an_acoustic_kit_track_plays_and_its_microphones_move_while_it_plays() {
+        use crate::drumkit::{AcousticKit, KitPreset, KitSettings};
+        let (mut e, mut tx, mut s) = rig();
+        let kit = AcousticKit::new(&KitSettings::default(), 48_000.0);
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(SfPlayer::acoustic_kit(kit))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 38,
+                vel: 110,
+                track: 0
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 4_800 * 2];
+        assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+        assert!(s.read().track_peaks(0).0 > 0.02);
+        let rock = KitPreset::Rock.settings();
+        let mut mics = rock.mics;
+        mics.close_db = -60.0;
+        mics.overhead_db = -60.0;
+        mics.room_db = -60.0;
+        mics.bleed_db = -60.0;
+        assert!(tx.push(Command::SetKitMics { track: 0, mics }).is_ok());
+        assert!(tx
+            .push(Command::SetKitPiece {
+                track: 0,
+                piece: 1,
+                settings: rock.pieces[1],
+            })
+            .is_ok());
+        assert_no_alloc::assert_no_alloc(|| {
+            e.process(&mut buf);
+            e.process(&mut buf);
+        });
+        assert!(
+            buf.iter().all(|x| x.abs() < 1e-4),
+            "every mic down is silence"
+        );
     }
 
     #[test]

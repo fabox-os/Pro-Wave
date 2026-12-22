@@ -21,6 +21,8 @@ mod core;
 pub mod deepwater;
 mod disk;
 pub mod drum_machine;
+/// The synthesized acoustic drum kits of Drum Kit Designer.
+pub use prowave_drumkit as drumkit;
 pub mod dustbowl;
 pub mod epiano;
 mod flac;
