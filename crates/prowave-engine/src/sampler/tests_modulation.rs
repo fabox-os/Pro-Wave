@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 
 const SR: f32 = 48_000.0;

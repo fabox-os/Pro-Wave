@@ -28,7 +28,7 @@
 //! allocates and reads files, so an instrument is built off the audio thread (see the app's
 //! `sampler_load`); the audio thread calls only the methods that do not allocate.
 
-mod filter;
+pub(crate) mod filter;
 mod modulation;
 mod settings;
 mod voice;

@@ -164,6 +164,25 @@ impl SfPlayer {
         }
     }
 
+    /// New settings for one insert effect of a pad of the Drum Machine (nothing for any other
+    /// player). Allocation free.
+    pub fn set_pad_fx(
+        &mut self,
+        pad: usize,
+        slot: usize,
+        params: [f32; crate::fx::MAX_FX_PARAMS],
+        bypass: bool,
+    ) {
+        if let Some(d) = self.drums.as_mut() {
+            d.set_pad_fx(pad, slot, params, bypass);
+        }
+    }
+
+    /// What a Drum Machine's pads sent to the buses in the last frame: `(bus, left, right)`.
+    pub fn pad_sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
+        self.drums.iter().flat_map(|d| d.sends())
+    }
+
     /// A player that plays a [`Sampler`] (zones built off the audio thread from SFZ, EXS or an
     /// audio file) in place of a SoundFont.
     pub fn sampler(sampler: Sampler) -> Self {
