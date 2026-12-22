@@ -3571,6 +3571,7 @@ dependencies = [
  "prowave-mxl",
  "prowave-plugin-host",
  "prowave-project",
+ "prowave-remote",
  "prowave-rex",
  "prowave-sfz",
  "prowave-stretch",

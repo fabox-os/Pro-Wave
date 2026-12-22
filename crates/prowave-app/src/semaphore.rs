@@ -405,30 +405,15 @@ fn serve(stream: TcpStream, id: u64, tx: Sender<Call>, clients: Clients, token: 
     }
 }
 
-type Failure = (i64, String);
+pub(crate) type Failure = (i64, String);
 
 fn bad(message: impl Into<String>) -> Failure {
     (-32602, message.into())
 }
 
-/// Runs one request on the thread that draws the window.
-fn execute(
-    server: &mut Server,
-    call: &Call,
-    p: &mut Project,
-    s: &mut UiState,
-) -> Result<Value, Failure> {
-    let params = &call.params;
-    match call.method.as_str() {
-        "rpc.ping" => Ok(json!({"pong": true})),
-        "rpc.hello" => Ok(json!({
-            "app": "Pro Wave",
-            "version": env!("CARGO_PKG_VERSION"),
-            "protocol": PROTOCOL,
-            "methods": METHODS.len(),
-            "topics": TOPICS,
-        })),
-        "rpc.methods" => Ok(json!(METHODS)),
+/// The requests about the song itself, shared with the Web Remote.
+pub(crate) fn control(method: &str, params: &Value, p: &mut Project) -> Result<Value, Failure> {
+    match method {
         "state.get" => Ok(state_json(p)),
         "transport.play" => {
             p.playing = true;
@@ -454,6 +439,31 @@ fn execute(
             Ok(transport_json(p))
         }
         "track.set" => set_track(p, params),
+        other => Err((-32601, format!("no method {other}"))),
+    }
+}
+
+/// Runs one request on the thread that draws the window.
+fn execute(
+    server: &mut Server,
+    call: &Call,
+    p: &mut Project,
+    s: &mut UiState,
+) -> Result<Value, Failure> {
+    let params = &call.params;
+    match call.method.as_str() {
+        "rpc.ping" => Ok(json!({"pong": true})),
+        "rpc.hello" => Ok(json!({
+            "app": "Pro Wave",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": PROTOCOL,
+            "methods": METHODS.len(),
+            "topics": TOPICS,
+        })),
+        "rpc.methods" => Ok(json!(METHODS)),
+        "state.get" | "transport.play" | "transport.stop" | "transport.locate" | "track.set" => {
+            control(&call.method, params, p)
+        }
         "menu.invoke" => {
             let label = params
                 .get("label")
@@ -523,7 +533,7 @@ fn transport_json(p: &Project) -> Value {
     })
 }
 
-fn tracks_json(p: &Project) -> Value {
+pub(crate) fn tracks_json(p: &Project) -> Value {
     Value::Array(
         p.tracks
             .iter()

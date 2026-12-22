@@ -1,7 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Pro Wave desktop app. Pure Rust (egui/eframe) for Windows, Linux and macOS.
 // The browser build (see `web`) leaves the desktop-only code unused.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports, unused_variables, unused_mut, unreachable_code))]
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        unused_imports,
+        unused_variables,
+        unused_mut,
+        unreachable_code
+    )
+)]
 // Debug builds abort if the audio callback allocates (see `prowave-engine` output.rs).
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -296,6 +305,8 @@ mod window_chrome;
 mod web;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_app;
+#[cfg_attr(target_arch = "wasm32", path = "web_remote_stub.rs")]
+mod web_remote;
 mod window_commands;
 
 use model::Project;
@@ -309,6 +320,8 @@ pub enum Bottom {
 }
 
 pub struct UiState {
+    /// The Web Remote and its window.
+    pub remote: web_remote::Remote,
     /// Listens to the effect whose window shows an analyzer.
     pub(crate) fx_tap: fx_tap::Tap,
     pub show_mixer: bool,
@@ -625,6 +638,7 @@ impl UiState {
             hd_load: 0.0,
             light_menus: false,
             chooser: None,
+            remote: web_remote::Remote::default(),
             ui_scale: 1.0,
             undo_cmd: None,
             can_undo: false,
@@ -1723,6 +1737,7 @@ impl eframe::App for App {
         let p = &mut self.project;
         let s = &mut self.ui;
         self.semaphore.tick(&ctx, p, s, &meters);
+        web_remote::tick(&ctx, p, &mut s.remote, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
