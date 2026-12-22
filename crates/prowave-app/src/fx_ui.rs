@@ -591,10 +591,15 @@ fn plugin_window(
                         ui.label(RichText::new(text).color(DIM));
                         return;
                     };
+                    if let Some(info) = &info {
+                        let config = crate::recent_files::config_dir();
+                        let (number, dir) = (insert.hosted, config.as_deref());
+                        crate::plugin_settings_ui::row(ui, number, instance, info, dir);
+                    }
                     if instance.has_side_chain() {
                         crate::plugin_side_chain::row(ui, &mut side);
-                        ui.add_space(6.0);
                     }
+                    ui.add_space(6.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut s.mixer.plugin_search)
                             .hint_text(tr("Search"))

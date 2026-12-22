@@ -48,6 +48,8 @@ pub(super) fn content(ui: &mut Ui, t: &mut Track, plugin: u32, beat: Option<f64>
         // The plug-in's window is in another process: look again soon for its close.
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
+    let config = crate::recent_files::config_dir();
+    crate::plugin_settings_ui::row(ui, plugin, &instance, &info, config.as_deref());
     let mut search: String = ui.data(|d| d.get_temp(search_id())).unwrap_or_default();
     ui.add(
         egui::TextEdit::singleline(&mut search)

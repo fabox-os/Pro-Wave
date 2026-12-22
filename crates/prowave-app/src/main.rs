@@ -183,6 +183,7 @@ mod piano_quantize;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
+mod plugin_settings_ui;
 mod plugin_side_chain;
 mod plugin_ui_prefs;
 mod plugins;

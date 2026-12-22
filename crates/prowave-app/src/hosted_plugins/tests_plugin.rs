@@ -305,3 +305,101 @@ fn a_bus_feeds_a_plug_ins_side_chain_and_is_kept_with_the_song() {
     let unfed = peak(&bounce(p));
     assert!(unfed < 1e-4, "no bus, nothing from the side chain: {unfed}");
 }
+
+/// The plug-in's settings row, and where each of its texts is.
+struct SettingsRow {
+    ctx: egui::Context,
+    plugin: u32,
+    info: PluginInfo,
+    config: tempfile::TempDir,
+    time: f64,
+    shown: Vec<(String, egui::Pos2)>,
+}
+
+impl SettingsRow {
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        fn texts(shape: &egui::Shape, into: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    let centre = t.pos + t.galley.rect.center().to_vec2();
+                    into.push((t.galley.text().to_string(), centre));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, into)),
+                _ => {}
+            }
+        }
+        self.time += 0.5;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 400.0),
+            )),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let instance = plugins::instance(self.plugin).expect("loaded");
+        let (plugin, info, dir) = (self.plugin, &self.info, self.config.path());
+        let mut out = self.ctx.run_ui(input, |ui| {
+            crate::plugin_settings_ui::row(ui, plugin, &instance, info, Some(dir));
+        });
+        out.textures_delta.clear();
+        self.shown.clear();
+        for s in &out.shapes {
+            texts(&s.shape, &mut self.shown);
+        }
+    }
+
+    fn click(&mut self, text: &str) {
+        self.frame(vec![]);
+        let at = self.shown.iter().find(|(t, _)| t == text);
+        let pos = at.unwrap_or_else(|| panic!("{text}: {:?}", self.shown)).1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(pos)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_setting_is_saved_stepped_to_and_deleted_from_the_window() {
+    let Some(info) = synth() else {
+        return;
+    };
+    let plugin = plugins::add(&info, None);
+    let _player = plugins::instrument(plugin, 48_000.0);
+    let mut row = SettingsRow {
+        ctx: egui::Context::default(),
+        plugin,
+        info: info.clone(),
+        config: tempfile::tempdir().expect("a folder"),
+        time: 0.0,
+        shown: Vec::new(),
+    };
+    let folder = plugins::settings::folder(row.config.path(), &info);
+    // The fixture's state is its "Level" parameter.
+    let level = |value: f64| {
+        let instance = plugins::instance(plugin).expect("loaded");
+        assert!(instance.load_state(&value.to_ne_bytes()));
+    };
+    level(0.75);
+    row.click("Save As…");
+    row.click("Setting name");
+    row.frame(vec![egui::Event::Text("Warm".into())]);
+    row.click("Save");
+    assert_eq!(plugins::settings::list(&folder), ["Warm"]);
+
+    level(0.125);
+    assert_eq!(plugins::param(plugin, 0), 0.125);
+    row.click("▶");
+    assert_eq!(plugins::param(plugin, 0), 0.75);
+
+    row.click("Delete");
+    assert!(plugins::settings::list(&folder).is_empty());
+}

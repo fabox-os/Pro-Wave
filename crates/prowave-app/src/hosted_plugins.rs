@@ -18,6 +18,7 @@ pub mod docs;
 mod lists;
 mod play;
 mod scan;
+pub(crate) mod settings;
 #[cfg(test)]
 mod tests_plugin;
 
