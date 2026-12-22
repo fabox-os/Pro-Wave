@@ -9,6 +9,8 @@
 //! runs a uniformly partitioned FFT convolution one block at a time and never allocates; the
 //! sound comes out [`BLOCK`] samples late (the effect reports that delay for compensation).
 
+use prowave_fx::dsp::kernels::complex_mac;
+use prowave_fx::dsp::Fft;
 use std::f32::consts::TAU;
 
 /// Convolution block: the delay the effect adds, in samples.
@@ -118,77 +120,6 @@ const IR_SHAPE: [(f32, f32, f32); 6] = [
 /// The natural length of built-in IR `index`, in seconds.
 pub fn ir_seconds(index: usize) -> f32 {
     IR_SHAPE[index.min(IR_SHAPE.len() - 1)].0
-}
-
-/// A radix-2 FFT of a fixed size.
-#[derive(Clone, Debug)]
-pub struct Fft {
-    n: usize,
-    rev: Vec<u32>,
-    cos: Vec<f32>,
-    sin: Vec<f32>,
-}
-
-impl Fft {
-    pub fn new(n: usize) -> Self {
-        let n = n.next_power_of_two().max(2);
-        let bits = n.trailing_zeros();
-        let rev = (0..n as u32)
-            .map(|i| i.reverse_bits() >> (32 - bits))
-            .collect();
-        let cos = (0..n / 2)
-            .map(|k| (TAU * k as f32 / n as f32).cos())
-            .collect();
-        let sin = (0..n / 2)
-            .map(|k| (TAU * k as f32 / n as f32).sin())
-            .collect();
-        Self { n, rev, cos, sin }
-    }
-
-    /// In-place transform of `re` + i `im` (both `n` long). The inverse is scaled by 1/n.
-    pub fn run(&self, re: &mut [f32], im: &mut [f32], inverse: bool) {
-        let n = self.n;
-        if re.len() < n || im.len() < n {
-            return;
-        }
-        for (i, &r) in self.rev.iter().enumerate().take(n) {
-            let j = r as usize;
-            if j > i {
-                re.swap(i, j);
-                im.swap(i, j);
-            }
-        }
-        let mut len = 2;
-        while len <= n {
-            let half = len / 2;
-            let step = n / len;
-            let mut start = 0;
-            while start < n {
-                for k in 0..half {
-                    let wr = self.cos[k * step];
-                    let wi = if inverse {
-                        self.sin[k * step]
-                    } else {
-                        -self.sin[k * step]
-                    };
-                    let (a, b) = (start + k, start + k + half);
-                    let tr = re[b] * wr - im[b] * wi;
-                    let ti = re[b] * wi + im[b] * wr;
-                    re[b] = re[a] - tr;
-                    im[b] = im[a] - ti;
-                    re[a] += tr;
-                    im[a] += ti;
-                }
-                start += len;
-            }
-            len <<= 1;
-        }
-        if inverse {
-            let s = 1.0 / n as f32;
-            re[..n].iter_mut().for_each(|x| *x *= s);
-            im[..n].iter_mut().for_each(|x| *x *= s);
-        }
-    }
 }
 
 /// Deterministic noise (xorshift), so a response sounds the same every time.
@@ -565,7 +496,7 @@ impl Convolver {
                     im[i] = f[1];
                 }
             }
-            fft.run(&mut re, &mut im, false);
+            fft.process(&mut re, &mut im, false);
             for k in 0..BINS {
                 let (l, r) = split(&re, &im, k);
                 h_l[0][p * BINS + k] = l.0;
@@ -648,7 +579,7 @@ impl Convolver {
         // The window: the block before, then this one.
         self.re.copy_from_slice(&self.win_l);
         self.im.copy_from_slice(&self.win_r);
-        self.fft.run(&mut self.re, &mut self.im, false);
+        self.fft.process(&mut self.re, &mut self.im, false);
         let slot = self.slot;
         for k in 0..BINS {
             let (l, r) = split(&self.re, &self.im, k);
@@ -661,22 +592,28 @@ impl Convolver {
         for a in self.acc_l.iter_mut().chain(self.acc_r.iter_mut()) {
             a.fill(0.0);
         }
+        let [l_re, l_im] = &mut self.acc_l;
+        let [r_re, r_im] = &mut self.acc_r;
         for p in 0..self.parts {
             let s = (slot + self.parts - p) % self.parts;
-            let (xo, ho) = (s * BINS, p * BINS);
+            let (x, h) = (s * BINS..(s + 1) * BINS, p * BINS..(p + 1) * BINS);
             // Left, then right: acc += x * h.
-            for k in 0..BINS {
-                let (xr, xi) = (self.x_l[0][xo + k], self.x_l[1][xo + k]);
-                let (hr, hi) = (self.h_l[0][ho + k], self.h_l[1][ho + k]);
-                self.acc_l[0][k] += xr * hr - xi * hi;
-                self.acc_l[1][k] += xr * hi + xi * hr;
-            }
-            for k in 0..BINS {
-                let (xr, xi) = (self.x_r[0][xo + k], self.x_r[1][xo + k]);
-                let (hr, hi) = (self.h_r[0][ho + k], self.h_r[1][ho + k]);
-                self.acc_r[0][k] += xr * hr - xi * hi;
-                self.acc_r[1][k] += xr * hi + xi * hr;
-            }
+            complex_mac(
+                l_re,
+                l_im,
+                &self.x_l[0][x.clone()],
+                &self.x_l[1][x.clone()],
+                &self.h_l[0][h.clone()],
+                &self.h_l[1][h.clone()],
+            );
+            complex_mac(
+                r_re,
+                r_im,
+                &self.x_r[0][x.clone()],
+                &self.x_r[1][x],
+                &self.h_r[0][h.clone()],
+                &self.h_r[1][h],
+            );
         }
         // Back to one spectrum of left + i right.
         for k in 0..BINS {
@@ -689,9 +626,15 @@ impl Convolver {
                 self.im[NFFT - k] = -li + rr;
             }
         }
-        self.fft.run(&mut self.re, &mut self.im, true);
-        self.out_l.copy_from_slice(&self.re[BLOCK..]);
-        self.out_r.copy_from_slice(&self.im[BLOCK..]);
+        self.fft.process(&mut self.re, &mut self.im, true);
+        // The inverse is not divided by the length.
+        let scale = 1.0 / NFFT as f32;
+        for (out, x) in self.out_l.iter_mut().zip(&self.re[BLOCK..]) {
+            *out = x * scale;
+        }
+        for (out, x) in self.out_r.iter_mut().zip(&self.im[BLOCK..]) {
+            *out = x * scale;
+        }
         // The newest block becomes the older one.
         self.win_l.copy_within(BLOCK.., 0);
         self.win_r.copy_within(BLOCK.., 0);
@@ -725,20 +668,6 @@ mod tests {
         p[sd::FILTER_END] = 5_000.0;
         p[sd::RESONANCE] = 0.1;
         p
-    }
-
-    #[test]
-    fn the_fft_inverts_and_finds_a_tone() {
-        let fft = Fft::new(64);
-        let mut re: Vec<f32> = (0..64)
-            .map(|i| (TAU * 4.0 * i as f32 / 64.0).cos())
-            .collect();
-        let mut im = vec![0.0; 64];
-        let orig = re.clone();
-        fft.run(&mut re, &mut im, false);
-        assert!((re[4] - 32.0).abs() < 1e-3 && re[5].abs() < 1e-3);
-        fft.run(&mut re, &mut im, true);
-        assert!(re.iter().zip(&orig).all(|(a, b)| (a - b).abs() < 1e-4));
     }
 
     #[test]
