@@ -20,7 +20,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 16] = [
+pub(super) const SITUATIONS: [Situation; 17] = [
     |_, _| {},
     arrangement,
     changed,
@@ -37,6 +37,7 @@ pub(super) const SITUATIONS: [Situation; 16] = [
     engraved,
     selected_audio,
     drum_pads,
+    smart_tempo,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -390,4 +391,20 @@ fn drum_pads(p: &mut Project, s: &mut UiState) {
     p.sync_pad_tracks();
     p.selected_track = t;
     s.drum_pad = 1;
+}
+
+/// An audio region is in the Smart Tempo Editor, zoomed in, with beats found and some selected.
+fn smart_tempo(p: &mut Project, s: &mut UiState) {
+    audio(p, s);
+    let (t, r) = (p.selected_track, 0);
+    let region = &p.tracks[t].regions[r];
+    let path = region.audio.as_ref().unwrap().file.path.clone();
+    p.position_beats = p.region_start_beats(region) + 3.0;
+    let e = &mut s.tracks.tempo_editor;
+    e.target = Some((t, r, path));
+    e.found = crate::smart_tempo_beats::Beats::new(vec![0.53, 1.02, 1.6, 2.04, 2.5, 3.1]);
+    e.found.downbeat = 1;
+    e.zoom = 400.0;
+    e.view.left = 0.5;
+    e.view.selection = Some((0.9, 2.6));
 }

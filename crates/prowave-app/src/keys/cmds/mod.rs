@@ -23,6 +23,7 @@ mod score;
 mod score_notation;
 pub(crate) mod screensets;
 mod select;
+mod smart_tempo;
 pub(crate) mod step_input;
 mod step_rows;
 mod step_values;
@@ -174,6 +175,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     project_audio::add(out);
     transform::add(out);
     drum_pads::add(out);
+    smart_tempo::add(out);
     step_input::add(out);
     live::add(out);
     screensets::add(out);

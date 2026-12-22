@@ -63,6 +63,16 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
                 s.drum_pad,
                 s.key_commands.memory.pad_preview
             ),
+            {
+                let e = &s.tracks.tempo_editor;
+                (
+                    &e.found.beats,
+                    e.found.scale,
+                    e.found.downbeat,
+                    &e.view,
+                    e.zoom,
+                )
+            },
             s.chords.shown,
         )
     );
