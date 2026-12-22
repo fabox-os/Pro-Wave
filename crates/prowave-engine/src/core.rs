@@ -338,7 +338,11 @@ impl AudioClip {
                 Ok(_) => {}
                 Err(_) => {
                     // A producer that is gone (the file did not open) never delivers again.
-                    let may_wait = wait && !self.gave_up && !self.rx.is_abandoned();
+                    // A browser cannot sleep, and has no thread to wait for.
+                    let may_wait = cfg!(not(target_arch = "wasm32"))
+                        && wait
+                        && !self.gave_up
+                        && !self.rx.is_abandoned();
                     if may_wait {
                         if waited < OFFLINE_DISK_STEPS {
                             waited += 1;
@@ -1299,6 +1303,16 @@ impl EngineCore {
     /// streamed region then waits for its disk thread instead of playing silence, and a plug-in
     /// in its own process waits for every block instead of letting a late one pass dry. Set it
     /// before the first block; chains installed later get it too.
+    /// Whether this core renders offline, waiting for late audio files.
+    pub(crate) fn waits_for_disk(&self) -> bool {
+        self.offline
+    }
+
+    /// Takes the queued commands without rendering.
+    pub(crate) fn take_commands(&mut self) {
+        self.drain_commands();
+    }
+
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
         if let Some(chain) = self.master_chain.as_mut() {
