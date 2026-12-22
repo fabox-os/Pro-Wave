@@ -162,6 +162,13 @@ impl Instance {
         remote!(self, x => x.crashed(), false)
     }
 
+    /// Whether the plug-in runs in a process that restricted itself (see
+    /// [`restrict_this_process`](crate::restrict_this_process)). False for a plug-in in this
+    /// process.
+    pub fn restricted(&self) -> bool {
+        remote!(self, x => x.restricted(), false)
+    }
+
     /// Starts a crashed plug-in's process again, in the background, with `state` (what
     /// [`Instance::save_state`] gave before), unless it ended too often lately. The audio
     /// thread's handles keep working: they play the new process once it is up.

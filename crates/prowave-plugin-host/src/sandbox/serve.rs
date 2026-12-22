@@ -80,11 +80,7 @@ impl Out {
 
 /// The plug-in's audio thread: a block each time Pro Wave raises the semaphore.
 fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcessor, block: usize) {
-    // SAFETY: a plain request to the scheduler about the calling thread.
-    #[cfg(target_os = "macos")]
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
-    }
+    super::priority::audio_thread();
     let shared = map.get();
     let mut left = vec![0.0f32; block];
     let mut right = vec![0.0f32; block];
@@ -384,7 +380,10 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
         fail("the shared memory is not there")
     };
     // Before the plug-in's file is loaded, so that its own start runs restricted too.
-    super::restrict_this_process();
+    let restricted = match super::restrict() {
+        Ok(restricted) => restricted,
+        Err(why) => fail(&why),
+    };
     let instance = match crate::load(&info, rate, block) {
         Ok(instance) => instance,
         Err(error) => fail(&error.to_string()),
@@ -407,9 +406,10 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     let has_side = local.backend().main_has_side_chain();
     let extra_outputs = local.backend().main_extra_outputs();
     out.line(&format!(
-        "r\tready\t{latency}\t{}\t{}\t{extra_outputs}",
+        "r\tready\t{latency}\t{}\t{}\t{extra_outputs}\t{}",
         u8::from(has_editor),
-        u8::from(has_side)
+        u8::from(has_side),
+        u8::from(restricted)
     ));
     for (i, param) in instance.params().iter().enumerate() {
         out.line(&format!(

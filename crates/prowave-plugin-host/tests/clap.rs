@@ -3,9 +3,11 @@
 use prowave_plugin_host::{load, scan_file, Format, PluginInfo, SongPosition};
 use std::path::Path;
 
-/// The fixture's entry in a scan, or `None` when the build had no C compiler (CI Windows).
+mod common;
+
+/// The fixture's entry in a scan, or `None` when the build had no C compiler (not allowed in CI).
 fn fixture() -> Option<PluginInfo> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let found = scan_file(Format::Clap, Path::new(path)).expect("the test plug-in scans");
     assert_eq!(found.len(), 2, "the effect and the instrument");
     assert!(!found[0].instrument);

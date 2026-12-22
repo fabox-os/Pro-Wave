@@ -70,7 +70,6 @@
 939 crates/prowave-guitarpro/src/lib.rs
 762 crates/prowave-ladspa/src/lib.rs
 1104 crates/prowave-logicx-import/src/project_data.rs
-1076 crates/prowave-plugin-host/src/au.rs
 1156 crates/prowave-plugin-host/src/clap.rs
 800 crates/prowave-plugin-host/src/lv2.rs
 2550 crates/prowave-plugin-host/src/vst3.rs

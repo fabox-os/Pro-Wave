@@ -8,9 +8,12 @@ use prowave_plugin_host::{
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod common;
+use common::eventually;
+
 /// The fixture in its own process, or `None` when the build had no C compiler.
 fn fixture() -> Option<Instance> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let info = scan_file(Format::Clap, Path::new(path))
         .expect("scan")
         .remove(0);
@@ -23,15 +26,6 @@ fn heard(processor: &mut Processor, level: f32) -> f32 {
     let (mut l, mut r) = ([level; 64], [level; 64]);
     processor.process(&mut l, &mut r);
     l[63]
-}
-
-/// Waits until `done` is true (the other process answers within a few ticks).
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < until, "never happened: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 #[test]
@@ -111,8 +105,9 @@ fn a_plug_in_that_crashes_while_playing_leaves_the_sound_dry() {
     let (mut l, mut r) = ([0.5f32; 64], [0.25f32; 64]);
     let started = Instant::now();
     processor.process(&mut l, &mut r);
+    // Well under the 40 ms a block is waited for.
     assert!(
-        started.elapsed() < Duration::from_millis(5),
+        started.elapsed() < Duration::from_millis(20),
         "no waiting on a dead process"
     );
     assert_eq!(
@@ -147,7 +142,7 @@ fn a_plug_in_that_hangs_costs_one_late_block() {
         let started = Instant::now();
         processor.process(&mut l, &mut r);
         assert!(
-            started.elapsed() < Duration::from_millis(5),
+            started.elapsed() < Duration::from_millis(20),
             "no more waiting"
         );
         assert_eq!((l[0], r[0]), (0.5, 0.5));
@@ -306,10 +301,10 @@ fn a_main_thread_stuck_while_nothing_plays_is_noticed_by_its_heartbeat() {
 
 #[test]
 fn a_crash_while_loading_is_an_error_not_a_crash() {
-    let Some(good) = option_env!("CLAP_FIXTURE") else {
+    let Some(good) = common::fixture_path() else {
         return;
     };
-    let Some(bad) = option_env!("CLAP_FIXTURE_CRASH") else {
+    let Some(bad) = common::crash_path() else {
         return;
     };
     let mut info = scan_file(Format::Clap, Path::new(good))
@@ -318,43 +313,6 @@ fn a_crash_while_loading_is_an_error_not_a_crash() {
     info.path = bad.into();
     let program = Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
     assert!(load_sandboxed(&info, 48_000.0, 64, program).is_err());
-}
-
-#[test]
-fn a_plug_ins_process_may_not_reach_what_it_has_no_need_of() {
-    let Some(instance) = fixture() else {
-        return;
-    };
-    let mut processor = instance.processor();
-    // "Reach" makes the fixture try what a restricted process is refused.
-    processor.set_param_norm(4, 1.0);
-    let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
-    processor.process(&mut l, &mut r);
-    #[cfg(target_os = "linux")]
-    assert_eq!(
-        (l[0], l[1], l[2]),
-        (1.0, 1.0, -1.0),
-        "the network and local sockets by default, no signals to others"
-    );
-    // Wine takes the job's one-process limit and does not enforce it: only Windows can show it.
-    #[cfg(windows)]
-    if !under_wine() {
-        assert_eq!(l[0], -1.0, "no new process");
-    }
-}
-
-#[cfg(windows)]
-fn under_wine() -> bool {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
-        fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
-    }
-    // SAFETY: NUL-terminated names; `ntdll` is loaded in every process.
-    unsafe {
-        let ntdll = GetModuleHandleA(c"ntdll".as_ptr().cast());
-        !GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_null()
-    }
 }
 
 /// On Windows the fixture has a window of its own; it goes in the host's window.

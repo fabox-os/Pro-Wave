@@ -5,6 +5,8 @@ use prowave_plugin_host::{scan_in_child, Format, ScanOutcome};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod common;
+
 fn program() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"))
 }
@@ -15,7 +17,7 @@ fn scan(fixture: &str, limit: Duration) -> ScanOutcome {
 
 #[test]
 fn a_good_file_lists_its_effects_and_instruments() {
-    let Some(fixture) = option_env!("CLAP_FIXTURE") else {
+    let Some(fixture) = common::fixture_path() else {
         return;
     };
     let ScanOutcome::Listed(found) = scan(fixture, Duration::from_secs(30)) else {
@@ -30,7 +32,7 @@ fn a_good_file_lists_its_effects_and_instruments() {
 
 #[test]
 fn a_file_that_crashes_while_being_listed_is_reported() {
-    let Some(fixture) = option_env!("CLAP_FIXTURE_CRASH") else {
+    let Some(fixture) = common::crash_path() else {
         return;
     };
     assert_eq!(scan(fixture, Duration::from_secs(30)), ScanOutcome::Failed);
@@ -38,7 +40,7 @@ fn a_file_that_crashes_while_being_listed_is_reported() {
 
 #[test]
 fn a_file_that_hangs_while_being_listed_is_given_the_time_limit_only() {
-    let Some(fixture) = option_env!("CLAP_FIXTURE_HANG") else {
+    let Some(fixture) = common::hang_path() else {
         return;
     };
     let limit = Duration::from_millis(700);

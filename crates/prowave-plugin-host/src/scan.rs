@@ -6,7 +6,6 @@ use crate::{clap, vst3, Error, Format, PluginInfo};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// The command-line flag of the scanning child process: `<program> --scan-plugin <format>
@@ -59,41 +58,34 @@ pub fn scan_in_child(
     path: &Path,
     timeout: Duration,
 ) -> ScanOutcome {
-    let mut command = Command::new(program);
-    command
-        .arg(SCAN_ARG)
-        .arg(format.name())
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    crate::sandbox::hide_console(&mut command);
-    let Ok(mut child) = command.spawn() else {
+    let started = crate::sandbox::spawn(crate::sandbox::Spawn {
+        program,
+        args: vec![SCAN_ARG.into(), format.name().into(), path.into()],
+        plugin: path,
+        shared: &[],
+    });
+    let Ok(started) = started else {
         return ScanOutcome::Failed;
     };
+    let mut child = started.process;
+    drop(started.input);
     // The output is read on its own thread so a chatty plug-in cannot fill the pipe and stall.
     let (tx, rx) = std::sync::mpsc::channel();
-    if let Some(out) = child.stdout.take() {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = out.take(MAX_LIST).read_to_end(&mut bytes);
-            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
-        });
-    }
+    let out = started.output;
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = out.take(MAX_LIST).read_to_end(&mut bytes);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
     let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return ScanOutcome::TimedOut;
-            }
+    while child.running() {
+        if started.elapsed() >= timeout {
+            child.end();
+            return ScanOutcome::TimedOut;
         }
+        std::thread::sleep(Duration::from_millis(5));
     }
+    child.end();
     // A process the plug-in started could hold the pipe open: the text is not waited for long.
     let text = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
     // Without the last line the child did not finish: what it listed is not trusted.
@@ -149,8 +141,10 @@ pub fn serve_scan_if_requested(args: &[OsString]) -> bool {
         .get(at + 1)
         .and_then(|f| Format::from_name(&f.to_string_lossy()));
     if let (Some(format), Some(path)) = (format, args.get(at + 2)) {
-        crate::sandbox::restrict_this_process();
-        match scan_file(format, Path::new(path)) {
+        let found = crate::sandbox::restrict()
+            .map_err(Error::Process)
+            .and_then(|_| scan_file(format, Path::new(path)));
+        match found {
             Ok(found) => {
                 for info in &found {
                     println!("{}", info_line(info));

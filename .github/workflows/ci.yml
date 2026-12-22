@@ -91,6 +91,26 @@ jobs:
           path: layout-shots/
           if-no-files-found: warn
 
+  # The built Pro Wave.app, launched: it stays up, draws a window and has its menus in the
+  # system menu bar (checked from inside the app). The pictures and the report are in the
+  # run's artifacts. The runner is a virtual machine on Apple hardware.
+  macos-app:
+    name: macOS app launches with its menus
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, launch and check Pro Wave.app
+        run: bash .github/scripts/macos_app_check.sh app-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-app-check
+          path: app-check/
+          if-no-files-found: warn
+
   wasm:
     name: wasm32 build
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 //! Windows: the process puts itself in a job that may hold no other process (so it cannot start
 //! programs), ends with it, shows no crash dialog, and may not change the desktop or end the
-//! session. AppContainer, which would also cut the network and files, is not used: a process
-//! cannot put itself in one.
+//! session. In strict mode the parent has started it inside an AppContainer too (a process
+//! cannot put itself in one), which is checked here.
 
 use std::ffi::c_void;
 
@@ -54,7 +54,30 @@ extern "system" {
     fn CloseHandle(handle: Handle) -> i32;
 }
 
-pub(super) fn apply() -> bool {
+/// Strict mode asks for the AppContainer; the job is added either way. (Inside a container the
+/// parent has already refused the process new processes, job or no job.)
+pub(super) fn apply(strict: bool) -> Result<(), String> {
+    if strict && !super::super::appcontainer::inside() {
+        limit_to_a_job();
+        return Err("the process was not started in an AppContainer".to_string());
+    }
+    if limit_to_a_job() || strict {
+        Ok(())
+    } else {
+        Err(format!("job object: {}", std::io::Error::last_os_error()))
+    }
+}
+
+/// Puts the process in a job of its own. Windows refuses a job with desktop limits to a
+/// process that is already in a job (as under a launcher or a CI runner): the limit on the
+/// number of processes is what counts, so it is then taken without them.
+fn limit_to_a_job() -> bool {
+    // SAFETY: a documented mode word for the calling process.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+    join_a_job(true) || join_a_job(false)
+}
+
+fn join_a_job(desktop_limits: bool) -> bool {
     let limits = ExtendedLimits {
         basic: BasicLimits {
             flags: LIMIT_ACTIVE_PROCESS
@@ -69,7 +92,6 @@ pub(super) fn apply() -> bool {
     // SAFETY: the structures match the kernel's layouts, live for each call and are copied by
     // it. The job handle is kept open for the life of the process, which closes it by ending.
     unsafe {
-        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job.is_null() {
             return false;
@@ -80,12 +102,14 @@ pub(super) fn apply() -> bool {
             std::ptr::from_ref(&limits).cast(),
             std::mem::size_of::<ExtendedLimits>() as u32,
         ) != 0;
-        SetInformationJobObject(
-            job,
-            BASIC_UI_RESTRICTIONS,
-            std::ptr::from_ref(&ui).cast(),
-            std::mem::size_of::<u32>() as u32,
-        );
+        if desktop_limits {
+            SetInformationJobObject(
+                job,
+                BASIC_UI_RESTRICTIONS,
+                std::ptr::from_ref(&ui).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
         if !limited || AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
             CloseHandle(job);
             return false;
