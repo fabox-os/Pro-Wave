@@ -613,7 +613,22 @@ test of all the features above on Windows and macOS.
     with synthetic signals only. Not tried here, for lack of hardware: a real loopback cable, a
     multichannel interface. The Windows engine captures through its own WASAPI path while the
     measurement uses cpal, so its result there needs checking on a real machine.
+  - 2026-12-22, Linux runs on virtual devices (`jackd -d dummy`, a private PipeWire with null
+    sinks, and the default ALSA device on PipeWire): the app recorded a known signal end to end
+    through each, and the file was compared with what went in. Input monitoring delay: JACK adds
+    1 sample to the server's own period (64, 256 and 2048 frames); native PipeWire adds 1 sample,
+    or one period and a sample (5.4 ms at 256), depending on the order the graph runs the input
+    and the output in; through ALSA on PipeWire, input to output took 20–32 ms at 256 frames on
+    a loaded machine. Still open: any run on macOS (needs a Mac), and a real interface, loopback
+    cable and multichannel input (needs the hardware).
 - **DoD:** Import 24 tracks 48k/24-bit, play without dropouts
+  - 2026-12-22, run on Linux on virtual devices only: 24 stereo 48 kHz 24-bit files imported into
+    the app and played for 32 s, the output recorded and compared sample by sample with the sum of
+    the files. JACK (server in real-time mode) and native PipeWire, 256 frames: no period dropped.
+    The default ALSA device through `pipewire-alsa`: none at the default buffer (a 512-frame
+    period); at 256 frames, 3 short gaps on a quiet machine and 16 with other builds loading it
+    (load ~6 on 4 cores), as cpal leaves the thread of an ALSA plug-in device at normal priority.
+    Not run on macOS or on real hardware.
 
 ### Phase 2: MIDI & Sequencer (Weeks 11-18)
 - [~] MIDI 1.0/2.0 parser, MPE, Articulation ID, SysEx
@@ -787,7 +802,7 @@ test of all the features above on Windows and macOS.
 - [x] `cargo xtask check` passes in CI (checked 2026-10-31)
 - [ ] Sound and audio recording confirmed on real hardware
 - [ ] Output latency measured against the roadmap target (2026-12-22: `prowave-latency` measures the round trip through JACK, or PipeWire under `pw-jack`. Only virtual devices have been measured here, which gives the graph's delay, not a sound card's: needs real hardware and a cable.)
-- [~] Native PipeWire and JACK back-ends (2026-12-22: "JACK" and "PipeWire" in the Output Device list, libraries loaded at run time, so neither is needed to start. JACK plays, and takes its inputs for monitoring on the same clock (monitoring not tried with a signal); tried with `jackd -d dummy`. PipeWire plays; tried with a private PipeWire and a null sink. Not done: PipeWire input; recording through either (it still opens ALSA); reconnecting when the server stops; never heard on real hardware.)
+- [x] Native PipeWire and JACK back-ends (2026-12-22: "JACK" and "PipeWire" in the Output Device list, libraries loaded at run time, so neither is needed to start. Both play, monitor and record: with either as the output, the default input is the same server's (JACK's capture ports; PipeWire's default source, with all its channels). If the server stops, the transport stops, a take in progress is kept, and sound and input start again by themselves once it is back. Verified with real signals on `jackd -d dummy` and on a private PipeWire with null sinks: a tone recorded through each and checked for level and breaks, the monitoring delay measured with a click, and the server stopped and restarted under the tests and under the running app. Recording Delay > Measure… runs through JACK only (on PipeWire use `pw-jack prowave-latency`). Real hardware is the line above, not this one.)
 
 ### Platform: macOS
 - [x] Universal `.app` release build in CI (Apple Silicon and Intel), ad-hoc signed
