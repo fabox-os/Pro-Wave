@@ -2052,3 +2052,4 @@ Add a change at the playhead = Ajouter un changement à la tête de lecture
 Curve = Courbe
 Ramp = Rampe
 Step = Palier
+Copy Pan to Send = Copier le panoramique vers le départ

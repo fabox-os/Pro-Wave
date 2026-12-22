@@ -2052,3 +2052,4 @@ Add a change at the playhead = Änderung an der Abspielposition hinzufügen
 Curve = Kurve
 Ramp = Rampe
 Step = Sprung
+Copy Pan to Send = Panorama auf Send kopieren

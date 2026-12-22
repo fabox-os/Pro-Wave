@@ -2052,3 +2052,4 @@ Add a change at the playhead = Lisää muutos toistopäähän
 Curve = Käyrä
 Ramp = Liuku
 Step = Porras
+Copy Pan to Send = Kopioi panorointi lähetykseen

@@ -349,6 +349,7 @@ mod tests {
             bus: Some(2),
             level: 0.5,
             pre: false,
+            tap: Default::default(),
         }];
         p.tracks[aux].aux_bus = 2;
         let plan = pdc_plan(&p, SR);

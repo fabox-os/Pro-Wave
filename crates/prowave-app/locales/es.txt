@@ -2052,3 +2052,4 @@ Add a change at the playhead = Añadir un cambio en el cabezal
 Curve = Curva
 Ramp = Rampa
 Step = Escalón
+Copy Pan to Send = Copiar panorama al envío

@@ -2052,3 +2052,4 @@ Add a change at the playhead = 再生ヘッドに変化を追加
 Curve = カーブ
 Ramp = ランプ
 Step = ステップ
+Copy Pan to Send = パンをセンドにコピー

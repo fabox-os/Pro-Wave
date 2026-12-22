@@ -240,6 +240,7 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
                     bus,
                     level: s.level,
                     pre: s.pre,
+                    tap: s.tap,
                 };
             }
         }
@@ -1928,11 +1929,13 @@ mod tests {
                 bus: Some(2),
                 level: 0.5,
                 pre: true,
+                tap: Default::default(),
             },
             SendSlot {
                 bus: None,
                 level: 0.9,
                 pre: false,
+                tap: Default::default(),
             },
         ];
         // Aux strips take Bus 1, Bus 2... in order, and do not send themselves.

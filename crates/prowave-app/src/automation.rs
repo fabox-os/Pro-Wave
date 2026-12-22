@@ -765,6 +765,7 @@ mod tests {
             bus: Some(3),
             level: 0.2,
             pre: false,
+            tap: Default::default(),
         }];
         assert_eq!(current(&p.tracks[0], target), 0.2);
         moved(&mut p.tracks[0], target, 0.7);

@@ -2052,3 +2052,4 @@ Add a change at the playhead = Legg til en endring ved spillehodet
 Curve = Kurve
 Ramp = Rampe
 Step = Trinn
+Copy Pan to Send = Kopier panorering til send

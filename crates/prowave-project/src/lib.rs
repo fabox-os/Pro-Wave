@@ -704,6 +704,12 @@ pub struct SendDoc {
     pub bus: u16,
     pub level: f32,
     pub pre: bool,
+    /// Logic's Post Fader: after the fader but before the pan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub post_fader: bool,
+    /// Logic's Independent Pan: the send's own position, -1..=1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f32>,
 }
 
 /// One MIDI FX of a track: its kind ("transposer", "velocity", "scale", "chord", "repeater",

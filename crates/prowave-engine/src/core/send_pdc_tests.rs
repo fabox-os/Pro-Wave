@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::drum_machine::{default_kit, DrumMachine, PadSend};
-use crate::{Pdc, SendDelays};
+use crate::{Pdc, SendDelays, SendTap};
 use std::sync::Arc;
 
 struct Rig {
@@ -66,6 +66,7 @@ fn to_bus(bus: u16) -> [SendSpec; MAX_SENDS] {
         bus,
         level: 0.75,
         pre: false,
+        tap: Default::default(),
     };
     sends
 }
@@ -215,4 +216,73 @@ fn a_drum_pad_send_waits_with_the_other_paths() {
     assert_eq!(b, a + 480);
     assert_eq!(dry[a..a + 1000], late[b..b + 1000]);
     assert_eq!(start(&run(480, true)), None, "a muted track sends nothing");
+}
+
+/// What the Aux strip hears of a send of a strip panned hard left with its fader at -6 dB.
+#[test]
+fn a_send_is_taken_where_its_tap_says_and_can_have_its_own_pan() {
+    let heard = |pre: bool, tap: SendTap| {
+        let mut rig = Rig::new(0);
+        let strip = TrackMix {
+            gain_db: -6.0206,
+            pan: -1.0,
+            ..TrackMix::default()
+        };
+        rig.send(Command::SetSong(Box::new(Song::new(
+            vec![],
+            vec![strip, TrackMix::default()],
+        ))));
+        let mut sends = to_bus(1);
+        // Unity.
+        sends[0].level = std::f32::consts::FRAC_1_SQRT_2;
+        sends[0].pre = pre;
+        sends[0].tap = tap;
+        rig.route(
+            0,
+            Route {
+                output: 3,
+                sends,
+                ..Route::default()
+            },
+        );
+        rig.route(
+            1,
+            Route {
+                bus_in: 1,
+                ..Route::default()
+            },
+        );
+        rig.core.drain_commands();
+        // Past the smoothing of the fader.
+        for _ in 0..2_000 {
+            for i in 0..2 {
+                rig.core.next_gains(i);
+            }
+        }
+        rig.core.in_l[0] = 0.25;
+        rig.core.in_r[0] = 0.25;
+        rig.core.touched[0] = true;
+        rig.core.dirty.push(0);
+        let (l, r) = rig.core.mix_strips();
+        (l as f32, r as f32)
+    };
+    let near = |a: (f32, f32), l: f32, r: f32| {
+        assert!((a.0 - l).abs() < 1e-3 && (a.1 - r).abs() < 1e-3, "{a:?}");
+    };
+    let plain = SendTap::default();
+    let fader_only = SendTap {
+        before_pan: true,
+        pan: None,
+    };
+    let right = SendTap {
+        before_pan: false,
+        pan: Some(1.0),
+    };
+    // Balance hard left: the left side 3 dB up, the right one silent.
+    let up = std::f32::consts::SQRT_2;
+    near(heard(true, plain), 0.25, 0.25);
+    near(heard(false, plain), 0.125 * up, 0.0);
+    near(heard(false, fader_only), 0.125, 0.125);
+    near(heard(false, right), 0.0, 0.125 * up);
+    near(heard(true, right), 0.0, 0.25 * up);
 }

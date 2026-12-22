@@ -13,7 +13,9 @@ use crate::mtc::{MtcGenerator, MtcMessage};
 use crate::pan::pan_gains;
 #[cfg(test)]
 use crate::routing::AutoPoint;
-use crate::routing::{send_gain, AutoLane, AutoTarget, Route, SendSpec, MAX_BUSES, MAX_SENDS};
+#[cfg(test)]
+use crate::routing::SendSpec;
+use crate::routing::{AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -39,6 +41,7 @@ mod expression_tests;
 mod latency;
 #[cfg(test)]
 mod send_pdc_tests;
+mod sends;
 
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1737,14 +1740,14 @@ impl EngineCore {
         self.pre_pk_r[t] = self.pre_pk_r[t].max(xr.abs());
         let (xl, xr) = (xl as f64, xr as f64);
         if route.bus_in == 0 {
-            self.run_sends(t, &route.sends, true, audible, (xl, xr));
+            self.run_sends(t, &route.sends, true, audible, (xl, xr), (xl, xr));
         }
         let (yl, yr) = (
             xl * self.track_gain_l[t] as f64 + xr * self.track_gain_rl[t] as f64,
             xr * self.track_gain_r[t] as f64 + xl * self.track_gain_lr[t] as f64,
         );
         if route.bus_in == 0 {
-            self.run_sends(t, &route.sends, false, audible, (yl, yr));
+            self.run_sends(t, &route.sends, false, audible, (xl, xr), (yl, yr));
         }
         if audible {
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
@@ -1767,37 +1770,6 @@ impl EngineCore {
                 out.0 += yl;
                 out.1 += yr;
             }
-        }
-    }
-
-    /// The pre-fader (`pre`) or post-fader sends of strip `t` into their buses. A send that
-    /// waits for its bus keeps running while the strip is silent, so what left before a mute
-    /// still arrives.
-    #[inline]
-    fn run_sends(
-        &mut self,
-        t: usize,
-        sends: &[SendSpec; MAX_SENDS],
-        pre: bool,
-        audible: bool,
-        (l, r): (f64, f64),
-    ) {
-        for (slot, s) in sends.iter().enumerate() {
-            if s.bus == 0 || s.pre != pre {
-                continue;
-            }
-            let level = self.auto_send[t][slot].unwrap_or(s.level);
-            let g = if audible {
-                send_gain(level) as f64
-            } else {
-                0.0
-            };
-            let mut x = (l * g, r * g);
-            if let Some(pdc) = self.pdc[t].as_mut() {
-                x = pdc.delay_send(slot, x.0, x.1);
-            }
-            self.bus_l[s.bus as usize - 1] += x.0;
-            self.bus_r[s.bus as usize - 1] += x.1;
         }
     }
 
@@ -5047,6 +5019,7 @@ mod tests {
                 bus,
                 level: 0.7,
                 pre: true,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             let aux = Route {
@@ -5087,6 +5060,7 @@ mod tests {
                 bus: 1,
                 level,
                 pre: send_pre,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             let aux = Route {
@@ -5143,6 +5117,7 @@ mod tests {
                 bus: 1,
                 level: 0.7,
                 pre: true,
+                tap: Default::default(),
             };
             assert!(tx
                 .push(Command::SetRoute {
@@ -5349,6 +5324,7 @@ mod tests {
             bus: 2,
             level: 0.8,
             pre: false,
+            tap: Default::default(),
         };
         let lane = AutoLane {
             track: 0,
@@ -5567,6 +5543,7 @@ mod tests {
                 bus: 2,
                 level: 0.5,
                 pre: false,
+                tap: Default::default(),
             };
             assert!(tx.push(Command::SetRoute { track: 0, route }).is_ok());
             assert!(tx

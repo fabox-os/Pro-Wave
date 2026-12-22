@@ -2052,3 +2052,4 @@ Add a change at the playhead = Додати зміну на позиції ві�
 Curve = Крива
 Ramp = Плавно
 Step = Сходинка
+Copy Pan to Send = Скопіювати панораму в посил

@@ -2052,3 +2052,4 @@ Add a change at the playhead = Magdagdag ng pagbabago sa playhead
 Curve = Kurba
 Ramp = Rampa
 Step = Hakbang
+Copy Pan to Send = Kopyahin ang Pan sa Send

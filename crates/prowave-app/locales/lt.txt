@@ -2052,3 +2052,4 @@ Add a change at the playhead = Pridėti pakeitimą ties grotuvo galvute
 Curve = Kreivė
 Ramp = Tolygiai
 Step = Šuolis
+Copy Pan to Send = Kopijuoti panoramą į siuntimą

@@ -140,8 +140,8 @@ pub use crate::pan::pan_gains;
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
 pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{
-    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, MAX_AUTO_POINTS,
-    MAX_BUSES, MAX_SENDS,
+    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, SendTap,
+    MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
 };
 pub use crate::send_pdc::SendDelays;
 pub use crate::soundfont::{

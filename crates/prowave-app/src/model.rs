@@ -286,6 +286,8 @@ pub struct SendSlot {
     pub level: f32,
     /// Pre-fader send (shown with the "eye" icon).
     pub pre: bool,
+    /// Post Fader instead of Post Pan, and Independent Pan.
+    pub tap: prowave_engine::SendTap,
 }
 
 /// Most sends in one channel strip.
@@ -1452,6 +1454,7 @@ impl Project {
                 bus,
                 level: 0.0,
                 pre: false,
+                tap: Default::default(),
             }];
         }
         Self {
@@ -3976,6 +3979,7 @@ mod stack_tests {
             bus: Some(top),
             level: 0.5,
             pre: false,
+            tap: Default::default(),
         });
         assert_eq!(p.free_bus(), Some(top - 1));
         // An output to the next one takes that too.

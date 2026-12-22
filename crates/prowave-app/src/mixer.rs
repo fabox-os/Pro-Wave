@@ -18,6 +18,7 @@ use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoTarget, Insert, Project, SendSlot, TrackKind, MAX_SENDS};
 use crate::native_popup::Item;
 use crate::plugin_ui_prefs::PluginUiMode;
+use crate::send_menu::{apply_send, own_pan, send_menu_items, set_send_level};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
 };
@@ -836,7 +837,7 @@ fn aux_bus_names(p: &Project) -> Vec<(u16, String)> {
 }
 
 /// A bus in the send menus: "Bus N", or "Bus N › name" when an Aux strip listens to it.
-fn bus_label(bus: u16, aux: &[(u16, String)]) -> String {
+pub(crate) fn bus_label(bus: u16, aux: &[(u16, String)]) -> String {
     match aux.iter().find(|(b, _)| *b == bus) {
         Some((_, name)) => trf("Bus {} › {}", &[&bus, name]),
         None => trf("Bus {}", &[&bus]),
@@ -848,7 +849,7 @@ const BUS_MENU_PAGE: usize = 32;
 
 /// The buses of a Bus menu, as Logic lists the 256 of them: the first 32 as lines, a separator,
 /// then submenus of 32 ("33 - 64" and so on up to "225 - 256"). `line` makes the line of a bus.
-fn bus_pages<A>(line: impl Fn(u16) -> Item<A>) -> Vec<Item<A>> {
+pub(crate) fn bus_pages<A>(line: impl Fn(u16) -> Item<A>) -> Vec<Item<A>> {
     let last = prowave_engine::MAX_BUSES;
     let lines = |range: std::ops::RangeInclusive<usize>| -> Vec<Item<A>> {
         range.map(|b| line(b as u16)).collect()
@@ -862,109 +863,6 @@ fn bus_pages<A>(line: impl Fn(u16) -> Item<A>) -> Vec<Item<A>> {
         items.push(Item::sub(format!("{first} - {end}"), lines(first..=end)));
     }
     items
-}
-
-/// What the user chose in a send's menu.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum SendAct {
-    /// The line that names the send's bus: there to be read.
-    Keep,
-    PostFader,
-    PreFader,
-    NoSend,
-    Bus(u16),
-    OnFaders,
-    /// Copy Fader to Send: the send gets the fader's level.
-    CopyFader,
-}
-
-/// Logic's send menu, the same for a filled slot and an empty one (`send` is `None`): the
-/// send's bus and the Aux strip that listens to it, where the send is taken, No Send, the
-/// buses, Sends on Faders. `aux` names the buses and `on_faders` is the Mixer's Sends on Faders
-/// bus. What Logic has and Pro Wave does not yet is listed greyed out.
-fn send_menu_items(
-    send: Option<SendSlot>,
-    aux: &[(u16, String)],
-    on_faders: Option<u16>,
-) -> Vec<Item<SendAct>> {
-    let bus = send.and_then(|s| s.bus);
-    let filled = send.is_some();
-    let mut items = Vec::new();
-    if let Some(bus) = bus {
-        items.push(Item::checked(bus_label(bus, aux), true, SendAct::Keep));
-        items.push(Item::Separator);
-    }
-    items.push(Item::disabled(tr("Independent Pan"), SendAct::Keep));
-    items.push(Item::Separator);
-    items.push(Item::disabled(tr("Post Pan"), SendAct::Keep));
-    let post = send.is_some_and(|s| !s.pre);
-    let pre = send.is_some_and(|s| s.pre);
-    items.push(Item::checked(tr("Post Fader"), post, SendAct::PostFader).enabled(filled));
-    items.push(Item::checked(tr("Pre Fader"), pre, SendAct::PreFader).enabled(filled));
-    items.push(Item::Separator);
-    items.push(Item::action(tr("No Send"), SendAct::NoSend).enabled(filled));
-    items.push(Item::Separator);
-    // Logic's Bus menu: the first 32 buses, then the rest in submenus of 32.
-    let buses = bus_pages(|b| Item::checked(bus_label(b, aux), bus == Some(b), SendAct::Bus(b)));
-    items.push(Item::sub(tr("Bus"), buses));
-    items.push(Item::Separator);
-    items.push(Item::action(tr("Copy Fader to Send"), SendAct::CopyFader).enabled(filled));
-    let sending = bus.is_some_and(|b| on_faders == Some(b));
-    items.push(
-        Item::checked(tr("Sends on Faders"), sending, SendAct::OnFaders).enabled(bus.is_some()),
-    );
-    items
-}
-
-/// Carries out a choice of the send menu on the slot's send (`None`: an empty slot, or the
-/// send taken away). A bus picked in an empty slot makes a new send (level 0.5, post-fader).
-fn apply_send(
-    act: SendAct,
-    send: &mut Option<SendSlot>,
-    on_faders: &mut Option<u16>,
-    fader_db: f32,
-) {
-    let bus = send.and_then(|s| s.bus);
-    match act {
-        SendAct::Keep => {}
-        SendAct::CopyFader => {
-            if let Some(s) = send {
-                // The inverse of `prowave_engine::send_gain`.
-                s.level = (10f32.powf(fader_db / 20.0) / 2.0).sqrt().clamp(0.0, 1.0);
-            }
-        }
-        SendAct::PostFader | SendAct::PreFader => {
-            if let Some(s) = send {
-                s.pre = act == SendAct::PreFader;
-            }
-        }
-        SendAct::NoSend => {
-            // A send that is taken away stops being the Sends on Faders bus too.
-            if bus.is_some() && *on_faders == bus {
-                *on_faders = None;
-            }
-            *send = None;
-        }
-        SendAct::Bus(bus) => match send {
-            Some(s) => s.bus = Some(bus),
-            None => {
-                *send = Some(SendSlot {
-                    bus: Some(bus),
-                    level: 0.5,
-                    pre: false,
-                })
-            }
-        },
-        SendAct::OnFaders => {
-            if let Some(bus) = bus {
-                *on_faders = if *on_faders == Some(bus) {
-                    None
-                } else {
-                    Some(bus)
-                };
-            }
-        }
-    }
 }
 
 /// The strip's send slots, one per row: the sends it has, then one empty slot to add another.
@@ -981,7 +879,7 @@ fn send_slots(
     inactive: bool,
     aux: &[(u16, String)],
     on_faders: &mut Option<u16>,
-    fader_db: f32,
+    fader: (f32, f32),
 ) {
     let mut remove = None;
     for k in 0..rows {
@@ -999,7 +897,7 @@ fn send_slots(
                 inactive,
                 aux,
                 on_faders,
-                fader_db,
+                fader,
             ) {
                 remove = Some(k);
             }
@@ -1013,7 +911,7 @@ fn send_slots(
             let choice =
                 crate::native_popup::menu(&resp, || send_menu_items(None, aux, *on_faders));
             if let Some(act) = choice {
-                apply_send(act, &mut picked, on_faders, fader_db);
+                apply_send(act, &mut picked, on_faders, fader);
             }
             if let Some(send) = picked {
                 sends.push(send);
@@ -1039,7 +937,7 @@ fn send_slot(
     inactive: bool,
     aux: &[(u16, String)],
     on_faders: &mut Option<u16>,
-    fader_db: f32,
+    fader: (f32, f32),
 ) -> bool {
     let Some(bus) = send.bus else {
         return false;
@@ -1064,7 +962,7 @@ fn send_slot(
     let mut edit = Some(*send);
     let choice = crate::native_popup::menu(&resp, || send_menu_items(Some(*send), aux, *on_faders));
     if let Some(act) = choice {
-        apply_send(act, &mut edit, on_faders, fader_db);
+        apply_send(act, &mut edit, on_faders, fader);
     }
     match edit {
         Some(changed) => *send = changed,
@@ -1698,7 +1596,7 @@ pub fn channel_strip(
                     t.sends.iter().map(|s| s.bus).collect()
                 };
                 let before = buses(&p.tracks[i]);
-                let fader_db = p.tracks[i].volume_db;
+                let fader = (p.tracks[i].volume_db, p.tracks[i].pan);
                 send_slots(
                     ui,
                     g,
@@ -1710,7 +1608,7 @@ pub fn channel_strip(
                     inactive,
                     &aux,
                     &mut v.sends_on_faders,
-                    fader_db,
+                    fader,
                 );
                 // A send that was just pointed at a bus nothing listens to gets its Aux strip,
                 // as in Logic. Only a change made here does: a project that came with such a
@@ -1809,8 +1707,21 @@ pub fn channel_strip(
         }
     }
     let pan_c = pos2(strip.center().x, r.pan + 12.0);
+    // Sends on Faders: a send with Independent Pan has the pan knob too.
+    let send_pan = match key {
+        StripKey::Track(i) => own_pan(&mut p.tracks[i], v.sends_on_faders),
+        _ => None,
+    };
+    let send_panned = send_pan.is_some();
+    if let Some(pan) = send_pan {
+        let knob = id(ns, (key, "send pan"));
+        let in_knob = name_style == NameStyle::Plain;
+        if let Some(value) = pan_knob(ui, g, pan_c, knob, *pan, true, in_knob).value {
+            *pan = value;
+        }
+    }
     match key {
-        _ if vca_strip => {}
+        _ if vca_strip || send_panned => {}
         StripKey::Track(i) => {
             let t = &p.tracks[i];
             let shown = crate::automation::shown_value(t, AutoTarget::Pan, beat);
@@ -2019,25 +1930,6 @@ pub fn channel_strip(
             Stroke::new(1.0, Color32::from_gray(0x8a)),
             StrokeKind::Inside,
         );
-    }
-}
-
-/// Sets the send to `bus` from a fader position in dB (a new send is made when needed, and
-/// one turned right down is taken away).
-fn set_send_level(sends: &mut Vec<SendSlot>, bus: u16, db: f32) {
-    let level = if db <= -59.5 {
-        0.0
-    } else {
-        (10f32.powf(db / 20.0) / 2.0).sqrt().clamp(0.0, 1.0)
-    };
-    match sends.iter().position(|s| s.bus == Some(bus)) {
-        Some(k) => sends[k].level = level,
-        None if level > 0.0 && sends.len() < MAX_SENDS => sends.push(SendSlot {
-            bus: Some(bus),
-            level,
-            pre: false,
-        }),
-        None => {}
     }
 }
 
@@ -3000,14 +2892,6 @@ mod tests {
         assert!(sends[0].level > 0.3, "{}", sends[0].level);
         // The track's own level was not touched.
         assert_eq!(p.tracks[0].volume_db, 0.0);
-        // The conversions agree both ways, and the bottom of the scale removes the send.
-        let mut list = vec![];
-        set_send_level(&mut list, 3, 0.0);
-        assert!((prowave_engine::send_gain(list[0].level) - 1.0).abs() < 0.01);
-        set_send_level(&mut list, 3, -60.0);
-        assert_eq!(list[0].level, 0.0);
-        set_send_level(&mut list, 4, -60.0);
-        assert_eq!(list.len(), 1, "nothing to add for a silent send");
     }
 
     #[test]
@@ -3037,18 +2921,6 @@ mod tests {
         let flow = strip_keys(&p, &v);
         assert!(flow.len() < all);
         assert!(flow.contains(&StripKey::Track(a)) && !flow.contains(&StripKey::Track(b)));
-    }
-
-    #[test]
-    fn copy_fader_to_send_gives_the_send_the_faders_gain() {
-        let mut send = Some(crate::model::SendSlot {
-            bus: Some(1),
-            level: 0.0,
-            pre: true,
-        });
-        apply_send(SendAct::CopyFader, &mut send, &mut None, -6.0);
-        let gain = prowave_engine::send_gain(send.map_or(0.0, |s| s.level));
-        assert!((20.0 * gain.log10() + 6.0).abs() < 0.01, "{gain}");
     }
 
     /// A press at `from`, a drag up to `to` and the release. Returns the mouse cursor of the
@@ -3310,11 +3182,13 @@ mod tests {
                 bus: Some(1),
                 level: 0.5,
                 pre: true,
+                tap: Default::default(),
             },
             SendSlot {
                 bus: Some(2),
                 level: 0.7,
                 pre: false,
+                tap: Default::default(),
             },
         ];
         p.tracks[0].inserts = vec![
@@ -3564,11 +3438,13 @@ mod tests {
                 bus: Some(1),
                 level: 0.5,
                 pre: false,
+                tap: Default::default(),
             },
             SendSlot {
                 bus: Some(2),
                 level: 0.5,
                 pre: false,
+                tap: Default::default(),
             },
         ];
         assert!(min_panel_height(&p, &s.mixer) > before);

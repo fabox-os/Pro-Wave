@@ -2052,3 +2052,4 @@ Add a change at the playhead = Tambahkan perubahan di playhead
 Curve = Kurva
 Ramp = Landai
 Step = Langkah
+Copy Pan to Send = Salin Pan ke Send

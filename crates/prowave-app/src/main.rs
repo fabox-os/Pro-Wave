@@ -201,6 +201,7 @@ mod score_import;
 mod score_pane;
 mod scripter;
 mod semaphore;
+mod send_menu;
 mod session_player;
 mod share_song;
 mod shelf_kit;
@@ -2145,12 +2146,14 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             bus: Some(1),
             level: a,
             pre: t == pad,
+            tap: Default::default(),
         }];
         if b > 0.0 {
             v.push(SendSlot {
                 bus: Some(2),
                 level: b,
                 pre: false,
+                tap: Default::default(),
             });
         }
         p.tracks[t].sends = v;

@@ -2052,3 +2052,4 @@ Add a change at the playhead = 在播放头处添加变化
 Curve = 曲线
 Ramp = 渐变
 Step = 阶跃
+Copy Pan to Send = 将声像拷贝到发送

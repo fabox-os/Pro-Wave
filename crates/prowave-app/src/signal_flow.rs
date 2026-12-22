@@ -69,6 +69,7 @@ mod tests {
             bus: Some(bus),
             level: 0.5,
             pre: false,
+            tap: Default::default(),
         };
         p.tracks[0].sends.push(send(1));
         p.add_aux_for_bus(1);

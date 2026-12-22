@@ -109,6 +109,7 @@ fn pdc_null_test_on_direct_bus_and_send_paths() {
         bus: Some(1),
         level: std::f32::consts::FRAC_1_SQRT_2,
         pre: true,
+        tap: Default::default(),
     }];
     let aux = p.add_track(TrackKind::Aux);
     p.tracks[aux].aux_bus = 1;
@@ -124,6 +125,7 @@ fn pdc_null_test_on_direct_bus_and_send_paths() {
         bus: Some(2),
         level: std::f32::consts::FRAC_1_SQRT_2,
         pre: true,
+        tap: Default::default(),
     }];
     let monitor = p.add_track(TrackKind::Audio);
     p.tracks[monitor].input = prowave_engine::InputSource::Bus(1);

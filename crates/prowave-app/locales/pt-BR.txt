@@ -2052,3 +2052,4 @@ Add a change at the playhead = Adicionar uma mudança no cursor de reprodução
 Curve = Curva
 Ramp = Rampa
 Step = Degrau
+Copy Pan to Send = Copiar Pan para o Send

@@ -63,16 +63,6 @@ impl<A> Item<A> {
         }
     }
 
-    /// A line that is there but cannot be picked (what Logic has and Pro Wave does not yet).
-    pub fn disabled(text: impl Into<String>, action: A) -> Self {
-        Item::Action {
-            text: text.into(),
-            enabled: false,
-            checked: false,
-            action,
-        }
-    }
-
     /// This line, greyed out unless `enabled`.
     pub fn enabled(mut self, on: bool) -> Self {
         match &mut self {
@@ -488,7 +478,7 @@ mod tests {
             Item::Action { checked: true, .. }
         ));
         assert!(matches!(
-            Item::disabled("Post Pan", 3),
+            Item::action("Post Pan", 3).enabled(false),
             Item::Action { enabled: false, .. }
         ));
         assert!(matches!(
@@ -509,7 +499,7 @@ mod tests {
             Item::Label("Recent".into()),
             Item::action("First", 'a'),
             Item::Separator,
-            Item::disabled("Greyed", 'b'),
+            Item::action("Greyed", 'b').enabled(false),
             Item::checked("Last", true, 'c'),
         ];
         let mut picked = None;
