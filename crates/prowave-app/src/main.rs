@@ -7,6 +7,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 
 mod about;
 mod alternatives;
+mod aaf_export;
 mod adm_export;
 mod alternatives_ui;
 mod apple_loops;

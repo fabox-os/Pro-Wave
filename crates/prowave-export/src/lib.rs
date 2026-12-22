@@ -5,6 +5,7 @@
 //! Nothing here runs on the audio thread. Writers write next to the file's final name first and
 //! rename, so a failed export never leaves half a file under that name.
 
+pub mod aaf;
 pub mod adm;
 pub mod aiff;
 pub mod caf;

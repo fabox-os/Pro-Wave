@@ -10,6 +10,7 @@ pub(crate) struct FileMenu {
     pub consolidate: crate::consolidate::State,
     pub rename: crate::rename_project::State,
     pub library: crate::sound_library::State,
+    pub aaf: crate::aaf_export::State,
     pub adm: crate::adm_export::State,
     pub bounce: crate::bounce_dialog::State,
     pub export: crate::export_tracks::State,
@@ -31,6 +32,7 @@ impl FileMenu {
             || self.in_place.running()
             || self.share.running()
             || self.adm.running()
+            || self.aaf.running()
     }
 
     /// Which windows are open, one letter each, so a test can see that an entry did something.
@@ -43,6 +45,7 @@ impl FileMenu {
             self.consolidate.is_open(),
             self.rename.is_open(),
             self.library.is_open(),
+            self.aaf.is_open(),
             self.adm.is_open(),
             self.bounce.is_open(),
             self.export.is_open(),

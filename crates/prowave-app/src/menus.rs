@@ -123,6 +123,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "All Tracks as Audio Files…",
             "Score as MusicXML…",
             "Project as ADM BWF…",
+            "Project as AAF File…",
         ],
     ),
     (
