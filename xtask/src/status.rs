@@ -62,20 +62,39 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
     rest.find(to).map_or("", |end| &rest[..end])
 }
 
+/// The quoted entries that a source file other than `menus.rs` runs: the File commands, the
+/// Project Settings tabs, and the `LABELS` list of a module (`menu_features.rs`).
+fn handled_in(source: &str) -> String {
+    [
+        between(source, "pub fn from_menu", "pub fn pressed"),
+        between(
+            source,
+            "pub fn from_menu(label: &str) -> Option<Self>",
+            "fn title",
+        ),
+        between(source, "const LABELS: &[&str] = &[", "];"),
+    ]
+    .concat()
+}
+
 /// Each menu of `menus.rs` with its entries, submenus opened. A menu entry that opens the list
 /// of languages or of recent projects is left out: it says nothing about the work done.
-fn menu_groups(menus: &str, file_commands: &str) -> Vec<Group> {
+fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
     let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
-    let from_menu = between(file_commands, "pub fn from_menu", "pub fn pressed");
-    let works =
-        |label: &str| quoted(enabled).contains(&label) || quoted(from_menu).contains(&label);
+    let works = |label: &str| quoted(enabled).contains(&label) || quoted(handled).contains(&label);
     let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
+    // A submenu's entries are written in place or named by a constant list.
     let children = |title: &str| -> Option<Vec<&str>> {
-        submenus
-            .split('(')
-            .map(quoted)
-            .find(|q| q.first() == Some(&title) && q.len() > 1)
-            .map(|q| q[1..].to_vec())
+        let entry = submenus
+            .split("\n    (")
+            .find(|e| quoted(e).first() == Some(&title))?;
+        let inline = quoted(entry);
+        if inline.len() > 1 {
+            return Some(inline[1..].to_vec());
+        }
+        let name = entry.split_once(", ")?.1.split(')').next()?.trim();
+        let list = quoted(between(menus, &format!("const {name}: &[&str]"), "\n];"));
+        (!list.is_empty()).then_some(list)
     };
     let table = between(menus, "pub(crate) const MENUS", "];");
     let mut groups = Vec::new();
@@ -397,7 +416,7 @@ pub fn run(root: &Path) -> Result<(), String> {
     };
     let menus = menu_groups(
         &read("crates/prowave-app/src/menus.rs")?,
-        &read("crates/prowave-app/src/file_commands.rs")?,
+        &handled_sources(root)?,
     );
     let roadmap = roadmap_groups(&read("ROADMAP.md")?);
     if total(&menus) == 0 || total(&roadmap) == 0 {
@@ -419,6 +438,22 @@ pub fn run(root: &Path) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// [`handled_in`] every source file of the app.
+fn handled_sources(root: &Path) -> Result<String, String> {
+    let dir = root.join("crates/prowave-app/src");
+    let mut handled = String::new();
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|x| x == "rs") {
+            let source =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            handled.push_str(&handled_in(&source));
+        }
+    }
+    Ok(handled)
 }
 
 #[cfg(test)]
@@ -462,8 +497,15 @@ pub fn pressed()
 "#;
 
     #[test]
+    fn a_module_counts_the_entries_in_its_labels_list() {
+        let source = "const LABELS: &[&str] = &[\n    \"Print\",\n];\nfn f() {}";
+        let groups = menu_groups(MENUS, &handled_in(source));
+        assert_eq!(groups[0].items[1], State::Done);
+    }
+
+    #[test]
     fn menus_count_what_is_enabled_and_open_their_submenus() {
-        let groups = menu_groups(MENUS, FILES);
+        let groups = menu_groups(MENUS, &handled_in(FILES));
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].name, "File");
         assert_eq!(
@@ -476,6 +518,25 @@ pub fn pressed()
             [State::Todo],
             "the language list is left out"
         );
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn every_menu_entry_of_the_app_works() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the workspace");
+        let menus = std::fs::read_to_string(root.join("crates/prowave-app/src/menus.rs"))
+            .expect("menus.rs");
+        let handled = handled_sources(root).expect("the sources");
+        for group in menu_groups(&menus, &handled) {
+            assert_eq!(
+                group.count(State::Todo),
+                0,
+                "{} has entries with no action",
+                group.name
+            );
+        }
     }
 
     #[test]

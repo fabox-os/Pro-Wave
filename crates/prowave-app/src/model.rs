@@ -114,6 +114,32 @@ pub struct Region {
     pub generated: Option<Generated>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<crate::aria_voice::AriaPart>,
+    /// Automation kept in the region.
+    pub auto: crate::region_automation::RegionAuto,
+}
+
+impl Region {
+    /// A region that plays `audio`.
+    pub(crate) fn from_audio(
+        name: &str,
+        start_bar: f32,
+        len_bars: f32,
+        audio: AudioRegion,
+    ) -> Self {
+        Self {
+            name: name.to_string(),
+            start_bar,
+            len_bars,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            generated: None,
+            aria: None,
+            audio: Some(audio),
+            params: RegionParams::default(),
+            auto: Default::default(),
+        }
+    }
 }
 
 /// What makes the notes of a Pattern or Drummer region (see `pattern.rs`).
@@ -796,6 +822,8 @@ pub struct Track {
     /// that listens to the bus its children send their output to. Its children are the tracks
     /// indented under it, as in a folder stack.
     pub summing_stack: bool,
+    /// The Smart Controls mapping the user made (see `smart_targets`); none: the automatic one.
+    pub smart: Option<Box<crate::smart_layout::Layout>>,
 }
 
 /// The Sampler on a track: where its sounds come from, and its dials (see
@@ -917,6 +945,7 @@ impl Track {
             midi_bank: None,
             midi_fx: Vec::new(),
             summing_stack: false,
+            smart: None,
         }
     }
 
@@ -1009,6 +1038,10 @@ pub const MAX_BPM: f32 = 990.0;
 #[derive(Clone)]
 pub struct Project {
     pub name: String,
+    /// The other versions of the project (File > Alternatives).
+    pub alternatives: crate::alternatives::Alternatives,
+    /// File > Page Setup….
+    pub page: crate::page_setup::PageSetup,
     /// Tempo at the start of the song (the first point of the Tempo track).
     pub tempo: f32,
     /// Whether the start tempo ramps to the first of `tempo_changes` (a tempo curve).
@@ -1021,6 +1054,10 @@ pub struct Project {
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
     pub markers: Vec<Marker>,
+    /// Chord track, sorted by beat, without overlaps (see [`Project::tidy_chords`]).
+    pub chords: Vec<crate::chords::Chord>,
+    /// Arrangement track, sorted by bar, without overlaps (see [`Project::tidy_arrangement`]).
+    pub arrangement: Vec<crate::arrangement::Section>,
     /// The region held with the Solo tool: while it is set only that region is heard (not saved,
     /// not an undo step; see `spotlight.rs`).
     pub spotlight: Option<(usize, usize)>,
@@ -1080,6 +1117,10 @@ pub struct Project {
     pub show_master_track: bool,
     /// Parts hidden from every track header (Track > Configure Track Header). Empty: all shown.
     pub header_hidden: Vec<HeaderPart>,
+    /// The Smart Controls mapping of the Stereo Out, when the user made one.
+    pub master_smart: Option<Box<crate::smart_layout::Layout>>,
+    /// The movie that follows the playhead (File > Movie).
+    pub movie: Option<crate::movie::MovieRef>,
 }
 
 /// Deterministic pseudo-random so demo content is stable across runs.
@@ -1145,6 +1186,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1196,6 +1238,7 @@ impl Project {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1216,6 +1259,7 @@ impl Project {
             drums: None,
             icon: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1290,6 +1334,8 @@ impl Project {
         }
         Self {
             name: "Untitled".into(),
+            alternatives: Default::default(),
+            page: Default::default(),
             tempo: 120.0,
             sig: (4, 4),
             key: "Cmaj",
@@ -1311,11 +1357,15 @@ impl Project {
             song_rev: 0,
             show_master_track: false,
             header_hidden: Vec::new(),
+            master_smart: None,
+            movie: None,
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
+            chords: Vec::new(),
+            arrangement: Vec::new(),
             spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,
@@ -1914,6 +1964,7 @@ impl Project {
             params: RegionParams::default(),
             generated: Some(Generated::new(source)),
             aria: None,
+            auto: Default::default(),
         });
         let ri = track.regions.len() - 1;
         self.regenerate(ti, ri);
@@ -1938,6 +1989,7 @@ impl Project {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         self.song_rev += 1;
         Some(track.regions.len() - 1)
@@ -1964,6 +2016,7 @@ impl Project {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         let ri = track.regions.len() - 1;
         self.song_rev += 1;
@@ -2916,6 +2969,7 @@ mod tests {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: Some(test_audio()),
                 params: RegionParams::default(),
             });

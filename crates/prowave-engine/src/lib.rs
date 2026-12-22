@@ -34,6 +34,7 @@ pub mod kestrel_eq;
 mod lookout;
 #[cfg(not(target_arch = "wasm32"))]
 mod mapped;
+pub mod mastering;
 mod monitor;
 pub mod mosaic;
 mod mtc;
@@ -57,6 +58,7 @@ mod slipstream_alsa;
 #[cfg(windows)]
 mod slipstream_wasapi;
 mod soundfont;
+pub mod stems;
 mod synth;
 mod tempo_map;
 pub mod tidegauge;

@@ -715,6 +715,7 @@ fn midi_track_from(
         params: crate::model::RegionParams::default(),
         generated: None,
         aria: None,
+        auto: Default::default(),
     };
     let mut track = Track::new(
         format!("{} (Flex Pitch)", p.tracks[t].name),

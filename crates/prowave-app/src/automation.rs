@@ -34,7 +34,7 @@ pub struct AutoEditor {
 
 /// The value of a control in its lane's units: dB, pan, or for an effect parameter its
 /// position 0..=1 along its range.
-fn current(t: &Track, target: AutoTarget) -> f32 {
+pub(crate) fn current(t: &Track, target: AutoTarget) -> f32 {
     match target {
         AutoTarget::Volume => t.volume_db,
         AutoTarget::Pan => t.pan,
@@ -238,7 +238,7 @@ pub fn value_text(t: &Track, target: AutoTarget, v: f32) -> String {
 }
 
 /// 0 (bottom) to 1 (top) for a lane value.
-fn frac_of(target: AutoTarget, v: f32) -> f32 {
+pub(crate) fn frac_of(target: AutoTarget, v: f32) -> f32 {
     match target {
         AutoTarget::Volume => db_to_frac(v),
         AutoTarget::Pan => (v.clamp(-1.0, 1.0) + 1.0) / 2.0,
@@ -246,7 +246,7 @@ fn frac_of(target: AutoTarget, v: f32) -> f32 {
     }
 }
 
-fn value_of(target: AutoTarget, f: f32) -> f32 {
+pub(crate) fn value_of(target: AutoTarget, f: f32) -> f32 {
     let (lo, hi) = Automation::range(target);
     match target {
         AutoTarget::Volume => frac_to_db(f).clamp(lo, hi),

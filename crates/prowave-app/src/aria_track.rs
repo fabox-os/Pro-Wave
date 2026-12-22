@@ -354,6 +354,7 @@ mod tests {
             controls: Vec::new(),
             folder: None,
             audio: None,
+            auto: Default::default(),
             params: RegionParams::default(),
             generated: None,
             aria: Some(AriaPart {

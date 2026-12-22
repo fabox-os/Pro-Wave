@@ -320,8 +320,12 @@ positions (fixed, tested), prefetch size now follows the number of clips.
    icons or Automatic), and Configure Track Header (hide the number, icon, name, M S R I buttons,
    volume slider or pan knob), all in `track_dialogs.rs`; Show Master Track adds a Master strip under
    the tracks with the master fader (no automation lane yet). Icons, colours, names, the master strip
-   and hidden header parts are saved in `.prowave`. Not done: Show Chord Track and Show Arrangement
-   Track (new data models).
+   and hidden header parts are saved in `.prowave`.
+
+✅ Done 2026-12-22: Show Chord Track and Show Arrangement Track (chords and sections saved in
+   `.prowave`; moving, copying, swapping and deleting a section takes its content along), Show Track
+   Header, Ruler, Grid, Markers, Global Tracks (G), Advanced Tools, Customize Toolbar, Enter Full
+   Screen, Window > Minimize, Zoom and Bring All to Front, Go to Position and About Pro Wave.
 
 ✅ Done 2026-11-06: multi-region selection. Edit > Select All selects every region; Shift or Command
    click adds or removes a region; dragging a selected region moves the whole selection; Delete, Copy,
@@ -378,7 +382,6 @@ limitations at the end of the section). Still open, in the order the work would 
 - Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS and (from 0.3.4) on Linux/X11 for CLAP and VST3, and its parameters can be automated. Fixed 2026-11-23 (#163): clicking the plug-in search no longer closes the menu, long lists scroll, and VST3 bundles whose library has another name are found. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows.
 - Audio output device and I/O buffer size in Project Settings > Audio (needs an engine stream restart).
 - Convert to New Sampler Track (needs a sampler instrument).
-- Show Chord Track and Show Arrangement Track (new data models).
 - Split and Join on audio, Pattern and Drummer regions (audio needs a start offset into the file).
 - Hardware tests of MIDI output, MIDI clock and SysEx; native-speaker review of the translations.
 - Release 0.2.2 was tested on Ubuntu 26.04.1 LTS only; Windows and macOS builds are not tested for it.
@@ -632,7 +635,7 @@ test of all the features above on Windows and macOS.
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
 - [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
 - [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Pult EQ, Kestrel EQ, Compressor, Hornet Compressor, Vortex Pulse, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
-- [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done): Track vs Region, Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
+- [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done; Track and Region automation with lanes on the tracks and conversion between them: done): Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
 
@@ -653,7 +656,7 @@ test of all the features above on Windows and macOS.
 - [ ] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity)
 - [x] Guitar and bass amp emulation (tester request, 2026-10-30; done 2026-11-03): *Amp Designer* in the Audio FX slots. Five amplifier models (Clean Combo, Tweed, British Crunch, Plexi Lead, Bass Amp), four valve stages with asymmetric soft clipping at twice the sample rate, a tone stack (Gain, Bass, Mid, Treble, Presence, Master), three speaker cabinets (1x12 Combo, 4x12 British, 4x10 Bass) or none, and a microphone position from the edge of the cone to its centre. Every setting is automatable; a *Guitar Amp* set of Library patches loads it. Pending: a pedal board, impulse-response cabinets, and listening on real guitar recordings.
 - [~] FX full suite: Space Designer (convolution reverb: window, six built-in IRs, envelopes, filter, length and master-bus use done 2026-11-09; loading the user's own IR files not done), Multi-Band Compressor (done 2026-11-09), ChromaVerb (14 models), Delay Designer (visual tap editor, 26 taps, pitch/filter per tap), Tape Delay, Echo, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Overdrive, Pedalboard (35 pedals), Amp Designer (amps + cabs + mics), Match EQ, Multipressor, Exciter, SubBass, Voice Transformer, etc.
-- [ ] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS, analyze using `ebur128` crate
+- [x] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS (done: Mix > Mastering, measured with Pro Wave's own BS.1770 meter instead of the `ebur128` crate)
 - **DoD:** A/B test Channel EQ curve vs Logic (within 0.5dB), Space Designer IR load
 
 ### Phase 7: Plugin Hosting & Sandboxing (Weeks 51-56)
@@ -666,7 +669,7 @@ test of all the features above on Windows and macOS.
 ### Phase 8: UI - The Logic Look + Live Loops (Weeks 57-66)
 - [~] Main window: Tracks area (with Track Headers, Track Inspector left, Library right), Mixer (separate window or bottom), Editors (Piano Roll bottom, Score, Audio Editor)
 - [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-11-23, #167: the Library names only the instruments a track really plays; the Sampler, B3, Alchemy and ES2 entries play synth patches and say so)
-- [ ] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn
+- [x] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn (2026-12-22: View > Show Smart Controls; an automatic mapping of the instrument's dials, the effects and the channel strip, or your own, saved with the project for each track and the Stereo Out)
 - [ ] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection
 - [ ] Live Loops: Grid (Cells, Scenes, Trigger modes, Quantize Start), Record Live Loops performance to Tracks, Remix FX (X/Y pad with Gate, Filter, Repeater, Reverse)
 - [~] Loop Browser: Apple Loops metadata parsing (key, tempo, style), drag-drop with auto tempo/key adaptation, All Files Browser
@@ -679,14 +682,14 @@ test of all the features above on Windows and macOS.
   - Done (2026-10-31): ALAC and AAC decoding are enabled (with Ogg Vorbis, M4A/MP4 and ADPCM),
     so the audio inside Apple Loops should open. Tried only with test files, not with real
     Apple Loops.
-- [ ] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
+- [~] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie (2026-12-22: File > Movie, a movie that follows the playhead in the Video window and the Movie pane, with a filmstrip and the movie's timecode, through the `ffmpeg` and `ffprobe` programs. Not done: a track among the global tracks, the movie's sound, Detect Cuts, Export Audio to Movie)
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 
 ### Phase 9: WASM, Collaboration & Polish (Weeks 67-74)
 - [ ] Compile `prowave-engine` to WASM + AudioWorklet (128-sample blocks, SharedArrayBuffer + Atomics)
 - [ ] `prowave-wasm`: OPFS for project storage, Web UI via `egui_web` (same egui code), Web Remote (like Logic Remote but via browser/WebSocket)
 - [ ] Collaboration: Project file with Ed25519 signing, simple CRDT for arrangement (optional)
-- [ ] Export: Bounce Project/Region/Track in Place (offline rendering done; normalize, dither Apogee UV22HR via `r8brain`, Export All Tracks as Audio), Export MIDI, MusicXML, AAF, ADM BWF (Atmos)
+- [ ] Export: Bounce Project/Region/Track in Place (offline rendering, Tracks in Place and All Tracks as Audio Files done; not yet: normalize, dither Apogee UV22HR via `r8brain`), Export MIDI, MusicXML, AAF, ADM BWF (Atmos)
 - [ ] Performance: SIMD (`wide`, `std::simd`), benchmarks vs Logic/Reaper
 - **DoD:** Open in Chrome/Firefox, play 16-track project <30ms latency, bounce to WAV
 
@@ -722,29 +725,10 @@ click never silently does nothing. The controls that looked active and did nothi
 on 2026-10-30: Count-in, Capture Recording, Quick Help, Toolbar, Note Pad, Loop Browser, All
 Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Output slots.
 
-- File: Close, Save as Template, Alternatives, Page Setup,
-  Print, Movie, Export of audio (Selection as MIDI File, Score as MusicXML and Track as Audio File
-  work), Share, Open in Sound Library Manager, Project Alternatives (done since 0.2.2: Import
-  Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project;
-  since 0.3.0: Import of MusicXML, Guitar Pro, Hydrogen Song, REX Loop and Logic Pro `.logicx`
-  projects, File > Open of a `.logicx`, Bounce to FLAC)
-- Track: Show Chord / Arrangement Track (both need new data: chord events and sections)
-  (done since 0.3.0: Create Track Stack and Release Track Stack, which need two or more selected
-  tracks)
-- Navigate: Go to Position
-- Record: New Take, Delete Take (done since 0.2.2: Record / Record Repeat, Record Toggle,
-  Record Enable, Bounce In Place, Record Project Settings)
-- Mix: Create / Convert Automation, Group, Pre-Fader Metering, Create Mastering Track,
-  Stem Splitter (done since 0.2.2: Show and Delete Automation, Edit Groups, Space Designer and the
-  master-bus effects for mastering)
-- View: all automation entries, Advanced Tools, Smart Controls, Score Editor, Step Sequencer,
-  Session Player, Flex Editor, Performers, Movie, Customize Toolbar, Track Header, Ruler, Global
-  Tracks, Colors, Markers, Grid, Smart Tempo, Enter Full Screen
-- Window: Minimize, Zoom, Score Editor, Step Sequencer, Smart Tempo, Video, Bring All to Front
-  (done since 0.3.0: Plugin Manager, Show Musical Typing)
-- Help: Key Commands, About Pro Wave
-- Tracks area: Functions (Convert to New Sampler Track), View (Show Global Tracks,
-  every tool except Pointer, Fade and Pencil (Pencil is done since 0.3.0), waveform zoom buttons
+- Menus: every entry of the menu bar works (since 2026-12-22; `cargo xtask status` counts them
+  and a test in `menus.rs` checks that none is left without an action)
+- Tracks area: Functions (Convert to New Sampler Track), every tool except Pointer, Fade and
+  Pencil (Pencil is done since 0.3.0), waveform zoom buttons
 - Piano Roll: Note Repeat, Note Colors; tabs Step Sequencer, Drummer Editor, Smart Tempo
 - Mixer: Select Audio Channel Strips, Create New Output Channel Strip, Show Signal Flow
 - Inspector: Channel, Freeze Mode, Q-Reference, Flex Mode, MIDI In Port and Channel, and the

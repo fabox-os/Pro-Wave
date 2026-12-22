@@ -220,7 +220,7 @@ fn part_name(part: u8) -> &'static str {
     }
 }
 
-fn style_name(style: DrumStyle) -> &'static str {
+pub(crate) fn style_name(style: DrumStyle) -> &'static str {
     match style {
         DrumStyle::Rock => tr("Rock"),
         DrumStyle::Pop => tr("Pop"),
@@ -492,7 +492,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
     // ---- painting steps
     let resp = ui.interact(
         grid,
-        egui::Id::unique(("pattern_grid", ti, ri)),
+        ui.scope_id().with(("pattern_grid", ti, ri)),
         Sense::click_and_drag(),
     );
     let (pressed, down, sec_pressed, sec_down) = ui.input(|i| {
@@ -638,7 +638,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         let resp = ui
             .interact(
                 label,
-                egui::Id::unique(("pattern_row", ti, ri, r)),
+                ui.scope_id().with(("pattern_row", ti, ri, r)),
                 Sense::click_and_drag(),
             )
             .on_hover_text(tr(
@@ -936,7 +936,7 @@ fn xy_pad(
     );
     let resp = ui.interact(
         pad,
-        egui::Id::unique(("drummer_pad", ti, ri)),
+        ui.scope_id().with(("drummer_pad", ti, ri)),
         Sense::click_and_drag(),
     );
     let mut changed = false;

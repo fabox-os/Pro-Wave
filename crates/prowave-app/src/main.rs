@@ -5,36 +5,57 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod about;
+mod alternatives;
+mod alternatives_ui;
 mod apple_loops;
 mod aria_track;
 mod aria_voice;
+mod aria_window;
+mod arrangement;
+mod arrangement_ripple;
+mod arrangement_track;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
+mod automation_lanes;
+mod automation_menu;
 mod bench;
 mod bounce;
+mod bounce_tracks;
 mod capstone_ui;
 mod channel_eq_ui;
 mod chartroom;
+mod chord_track;
+mod chords;
 mod chorus_ui;
+mod clean_up;
 mod clock_follow;
 mod clock_in;
+mod close_window;
 mod compressor_ui;
+mod consolidate;
 mod count_in;
 mod crest;
+mod customize_toolbar;
 mod deepwater_ui;
 mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
 mod ebbtide;
 mod eddy;
+mod editor_pane;
 mod engine_sync;
 mod event_list;
+mod export_tracks;
 mod file_browser;
 mod file_commands;
+mod file_menu;
 mod flex_edit;
 mod fx_ui;
 mod garageband;
+mod global_tracks;
+mod goto_position;
 mod graphics;
 mod groove;
 mod group_editor;
@@ -56,35 +77,53 @@ mod logicx_import;
 mod lookalike;
 mod lookout_ui;
 mod marker_track;
+mod mastering_assistant;
+mod menu_features;
 mod menus;
 mod midi_file;
 mod midi_fx;
 mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
+mod mix_group;
 mod mixer;
 mod model;
 mod mooring;
+mod movie;
+mod movie_decode;
+mod movie_view;
 mod mtc_in;
 mod musical_typing;
 mod native_menu;
 mod native_popup;
 mod new_track_dialog;
 mod note_edit;
+mod page_setup;
 mod patches;
 mod pattern;
+mod pdf;
+mod performers;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
 mod plugin_ui_prefs;
 mod plugins;
 mod plumbline_ui;
+mod pre_fader;
+mod print_arrange;
+mod print_project;
+mod print_score;
+mod project_assets;
 mod project_io;
 mod project_settings;
+mod prompts;
 mod recent_files;
 mod recorder;
 mod redraw;
+mod region_automation;
 mod region_edit;
+mod rename_project;
+mod render_queue;
 mod rex_import;
 mod ripplegrid;
 mod ruler_marks;
@@ -92,26 +131,39 @@ mod sampler_load;
 mod score;
 mod score_export;
 mod score_import;
+mod score_pane;
 mod scripter;
 mod semaphore;
+mod session_player;
+mod share_song;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
 mod signature_track;
 mod skimmer_ui;
+mod smart_controls;
+mod smart_layout;
+mod smart_mapping;
+mod smart_targets;
 mod smart_tempo;
+mod smart_tempo_pane;
+mod sound_library;
 mod soundfonts;
 mod space_designer_ui;
 mod spotlight;
 mod stack_dialog;
 mod start_screen;
+mod stem_splitter;
 mod step_editor;
+mod step_pane;
 mod swell;
 mod sync_menu;
 mod sysex;
+mod take_menu;
 mod takes;
 mod tape_delay_ui;
+mod templates;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
@@ -132,6 +184,7 @@ mod undo;
 mod undo_history;
 mod updater;
 mod vamp;
+mod view_options;
 mod vortex_ui;
 mod waterline;
 
@@ -141,6 +194,7 @@ mod waymarks;
 
 mod widgets;
 mod window_chrome;
+mod window_commands;
 
 use model::Project;
 
@@ -148,6 +202,8 @@ use model::Project;
 pub enum Bottom {
     Mixer,
     PianoRoll,
+    /// An editor of the View menu (see `editor_pane`).
+    Pane(editor_pane::Pane),
 }
 
 pub struct UiState {
@@ -264,6 +320,12 @@ pub struct UiState {
     pub has_path: bool,
     /// The Pattern and Drummer editors, which take the Piano Roll's place for those regions.
     pub steps: step_editor::StepView,
+    /// The editors' own windows (Window > Score Editor, Step Sequencer).
+    pub editors: editor_pane::Windows,
+    /// The Smart Controls pane.
+    pub smart: smart_controls::SmartState,
+    /// The movie's decoder, pictures and window.
+    pub movie: movie_view::MovieState,
     /// True while the pointer is over the Piano Roll (it owns Delete/Cmd+R then).
     pub piano_focus: bool,
     /// Live notes from the Piano Roll, forwarded to the engine every frame.
@@ -282,11 +344,13 @@ pub struct UiState {
     pub recent_pick: Option<std::path::PathBuf>,
     /// File > Open Recent. In memory only until `main` loads the saved list.
     pub recent: recent_files::Recent,
+    /// The windows and renders of the File menu's own modules.
+    file_menu: file_menu::FileMenu,
     /// DSP load shown by the LCD's CPU meter (1.0 = full budget); peak-held, falls slowly.
     pub cpu_load: f32,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
-    /// Light (white) menu bar and menus, toggled by the Smart Controls button.
+    /// Light (white) menu bar and menus: Option-click the Smart Controls button.
     pub light_menus: bool,
     /// The Project Chooser, while it covers the window (File > New from Template…).
     pub chooser: Option<start_screen::Chooser>,
@@ -299,6 +363,14 @@ pub struct UiState {
     pub can_redo: bool,
     /// Mix > Edit Groups… window is open.
     pub show_groups: bool,
+    /// Mix > Stem Splitter….
+    pub stems: stem_splitter::StemSplitter,
+    /// Mix > Mastering.
+    pub mastering: mastering_assistant::Mastering,
+    /// Mix > Pre-Fader Metering.
+    pub pre_fader_metering: bool,
+    /// Track or region automation drawn over the tracks.
+    pub auto_lanes: automation_lanes::LaneView,
     /// Musical Typing: the computer keyboard as a MIDI keyboard (Window > Show Musical Typing).
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
@@ -323,6 +395,18 @@ pub struct UiState {
 
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
+    /// What the View menu shows of the Tracks area.
+    pub view: view_options::ViewOptions,
+    pub chords: chord_track::ChordTrack,
+    pub arrangement: arrangement_track::ArrangementTrack,
+    /// View > Customize Toolbar….
+    pub toolbar: customize_toolbar::Toolbar,
+    /// A full screen or Window menu entry to carry out.
+    pub window_command: Option<window_commands::WindowCommand>,
+    /// Navigate > Go to Position….
+    pub goto: Option<goto_position::GotoDialog>,
+    /// Help > About Pro Wave.
+    pub show_about: bool,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -369,6 +453,9 @@ impl UiState {
             library: library::LibraryView::default(),
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
+            editors: editor_pane::Windows::default(),
+            smart: smart_controls::SmartState::default(),
+            movie: movie_view::MovieState::default(),
             show_midi_fx: false,
             settings_tab: None,
             track_dialog: None,
@@ -412,6 +499,7 @@ impl UiState {
             ask_revert: false,
             recent_pick: None,
             recent: recent_files::Recent::default(),
+            file_menu: Default::default(),
             cpu_load: 0.0,
             hd_load: 0.0,
             light_menus: false,
@@ -421,6 +509,10 @@ impl UiState {
             can_undo: false,
             can_redo: false,
             show_groups: false,
+            auto_lanes: Default::default(),
+            pre_fader_metering: false,
+            mastering: Default::default(),
+            stems: Default::default(),
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
@@ -436,6 +528,13 @@ impl UiState {
             ripple: ripplegrid::RippleState::default(),
 
             show_colors: false,
+            view: view_options::ViewOptions::default(),
+            chords: chord_track::ChordTrack::default(),
+            arrangement: arrangement_track::ArrangementTrack::default(),
+            toolbar: customize_toolbar::Toolbar::default(),
+            window_command: None,
+            goto: None,
+            show_about: false,
 
             drum_pad: 0,
             drum_held: None,
@@ -462,6 +561,10 @@ impl UiState {
         self.piano = piano_roll::PianoView::default();
         self.piano_focus = false;
         self.audition.clear();
+        self.editors = editor_pane::Windows::default();
+        self.smart = smart_controls::SmartState::default();
+        self.movie = movie_view::MovieState::default();
+        self.file_menu.close_all();
     }
 }
 
@@ -991,6 +1094,7 @@ impl App {
             folder: None,
             generated: None,
             aria: None,
+            auto: Default::default(),
             audio: Some(audio),
             params: crate::model::RegionParams::default(),
         });
@@ -1102,6 +1206,7 @@ mod file_name_tests {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
             });
@@ -1278,7 +1383,7 @@ impl App {
             });
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
-        let midi = if s.rec.active() || !audio_rec::takes_over(p) {
+        let midi = if s.rec.active() || s.rec.takes_a_new_take() || !audio_rec::takes_over(p) {
             recorder::update(&mut s.rec, p, &input)
         } else {
             recorder::Outcome::Nothing
@@ -1384,6 +1489,7 @@ impl App {
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, ctx);
         }
+        menu_features::show_all(ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(ctx);
         self.show_save_prompt(ctx);
         self.show_recover_prompt(ctx);
@@ -1509,6 +1615,9 @@ impl eframe::App for App {
             },
             None => mixer::Meters::default(),
         };
+        if let Some(sync) = self.sync.as_mut() {
+            pre_fader::fill(&mut meters, sync, &self.ui);
+        }
         self.ui
             .audio_rec
             .show_levels(&self.project, &mut meters.tracks);
@@ -1554,7 +1663,9 @@ impl eframe::App for App {
                 .frame(egui::Frame::new())
                 .show(ui, |ui| event_list::show(ui, p, s));
         }
-        if s.show_mixer || s.bottom == Bottom::PianoRoll {
+        // Set again by the editor under the pointer, if one is shown.
+        s.piano_focus = false;
+        if s.show_mixer || s.bottom != Bottom::Mixer {
             // About half of the space under the control bar (500 points at most), so the Tracks
             // area keeps room on short screens, but never less than a whole channel strip tall:
             // a shorter panel cut every strip's fader off at the bottom (issue #36). The Piano
@@ -1573,6 +1684,7 @@ impl eframe::App for App {
             panel.show(ui, |ui| match s.bottom {
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
+                Bottom::Pane(pane) => editor_pane::dock(ui, p, s, pane),
             });
         }
         egui::CentralPanel::default()
@@ -1589,6 +1701,7 @@ impl eframe::App for App {
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
+        menu_features::show_all(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);
@@ -2489,6 +2602,7 @@ fn main() -> eframe::Result {
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.ui_scale = ui_scale::load();
+                app.ui.toolbar = customize_toolbar::load();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).

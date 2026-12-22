@@ -1,9 +1,10 @@
 //! Top menu bar with the same menus and entries as Logic Pro. Each entry is drawn like a macOS
 //! menu item: check-mark column, title, key command on the right; entries that do not apply
-//! now, or are not implemented yet, are greyed out (see [`enabled`]). The Smart Controls button in the control bar switches the bar and its
-//! menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
+//! now, or are not implemented yet, are greyed out (see [`enabled`]). Option-clicking the Smart
+//! Controls button in the control bar switches the bar and its menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
 use crate::file_commands::FileCmd;
 use crate::i18n::{self, tr, trf, Lang};
+use crate::menu_features;
 use crate::model::{Project, TrackKind};
 use crate::project_settings::SettingsTab;
 use crate::track_dialogs;
@@ -45,9 +46,26 @@ const FILE: &[&str] = &[
     "Project Alternatives…",
 ];
 
+/// Mix > Create Automation and View > Create Track Automation open the same entries.
+const BORDER_POINTS: &[&str] = &[
+    "Create 1 Automation Point at Region Borders",
+    "Create 2 Automation Points at Region Borders",
+];
+
 /// Entries that open a submenu (▸), as in Logic, and what is in each. "Open Recent" is filled
 /// with the remembered projects instead.
 const SUBMENUS: &[(&str, &[&str])] = &[
+    ("Create Automation", BORDER_POINTS),
+    ("Create Track Automation", BORDER_POINTS),
+    (
+        "Convert Automation",
+        &[
+            "Convert Visible Track Automation to Region Automation",
+            "Convert Visible Region Automation to Track Automation",
+            "Convert All Track Automation to Region Automation",
+            "Convert All Region Automation to Track Automation",
+        ],
+    ),
     ("Revert to", &["Revert to Saved"]),
     (
         "Alternatives",
@@ -381,15 +399,14 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Check for Updates Automatically",
     "Allow Control by Other Programs",
     "Show Toolbar",
-    "Show Track Header",
-    "Show Ruler",
     "Show Colors",
-    "Show Grid",
 ];
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
 pub(crate) fn is_checkable(label: &str) -> bool {
-    CHECKABLE.contains(&label) || Lang::from_native_name(label).is_some()
+    CHECKABLE.contains(&label)
+        || menu_features::is_checkable(label)
+        || Lang::from_native_name(label).is_some()
 }
 
 /// Whether the menu bar is drawn inside the window. On macOS the menus go in the system menu
@@ -445,7 +462,9 @@ pub fn bar_fill(light: bool) -> Color32 {
 }
 
 pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
-    shortcut(label).or_else(|| crate::helm::shortcut_of(label))
+    shortcut(label)
+        .or_else(|| crate::helm::shortcut_of(label))
+        .or_else(|| menu_features::of(label).and_then(|f| (f.shortcut)(label)))
 }
 
 /// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
@@ -540,8 +559,8 @@ fn show_space_designer(
 /// Whether `label` can be chosen now. Entries that are not implemented yet are greyed out,
 /// so a click never silently does nothing; others are greyed while there is nothing to act on.
 pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
-    if let Some(on) = crate::lookalike::enabled(label, p, s) {
-        return on;
+    if let Some(f) = menu_features::of(label) {
+        return (f.enabled)(label, p, s);
     }
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
@@ -719,6 +738,9 @@ fn region_starts(p: &Project) -> Vec<f64> {
 
 /// Whether `label` shows a check mark (what it shows is visible).
 pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
+    if let Some(f) = menu_features::of(label) {
+        return (f.checked)(label, p, s);
+    }
     match label {
         "Show Piano Roll" => s.bottom == Bottom::PianoRoll,
         "Show Mixer" => s.show_mixer && s.bottom == Bottom::Mixer,
@@ -738,9 +760,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         _ if Lang::from_native_name(label).is_some() => {
             Lang::from_native_name(label) == Some(i18n::current())
         }
-        // Always visible in this app.
         "Show Colors" => s.show_colors,
-        "Show Track Header" | "Show Ruler" | "Show Grid" => true,
         _ => false,
     }
 }
@@ -753,7 +773,8 @@ fn forget_region_selection(s: &mut crate::UiState) {
 
 /// Runs a menu entry (File entries are queued in `UiState::file_cmd` for `App`).
 pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
-    if crate::lookalike::apply(label, p, s) {
+    if let Some(f) = menu_features::of(label) {
+        (f.apply)(label, p, s);
         return;
     }
     if let Some(lang) = Lang::from_native_name(label) {
@@ -1175,7 +1196,14 @@ fn recent_items(ui: &mut egui::Ui, s: &mut crate::UiState, look: &Look) {
 /// The entries of one menu or submenu.
 fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::UiState) {
     let look = look(s.light_menus);
-    let labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
+    // As in Logic, the Alternatives submenu ends with the alternatives themselves.
+    let alternatives = if items.contains(&"New Alternative…") {
+        p.alternatives.names()
+    } else {
+        Vec::new()
+    };
+    let mut labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
+    labels.extend(alternatives.iter().cloned());
     ui.set_width(menu_width(ui, &labels));
     ui.spacing_mut().item_spacing.y = 0.0;
     for &it in items {
@@ -1201,6 +1229,17 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);
+            ui.close();
+        }
+    }
+    if !alternatives.is_empty() {
+        separator(ui, look);
+    }
+    let current = p.alternatives.current();
+    for (i, name) in alternatives.iter().enumerate() {
+        let on = crate::alternatives_ui::can_switch(p, s);
+        if row(ui, name, on, i == current, None, false, look).clicked() {
+            crate::alternatives_ui::show_alternative(p, s, i);
             ui.close();
         }
     }
@@ -1383,6 +1422,7 @@ mod tests {
                     s.bounce_region_cmd,
                     s.bounce_join_cmd,
                     s.mixer.auto_editor.track,
+                    (s.file_menu.summary(), s.status.clone()),
                     // (a tuple holds twelve at most to print)
                     (
                         s.show_undo_history,
@@ -1401,6 +1441,17 @@ mod tests {
                     s.region_clip.len(),
                     s.tracks.extra.len(),
                     p.show_master_track,
+                    // What the View menu and the global tracks show, and the windows that
+                    // modules' entries open.
+                    (
+                        &s.view,
+                        s.arrangement.shown,
+                        s.chords.shown,
+                        s.toolbar.customizing,
+                        s.window_command,
+                        s.goto.is_some(),
+                        s.show_about,
+                    ),
                     p.header_hidden.len(),
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
@@ -1419,7 +1470,11 @@ mod tests {
                             s.tidegauge.open,
                             s.chartroom.open,
                             s.skimmer.open,
-                            s.crest.open
+                            s.crest.open,
+                            s.auto_lanes.shown,
+                            s.pre_fader_metering,
+                            s.mastering.open,
+                            s.stems.is_open()
                         )
                     )
                 ),
@@ -1428,7 +1483,15 @@ mod tests {
                     s.tracks.show_markers,
                     s.tracks.show_signatures
                 ),
-                (i18n::chosen(), i18n::current()),
+                (
+                    i18n::chosen(),
+                    i18n::current(),
+                    s.movie.pick,
+                    s.movie.window,
+                    s.editors.score,
+                    s.editors.steps,
+                    s.aria.open,
+                ),
             )
         )
     }
@@ -1506,7 +1569,7 @@ mod tests {
             );
         }
         // And unimplemented ones are greyed, like the ones from the GitHub report.
-        for label in ["Close", "Export", "Stem Splitter…"] {
+        for label in ["Export", "Stem Splitter…"] {
             assert!(!enabled(label, &p, &s), "{label}");
         }
     }

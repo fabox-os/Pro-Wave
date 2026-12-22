@@ -250,6 +250,7 @@ struct Saved {
     name: String,
     inserts: Vec<crate::model::Insert>,
     category: Option<&'static str>,
+    smart: Option<Box<crate::smart_layout::Layout>>,
 }
 
 #[derive(Default)]
@@ -286,11 +287,14 @@ fn load_patch(p: &mut Project, v: &mut LibraryView, cat: usize, patch: usize) {
             name: t.name.clone(),
             inserts: t.inserts.clone(),
             category: t.category,
+            smart: t.smart.clone(),
         });
     }
     t.name = (*name).to_string();
     t.category = Some(c.name);
     t.inserts = crate::model::inserts_from_names(c.fx);
+    // The patch brings its own Smart Controls.
+    t.smart = None;
     v.loaded = Some((cat, patch));
 }
 
@@ -300,6 +304,7 @@ fn revert(p: &mut Project, v: &mut LibraryView) {
             t.name = s.name;
             t.inserts = s.inserts;
             t.category = s.category;
+            t.smart = s.smart;
         }
         v.loaded = None;
     }

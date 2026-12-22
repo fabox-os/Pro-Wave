@@ -223,6 +223,7 @@ pub(crate) fn split_region(p: &mut Project, t: usize, r: usize, at: f64) -> Opti
     left.len_bars = cut_bar - region.start_bar;
     right.start_bar = cut_bar;
     right.len_bars = end_bar - cut_bar;
+    (left.auto, right.auto) = region.auto.split(f64::from(local));
 
     if let Some(folder) = &region.folder {
         let (lf, rf) = folder.split(local);
@@ -427,6 +428,10 @@ fn join_pieces(p: &Project, t: usize, rs: &[usize]) -> Option<Region> {
     let mut joined = first.clone();
     joined.start_bar = p.beats_to_bar(base) as f32 + 1.0;
     joined.len_bars = (p.beats_to_bar(end) - p.beats_to_bar(base)) as f32;
+    for r in pieces.iter().skip(1) {
+        let offset = p.region_start_beats(r) - base;
+        joined.auto.join(&r.auto, offset);
+    }
 
     if let Some(a) = &first.audio {
         // The joined region plays from the earliest frame of the pieces to the latest.

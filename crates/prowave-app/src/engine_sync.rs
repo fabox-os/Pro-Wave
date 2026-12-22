@@ -255,33 +255,28 @@ fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
 fn automation_lanes(p: &Project) -> Vec<AutoLane> {
     let mut lanes = Vec::new();
     for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
-        for (target, points) in t.auto.lanes() {
-            if !points.is_empty() {
-                lanes.push(
-                    AutoLane {
-                        track: i as u16,
-                        target,
-                        follow: t.auto.follows(target),
-                        offset_db: lane_offset(p, i, target),
-                        points: points.to_vec(),
-                    }
-                    .sanitized(),
-                );
-            }
+        for (target, points, follow) in crate::region_automation::lanes_of(p, t) {
+            lanes.push(
+                AutoLane {
+                    track: i as u16,
+                    target,
+                    follow,
+                    offset_db: lane_offset(p, i, target),
+                    points: points.into_owned(),
+                }
+                .sanitized(),
+            );
         }
     }
     lanes
 }
 
-/// Whether `sent` is what [`automation_lanes`] would make, without making it (it runs every
-/// frame, and a long recording has many points).
+/// Whether `sent` is what [`automation_lanes`] would make, without copying the tracks' own
+/// lanes (it runs every frame, and a long recording has many points).
 fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
     let mut it = sent.iter();
     for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
-        for (target, points) in t.auto.lanes() {
-            if points.is_empty() {
-                continue;
-            }
+        for (target, points, follow) in crate::region_automation::lanes_of(p, t) {
             let Some(lane) = it.next() else {
                 return false;
             };
@@ -292,10 +287,10 @@ fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
             };
             if lane.track as usize != i
                 || lane.target != target
-                || lane.follow != t.auto.follows(target)
+                || lane.follow != follow
                 || lane.offset_db != lane_offset(p, i, target)
                 || lane.points.len() != points.len().min(prowave_engine::MAX_AUTO_POINTS)
-                || !lane.points.iter().zip(points).all(|(a, b)| {
+                || !lane.points.iter().zip(points.iter()).all(|(a, b)| {
                     a.beat == b.beat && a.value == b.value.clamp(lo, hi) && a.curve == b.curve
                 })
             {
@@ -1666,6 +1661,13 @@ impl EngineSync {
     pub fn master_peaks(&mut self) -> (f32, f32) {
         self.engine.state().peaks
     }
+
+    /// Peaks before the faders, for the first `n` tracks and the master bus (Pre-Fader Metering).
+    pub fn pre_fader_meters(&mut self, n: usize) -> (Vec<(f32, f32)>, (f32, f32)) {
+        let state = self.engine.state();
+        let tracks = (0..n).map(|i| state.pre_peaks(i)).collect();
+        (tracks, state.master_pre_peaks)
+    }
 }
 
 #[cfg(test)]
@@ -1707,6 +1709,7 @@ mod tests {
                 folder: None,
                 generated: None,
                 aria: None,
+                auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1727,6 +1730,7 @@ mod tests {
             deepwater: None,
             drums: None,
             summing_stack: false,
+            smart: None,
             midi_channel: 1,
             midi_program: None,
             midi_bank: None,
@@ -1977,6 +1981,7 @@ mod tests {
                 params: RegionParams::default(),
                 generated: None,
                 aria: None,
+                auto: Default::default(),
             });
         }
         let c = song_controls(&p);

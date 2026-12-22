@@ -73,6 +73,8 @@ pub struct Recorder {
     was_playing: bool,
     /// Whether the count-in has started in this session (to distinguish before/after).
     count_in: crate::count_in::CountIn,
+    /// New Take: the region the next recording adds a take to, and whether it was muted.
+    onto: Option<(usize, usize, bool)>,
 }
 
 impl Recorder {
@@ -84,6 +86,62 @@ impl Recorder {
     pub fn active(&self) -> bool {
         self.target.is_some()
     }
+
+    /// Whether the next recording is a new take of a region (see [`Recorder::record_onto`]).
+    pub fn takes_a_new_take(&self) -> bool {
+        self.onto.is_some()
+    }
+
+    /// New Take: the next recording starts at region `r` of track `t` and becomes its newest
+    /// take. The region is silent while it is recorded.
+    pub fn record_onto(&mut self, p: &mut Project, t: usize, r: usize) {
+        let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) else {
+            return;
+        };
+        self.onto = Some((t, r, region.params.mute));
+        region.params.mute = true;
+    }
+
+    /// Lets go of the region a New Take was meant for, when no take comes of it.
+    pub fn forget_onto(&mut self, p: &mut Project) {
+        if let Some((t, r, muted)) = self.onto.take() {
+            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                region.params.mute = muted;
+            }
+        }
+    }
+
+    /// New Take while recording: the pass played so far is a take, and the song goes back to
+    /// where the recording started for the next one.
+    pub fn next_take(&mut self, p: &mut Project) {
+        let Some((t, r)) = self.target else { return };
+        if !is_recording_region(p, t, r) {
+            return;
+        }
+        let now = (p.position_beats - self.start_beat).max(0.0);
+        let now = self.cycle_len.map_or(now, |len| now.min(len));
+        end_pass(self, p, t, r, now);
+        p.position_beats = self.start_beat;
+        self.last_pos = self.start_beat;
+    }
+}
+
+/// Puts what was played in the current pass aside as a take; the next pass starts empty.
+fn end_pass(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, len: f64) {
+    let region = &mut p.tracks[t].regions[r];
+    for &i in rec.open.values() {
+        close(&mut region.notes[i], len);
+    }
+    rec.open.clear();
+    rec.takes.push(Take {
+        notes: std::mem::take(&mut region.notes),
+        controls: std::mem::take(&mut region.controls),
+    });
+    region.controls.push(Control {
+        start: 0.0,
+        num: SUSTAIN,
+        val: u16::from(rec.pedal),
+    });
 }
 
 /// Notes kept for Capture Recording.
@@ -130,6 +188,7 @@ pub fn update(rec: &mut Recorder, p: &mut Project, input: &[LiveNote]) -> Outcom
             // (the track or the region was deleted or moved), the recording is given up rather
             // than written into another region.
             if !is_recording_region(p, t, r) {
+                rec.forget_onto(p);
                 *rec = Recorder::default();
                 return Outcome::Finished(None);
             }
@@ -230,6 +289,7 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
         folder: None,
         generated: None,
         aria: None,
+        auto: Default::default(),
         audio: None,
         params: RegionParams::default(),
     });
@@ -248,16 +308,23 @@ fn is_recording_region(p: &Project, t: usize, r: usize) -> bool {
 }
 
 fn start(rec: &mut Recorder, p: &mut Project, pedal: u8) -> Outcome {
-    let Some(t) = record_track(p) else {
+    let onto = rec.onto.and_then(|(t, r, _)| {
+        let region = p.tracks.get(t)?.regions.get(r)?;
+        Some((t, p.region_start_beats(region), p.region_len_beats(region)))
+    });
+    let Some(t) = onto.map(|o| o.0).or_else(|| record_track(p)) else {
         p.recording = false;
         return Outcome::NoTrack;
     };
     // With the Cycle on, recording from inside it fills the cycle: each pass is a take.
-    let cycle = (p.cycle
+    let cycle = (onto.is_none()
+        && p.cycle
         && p.cycle_end > p.cycle_start
         && (p.cycle_start..p.cycle_end).contains(&p.position_beats))
     .then_some(p.cycle_end - p.cycle_start);
-    let start = if cycle.is_some() {
+    let start = if let Some((_, start, _)) = onto {
+        start
+    } else if cycle.is_some() {
         p.cycle_start
     } else {
         p.position_beats.max(0.0)
@@ -281,6 +348,7 @@ fn start(rec: &mut Recorder, p: &mut Project, pedal: u8) -> Outcome {
         folder: None,
         generated: None,
         aria: None,
+        auto: Default::default(),
         audio: None,
         params: RegionParams::default(),
     });
@@ -291,6 +359,7 @@ fn start(rec: &mut Recorder, p: &mut Project, pedal: u8) -> Outcome {
         pedal: rec.pedal,
         cycle_len: cycle,
         last_pos: p.position_beats,
+        onto: rec.onto,
         ..Recorder::default()
     };
     p.selected_track = t;
@@ -305,25 +374,13 @@ fn bars_between(p: &Project, start: f64, len: f64) -> f32 {
 
 fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[LiveNote]) {
     let raw = p.position_beats;
-    let region = &mut p.tracks[t].regions[r];
     // The cycle jumped back: the pass is over and the next one is a new take.
     if let Some(len) = rec.cycle_len {
         if raw + 0.25 < rec.last_pos {
-            for &i in rec.open.values() {
-                close(&mut region.notes[i], len);
-            }
-            rec.open.clear();
-            rec.takes.push(Take {
-                notes: std::mem::take(&mut region.notes),
-                controls: std::mem::take(&mut region.controls),
-            });
-            region.controls.push(Control {
-                start: 0.0,
-                num: SUSTAIN,
-                val: u16::from(rec.pedal),
-            });
+            end_pass(rec, p, t, r, len);
         }
     }
+    let region = &mut p.tracks[t].regions[r];
     rec.last_pos = raw;
     // The playhead can be before the start (the cycle), or past the end of the cycle.
     let mut now = (raw - rec.start_beat).max(0.0);
@@ -377,7 +434,13 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
     }
     if rec.cycle_len.is_none() {
         let bars = bars_between(p, rec.start_beat, now).max(0.01);
-        p.tracks[t].regions[r].len_bars = bars;
+        let region = &mut p.tracks[t].regions[r];
+        // Earlier takes keep the region at least as long as they ran.
+        region.len_bars = if rec.takes.is_empty() {
+            bars
+        } else {
+            region.len_bars.max(bars)
+        };
     }
 }
 
@@ -397,8 +460,11 @@ fn finish(rec: &mut Recorder, p: &mut Project) -> Outcome {
     let Some((t, r)) = rec.target.take() else {
         return Outcome::Nothing;
     };
+    if rec.onto.is_some() {
+        return finish_onto(rec, p, t, r);
+    }
     let open = std::mem::take(&mut rec.open);
-    let cycle_len = rec.cycle_len.take();
+    let mut cycle_len = rec.cycle_len.take();
     let earlier = std::mem::take(&mut rec.takes);
     p.recording = false;
     let mut now = (p.position_beats - rec.start_beat).max(0.0);
@@ -407,6 +473,19 @@ fn finish(rec: &mut Recorder, p: &mut Project) -> Outcome {
     }
     if !is_recording_region(p, t, r) {
         return Outcome::Finished(None);
+    }
+    // Takes made with New Take without a cycle are as long as the longest one, in whole bars.
+    if cycle_len.is_none() && !earlier.is_empty() {
+        let region = &p.tracks[t].regions[r];
+        let longest = earlier
+            .iter()
+            .flat_map(|take| &take.notes)
+            .chain(&region.notes)
+            .map(|n| f64::from(n.start + n.len))
+            .fold(now, f64::max);
+        let bars = bars_between(p, rec.start_beat, longest).ceil().max(1.0);
+        let start_bar = p.beats_to_bar(rec.start_beat);
+        cycle_len = Some(p.bar_to_beats(start_bar + f64::from(bars)) - rec.start_beat);
     }
     let bars_between_len = cycle_len.map_or(0.0, |len| bars_between(p, rec.start_beat, len));
     let region = &mut p.tracks[t].regions[r];
@@ -459,6 +538,66 @@ fn finish(rec: &mut Recorder, p: &mut Project) -> Outcome {
     region.name = region.name.trim_start_matches('*').to_string();
     p.song_rev += 1;
     Outcome::Finished(Some((t, r)))
+}
+
+/// Ends a New Take recording: what was played is added to the region as its newest take.
+fn finish_onto(rec: &mut Recorder, p: &mut Project, t: usize, r: usize) -> Outcome {
+    let open = std::mem::take(&mut rec.open);
+    rec.cycle_len = None;
+    let earlier = std::mem::take(&mut rec.takes);
+    p.recording = false;
+    let now = (p.position_beats - rec.start_beat).max(0.0);
+    let Some((onto_t, onto_r, _)) = rec.onto else {
+        return Outcome::Finished(None);
+    };
+    rec.forget_onto(p);
+    if !is_recording_region(p, t, r) {
+        return Outcome::Finished(None);
+    }
+    let mut recorded = p.tracks[t].regions.remove(r);
+    for i in open.into_values() {
+        close(&mut recorded.notes[i], now);
+    }
+    let Some(len) = p
+        .tracks
+        .get(onto_t)
+        .and_then(|t| t.regions.get(onto_r))
+        .map(|region| p.region_len_beats(region) as f32)
+    else {
+        return Outcome::Finished(None);
+    };
+    let mut takes = earlier;
+    takes.push(Take {
+        notes: recorded.notes,
+        controls: recorded.controls,
+    });
+    for take in &mut takes {
+        take.notes.retain(|n| n.start < len);
+        for n in &mut take.notes {
+            n.len = n.len.min(len - n.start);
+        }
+        take.controls.retain(|c| c.start < len);
+    }
+    takes.retain(|take| !take.notes.is_empty());
+    if takes.is_empty() {
+        return Outcome::Finished(Some((onto_t, onto_r)));
+    }
+    let region = &mut p.tracks[onto_t].regions[onto_r];
+    let mut folder = region.folder.take().unwrap_or_else(|| {
+        let first = Take {
+            notes: region.notes.clone(),
+            controls: region.controls.clone(),
+        };
+        TakeFolder::new(vec![first], len)
+    });
+    folder.takes.extend(takes);
+    let newest = folder.takes.len() - 1;
+    folder.swipe(newest, 0.0, folder.len);
+    folder.apply(&mut region.notes, &mut region.controls);
+    region.folder = Some(folder);
+    region.generated = None;
+    p.song_rev += 1;
+    Outcome::Finished(Some((onto_t, onto_r)))
 }
 
 #[cfg(test)]
@@ -729,6 +868,7 @@ mod tests {
             folder: None,
             generated: None,
             aria: None,
+            auto: Default::default(),
             audio: None,
             params: RegionParams::default(),
         });

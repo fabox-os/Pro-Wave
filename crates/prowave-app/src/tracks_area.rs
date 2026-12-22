@@ -1028,7 +1028,12 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     );
     let cy = bar.center().y;
     let (can_undo, can_redo) = (s.can_undo, s.can_redo);
+    // View > Show Advanced Tools: the automation, Flex, Command-click tool, drag mode and
+    // waveform zoom controls.
+    let advanced = s.view.advanced_tools;
     let mut undo_pick = None;
+    let mut global_tracks = crate::global_tracks::any(s);
+    let mut toggle_global_tracks = false;
     let v = &mut s.tracks;
 
     // Back chevron (dim: no previous view to return to).
@@ -1181,7 +1186,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
         if ui.checkbox(&mut v.catch, tr("Catch Playhead")).clicked() {
             ui.close();
         }
-        todo_item(ui, tr("Show Global Tracks"));
+        if ui
+            .checkbox(&mut global_tracks, tr("Show Global Tracks"))
+            .clicked()
+        {
+            toggle_global_tracks = true;
+            ui.close();
+        }
         if ui.button(tr("Configure Track Header…")).clicked() {
             s.track_dialog = Some(crate::track_dialogs::TrackDialog::Header);
             ui.close();
@@ -1194,15 +1205,18 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     let r = Rect::from_center_size(pos2(x + 41.0, cy), vec2(26.0, 20.0));
     let _ = icon_button(ui, &g, r, "list", true, draw_list_icon);
     x += 66.0;
+    if advanced {
+        let r = Rect::from_center_size(pos2(x + 13.0, cy), vec2(26.0, 20.0));
+        let _ = icon_button(ui, &g, r, "automation", false, draw_curve_icon);
+        let r = Rect::from_center_size(pos2(x + 41.0, cy), vec2(26.0, 20.0));
+        let _ = icon_button(ui, &g, r, "flex", false, draw_flex_icon);
+        x += 56.0;
+    }
     let r = Rect::from_center_size(pos2(x + 13.0, cy), vec2(26.0, 20.0));
-    let _ = icon_button(ui, &g, r, "automation", false, draw_curve_icon);
-    let r = Rect::from_center_size(pos2(x + 41.0, cy), vec2(26.0, 20.0));
-    let _ = icon_button(ui, &g, r, "flex", false, draw_flex_icon);
-    let r = Rect::from_center_size(pos2(x + 69.0, cy), vec2(26.0, 20.0));
     if icon_button(ui, &g, r, "catch", v.catch, draw_catch_icon).clicked() {
         v.catch = !v.catch;
     }
-    let left_end = x + 90.0;
+    let left_end = x + 34.0;
 
     // Right-hand side, laid out from the right edge.
     // Horizontal zoom (log scale, 6..600 points per bar).
@@ -1233,7 +1247,9 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     };
     let longer = (label_w(tr("Snap:")) - label_w("Snap:")).max(0.0)
         + (label_w(tr("Drag:")) - label_w("Drag:")).max(0.0);
-    let show = fit_toolbar(rx - left_end - longer);
+    let mut show = fit_toolbar(rx - left_end - longer);
+    show.drag &= advanced;
+    show.wave &= advanced;
     // Waveform zoom / fit buttons (not implemented yet: drawn dim).
     for i in 0..2 {
         if !show.wave {
@@ -1262,7 +1278,10 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
         rx = snap_menu(ui, &g, v, rx, cy);
     }
     if show.tools {
-        tool_menus(ui, &g, v, rx, cy);
+        tool_menus(ui, &g, v, rx, cy, advanced);
+    }
+    if toggle_global_tracks {
+        crate::global_tracks::toggle(s);
     }
 }
 
@@ -1377,12 +1396,17 @@ fn snap_menu(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) -> f32 
     label.left() - 12.0
 }
 
-/// The two tool buttons ending at `rx`: the left-click tool (its icon shows the current tool)
-/// and the Command-click tool.
-fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) {
-    for (i, key) in ["tool_l", "tool_r"].iter().enumerate() {
+/// The tool buttons ending at `rx`: the left-click tool (its icon shows the current tool) and,
+/// with the advanced tools, the Command-click tool.
+fn tool_menus(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32, advanced: bool) {
+    let buttons: &[&str] = if advanced {
+        &["tool_l", "tool_r"]
+    } else {
+        &["tool_l"]
+    };
+    for (i, key) in buttons.iter().enumerate() {
         let r = Rect::from_min_size(
-            pos2(rx - 40.0 - (1 - i) as f32 * 44.0, cy - 10.0),
+            pos2(rx - 40.0 - (buttons.len() - 1 - i) as f32 * 44.0, cy - 10.0),
             vec2(40.0, 20.0),
         );
         let resp = ui.interact(r, id(*key), Sense::click());
@@ -3202,31 +3226,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     }
     let tb = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
     let ruler_y = tb.bottom();
-    // Global tracks between the ruler and the tracks: Marker, then Tempo, as in Logic.
-    let marker_h = if s.tracks.show_markers {
-        crate::marker_track::HEIGHT
-    } else {
-        0.0
-    };
-    let tempo_h = if s.tracks.show_tempo {
-        crate::tempo_track::HEIGHT
-    } else {
-        0.0
-    };
-    let signature_h = if s.tracks.show_signatures {
-        crate::signature_track::HEIGHT
-    } else {
-        0.0
-    };
-    let tracks_y = ruler_y + RULER_H + marker_h + signature_h + tempo_h;
+    // View > Show Ruler and Show Track Header take their room away when off.
+    let ruler_h = if s.view.ruler { RULER_H } else { 0.0 };
+    let header_w = if s.view.track_header { HEADER_W } else { 0.0 };
+    // Global tracks between the ruler and the tracks.
+    let tracks_y = ruler_y + ruler_h + crate::global_tracks::height(s);
     let headers = Rect::from_min_max(
         pos2(area.left(), tracks_y),
-        pos2(area.left() + HEADER_W, area.bottom()),
+        pos2(area.left() + header_w, area.bottom()),
     );
-    let lanes = Rect::from_min_max(pos2(area.left() + HEADER_W, tracks_y), area.max);
+    let lanes = Rect::from_min_max(pos2(area.left() + header_w, tracks_y), area.max);
     let ruler = Rect::from_min_max(
         pos2(lanes.left(), ruler_y),
-        pos2(area.right(), ruler_y + RULER_H),
+        pos2(area.right(), ruler_y + ruler_h),
     );
     let corner = Rect::from_min_max(
         pos2(area.left(), ruler_y),
@@ -3324,7 +3336,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             Stroke::new(1.0, Color32::from_gray(0x22)),
         );
     }
-    for bar in &bars {
+    for bar in bars.iter().filter(|_| s.view.grid) {
         let x = x_of(bar.start);
         g.line_segment(
             [pos2(x, lanes.top()), pos2(x, lanes.bottom())],
@@ -3889,51 +3901,37 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     if moved {
         p.song_rev += 1;
     }
+    // Track or region automation over the tracks (View > Show Track/Region Automation).
+    if s.auto_lanes.shown.is_some() {
+        let bands: Vec<(usize, Rect)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, &(_, h))| h > 0.0)
+            .map(|(i, &(top, h))| {
+                let y = lanes.top() + top - scroll_y;
+                let bottom = y + h - take_rows_height(&p.tracks[i]) - 1.0;
+                let head = y + 1.0 + 14.0f32.min(h * 0.4);
+                (
+                    i,
+                    Rect::from_min_max(pos2(lanes.left(), head), pos2(lanes.right(), bottom)),
+                )
+            })
+            .collect();
+        crate::automation_lanes::show(ui, p, &mut s.auto_lanes, lanes, &bands, &x_of, &beat_of);
+    }
 
-    if marker_h > 0.0 {
-        let top = ruler_y + RULER_H;
-        crate::marker_track::show(
-            ui,
-            p,
-            Rect::from_min_max(
-                pos2(area.left(), top),
-                pos2(headers.right(), top + marker_h),
-            ),
-            Rect::from_min_max(pos2(lanes.left(), top), pos2(area.right(), top + marker_h)),
-            x_of,
-            beat_of,
-            &snap_pos,
-        );
-    }
-    if signature_h > 0.0 {
-        let top = ruler_y + RULER_H + marker_h;
-        crate::signature_track::show(
-            ui,
-            p,
-            Rect::from_min_max(
-                pos2(area.left(), top),
-                pos2(headers.right(), top + signature_h),
-            ),
-            Rect::from_min_max(
-                pos2(lanes.left(), top),
-                pos2(area.right(), top + signature_h),
-            ),
-            x_of,
-            beat_of,
-        );
-    }
-    if tempo_h > 0.0 {
-        let top = ruler_y + RULER_H + marker_h + signature_h;
-        crate::tempo_track::show(
-            ui,
-            p,
-            Rect::from_min_max(pos2(area.left(), top), pos2(headers.right(), tracks_y)),
-            Rect::from_min_max(pos2(lanes.left(), top), pos2(area.right(), tracks_y)),
-            x_of,
-            beat_of,
-            &snap_pos,
-        );
-    }
+    crate::global_tracks::show(
+        ui,
+        p,
+        s,
+        Rect::from_min_max(pos2(area.left(), tracks_y), pos2(headers.right(), tracks_y)),
+        Rect::from_min_max(pos2(lanes.left(), tracks_y), pos2(area.right(), tracks_y)),
+        ruler_y + ruler_h,
+        x_of,
+        beat_of,
+        &snap_pos,
+    );
+    let v = &mut s.tracks;
 
     // ---- keyboard: Delete, Cmd/Ctrl+R
     if !ui.ctx().egui_wants_keyboard_input() && !s.piano_focus {
@@ -3955,7 +3953,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let gh = ui.painter_at(headers);
     gh.rect_filled(headers, 0.0, Color32::from_gray(0x3a));
     for (i, &(top, row_h)) in rows.iter().enumerate() {
-        if row_h <= 0.0 {
+        if row_h <= 0.0 || header_w <= 0.0 {
             continue;
         }
         let y = headers.top() + top - scroll_y;
@@ -4039,186 +4037,213 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     );
 
     // ---- corner above the headers: "+" (new track), duplicate track, global tracks
-    let gc = ui.painter_at(corner);
-    gc.rect_filled(corner, 0.0, Color32::from_gray(0x3a));
-    gc.line_segment(
-        [corner.left_bottom(), corner.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x24)),
-    );
-    let plus = Rect::from_center_size(
-        pos2(corner.left() + 18.0, corner.center().y),
-        vec2(24.0, 18.0),
-    );
-    let pr = ui.interact(plus, id("plus"), Sense::click());
-    gc.rect_filled(
-        plus,
-        4.0,
-        if pr.hovered() {
+    if ruler_h > 0.0 && header_w > 0.0 {
+        let gc = ui.painter_at(corner);
+        gc.rect_filled(corner, 0.0, Color32::from_gray(0x3a));
+        gc.line_segment(
+            [corner.left_bottom(), corner.right_bottom()],
+            Stroke::new(1.0, Color32::from_gray(0x24)),
+        );
+        let plus = Rect::from_center_size(
+            pos2(corner.left() + 18.0, corner.center().y),
+            vec2(24.0, 18.0),
+        );
+        let pr = ui.interact(plus, id("plus"), Sense::click());
+        gc.rect_filled(
+            plus,
+            4.0,
+            if pr.hovered() {
+                Color32::from_gray(0x66)
+            } else {
+                BTN_BG
+            },
+        );
+        gc.line_segment(
+            [
+                plus.center() + vec2(-5.0, 0.0),
+                plus.center() + vec2(5.0, 0.0),
+            ],
+            stroke(TEXT),
+        );
+        gc.line_segment(
+            [
+                plus.center() + vec2(0.0, -5.0),
+                plus.center() + vec2(0.0, 5.0),
+            ],
+            stroke(TEXT),
+        );
+        if pr.clicked() {
+            s.new_track.open();
+        }
+        let dup = Rect::from_center_size(
+            pos2(plus.right() + 18.0, corner.center().y),
+            vec2(24.0, 18.0),
+        );
+        let dr = ui.interact(dup, id("dup"), Sense::click());
+        let dup_bg = if dr.hovered() {
             Color32::from_gray(0x66)
         } else {
             BTN_BG
-        },
-    );
-    gc.line_segment(
-        [
-            plus.center() + vec2(-5.0, 0.0),
-            plus.center() + vec2(5.0, 0.0),
-        ],
-        stroke(TEXT),
-    );
-    gc.line_segment(
-        [
-            plus.center() + vec2(0.0, -5.0),
-            plus.center() + vec2(0.0, 5.0),
-        ],
-        stroke(TEXT),
-    );
-    if pr.clicked() {
-        s.new_track.open();
-    }
-    let dup = Rect::from_center_size(
-        pos2(plus.right() + 18.0, corner.center().y),
-        vec2(24.0, 18.0),
-    );
-    let dr = ui.interact(dup, id("dup"), Sense::click());
-    let dup_bg = if dr.hovered() {
-        Color32::from_gray(0x66)
-    } else {
-        BTN_BG
-    };
-    gc.rect_filled(dup, 4.0, dup_bg);
-    gc.rect_stroke(
-        Rect::from_center_size(dup.center() + vec2(1.5, -1.5), vec2(8.0, 7.0)),
-        1.0,
-        stroke(TEXT),
-        StrokeKind::Middle,
-    );
-    gc.rect_filled(
-        Rect::from_center_size(dup.center() + vec2(-1.5, 1.5), vec2(8.0, 7.0)),
-        1.0,
-        dup_bg,
-    );
-    gc.rect_stroke(
-        Rect::from_center_size(dup.center() + vec2(-1.5, 1.5), vec2(8.0, 7.0)),
-        1.0,
-        stroke(TEXT),
-        StrokeKind::Middle,
-    );
-    if dr.clicked() {
-        if let Some(t) = p.tracks.get(p.selected_track).cloned() {
-            p.tracks.insert(p.selected_track + 1, t);
-            p.vca_inserted(p.selected_track + 1);
-            // The copy keeps its VCA (the shift above also moved the copy's own entry).
-            let copy = p.selected_track + 1;
-            let vca = p.tracks[p.selected_track].vca;
-            p.tracks[copy].vca = vca;
-            p.selected_track += 1;
-            p.song_rev += 1;
+        };
+        gc.rect_filled(dup, 4.0, dup_bg);
+        gc.rect_stroke(
+            Rect::from_center_size(dup.center() + vec2(1.5, -1.5), vec2(8.0, 7.0)),
+            1.0,
+            stroke(TEXT),
+            StrokeKind::Middle,
+        );
+        gc.rect_filled(
+            Rect::from_center_size(dup.center() + vec2(-1.5, 1.5), vec2(8.0, 7.0)),
+            1.0,
+            dup_bg,
+        );
+        gc.rect_stroke(
+            Rect::from_center_size(dup.center() + vec2(-1.5, 1.5), vec2(8.0, 7.0)),
+            1.0,
+            stroke(TEXT),
+            StrokeKind::Middle,
+        );
+        if dr.clicked() {
+            if let Some(t) = p.tracks.get(p.selected_track).cloned() {
+                p.tracks.insert(p.selected_track + 1, t);
+                p.vca_inserted(p.selected_track + 1);
+                // The copy keeps its VCA (the shift above also moved the copy's own entry).
+                let copy = p.selected_track + 1;
+                let vca = p.tracks[p.selected_track].vca;
+                p.tracks[copy].vca = vca;
+                p.selected_track += 1;
+                p.song_rev += 1;
+            }
+        }
+        let gt = Rect::from_center_size(
+            pos2(corner.right() - 18.0, corner.center().y),
+            vec2(24.0, 18.0),
+        );
+        let gtr = ui
+            .interact(gt, id("global_tracks"), Sense::click())
+            .on_hover_text(tr("Show Global Tracks"));
+        let shown = crate::global_tracks::any(s);
+        gc.rect_filled(
+            gt,
+            4.0,
+            if gtr.hovered() {
+                Color32::from_gray(0x66)
+            } else if shown {
+                BTN_BG
+            } else {
+                Color32::TRANSPARENT
+            },
+        );
+        let ink = if shown { TEXT } else { TEXT_DIM };
+        gc.rect_stroke(
+            Rect::from_center_size(gt.center(), vec2(14.0, 10.0)),
+            1.5,
+            stroke(ink),
+            StrokeKind::Middle,
+        );
+        gc.line_segment(
+            [
+                gt.center() + vec2(-7.0, -1.5),
+                gt.center() + vec2(7.0, -1.5),
+            ],
+            stroke(ink),
+        );
+        if gtr.clicked() {
+            crate::global_tracks::toggle(s);
         }
     }
-    let gt = Rect::from_center_size(
-        pos2(corner.right() - 18.0, corner.center().y),
-        vec2(24.0, 18.0),
-    );
-    gc.rect_stroke(
-        Rect::from_center_size(gt.center(), vec2(14.0, 10.0)),
-        1.5,
-        stroke(TEXT_DIM),
-        StrokeKind::Middle,
-    );
-    gc.line_segment(
-        [
-            gt.center() + vec2(-7.0, -1.5),
-            gt.center() + vec2(7.0, -1.5),
-        ],
-        stroke(TEXT_DIM),
-    );
+    let v = &mut s.tracks;
 
     // ---- ruler
-    let gr = ui.painter_at(ruler);
-    gr.rect_filled(ruler, 0.0, RULER_BG);
-    gr.line_segment(
-        [ruler.left_bottom(), ruler.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x24)),
-    );
-    // The stretch of the ruler over the selected region turns gold, as in Logic.
-    let selection = v
-        .selected
-        .and_then(|(t, r)| p.tracks.get(t)?.regions.get(r))
-        .map(|r| (p.region_start_beats(r), p.region_end_beats(r)));
-    if let Some((start, end)) = selection {
-        let band = Rect::from_min_max(
-            pos2(x_of(start).max(ruler.left()), ruler.top()),
-            pos2(x_of(end).min(ruler.right()), ruler.bottom()),
-        );
-        if band.width() > 0.0 {
-            gr.rect_filled(band, 0.0, RULER_SELECTION);
-            gr.line_segment(
-                [band.left_bottom(), band.right_bottom()],
-                Stroke::new(1.0, RULER_SELECTION_EDGE),
-            );
-        }
-    }
-    if p.cycle {
-        let band = Rect::from_min_max(
-            pos2(x_of(p.cycle_start), ruler.top() + 2.0),
-            pos2(x_of(p.cycle_end), ruler.bottom() - 1.0),
-        );
-        gr.rect_filled(band, 2.0, CYCLE);
-    }
-    // Bar numbers thin out when zoomed out; beats, then divisions, get lines and numbers when
-    // zoomed in (see `ruler_marks`).
-    let measure = |text: &str, size: f32| {
-        gr.layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT)
-            .size()
-            .x
-    };
-    for mark in ruler_marks(&bars, beat_px, &measure) {
-        let x = x_of(mark.beat);
-        if x < ruler.left() - 1.0 || x > ruler.right() + 1.0 {
-            continue;
-        }
-        let beat = mark.beat;
-        let in_cycle = p.cycle && beat >= p.cycle_start && beat < p.cycle_end;
-        let in_selection = selection.is_some_and(|(s0, s1)| beat >= s0 && beat < s1);
-        let col = if in_cycle {
-            Color32::from_gray(0x2a)
-        } else if in_selection {
-            Color32::WHITE
-        } else {
-            TEXT
-        };
-        // (top of the line, line strength, font size, number strength)
-        let (top, line, font, text) = match (mark.level, mark.label.is_some()) {
-            (MarkLevel::Bar, true) => (ruler.top() + 4.0, 0.7, BAR_FONT, 1.0),
-            (MarkLevel::Bar, false) => (ruler.bottom() - 7.0, 0.6, BAR_FONT, 1.0),
-            (MarkLevel::Beat, true) => (ruler.bottom() - 9.0, 0.5, BEAT_FONT, 0.75),
-            (MarkLevel::Beat, false) => (ruler.bottom() - 4.0, 0.45, BEAT_FONT, 0.75),
-            (MarkLevel::Division, true) => (ruler.bottom() - 6.0, 0.4, DIVISION_FONT, 0.55),
-            (MarkLevel::Division, false) => (ruler.bottom() - 2.5, 0.35, DIVISION_FONT, 0.55),
-        };
+    if ruler_h > 0.0 {
+        let gr = ui.painter_at(ruler);
+        gr.rect_filled(ruler, 0.0, RULER_BG);
         gr.line_segment(
-            [pos2(x, top), pos2(x, ruler.bottom())],
-            Stroke::new(1.0, col.gamma_multiply(line)),
+            [ruler.left_bottom(), ruler.right_bottom()],
+            Stroke::new(1.0, Color32::from_gray(0x24)),
         );
-        if let Some(label) = mark.label {
-            gr.text(
-                pos2(x + 3.0, ruler.top() + 4.0 + (BAR_FONT - font) * 0.5),
-                Align2::LEFT_TOP,
-                label,
-                FontId::proportional(font),
-                col.gamma_multiply(text),
+        // The stretch of the ruler over the selected region turns gold, as in Logic.
+        let selection = v
+            .selected
+            .and_then(|(t, r)| p.tracks.get(t)?.regions.get(r))
+            .map(|r| (p.region_start_beats(r), p.region_end_beats(r)));
+        if let Some((start, end)) = selection {
+            let band = Rect::from_min_max(
+                pos2(x_of(start).max(ruler.left()), ruler.top()),
+                pos2(x_of(end).min(ruler.right()), ruler.bottom()),
             );
+            if band.width() > 0.0 {
+                gr.rect_filled(band, 0.0, RULER_SELECTION);
+                gr.line_segment(
+                    [band.left_bottom(), band.right_bottom()],
+                    Stroke::new(1.0, RULER_SELECTION_EDGE),
+                );
+            }
         }
-    }
-    // Upper half: the cycle area (Whirlpool). Lower half: locate.
-    let upper = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.center().y));
-    let lower = Rect::from_min_max(pos2(ruler.left(), ruler.center().y), ruler.max);
-    crate::whirlpool::interact(ui, p, upper, &x_of, &beat_of, &snap_pos);
-    let low = ui.interact(lower, id("ruler_locate"), Sense::click_and_drag());
-    if let Some(pt) = low.interact_pointer_pos() {
-        if low.clicked() || low.dragged() {
-            p.position_beats = beat_of(pt.x);
+        if p.cycle {
+            let band = Rect::from_min_max(
+                pos2(x_of(p.cycle_start), ruler.top() + 2.0),
+                pos2(x_of(p.cycle_end), ruler.bottom() - 1.0),
+            );
+            gr.rect_filled(band, 2.0, CYCLE);
+        }
+        // Bar numbers thin out when zoomed out; beats, then divisions, get lines and numbers when
+        // zoomed in (see `ruler_marks`).
+        let measure = |text: &str, size: f32| {
+            gr.layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT)
+                .size()
+                .x
+        };
+        for mark in ruler_marks(&bars, beat_px, &measure) {
+            let x = x_of(mark.beat);
+            if x < ruler.left() - 1.0 || x > ruler.right() + 1.0 {
+                continue;
+            }
+            let beat = mark.beat;
+            let in_cycle = p.cycle && beat >= p.cycle_start && beat < p.cycle_end;
+            let in_selection = selection.is_some_and(|(s0, s1)| beat >= s0 && beat < s1);
+            let col = if in_cycle {
+                Color32::from_gray(0x2a)
+            } else if in_selection {
+                Color32::WHITE
+            } else {
+                TEXT
+            };
+            // (top of the line, line strength, font size, number strength)
+            let (top, line, font, text) = match (mark.level, mark.label.is_some()) {
+                (MarkLevel::Bar, true) => (ruler.top() + 4.0, 0.7, BAR_FONT, 1.0),
+                (MarkLevel::Bar, false) => (ruler.bottom() - 7.0, 0.6, BAR_FONT, 1.0),
+                (MarkLevel::Beat, true) => (ruler.bottom() - 9.0, 0.5, BEAT_FONT, 0.75),
+                (MarkLevel::Beat, false) => (ruler.bottom() - 4.0, 0.45, BEAT_FONT, 0.75),
+                (MarkLevel::Division, true) => (ruler.bottom() - 6.0, 0.4, DIVISION_FONT, 0.55),
+                (MarkLevel::Division, false) => (ruler.bottom() - 2.5, 0.35, DIVISION_FONT, 0.55),
+            };
+            gr.line_segment(
+                [pos2(x, top), pos2(x, ruler.bottom())],
+                Stroke::new(1.0, col.gamma_multiply(line)),
+            );
+            if let Some(label) = mark.label {
+                gr.text(
+                    pos2(x + 3.0, ruler.top() + 4.0 + (BAR_FONT - font) * 0.5),
+                    Align2::LEFT_TOP,
+                    label,
+                    FontId::proportional(font),
+                    col.gamma_multiply(text),
+                );
+            }
+        }
+        // Upper half: the cycle area (Whirlpool). Lower half: locate.
+        let upper = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.center().y));
+        let lower = Rect::from_min_max(pos2(ruler.left(), ruler.center().y), ruler.max);
+        crate::whirlpool::interact(ui, p, upper, &x_of, &beat_of, &snap_pos);
+        let low = ui.interact(lower, id("ruler_locate"), Sense::click_and_drag());
+        if let Some(pt) = low.interact_pointer_pos() {
+            if low.clicked() || low.dragged() {
+                p.position_beats = beat_of(pt.x);
+            }
+        }
+        if s.view.markers {
+            crate::view_options::ruler_markers(ui, &gr, p, ruler, x_of);
         }
     }
 
@@ -4257,11 +4282,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             pos2(px, ruler.top() + 15.0),
             pos2(px - 6.0, ruler.top() + 9.0),
         ];
-        gp.add(Shape::convex_polygon(
-            head,
-            head_c,
-            Stroke::new(1.0, edge_c),
-        ));
+        if ruler_h > 0.0 {
+            gp.add(Shape::convex_polygon(
+                head,
+                head_c,
+                Stroke::new(1.0, edge_c),
+            ));
+        }
     }
 }
 
@@ -4775,6 +4802,7 @@ mod flex_marker_tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         p.tracks.push(track);
         p

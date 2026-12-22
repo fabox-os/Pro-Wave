@@ -25,6 +25,10 @@ pub enum FileCmd {
     OpenRecent,
     /// Starts a new project from a template (Project Chooser).
     NewFrom(Template),
+    /// Starts a new project from the saved template in `UiState::recent_pick`.
+    NewFromSaved,
+    /// Renames the project (Project Management > Rename Project…, see `rename_project`).
+    Rename,
     /// Closes the window, after the "save changes?" question (see `tidemark`).
     Quit,
 }
@@ -46,6 +50,8 @@ impl FileCmd {
             | FileCmd::Revert
             | FileCmd::OpenRecent
             | FileCmd::NewFrom(_)
+            | FileCmd::NewFromSaved
+            | FileCmd::Rename
             | FileCmd::Quit => return None,
         };
         Some(KeyboardShortcut::new(modifiers, key))
@@ -68,6 +74,10 @@ impl FileCmd {
 
 /// The file command whose key command was pressed this frame, if any (consumes the keys).
 pub fn pressed(ctx: &egui::Context) -> Option<FileCmd> {
+    // None uses Alt, which egui ignores when matching: ⌥⌘O is Open Movie, not Open.
+    if ctx.input(|i| i.modifiers.alt) {
+        return None;
+    }
     FileCmd::ALL.into_iter().find(|c| {
         c.shortcut()
             .is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s)))
@@ -148,6 +158,7 @@ impl App {
                 | FileCmd::Open
                 | FileCmd::OpenRecent
                 | FileCmd::NewFrom(_)
+                | FileCmd::NewFromSaved
         );
         if cmd == FileCmd::Revert {
             self.request_revert();
@@ -182,6 +193,12 @@ impl App {
                     self.open(&path, ctx);
                 }
             }
+            FileCmd::NewFromSaved => {
+                if let Some(path) = self.ui.recent_pick.take() {
+                    self.new_from_saved(&path, ctx);
+                }
+            }
+            FileCmd::Rename => self.rename_project(),
             FileCmd::Revert => self.revert(ctx),
             FileCmd::Quit => {
                 self.tidemark.quit_confirmed = true;
@@ -316,6 +333,22 @@ impl App {
             Err(e) => {
                 self.ui.recent.remove(path);
                 self.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
+            }
+        }
+    }
+
+    /// Makes a new, untitled project from a saved template.
+    pub(crate) fn new_from_saved(&mut self, template: &Path, ctx: &egui::Context) {
+        match project_io::open_project(template, ctx) {
+            Ok((mut p, warnings)) => {
+                p.name = "Untitled".into();
+                self.replace(p, None);
+                if !warnings.is_empty() {
+                    self.ui.status = Some(trf("missing media: {}", &[&warnings.join(", ")]));
+                }
+            }
+            Err(e) => {
+                self.ui.status = Some(trf("cannot open {}: {}", &[&template.display(), &e]));
             }
         }
     }

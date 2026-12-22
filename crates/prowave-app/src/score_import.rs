@@ -345,6 +345,7 @@ fn commit(
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         made += 1;
     }

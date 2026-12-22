@@ -5,8 +5,8 @@
 //! not one note value tied together.
 //!
 //! The notation is a reading of the notes, not a second copy of them: starts and lengths are
-//! rounded to sixteenths for the drawing only. There are no beams, voices or chord symbols
-//! yet. Click on a staff to add a note (a quarter note at the nearest eighth, spelled in the
+//! rounded to sixteenths for the drawing only. The chords of the Chord track are named above
+//! the staves. There are no beams or voices yet. Click on a staff to add a note (a quarter note at the nearest eighth, spelled in the
 //! key), right-click a note to delete it.
 use crate::i18n::tr;
 use crate::model::{Note, Project};
@@ -664,6 +664,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
             TEXT_DIM,
         );
     }
+    crate::chord_track::draw_symbols(
+        &gs,
+        p,
+        origin,
+        len_beats,
+        x_of,
+        lay.treble_bottom - 4.0 * SPACE - 28.0,
+    );
 
     // ---- notes and rests: laid out again only when something changed
     let print = fingerprint(&p.tracks[ti].regions[ri].notes, &bars, fifths);
@@ -711,7 +719,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     );
 
     // ---- editing
-    let resp = ui.interact(score, egui::Id::unique(("score", ti, ri)), Sense::click());
+    let resp = ui.interact(score, ui.scope_id().with(("score", ti, ri)), Sense::click());
     let Some(pt) = resp.interact_pointer_pos() else {
         return;
     };
@@ -956,62 +964,43 @@ fn curve(g: &egui::Painter, pts: [Pos2; 4], stroke: Stroke) {
     )));
 }
 
+/// The curves of the treble clef, in staff spaces from the G line: the tail below the staff,
+/// the long stroke up to the top, the hump, the big loop round the G line and the small curl
+/// inside it. Also what File > Print draws.
+pub(crate) const TREBLE_CLEF: [[(f32, f32); 4]; 6] = [
+    [(-0.9, 3.0), (-0.5, 3.9), (0.5, 3.8), (0.4, 2.6)],
+    [(0.4, 2.6), (0.2, 0.0), (-0.4, -1.8), (0.1, -3.4)],
+    [(0.1, -3.4), (0.6, -5.0), (1.4, -4.4), (1.0, -3.0)],
+    [(1.0, -3.0), (0.4, -1.2), (-1.6, -0.2), (-1.4, 1.3)],
+    [(-1.4, 1.3), (-1.0, 2.6), (1.6, 2.4), (1.3, 0.6)],
+    [(1.3, 0.6), (1.0, -0.6), (-0.5, -0.7), (-0.3, 0.3)],
+];
+/// The curves of the bass clef, in staff spaces from the F line.
+pub(crate) const BASS_CLEF: [[(f32, f32); 4]; 2] = [
+    [(-0.7, 0.0), (0.0, -1.9), (2.0, -1.4), (1.8, 0.5)],
+    [(1.8, 0.5), (1.5, 2.3), (0.4, 3.0), (-1.0, 3.8)],
+];
+
 /// The treble clef, curled round the G line, which is where `at` is.
 fn treble_clef(g: &egui::Painter, at: Pos2) {
     let stroke = Stroke::new(1.8, INK);
-    let p = |x: f32, y: f32| at + vec2(x, y) * SPACE;
-    // The tail below the staff, the long stroke up to the top, the hump, the big loop round
-    // the G line and the small curl inside it.
-    curve(
-        g,
-        [p(-0.9, 3.0), p(-0.5, 3.9), p(0.5, 3.8), p(0.4, 2.6)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(0.4, 2.6), p(0.2, 0.0), p(-0.4, -1.8), p(0.1, -3.4)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(0.1, -3.4), p(0.6, -5.0), p(1.4, -4.4), p(1.0, -3.0)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(1.0, -3.0), p(0.4, -1.2), p(-1.6, -0.2), p(-1.4, 1.3)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(-1.4, 1.3), p(-1.0, 2.6), p(1.6, 2.4), p(1.3, 0.6)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(1.3, 0.6), p(1.0, -0.6), p(-0.5, -0.7), p(-0.3, 0.3)],
-        stroke,
-    );
-    g.circle_filled(p(-0.9, 3.0), 1.8, INK);
+    let p = |(x, y): (f32, f32)| at + vec2(x, y) * SPACE;
+    for points in TREBLE_CLEF {
+        curve(g, points.map(p), stroke);
+    }
+    g.circle_filled(p(TREBLE_CLEF[0][0]), 1.8, INK);
 }
 
 /// The bass clef, with its dot on the F line, which is where `at` is.
 fn bass_clef(g: &egui::Painter, at: Pos2) {
     let stroke = Stroke::new(1.9, INK);
-    let p = |x: f32, y: f32| at + vec2(x, y) * SPACE;
-    g.circle_filled(p(-0.7, 0.0), 0.62 * SPACE, INK);
-    curve(
-        g,
-        [p(-0.7, 0.0), p(0.0, -1.9), p(2.0, -1.4), p(1.8, 0.5)],
-        stroke,
-    );
-    curve(
-        g,
-        [p(1.8, 0.5), p(1.5, 2.3), p(0.4, 3.0), p(-1.0, 3.8)],
-        stroke,
-    );
+    let p = |(x, y): (f32, f32)| at + vec2(x, y) * SPACE;
+    g.circle_filled(p((-0.7, 0.0)), 0.62 * SPACE, INK);
+    for points in BASS_CLEF {
+        curve(g, points.map(p), stroke);
+    }
     for dy in [-0.65, 0.65] {
-        g.circle_filled(p(2.45, dy), 0.28 * SPACE, INK);
+        g.circle_filled(p((2.45, dy)), 0.28 * SPACE, INK);
     }
 }
 

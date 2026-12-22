@@ -159,7 +159,9 @@ fn cursor(dir: ResizeDirection) -> CursorIcon {
 /// Lets the window's edges resize it (it has no system frame to grab). Call once per frame,
 /// after the panels, so the resize cursor wins over theirs.
 pub fn resize_edges(ctx: &egui::Context) {
-    if !CUSTOM || maximized(ctx) {
+    // Nothing to resize when the window fills the screen.
+    let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    if !CUSTOM || maximized(ctx) || full {
         return;
     }
     let (pos, pressed) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));

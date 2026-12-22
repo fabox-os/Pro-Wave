@@ -12,12 +12,12 @@
 //! - **Same Colored:** the same colour as drawn, which is its track's.
 //!
 //! The selection is not part of the project, so none of these makes an undo step.
+use crate::menu_features::Feature;
 use crate::model::{Project, Region};
 use crate::tracks_area::TracksView;
 use crate::UiState;
 
 /// The entries run here.
-#[cfg(test)]
 const LABELS: &[&str] = &[
     "Select Similar Regions",
     "Select Equal Regions",
@@ -48,12 +48,14 @@ fn models(p: &Project, v: &TracksView) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Whether the entry can be chosen now (a region is selected); `None` when it is not one of
-/// these.
-pub(crate) fn enabled(label: &str, p: &Project, s: &UiState) -> Option<bool> {
-    match_of(label)?;
-    Some(!models(p, &s.tracks).is_empty())
-}
+pub(crate) const FEATURE: Feature = Feature {
+    labels: LABELS,
+    enabled: |_, p, s| !models(p, &s.tracks).is_empty(),
+    apply: |label, p, s| {
+        apply(label, p, s);
+    },
+    ..Feature::NONE
+};
 
 /// Lengths within this are the same.
 const EPS: f32 = 1e-6;
@@ -105,7 +107,7 @@ fn picked(p: &Project, v: &TracksView, how: Match) -> Vec<(usize, usize)> {
 }
 
 /// Runs `label` if it is one of these; returns whether it was.
-pub(crate) fn apply(label: &str, p: &mut Project, s: &mut UiState) -> bool {
+fn apply(label: &str, p: &mut Project, s: &mut UiState) -> bool {
     let Some(how) = match_of(label) else {
         return false;
     };
@@ -114,12 +116,6 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut UiState) -> bool {
         s.tracks.select_many(&sel);
     }
     true
-}
-
-/// Whether `label` is one of the entries run here.
-#[cfg(test)]
-fn handles(label: &str) -> bool {
-    LABELS.contains(&label)
 }
 
 #[cfg(test)]
@@ -196,6 +192,7 @@ mod tests {
             params: crate::model::RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         }
     }
 
@@ -215,12 +212,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut p, mut s) = rig(dir.path());
         assert!(
-            !enabled("Select Equal Regions", &p, &s).unwrap(),
+            !(FEATURE.enabled)("Select Equal Regions", &p, &s),
             "nothing selected"
         );
         // M1: the same notes and length (M2); not M3 (other notes) or M4 (longer).
         s.tracks.select_only(0, 0);
-        assert!(enabled("Select Equal Regions", &p, &s).unwrap());
+        assert!((FEATURE.enabled)("Select Equal Regions", &p, &s));
         assert!(apply("Select Equal Regions", &mut p, &mut s));
         assert_eq!(names(&p, &s), vec!["M1", "M2"]);
         assert_eq!(s.tracks.selected, Some((0, 0)), "the model stays primary");
@@ -268,7 +265,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut p, mut s) = rig(dir.path());
         for label in LABELS {
-            assert!(handles(label));
+            assert!(LABELS.contains(label));
             assert!(crate::menus::all_entries().contains(label), "{label}");
         }
         assert!(!apply("Select All", &mut p, &mut s), "not one of these");

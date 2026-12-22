@@ -240,6 +240,27 @@ impl Bounce {
         )
     }
 
+    /// An offline bounce of the whole mix of `project` (a copy prepared for it, e.g. with one
+    /// track soloed), whatever `PROWAVE_BOUNCE_REALTIME` says: for renders to several files.
+    pub(crate) fn start_offline(
+        sample_rate: u32,
+        project: &Project,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+    ) -> Result<Self, String> {
+        Offline::begin(
+            sample_rate,
+            project,
+            start_beat,
+            end_beat,
+            path,
+            Target::Project,
+            None,
+        )
+        .map(Self::Offline)
+    }
+
     /// The offline bounce needs no device: `engine` only gives its sample rate when there is one.
     /// The real-time bounce needs the engine.
     fn begin(
@@ -361,13 +382,7 @@ impl Offline {
         solo: Option<usize>,
     ) -> Result<Self, String> {
         let mut copy = project.clone();
-        // The copy plays once through from the start: no cycle, no metronome, no count-in.
-        copy.cycle = false;
-        copy.metronome = false;
-        copy.recording = false;
-        copy.counting_in = false;
-        copy.playing = false;
-        copy.position_beats = start_beat;
+        play_once(&mut copy, start_beat);
         if let Some(track) = solo {
             solo_only(&mut copy.tracks, track);
         }
@@ -414,8 +429,13 @@ impl Offline {
                         let rate = self.sample_rate;
                         match thread::Builder::new()
                             .name("prowave-bounce-write".into())
-                            .spawn(move || write_wav(&path, &samples, rate))
-                        {
+                            .spawn(move || {
+                                if is_flac(&path) {
+                                    write_flac(&path, &samples, rate)
+                                } else {
+                                    write_wav(&path, &samples, rate)
+                                }
+                            }) {
                             Ok(writer) => Stage::Writing(writer),
                             Err(e) => Stage::Done(Err(format!("cannot write the bounce: {e}"))),
                         }
@@ -462,6 +482,48 @@ impl Drop for Offline {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
     }
+}
+
+/// Sets a copy of a project to play once through from `start_beat`: no cycle, no metronome, no
+/// count-in.
+fn play_once(copy: &mut Project, start_beat: f64) {
+    copy.cycle = false;
+    copy.metronome = false;
+    copy.recording = false;
+    copy.counting_in = false;
+    copy.playing = false;
+    copy.position_beats = start_beat;
+}
+
+/// The beats File > Bounce and the Mastering Assistant cover: the cycle when it is on, else from
+/// the start of the song to the end of its last region (loops included).
+pub(crate) fn song_span(p: &Project) -> (f64, f64) {
+    if p.cycle && p.cycle_end > p.cycle_start {
+        return (p.cycle_start, p.cycle_end);
+    }
+    let end = p
+        .tracks
+        .iter()
+        .flat_map(|t| &t.regions)
+        .map(|r| p.region_loop_end_beats(r))
+        .fold(0.0, f64::max);
+    (0.0, end)
+}
+
+/// The interleaved stereo mix of `copy` from `start_beat` to `end_beat`, rendered offline for
+/// analysis; `rendered` counts the frames done. `None` when `cancel` was set. Blocks: call it
+/// from a worker thread.
+pub(crate) fn offline_mix(
+    mut copy: Project,
+    start_beat: f64,
+    end_beat: f64,
+    sample_rate: u32,
+    rendered: &AtomicU64,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<f32>>, String> {
+    play_once(&mut copy, start_beat);
+    let total = frames_between(&copy, start_beat, end_beat, sample_rate);
+    render(copy, sample_rate, total, rendered, cancel)
 }
 
 /// How many frames the bounce from `start_beat` to `end_beat` is at `sample_rate`, by the tempo map
@@ -806,6 +868,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         }
     }
 

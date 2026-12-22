@@ -135,6 +135,21 @@ pub struct RegionDoc {
     pub flex: Option<FlexDoc>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<AriaDoc>,
+    /// Automation kept in the region (older files have none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<RegionLaneDoc>,
+}
+
+/// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
+/// `param` name the effect's setting) or "send" (then `slot` is the send).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct RegionLaneDoc {
+    pub lane: String,
+    pub slot: u8,
+    pub param: u8,
+    /// Points as [beat from the region's start, value, curve].
+    pub points: Vec<[f64; 3]>,
 }
 
 /// The words and the voice of a region of an Aria track (the sound is made again from them
@@ -344,6 +359,47 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The Smart Controls mapping the user made; none is the automatic one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smart: Option<SmartDoc>,
+}
+
+/// The eight Smart Controls knobs of a channel strip.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartDoc {
+    pub knobs: Vec<SmartKnobDoc>,
+}
+
+/// One knob: its name (empty: that of what it moves) and what it moves.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartKnobDoc {
+    pub name: String,
+    pub maps: Vec<SmartMapDoc>,
+}
+
+/// One thing a knob moves: "volume", "pan", "send", "fx" (parameter `param` of the `effect` in
+/// insert `slot`), or dial `param` of an "epiano", "sampler" or "deepwater" instrument; over
+/// the part of its range from `min` to `max` (0 to 1), possibly the other way round.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartMapDoc {
+    pub target: String,
+    pub effect: String,
+    pub slot: u8,
+    pub param: u8,
+    pub min: f32,
+    pub max: f32,
+    pub invert: bool,
+}
+
+/// The project's movie: the file, and the time in the song at which it starts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct MovieDoc {
+    pub path: String,
+    pub start_secs: f64,
 }
 
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
@@ -562,14 +618,40 @@ impl Default for TrackDoc {
             groove: false,
             follow_groove: false,
             regions: Vec::new(),
+            smart: None,
         }
     }
+}
+
+/// The paper File > Print lays the project out on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct PageSetupDoc {
+    /// "A4", "US Letter", "US Legal" or "A3".
+    pub paper: String,
+    pub landscape: bool,
+    pub margin_mm: f32,
+}
+
+/// One version of the project (Logic's alternatives).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AlternativeDoc {
+    pub name: String,
+    /// The alternative itself; absent for the one the enclosing document holds.
+    pub doc: Option<Box<ProjectDoc>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct ProjectDoc {
     pub format_version: u32,
+    /// The project's alternatives (versions), in order; empty when it has only one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<AlternativeDoc>,
+    /// File > Page Setup…; absent for the default page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_setup: Option<PageSetupDoc>,
     pub name: String,
     pub tempo: f32,
     pub sig: (u8, u8),
@@ -595,6 +677,10 @@ pub struct ProjectDoc {
     pub tempo_ramp: bool,
     /// Marker track.
     pub markers: Vec<MarkerDoc>,
+    /// Chord track.
+    pub chords: Vec<ChordDoc>,
+    /// Arrangement track: the sections of the song.
+    pub arrangement: Vec<SectionDoc>,
     /// Signature track: time-signature changes after bar 1 (`sig` is the first bar's).
     pub sig_changes: Vec<SigChangeDoc>,
     /// SMPTE frame rate: "24", "25", "29.97" (non-drop), "29.97df" (drop frame) or "30".
@@ -623,6 +709,11 @@ pub struct ProjectDoc {
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
     pub header_hidden: Vec<String>,
+    /// The Smart Controls mapping of the Stereo Out, when the user made one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_smart: Option<SmartDoc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieDoc>,
 }
 
 /// A time-signature change: `num/den` from the start of the 1-based `bar` on.
@@ -643,6 +734,30 @@ pub struct MarkerDoc {
     pub color: [u8; 3],
 }
 
+/// A chord of the Chord track, from `beat` for `len` quarter notes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ChordDoc {
+    pub beat: f64,
+    pub len: f64,
+    /// Pitch class of the root, 0 = C.
+    pub root: u8,
+    /// What follows the root in the chord's name: "", "m", "maj7"…
+    pub quality: String,
+    /// Pitch class of another note in the bass.
+    pub bass: Option<u8>,
+}
+
+/// A section of the Arrangement track: whole bars, counted from 0.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SectionDoc {
+    pub start_bar: u32,
+    pub len_bars: u32,
+    pub name: String,
+    pub color: [u8; 3],
+}
+
 /// A tempo change: `bpm` from `beat` (quarter notes from the start) on.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -657,6 +772,8 @@ impl Default for ProjectDoc {
     fn default() -> Self {
         Self {
             format_version: FORMAT_VERSION,
+            alternatives: Vec::new(),
+            page_setup: None,
             name: "Untitled".into(),
             tempo: 120.0,
             sig: (4, 4),
@@ -676,6 +793,8 @@ impl Default for ProjectDoc {
             tempo_changes: Vec::new(),
             tempo_ramp: false,
             markers: Vec::new(),
+            chords: Vec::new(),
+            arrangement: Vec::new(),
             sig_changes: Vec::new(),
             smpte_rate: "25".into(),
             smpte_start: [1, 0, 0, 0],
@@ -690,6 +809,8 @@ impl Default for ProjectDoc {
             midi_clock_in: None,
             show_master_track: false,
             header_hidden: Vec::new(),
+            master_smart: None,
+            movie: None,
         }
     }
 }

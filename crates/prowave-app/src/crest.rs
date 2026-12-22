@@ -455,6 +455,7 @@ mod tests {
             params: Default::default(),
             generated: None,
             aria: None,
+            auto: Default::default(),
         });
         (p, UiState::new())
     }

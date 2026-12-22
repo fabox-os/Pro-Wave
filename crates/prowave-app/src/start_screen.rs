@@ -123,6 +123,8 @@ pub struct Chooser {
     pub section: Section,
     /// Highlighted tile or row in the section.
     pub selected: usize,
+    /// The templates saved with File > Save as Template…, listed after the built-in ones.
+    pub user: Vec<PathBuf>,
 }
 
 impl Chooser {
@@ -131,6 +133,7 @@ impl Chooser {
         Self {
             section: Section::Templates,
             selected: 0,
+            user: crate::templates::list(),
         }
     }
 }
@@ -139,7 +142,14 @@ impl Chooser {
 fn choice(c: &Chooser, recent: &[PathBuf]) -> Option<Choice> {
     match c.section {
         Section::NewProject => Some(Choice::Template(Template::Empty)),
-        Section::Templates => Template::ALL.get(c.selected).copied().map(Choice::Template),
+        Section::Templates => match Template::ALL.get(c.selected) {
+            Some(&t) => Some(Choice::Template(t)),
+            None => c
+                .user
+                .get(c.selected - Template::ALL.len())
+                .cloned()
+                .map(Choice::UserTemplate),
+        },
         Section::Recent => recent.get(c.selected).cloned().map(Choice::Recent),
     }
 }
@@ -148,6 +158,7 @@ fn choice(c: &Chooser, recent: &[PathBuf]) -> Option<Choice> {
 enum Choice {
     Template(Template),
     Recent(PathBuf),
+    UserTemplate(PathBuf),
 }
 
 /// Queues the File command for `choice`.
@@ -157,6 +168,10 @@ fn choose(choice: Choice, s: &mut UiState) {
         Choice::Recent(path) => {
             s.recent_pick = Some(path);
             s.file_cmd = Some(FileCmd::OpenRecent);
+        }
+        Choice::UserTemplate(path) => {
+            s.recent_pick = Some(path);
+            s.file_cmd = Some(FileCmd::NewFromSaved);
         }
     }
 }
@@ -169,7 +184,13 @@ const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x6f, 0xd8);
 const TILE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3d);
 
 /// A tile in the New Project / Templates grid. Returns (clicked, double-clicked).
-fn tile(ui: &egui::Ui, r: Rect, t: Template, selected: bool, key: usize) -> (bool, bool) {
+fn tile(
+    ui: &egui::Ui,
+    r: Rect,
+    (icon_kind, name, about): (IconKind, &str, &str),
+    selected: bool,
+    key: usize,
+) -> (bool, bool) {
     let resp = ui.interact(r, egui::Id::unique(("chooser_tile", key)), Sense::click());
     let g = ui.painter();
     let fill = if resp.hovered() {
@@ -182,16 +203,19 @@ fn tile(ui: &egui::Ui, r: Rect, t: Template, selected: bool, key: usize) -> (boo
         g.rect_stroke(r, 8.0, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
     }
     let icon = Rect::from_center_size(pos2(r.center().x, r.top() + 52.0), vec2(56.0, 56.0));
-    draw_icon(g, icon, t.icon());
-    g.text(
-        pos2(r.center().x, r.bottom() - 40.0),
-        Align2::CENTER_CENTER,
-        tr(t.name()),
+    draw_icon(g, icon, icon_kind);
+    let mut title = egui::text::LayoutJob::simple_singleline(
+        name.to_string(),
         FontId::proportional(14.0),
         TEXT,
     );
+    // A saved template may have a long name: cut it at the tile's edge.
+    title.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 12.0);
+    let title = g.layout_job(title);
+    let at = pos2(r.center().x - title.size().x / 2.0, r.bottom() - 40.0);
+    g.galley(at - vec2(0.0, title.size().y / 2.0), title, TEXT);
     let about = g.layout(
-        tr(t.about()).to_string(),
+        about.to_string(),
         FontId::proportional(11.0),
         DIM,
         r.width() - 16.0,
@@ -264,14 +288,32 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
     let mut chosen = None;
     match c.section {
         Section::NewProject | Section::Templates => {
-            let items: &[Template] = if c.section == Section::NewProject {
+            let builtin: &[Template] = if c.section == Section::NewProject {
                 &[Template::Empty]
             } else {
                 &Template::ALL
             };
+            let mut items: Vec<(Choice, IconKind, String, &str)> = builtin
+                .iter()
+                .map(|&t| {
+                    let name = tr(t.name()).to_string();
+                    (Choice::Template(t), t.icon(), name, tr(t.about()))
+                })
+                .collect();
+            if c.section == Section::Templates {
+                items.extend(c.user.iter().map(|path| {
+                    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
+                    (
+                        Choice::UserTemplate(path.clone()),
+                        IconKind::Note,
+                        name.to_string(),
+                        tr("Saved template."),
+                    )
+                }));
+            }
             let (w, h, gap) = (190.0, 170.0, 18.0);
             let per_row = (((body.width() + gap) / (w + gap)).floor() as usize).max(1);
-            for (k, t) in items.iter().enumerate() {
+            for (k, (item, icon, name, about)) in items.iter().enumerate() {
                 let (row, col) = (k / per_row, k % per_row);
                 let r = Rect::from_min_size(
                     pos2(
@@ -280,12 +322,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
                     ),
                     vec2(w, h),
                 );
-                let (clicked, double) = tile(ui, r, *t, c.selected == k, k);
+                if r.top() > body.bottom() {
+                    break;
+                }
+                let (clicked, double) = tile(ui, r, (*icon, name, about), c.selected == k, k);
                 if clicked {
                     c.selected = k;
                 }
                 if double {
-                    chosen = Some(Choice::Template(*t));
+                    chosen = Some(item.clone());
                 }
             }
         }
@@ -407,6 +452,19 @@ mod tests {
             .map(|t| t.kind)
             .collect();
         assert!(kinds.contains(&TrackKind::Aux) && kinds.contains(&TrackKind::Drummer));
+    }
+
+    #[test]
+    fn saved_templates_follow_the_built_in_ones() {
+        let mut c = Chooser::templates();
+        c.user = vec![PathBuf::from("/settings/templates/Band.prowave")];
+        c.selected = Template::ALL.len();
+        let mut s = UiState::new();
+        choose(choice(&c, &[]).unwrap(), &mut s);
+        assert_eq!(s.file_cmd, Some(FileCmd::NewFromSaved));
+        assert_eq!(s.recent_pick, Some(c.user[0].clone()));
+        c.selected += 1;
+        assert_eq!(choice(&c, &[]), None);
     }
 
     #[test]

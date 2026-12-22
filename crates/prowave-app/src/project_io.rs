@@ -3,6 +3,8 @@
 //! Audio regions point at files on disk; saving copies each distinct file into the archive
 //! (`media/…`) and loading extracts them into a per-project folder under the temp directory,
 //! where the disk-streaming engine reads them.
+use crate::arrangement::{Section, MAX_SECTIONS};
+use crate::chords::{Chord, Quality, MAX_CHORDS};
 use crate::import::audio_region;
 use crate::library::CATEGORIES;
 use crate::model::{
@@ -18,9 +20,9 @@ use egui::Color32;
 use prowave_engine::InputSource;
 use prowave_engine::{AudioFile, FadeCurve, SmpteRate};
 use prowave_project::{
-    media_path, CompDoc, ControlDoc, DrummerDoc, MarkerDoc, MediaFile, MidiFxDoc, NoteDoc,
-    PatternDoc, PatternRowDoc, ProjectDoc, RegionDoc, SigChangeDoc, TakeDoc, TempoChangeDoc,
-    TrackDoc, TrackKindDoc,
+    media_path, ChordDoc, CompDoc, ControlDoc, DrummerDoc, MarkerDoc, MediaFile, MidiFxDoc,
+    NoteDoc, PatternDoc, PatternRowDoc, ProjectDoc, RegionDoc, SectionDoc, SigChangeDoc, TakeDoc,
+    TempoChangeDoc, TrackDoc, TrackKindDoc,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -399,7 +401,7 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
 const MAX_FX_LANES: usize = prowave_engine::MAX_INSERTS * prowave_engine::MAX_FX_PARAMS;
 
 /// Points as the file keeps them: [beat, value, curve].
-fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
+pub(crate) fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
     points
         .iter()
         .map(|p| [p.beat, f64::from(p.value), f64::from(p.curve)])
@@ -408,7 +410,7 @@ fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<[f64; 3]> {
 
 /// The points of a lane from a file: only finite ones, values and bends in range, in order of
 /// beat, one at each beat, and no more than a lane keeps.
-fn points_from_doc(
+pub(crate) fn points_from_doc(
     target: crate::model::AutoTarget,
     doc: &[[f64; 3]],
 ) -> Vec<crate::model::AutoPoint> {
@@ -432,10 +434,39 @@ fn points_from_doc(
     v
 }
 
+fn smart_layout(doc: &prowave_project::SmartDoc) -> Box<crate::smart_layout::Layout> {
+    Box::new(crate::smart_layout::Layout::from_doc(doc))
+}
+
 /// The document for `p` plus the media files to embed (each distinct audio file once).
 pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
     let mut media: Vec<MediaFile> = Vec::new();
     let mut by_source: HashMap<PathBuf, String> = HashMap::new();
+    let mut doc = doc_of(p, &mut media, &mut by_source);
+    // The alternatives share the media files.
+    doc.alternatives = p
+        .alternatives
+        .slots
+        .iter()
+        .map(|slot| prowave_project::AlternativeDoc {
+            name: slot.name.clone(),
+            doc: slot.stored.as_ref().map(|other| {
+                let mut kept = doc_of(other, &mut media, &mut by_source);
+                kept.name = p.name.clone();
+                Box::new(kept)
+            }),
+        })
+        .collect();
+    crate::project_assets::embed(&mut doc, &mut media, &media_root());
+    (doc, media)
+}
+
+/// The document of one alternative, adding its audio files to `media`.
+fn doc_of(
+    p: &Project,
+    media: &mut Vec<MediaFile>,
+    by_source: &mut HashMap<PathBuf, String>,
+) -> ProjectDoc {
     let tracks = p
         .tracks
         .iter()
@@ -497,6 +528,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             indent: t.indent,
             folded: t.folded,
             summing_stack: t.summing_stack,
+            smart: t.smart.as_ref().map(|l| l.to_doc()),
             vca: t.vca,
             midi_port: t.midi_port.clone(),
             midi_channel: t.midi_channel,
@@ -637,6 +669,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                         }
                     }),
                     aria: r.aria.as_ref().map(aria_to_doc),
+                    automation: r.auto.to_doc(),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
                     audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
                     mute: r.params.mute,
@@ -666,7 +699,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 .collect(),
         })
         .collect();
-    let doc = ProjectDoc {
+    ProjectDoc {
+        page_setup: p.page.to_doc(),
         name: p.name.clone(),
         tempo: p.tempo,
         sig: p.sig,
@@ -715,6 +749,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         midi_clock_out: p.midi_clock_out.clone(),
         midi_clock_in: p.midi_clock_in.clone(),
         show_master_track: p.show_master_track,
+        master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
+        movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
         header_hidden: p
             .header_hidden
             .iter()
@@ -738,9 +774,29 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 color: [m.color.r(), m.color.g(), m.color.b()],
             })
             .collect(),
+        chords: p
+            .chords
+            .iter()
+            .map(|c| ChordDoc {
+                beat: c.beat,
+                len: c.len,
+                root: c.root,
+                quality: c.quality.suffix().into(),
+                bass: c.bass,
+            })
+            .collect(),
+        arrangement: p
+            .arrangement
+            .iter()
+            .map(|s| SectionDoc {
+                start_bar: s.start_bar,
+                len_bars: s.len_bars,
+                name: s.name.clone(),
+                color: [s.color.r(), s.color.g(), s.color.b()],
+            })
+            .collect(),
         ..ProjectDoc::default()
-    };
-    (doc, media)
+    }
 }
 
 /// Builds a project from `doc`; audio regions open their files from `media_dir`. Regions whose
@@ -846,6 +902,36 @@ pub fn from_doc_by(
     resolve: &dyn Fn(&str) -> PathBuf,
     ctx: &egui::Context,
 ) -> (Project, Vec<String>) {
+    // Consolidated assets are inside the project file.
+    let doc = &crate::project_assets::resolve(doc, resolve);
+    let (mut p, mut warnings) = project_of(doc, resolve, ctx);
+    let slots = doc
+        .alternatives
+        .iter()
+        .take(crate::alternatives::MAX_ALTERNATIVES)
+        .map(|a| crate::alternatives::Slot {
+            name: a.name.chars().take(100).collect(),
+            stored: a.doc.as_ref().map(|d| {
+                // An alternative's own list is ignored: there is one list.
+                let (mut other, missing) = project_of(d, resolve, ctx);
+                other.name.clone_from(&p.name);
+                warnings.extend(missing);
+                std::sync::Arc::new(other)
+            }),
+        })
+        .collect();
+    p.alternatives = crate::alternatives::Alternatives::from_slots(slots);
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone()));
+    (p, warnings)
+}
+
+/// One alternative of a document, without the list of the others.
+fn project_of(
+    doc: &ProjectDoc,
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+) -> (Project, Vec<String>) {
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
@@ -909,6 +995,7 @@ pub fn from_doc_by(
                 folder: None,
                 generated: generated_from_doc(r),
                 aria: r.aria.as_ref().map(aria_from_doc),
+                auto: crate::region_automation::RegionAuto::from_doc(&r.automation),
                 audio,
                 params: RegionParams {
                     mute: r.mute,
@@ -997,6 +1084,7 @@ pub fn from_doc_by(
             summing_stack: t.summing_stack
                 && t.kind == TrackKindDoc::Aux
                 && (1..=prowave_engine::MAX_BUSES).contains(&usize::from(t.aux_bus)),
+            smart: t.smart.as_ref().map(smart_layout),
             midi_fx: t
                 .midi_fx
                 .iter()
@@ -1032,6 +1120,11 @@ pub fn from_doc_by(
     p.midi_clock_out = port_name(&doc.midi_clock_out);
     p.midi_clock_in = port_name(&doc.midi_clock_in);
     p.show_master_track = doc.show_master_track;
+    p.master_smart = doc.master_smart.as_ref().map(smart_layout);
+    p.movie = doc
+        .movie
+        .as_ref()
+        .and_then(crate::movie::MovieRef::from_doc);
     p.header_hidden = doc
         .header_hidden
         .iter()
@@ -1058,6 +1151,31 @@ pub fn from_doc_by(
         })
         .collect();
     p.tidy_markers();
+    p.chords = doc
+        .chords
+        .iter()
+        .take(MAX_CHORDS)
+        .map(|c| Chord {
+            beat: c.beat.min(f64::from(MAX_BEATS)),
+            len: c.len.min(f64::from(MAX_BEATS)),
+            root: c.root % 12,
+            quality: Quality::from_suffix(&c.quality).unwrap_or(Quality::Major),
+            bass: c.bass.map(|b| b % 12),
+        })
+        .collect();
+    p.tidy_chords();
+    p.arrangement = doc
+        .arrangement
+        .iter()
+        .take(MAX_SECTIONS)
+        .map(|s| Section {
+            start_bar: s.start_bar,
+            len_bars: s.len_bars,
+            name: s.name.chars().take(64).collect(),
+            color: Color32::from_rgb(s.color[0], s.color[1], s.color[2]),
+        })
+        .collect();
+    p.tidy_arrangement();
     p.sig = signature(doc.sig);
     p.sig_changes = doc
         .sig_changes
@@ -1081,6 +1199,7 @@ pub fn from_doc_by(
         .chars()
         .take(crate::side_panes::MAX_NOTES)
         .collect();
+    p.page = crate::page_setup::PageSetup::from_doc(doc.page_setup.as_ref());
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
     p.master_inserts = inserts_from_fx_docs(&doc.master_fx);
     p.groups = doc
@@ -1844,6 +1963,7 @@ pub(crate) mod tests {
             controls: Vec::new(),
             folder: None,
             audio: None,
+            auto: Default::default(),
             params: RegionParams::default(),
             generated: None,
             aria: Some(AriaPart {
