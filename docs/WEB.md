@@ -18,6 +18,9 @@ cargo xtask web            # builds target/web
 cargo xtask web --serve    # builds it and serves it on http://127.0.0.1:8080
 ```
 
+The build uses WebAssembly's 128-bit vector instructions, which every current browser has
+(Chrome and Edge 91, Firefox 89, Safari 16.4).
+
 `target/web` is a static site. A server for it must use HTTPS (or `localhost`): browsers give
 audio worklets and storage to secure pages only. With these two headers the audio thread reports
 the playhead and meters through shared memory; without them it uses messages.
@@ -39,7 +42,15 @@ worklet; the worklet sends back the position and the meters.
 - **Settings.** The language, the interface size, the Toolbar, the key commands, the low latency
   and Quick Access choices and the Transform presets are kept in the page's local storage, so they
   survive a reload. A browser that blocks site data (some private windows) forgets them.
-- **Bringing files in.** Drag an audio file or a `.prowave` file onto the window.
+- **Bringing files in.** Drag an audio file or a `.prowave` file onto the window, or choose it:
+  **File > Open** (**Choose a File…**) and **File > Import** (audio, MIDI, MusicXML, Guitar Pro,
+  Hydrogen, REX, Logic) open the browser's file picker.
+- **Bounce.** **File > Bounce > Project or Section…** renders in slices between frames, so the
+  progress bar and Cancel work, and the browser downloads the file (WAVE, AIFF, CAF or FLAC).
+  There is no MP3 or M4A there, and no real-time bounce.
+- **Delay.** The browser is asked for its ordinary ("interactive") audio buffer. Adding
+  `?latency=low` to the address asks for the smallest one: less delay, and clicks when the
+  computer cannot keep up.
 
 ### What the browser build cannot do
 
@@ -48,14 +59,38 @@ The engine runs on one thread there, and a page has no access to most of the sys
 - no recording, and no MIDI keyboards or controllers
 - no third-party plug-ins
 - no project signature (File > Project Signature is greyed)
-- no file dialogs: bounce, export, MIDI, MusicXML and Logic imports, loading samples from disk
-  and the other commands that choose a file say so and do nothing
+- commands other than Open, Import and Bounce that choose a file (Export, loading samples from
+  disk and the like) say so and do nothing
+- of the bounces, only **Project or Section** was made to work; Bounce in Place, freezing and
+  the other commands that render or analyse in the background have not been
 - no update check, and no control by other programs
-- heavy projects do not play in real time on one thread. On the (busy, four-core) test machine
-  the six-track demo song took a quarter of real time, a 32-track copy of it about twice real
-  time
+- effects cost much more than on the desktop, which has a whole processor for them
 
-Tried in Chromium only.
+### What was tried, and what it measured
+
+In Chromium (headless, Playwright) and Firefox 162 (under a virtual display, driven with
+Puppeteer), both on a four-core x86-64 virtual machine with no sound hardware: the browser
+played into its own silent device (Chromium) or a PulseAudio null sink (Firefox). In both, a
+dropped audio file played and was bounced to the same 24-bit WAVE file; in Firefox a project
+was also saved, the page reloaded and the project opened again.
+
+Sixteen audio tracks were played for 19 s, plain and with an EQ, a compressor and a send to a
+reverb on every track ("effects"):
+
+| | Chromium plain | Chromium effects | Firefox plain | Firefox effects |
+|---|---|---|---|---|
+| Share of the audio thread's time used | 6 to 10 % | 22 to 32 % | 12 % | 36 to 39 % |
+| Clicks Chromium reports, ordinary buffer | none | at most one, 10 ms | not reported | not reported |
+
+Delay, as the browser reports it (buffer plus output), is **not** that of real hardware:
+
+- Chromium: 42 ms with the ordinary buffer and 11 ms with `?latency=low`, which then lost
+  0.05 to 0.4 % of the audio to clicks on this (shared, loaded) machine.
+- Firefox: 32 to 41 ms through PulseAudio, and no lower with `?latency=low`.
+
+So the delay under 30 ms that the roadmap asks for was reached only with the low setting, on a
+device that is not real. It has not been measured on a computer with a sound card, in Safari or
+on Windows or macOS.
 
 ## The Web Remote
 
@@ -69,13 +104,19 @@ It shows:
   enable;
 - the Stereo Out fader and meter;
 - with the arrow button, each track's sends to buses, as level sliders (a pre-fader send is
-  named in green).
+  named in green), with **Add Send** (a bus in use, or a new bus with its Aux) and a button that
+  removes each;
+- with the **Audio FX** button, the effects on the tracks and the Stereo Out. An effect opens a
+  panel with its settings and Bypass. A setting that automation is playing cannot be moved.
 
-It cannot open, save or edit, add or remove a send, or control plug-ins.
+It cannot open, save or edit, insert or remove a plug-in, or change an instrument's or a
+third-party plug-in's own window.
 
-Tried from Chromium on a second network host: a Linux network namespace with its own private
-address, joined to the app's by a virtual Ethernet cable. Not tried on a real phone or over
-Wi-Fi.
+Tried from Chromium on a second network host (a Linux network namespace with its own private
+address, joined to the app's by a virtual Ethernet cable), and with Playwright's emulation of an
+iPhone 13 (both ways up), an iPhone SE and an iPad. Emulation gives the screen size, pixel
+density and touch events of a device, not its browser engine: it was not tried on a real phone or
+tablet, in Safari, or over Wi-Fi.
 
 ### What protects it
 
@@ -85,7 +126,7 @@ Wi-Fi.
 - A device must give the six-digit code. Five wrong codes change the code and lock pairing for
   30 seconds.
 - Requests are limited in size and rate, at most four devices are paired, and only the transport,
-  record and mixer requests exist. Pages from other sites are refused (`Host` and `Origin` checks).
+  record, mixer, send and effect-setting requests exist. Pages from other sites are refused (`Host` and `Origin` checks).
 
 The connection is **not encrypted**: someone who can watch your network can read the code and
 send requests. Use it on a network you trust, and turn it off when you are done.
