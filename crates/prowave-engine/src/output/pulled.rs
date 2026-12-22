@@ -80,6 +80,25 @@ mod tests {
     }
 
     #[test]
+    fn an_offline_render_without_a_disk_thread_hears_a_region_from_its_first_frame() {
+        let path = memory_wav("offline");
+        let file = AudioFile::open(&path).unwrap();
+        let mut engine = Engine::offline_with(48_000, DiskThread::inline()).unwrap();
+        // More clips than one service pass registers.
+        let clips = (0..12).map(|_| engine.stream_clip(&file, 0, 0.0)).collect();
+        assert!(engine.send(Command::SetSong(Box::new(
+            Song::new(Vec::new(), vec![TrackMix::default()]).with_clips(clips)
+        ))));
+        assert!(engine.send(Command::Play));
+        let out = render(&mut engine, 375);
+        let (_, rising) = peak_and_crossings(&out);
+        assert!((rising as i64 - 440).abs() <= 1, "{rising}");
+        let (first, _) = peak_and_crossings(&out[..BLOCK * 2]);
+        assert!(first > 0.2, "heard in the first block: {first}");
+        crate::memfs::remove(&path);
+    }
+
+    #[test]
     fn a_region_held_in_memory_streams_without_a_disk_thread() {
         let path = memory_wav("region");
         let file = AudioFile::open(&path).unwrap();

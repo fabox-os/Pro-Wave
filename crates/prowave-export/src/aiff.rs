@@ -29,6 +29,17 @@ fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
 
 pub fn write(path: &Path, audio: &Audio, resolution: Resolution, dither: Dither) -> io::Result<()> {
     audio.check()?;
+    write_then_rename(path, |out| write_to(out, audio, resolution, dither))
+}
+
+/// The bytes of the file, into any writer.
+pub(crate) fn write_to(
+    out: &mut impl Write,
+    audio: &Audio,
+    resolution: Resolution,
+    dither: Dither,
+) -> io::Result<()> {
+    audio.check()?;
     let float = resolution == Resolution::Float32;
     let data = audio.data_len(resolution);
     let too_long = || io::Error::other("too long for an AIFF file");
@@ -53,20 +64,18 @@ pub fn write(path: &Path, audio: &Audio, resolution: Resolution, dither: Dither)
     let ssnd = data + 8;
     let form = 4 + head.len() as u64 + 8 + ssnd + (ssnd & 1);
     let form = u32::try_from(form).map_err(|_| too_long())?;
-    write_then_rename(path, |out| {
-        out.write_all(b"FORM")?;
-        out.write_all(&form.to_be_bytes())?;
-        out.write_all(if float { b"AIFC" } else { b"AIFF" })?;
-        out.write_all(&head)?;
-        out.write_all(b"SSND")?;
-        out.write_all(&(ssnd as u32).to_be_bytes())?;
-        out.write_all(&[0; 8])?;
-        write_data(out, audio, resolution, dither, true)?;
-        if ssnd % 2 == 1 {
-            out.write_all(&[0])?;
-        }
-        Ok(())
-    })
+    out.write_all(b"FORM")?;
+    out.write_all(&form.to_be_bytes())?;
+    out.write_all(if float { b"AIFC" } else { b"AIFF" })?;
+    out.write_all(&head)?;
+    out.write_all(b"SSND")?;
+    out.write_all(&(ssnd as u32).to_be_bytes())?;
+    out.write_all(&[0; 8])?;
+    write_data(out, audio, resolution, dither, true)?;
+    if ssnd % 2 == 1 {
+        out.write_all(&[0])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

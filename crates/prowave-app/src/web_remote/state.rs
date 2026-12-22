@@ -1,5 +1,6 @@
 //! What a paired device is sent and what it may change: the transport with Record, every
-//! track's strip with its sends, and the Stereo Out fader.
+//! track's strip with its sends and effects, and the Stereo Out fader.
+use super::{plugins, sends};
 use crate::mixer::{lin_to_db, Meters};
 use crate::model::{Project, Track};
 use crate::semaphore;
@@ -7,12 +8,12 @@ use prowave_remote::Request;
 use serde_json::{json, Value};
 
 /// The most tracks shown on a device.
-const MAX_TRACKS: usize = 256;
+pub(super) const MAX_TRACKS: usize = 256;
 /// The range of the faders, in dB.
 const FADER_DB: std::ops::RangeInclusive<f64> = -60.0..=6.0;
 
 /// A strip's sends, as a device shows them.
-fn sends(p: &Project, t: &Track) -> Value {
+fn strip_sends(p: &Project, t: &Track) -> Value {
     let name = |bus: u16| {
         (0..p.tracks.len())
             .find(|&i| p.tracks[i].kind == crate::model::TrackKind::Aux && p.aux_bus_of(i) == bus)
@@ -40,7 +41,9 @@ pub(super) fn state_message(p: &Project) -> Value {
     if let Value::Array(tracks) = &mut tracks {
         tracks.truncate(MAX_TRACKS);
         for (json, t) in tracks.iter_mut().zip(&p.tracks) {
-            json["sends"] = sends(p, t);
+            json["sends"] = strip_sends(p, t);
+            json["sendable"] = json!(sends::sendable(t.kind));
+            json["inserts"] = plugins::summary(&t.inserts);
             json["armable"] = json!(t.kind.has_regions());
             json["armed"] = json!(t.rec);
         }
@@ -53,7 +56,12 @@ pub(super) fn state_message(p: &Project) -> Value {
         "recording": p.recording,
         "cycle": p.cycle,
         "position": {"bar": bar, "beat": beat},
-        "master": {"volume_db": lin_to_db(p.master_vol).max(-60.0)},
+        "master": {
+            "volume_db": lin_to_db(p.master_vol).max(-60.0),
+            "inserts": plugins::summary(&p.master_inserts),
+        },
+        "buses": sends::buses(p),
+        "new_bus": sends::new_bus(p),
         "tracks": tracks,
     })
 }
@@ -69,14 +77,18 @@ pub(super) fn meters_message(m: &Meters) -> Value {
     })
 }
 
-fn flag(params: &Value, key: &str) -> Result<bool, String> {
+pub(super) fn flag(params: &Value, key: &str) -> Result<bool, String> {
     params
         .get(key)
         .and_then(Value::as_bool)
         .ok_or_else(|| format!("{key} is true or false"))
 }
 
-fn number(params: &Value, key: &str, range: &std::ops::RangeInclusive<f64>) -> Result<f32, String> {
+pub(super) fn number(
+    params: &Value,
+    key: &str,
+    range: &std::ops::RangeInclusive<f64>,
+) -> Result<f32, String> {
     params
         .get(key)
         .and_then(Value::as_f64)
@@ -91,8 +103,16 @@ fn number(params: &Value, key: &str, range: &std::ops::RangeInclusive<f64>) -> R
         })
 }
 
+/// A whole number, zero or more.
+pub(super) fn number_of(params: &Value, key: &str) -> Result<u64, String> {
+    params
+        .get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("{key} is a whole number"))
+}
+
 /// The index of the track numbered `track` (from 1).
-fn track_of(p: &Project, params: &Value) -> Result<usize, String> {
+pub(super) fn track_of(p: &Project, params: &Value) -> Result<usize, String> {
     params
         .get("track")
         .and_then(Value::as_u64)
@@ -141,6 +161,17 @@ pub(super) fn perform(request: &Request, p: &mut Project) -> Result<Value, Strin
             send.level = level;
             Ok(state_message(p))
         }
+        "send.add" => {
+            sends::add(p, params)?;
+            Ok(state_message(p))
+        }
+        "send.remove" => {
+            sends::remove(p, params)?;
+            Ok(state_message(p))
+        }
+        "plugins.get" => plugins::view(p, params),
+        "plugin.bypass" => plugins::bypass(p, params),
+        "plugin.set" => plugins::set(p, params),
         "master.set" => {
             let db = number(params, "volume_db", &FADER_DB)?;
             // The Mixer's Stereo Out fader.

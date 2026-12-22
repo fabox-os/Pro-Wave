@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pro Wave Remote</title>
 <link rel="stylesheet" href="remote.css">
 </head>
@@ -25,6 +25,7 @@
       <button id="record" data-title="record">&#x23FA;&#xFE0E;</button>
       <button id="cycle" data-title="cycle">&#x1F501;&#xFE0E;</button>
       <button id="sends" data-title="sends">&#x2197;&#xFE0E;</button>
+      <button id="effects" data-title="effects">FX</button>
     </div>
     <div id="lcd">
       <span id="position">1.1</span>
@@ -34,6 +35,15 @@
   </header>
   <div id="mixer"></div>
 </main>
+<section id="panel" role="dialog" aria-labelledby="panel-title" hidden>
+  <header>
+    <h2 id="panel-title"></h2>
+    <button id="panel-bypass" type="button" data-text="bypass"></button>
+    <button id="panel-close" type="button" data-text="close"></button>
+  </header>
+  <p id="panel-note"></p>
+  <div id="panel-settings"></div>
+</section>
 <script src="remote.js"></script>
 </body>
 </html>

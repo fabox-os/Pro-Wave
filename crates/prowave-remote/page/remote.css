@@ -7,7 +7,8 @@ form { max-width: 22rem; margin: 3rem auto; padding: 1.5rem; display: flex; flex
 form input { font-size: 2rem; text-align: center; letter-spacing: .4em; padding: .4rem; border-radius: 6px; border: 1px solid #555; background: #151517; color: #fff; }
 form button { padding: .7rem; }
 [hidden] { display: none !important; }
-main { height: 100%; display: flex; flex-direction: column; }
+main { height: 100%; height: 100dvh; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: center; padding: .6rem; background: #3a3a3d; }
 #transport { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
 #transport button { width: 3rem; height: 2.6rem; font-size: 1.2rem; }
@@ -15,30 +16,66 @@ header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justif
 #cycle.on { background: #d9b23c; color: #000; }
 #record { color: #e0573c; }
 #record.on { background: #e0573c; color: #fff; }
-#sends.on { background: #49b5e7; color: #000; }
+#sends.on, #effects.on { background: #49b5e7; color: #000; }
 #lcd { display: flex; gap: 1rem; align-items: baseline; background: #111; border-radius: 6px; padding: .4rem .9rem; font-variant-numeric: tabular-nums; }
 #position { font-size: 1.6rem; color: #a9e4ff; min-width: 4.5rem; }
 #name { max-width: 12rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #aaa; }
 #mixer { flex: 1; min-height: 0; display: flex; gap: 2px; padding: .5rem; overflow-x: auto; }
-.strip { flex: 0 0 6rem; display: flex; flex-direction: column; align-items: center; gap: .4rem; background: #444447; border-radius: 6px; padding: .4rem; }
-.strip .color { width: 100%; height: 6px; border-radius: 3px; }
-.strip .title { width: 100%; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.strip .pan { width: 100%; }
+.strip { flex: 0 0 6rem; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: .4rem; background: #444447; border-radius: 6px; padding: .4rem; }
+.strip .color { flex: none; width: 100%; height: 6px; border-radius: 3px; }
+.strip .title { flex: none; width: 100%; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.strip .pan { flex: none; width: 100%; touch-action: none; }
 .strip .row { flex: 1; min-height: 8rem; display: flex; gap: .5rem; justify-content: center; }
-.strip .fader { writing-mode: vertical-lr; direction: rtl; width: 2.4rem; height: 100%; }
+.strip .fader { writing-mode: vertical-lr; direction: rtl; width: 2.4rem; height: 100%; touch-action: none; }
 .meter { position: relative; width: .6rem; background: #111; border-radius: 3px; overflow: hidden; }
 .meter i { position: absolute; bottom: 0; left: 0; right: 0; height: 0; background: #3fbf5a; }
 .meter i.hot { background: #e0573c; }
 .strip .db { font-variant-numeric: tabular-nums; font-size: .8rem; color: #bbb; }
-.sendlist { display: none; width: 100%; max-height: 8rem; overflow-y: auto; }
-.sends .sendlist { display: block; }
-.send { display: block; font-size: .75rem; color: #ccc; }
-.send span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.send input { width: 100%; margin: .2rem 0; }
+.sendlist, .effectlist { display: none; flex: none; width: 100%; max-height: 9rem; overflow-y: auto; }
+.sends .sendlist, .effects .effectlist { display: block; }
+.send { font-size: .75rem; color: #ccc; }
+.sendname { display: flex; align-items: center; gap: .2rem; }
+.send span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.send .remove { flex: none; width: 1.7rem; height: 1.7rem; padding: 0; font-size: .7rem; }
+.send input { width: 100%; margin: .3rem 0; touch-action: pan-y; }
+.sendlist .add { width: 100%; font: inherit; font-size: .75rem; color: inherit; background: #38383b; border: 1px solid #1c1c1e; border-radius: 6px; padding: .35rem 0; }
+.effect { display: block; width: 100%; min-height: 2rem; margin-bottom: .25rem; font-size: .75rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #3c5a78; }
+.effect.bypassed { background: #38383b; color: #999; }
 .send.pre span { color: #8fd18f; }
-.strip .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
+.strip .buttons { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
 .strip .buttons button { width: 2.3rem; height: 2rem; }
 .strip .mute.on { background: #49b5e7; color: #000; }
 .strip .solo.on { background: #e9d14a; color: #000; }
 .strip .arm { color: #ff8c78; }
 .strip .arm.on { background: #e0573c; color: #fff; }
+#panel { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; background: #2b2b2d;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#panel header { flex-wrap: nowrap; justify-content: flex-start; }
+#panel h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#panel header button { min-width: 4.5rem; height: 2.6rem; padding: 0 .8rem; }
+#panel-bypass.on { background: #d9b23c; color: #000; }
+#panel-note { margin: .6rem 1rem 0; color: #bbb; }
+#panel-note:empty { display: none; }
+#panel-settings { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); align-content: start; gap: .4rem 1.2rem; padding: .8rem 1rem; }
+.setting { display: block; font-size: .85rem; }
+.settingname { display: flex; justify-content: space-between; gap: .5rem; }
+.settingname .value { color: #a9e4ff; font-variant-numeric: tabular-nums; }
+.setting input { width: 100%; height: 2.2rem; margin: 0; touch-action: pan-y; }
+.setting select { width: 100%; height: 2.2rem; font: inherit; color: inherit; background: #4a4a4e; border: 1px solid #1c1c1e; border-radius: 6px; }
+.setting input:disabled, .setting select:disabled { opacity: .45; }
+.sends .strip, .effects .strip { flex-basis: 7.5rem; }
+/* A phone on its side: one row of controls above, so that the strips keep their buttons. */
+@media (max-height: 30rem) {
+  header { flex-wrap: nowrap; padding: .3rem; }
+  #transport { flex-wrap: nowrap; gap: .25rem; }
+  #transport button { width: 2.5rem; height: 2.3rem; font-size: 1.1rem; }
+  #lcd { min-width: 0; gap: .6rem; padding: .25rem .6rem; }
+  #position { font-size: 1.3rem; min-width: 3rem; }
+  #name { display: none; }
+  #mixer { padding: .3rem; }
+  .strip { gap: .25rem; padding: .3rem; }
+  .strip .row { min-height: 5.5rem; }
+  .sendlist, .effectlist { max-height: 6rem; }
+  .strip .buttons { flex-wrap: nowrap; gap: .2rem; }
+  .strip .buttons button { width: 1.65rem; height: 1.8rem; padding: 0; }
+}

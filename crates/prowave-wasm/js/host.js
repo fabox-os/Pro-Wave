@@ -29,7 +29,10 @@ export function audioStart(stateLength) {
   audio = { queue: [], node: null, context: null, shared, last: null, error: "" };
   const a = audio;
   const run = async () => {
-    a.context = new AudioContext({ latencyHint: "interactive" });
+    // `?latency=low` asks for the smallest buffer the browser has: less delay, and clicks
+    // when the machine cannot keep up with it.
+    const low = new URLSearchParams(location.search).get("latency") === "low";
+    a.context = new AudioContext({ latencyHint: low ? 0 : "interactive" });
     // Browsers start audio only after the user touches the page.
     const resume = () => {
       if (a.context.state !== "running") a.context.resume();
@@ -154,6 +157,28 @@ export function downloadFile(name, bytes) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// Shows the browser's file picker and resolves with the chosen files as [name, bytes] pairs
+// (none if it was closed). Must be called soon after a click or a key, as browsers require.
+export function pickFiles(accept) {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.multiple = true;
+    input.style.display = "none";
+    const done = (files) => {
+      input.remove();
+      Promise.all(
+        files.map(async (file) => [file.name, new Uint8Array(await file.arrayBuffer())]),
+      ).then(resolve, reject);
+    };
+    input.addEventListener("change", () => done([...input.files]));
+    input.addEventListener("cancel", () => done([]));
+    document.body.appendChild(input);
+    input.click();
+  });
 }
 
 let dirty = false;

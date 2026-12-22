@@ -11,6 +11,15 @@ pub(crate) fn pack(p: &Project) -> Result<Vec<u8>, String> {
     prowave_project::to_bytes(&doc, &media, memfs::get).map_err(|e| e.to_string())
 }
 
+/// Whether a file picked or dropped into the page can be brought into a project.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn can_import(path: &Path) -> bool {
+    crate::import::is_audio_path(path)
+        || crate::midi_file::is_midi_path(path)
+        || crate::score_import::is_supported_path(path)
+        || crate::rex_import::is_supported_path(path)
+}
+
 /// A folder in memory that no other import or open uses.
 pub(crate) fn fresh_folder(kind: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);

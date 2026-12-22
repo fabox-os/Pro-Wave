@@ -123,15 +123,71 @@ impl Output {
         }
     }
 
-    /// Sets the level of the interleaved stereo `samples` (which may go over full scale) and
-    /// writes them.
-    pub fn write(&self, path: &Path, mut samples: Vec<f32>, rate: u32) -> io::Result<()> {
+    /// Sets the level of the interleaved stereo `samples`, which may go over full scale.
+    fn set_level(&self, samples: &mut [f32]) {
         if self.normalize == Normalize::Off {
             // As heard: the engine's output stops at full scale.
             samples.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
         } else {
-            level::normalize(&mut samples, self.normalize);
+            level::normalize(samples, self.normalize);
         }
+    }
+
+    /// The files [`Output::write`] would make for `path`, as names and bytes, where there is no
+    /// file system (a browser). MP3 and M4A need ffmpeg, which is not there.
+    pub fn encode(
+        &self,
+        path: &Path,
+        mut samples: Vec<f32>,
+        rate: u32,
+    ) -> io::Result<Vec<(String, Vec<u8>)>> {
+        self.set_level(&mut samples);
+        if self.kind.is_encoded() {
+            return Err(io::Error::other("this file type needs ffmpeg"));
+        }
+        let name = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let Some(container) = self.kind.container() else {
+            let (left, right, bits) = self.quantized(&samples, rate);
+            let bytes = prowave_engine::encode_flac_int(&left, &right, rate, bits)?;
+            return Ok(vec![(name(path), bytes)]);
+        };
+        let format = Format {
+            container,
+            resolution: self.resolution,
+            dither: self.dither,
+        };
+        let paths = self.paths(path);
+        let channels = if paths.len() == 2 { 1 } else { 2 };
+        paths
+            .iter()
+            .enumerate()
+            .map(|(side, path)| {
+                let one;
+                let samples: &[f32] = if channels == 1 {
+                    one = pcm::channel(&samples, 2, side);
+                    &one
+                } else {
+                    &samples
+                };
+                let audio = Audio {
+                    samples,
+                    channels,
+                    sample_rate: rate,
+                    first_channel: side as u16,
+                };
+                Ok((name(path), prowave_export::to_bytes(&audio, format)?))
+            })
+            .collect()
+    }
+
+    /// Sets the level of the interleaved stereo `samples` (which may go over full scale) and
+    /// writes them.
+    pub fn write(&self, path: &Path, mut samples: Vec<f32>, rate: u32) -> io::Result<()> {
+        self.set_level(&mut samples);
         if self.kind.is_encoded() {
             return crate::bounce_encode::encode(path, &samples, rate, self);
         }
@@ -168,6 +224,12 @@ impl Output {
     }
 
     fn write_flac(&self, path: &Path, samples: &[f32], rate: u32) -> io::Result<()> {
+        let (left, right, bits) = self.quantized(samples, rate);
+        prowave_engine::write_flac_int(path, &left, &right, rate, bits)
+    }
+
+    /// The two channels as whole numbers of 16 or 24 bits, dithered, for a FLAC file.
+    fn quantized(&self, samples: &[f32], rate: u32) -> (Vec<i32>, Vec<i32>, u32) {
         let bits = if self.resolution == Resolution::Int16 {
             16
         } else {
@@ -182,7 +244,7 @@ impl Output {
                 .map(|&s| q.next(s))
                 .collect::<Vec<i32>>()
         });
-        prowave_engine::write_flac_int(path, &left, &right, rate, bits)
+        (left, right, bits)
     }
 }
 

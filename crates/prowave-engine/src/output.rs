@@ -517,7 +517,13 @@ impl Engine {
     /// its audio as fast as the processor allows, with the same commands, streams and readers as
     /// a device engine. Nothing plays. It can be made on any thread, and needs no device.
     pub fn offline(sample_rate: u32) -> Result<Self, EngineError> {
-        Self::offline_with(sample_rate, DiskThread::spawn())
+        // A browser has no threads: the same engine reads ahead itself before each block.
+        let disk = if cfg!(target_arch = "wasm32") {
+            DiskThread::inline()
+        } else {
+            DiskThread::spawn()
+        };
+        Self::offline_with(sample_rate, disk)
     }
 
     fn offline_with(sample_rate: u32, disk: DiskThread) -> Result<Self, EngineError> {
@@ -561,7 +567,13 @@ impl Engine {
             .offline
             .as_mut()
             .ok_or_else(|| EngineError::Backend("this engine plays on a device".into()))?;
-        self.disk.service();
+        if self.disk.is_inline() && core.waits_for_disk() {
+            // The clips learn what to read from the commands, so those come first.
+            assert_no_alloc::assert_no_alloc(|| core.take_commands());
+            self.disk.read_all_ahead();
+        } else {
+            self.disk.service();
+        }
         core.set_device_info((out.len() / 2) as u32, 0);
         assert_no_alloc::assert_no_alloc(|| core.process(out));
         Ok(())

@@ -137,10 +137,13 @@ cargo build --release -p prowave-app   # the program is target/release/prowave
 cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny, wasm check
 ```
 
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the speed measurements and how to repeat them,
+including against REAPER.
+
 ### In a browser
 
 `cargo xtask web --serve` builds the app for the browser and serves it on this computer. It has
-no recording, plug-ins or file dialogs; see [`docs/WEB.md`](docs/WEB.md), which also covers the
+no recording or third-party plug-ins; see [`docs/WEB.md`](docs/WEB.md), which also covers the
 desktop app's Web Remote.
 
 ### Wayland without X11

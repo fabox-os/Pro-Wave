@@ -72,10 +72,12 @@ pub fn import_musicxml(p: &mut Project, path: &Path) -> Result<usize, String> {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("mxl"));
-    let xml = if compressed {
-        prowave_mxl::read_path(path).map_err(|e| e.to_string())?
-    } else {
-        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+    // A file picked or dropped into the browser is held in memory.
+    let xml = match (prowave_engine::memfs::get(path), compressed) {
+        (Some(bytes), true) => prowave_mxl::read(&bytes).map_err(|e| e.to_string())?,
+        (Some(bytes), false) => String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?,
+        (None, true) => prowave_mxl::read_path(path).map_err(|e| e.to_string())?,
+        (None, false) => std::fs::read_to_string(path).map_err(|e| e.to_string())?,
     };
     let score = prowave_musicxml::parse(&xml).map_err(|e| e.to_string())?;
     let mut tempo = None;
@@ -180,7 +182,11 @@ pub fn import_musicxml(p: &mut Project, path: &Path) -> Result<usize, String> {
 
 /// Reads a Guitar Pro 7/8 `.gp` score. Returns the track count.
 pub fn import_guitarpro(p: &mut Project, path: &Path) -> Result<usize, String> {
-    let score = prowave_guitarpro::read_path(path).map_err(|e| e.to_string())?;
+    let score = match prowave_engine::memfs::get(path) {
+        Some(bytes) => prowave_guitarpro::read(&bytes),
+        None => prowave_guitarpro::read_path(path),
+    }
+    .map_err(|e| e.to_string())?;
     let mut bar_starts = Vec::with_capacity(score.master_bars.len() + 1);
     let mut at = 0.0f64;
     for bar in &score.master_bars {
@@ -232,7 +238,11 @@ pub fn import_guitarpro(p: &mut Project, path: &Path) -> Result<usize, String> {
 
 /// Reads a Hydrogen `.h2song` session's patterns into a Drummer track. Returns the track count.
 pub fn import_hydrogen(p: &mut Project, path: &Path) -> Result<usize, String> {
-    let song = prowave_hydrogen_import::read_path(path).map_err(|e| e.to_string())?;
+    let song = match prowave_engine::memfs::get(path) {
+        Some(bytes) => prowave_hydrogen_import::read(&bytes),
+        None => prowave_hydrogen_import::read_path(path),
+    }
+    .map_err(|e| e.to_string())?;
     // Use each instrument's MIDI out note when it has one, otherwise the General MIDI drum
     // range from C1, so a kit without note numbers still gets distinct sounds.
     let mut pitches = HashMap::new();

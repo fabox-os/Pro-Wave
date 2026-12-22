@@ -165,9 +165,9 @@ impl RealTime {
         self.output
             .write(&self.path, samples, self.sample_rate)
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
-        Ok(Some(Finished {
-            path: self.output.paths(&self.path).swap_remove(0),
-        }))
+        Ok(Some(Finished::file(
+            self.output.paths(&self.path).swap_remove(0),
+        )))
     }
 }
 
