@@ -287,12 +287,19 @@ fn write_copy(
     make: impl FnOnce(&[f32], u32) -> Result<Vec<f32>, String>,
 ) -> Result<PathBuf, String> {
     let target = folder.join(copy_name(source, what));
-    if target.is_file() {
+    if target.is_file() || prowave_engine::memfs::get(&target).is_some() {
         return Ok(target);
     }
     let file = AudioFile::open(source).map_err(|e| e.to_string())?;
     let input = file.read_stereo().map_err(|e| e.to_string())?;
     let out = make(&input, file.sample_rate)?;
+    // A browser has no files: the copy is held in memory.
+    if cfg!(target_arch = "wasm32") {
+        let bytes =
+            prowave_engine::wav_bytes(&out, file.sample_rate).map_err(|e| e.to_string())?;
+        prowave_engine::memfs::insert(&target, bytes);
+        return Ok(target);
+    }
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     // Two threads can make the same copy at once, so each writes a file of its own.
     static PARTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

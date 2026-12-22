@@ -29,3 +29,20 @@ pub(crate) fn follows(r: &crate::model::Region) -> bool {
         .as_ref()
         .is_some_and(|a| a.follow.is_some() && a.flex.is_none())
 }
+
+/// `p` as it sounds now: each following loop is the copy made for it, no longer linked to its
+/// original. For a player that cannot make the copies itself.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn as_played(p: &crate::model::Project) -> std::borrow::Cow<'_, crate::model::Project> {
+    let linked = |r: &crate::model::Region| r.audio.as_ref().is_some_and(|a| a.follow.is_some());
+    if !p.tracks.iter().any(|t| t.regions.iter().any(linked)) {
+        return std::borrow::Cow::Borrowed(p);
+    }
+    let mut copy = p.clone();
+    for region in copy.tracks.iter_mut().flat_map(|t| &mut t.regions) {
+        if let Some(audio) = region.audio.as_mut() {
+            audio.follow = None;
+        }
+    }
+    std::borrow::Cow::Owned(copy)
+}

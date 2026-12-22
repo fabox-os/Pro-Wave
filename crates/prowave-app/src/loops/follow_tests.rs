@@ -107,6 +107,10 @@ fn a_loop_follows_a_new_tempo_without_a_change_of_pitch() {
         assert!((seconds - want).abs() < 0.01, "{bpm} BPM: {seconds}");
         assert!((pitch(&samples, rate) - note).abs() < 1.5, "{bpm} BPM");
         assert!(p.song_rev > song_rev, "the engine is told");
+        // A player without the link (the browser's) is given the copy that sounds here.
+        let (_, media) = crate::project_io::to_doc(&super::as_played(&p));
+        let copy = &p.tracks[track].regions[0].audio.as_ref().unwrap().file.path;
+        assert!(media.iter().any(|m| &m.source == copy), "{bpm} BPM");
     }
     // Back at the tempo it was made in, it plays the loop itself.
     p.tempo = 100.0;

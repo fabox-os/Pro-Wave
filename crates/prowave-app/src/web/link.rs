@@ -125,7 +125,9 @@ impl Link {
         let mut out = Vec::new();
         if self.sent_rev != Some(p.song_rev) || now - self.checked >= CHECK_EVERY {
             self.checked = now;
-            let (mut doc, media) = crate::project_io::to_doc(p);
+            // The worklet cannot follow a tempo: it gets the copies made here, as plain audio.
+            let played = crate::loops::as_played(p);
+            let (mut doc, media) = crate::project_io::to_doc(&played);
             // The worklet owns the playhead; a moving one is not a change of the project.
             doc.position_beats = 0.0;
             let json = serde_json::to_string(&doc).unwrap_or_default();
