@@ -606,9 +606,13 @@ test of all the features above on Windows and macOS.
   -- --ignored`, and `cargo run -p prowave-engine --example record`). The I button hears the input
   through the track's strip (`monitor.rs`, resampled, a backlog is dropped); Count-in clicks one
   bar before recording; tracks can play into a bus (Output slot); Capture Recording makes a region
-  of what was played on a MIDI keyboard. Not done: Linux and macOS runs, cycle takes, punch in/out,
-  more channels than the device's default format, measuring the alignment with a loopback cable
-  and the monitoring delay
+  of what was played on a MIDI keyboard. Not done: Linux and macOS runs and the monitoring delay
+  - 2026-12-22: cycle recording makes take folders (one take per pass, swipe comping), Autopunch
+    (punch in and out), inputs with more channels than the default format, and a Recording Delay
+    setting with a built-in loopback measurement (Project Settings > Audio > Measure…). Tested
+    with synthetic signals only. Not tried here, for lack of hardware: a real loopback cable, a
+    multichannel interface. The Windows engine captures through its own WASAPI path while the
+    measurement uses cpal, so its result there needs checking on a real machine.
 - **DoD:** Import 24 tracks 48k/24-bit, play without dropouts
 
 ### Phase 2: MIDI & Sequencer (Weeks 11-18)
@@ -656,11 +660,20 @@ test of all the features above on Windows and macOS.
     `a_vocal_is_put_on_a_scale_and_on_a_groove`; not yet tried on a recorded voice.
 
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
-- [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
+- [x] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck (done 2026-12-22: Balance or Stereo Pan per strip; Binaural Pan is not offered)
 - [x] DSP: Channel EQ (8 bands with on/off, slopes, Gain-Q couple, Stereo/Left/Right/Mid/Side processing, FFT analyzer before or after the EQ), Compressor (6 models: Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET, Vintage Opto; knee, auto gain, detector, distortion, limiter, mix, filtered side chain), Gate (with side chain), Limiter, Overdrive. Done 2026-12-22 in `crates/prowave-fx`, tested on synthetic signals. Notes: the FFT is Pro Wave's own (no `rustfft`), a side chain is fed by a bus (not directly by a track or input), the Channel EQ does not oversample, and the models were not compared with Logic or the hardware by ear or measurement.
 - [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done; Track and Region automation with lanes on the tracks and conversion between them: done): Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
+  - 2026-12-22: all four are built and tested for Pro Wave's own parameters. Still open: the
+    parameters of hosted plug-ins move once per block, not per sample.
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
+  - 2026-12-22: PDC covers the latency of hosted plug-ins, instruments, strips into buses,
+    monitored bus inputs and Drum Machine pad inserts; Low Latency Mode is built. Still open: a
+    Drum Machine pad's send to a bus leaves before the strip's delay, and a monitored bus-input
+    strip that feeds another bus is not aligned.
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
+  - Met (2026-12-22) offline, by the tests in `mix_dod`: a 24-track mix with a Channel EQ and a
+    Compressor on each track and automation, and a PDC null test. Not measured: playback of that
+    mix on real audio hardware.
 
 ### Phase 5: Instruments - Part 1 (Weeks 31-40)
 - [~] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS (2026-12-22: done and tested: the Sampler window with a key/velocity map (drag zones and their edges), groups, velocity layers, round robin, choke groups, a 12/24 dB low/high/band-pass filter, two LFOs, a second envelope, the ten-slot matrix, `.pwsampler` patches; SFZ import with its groups and its filter. Not done: EXS was only read from files built from the published reverse-engineered layout, not from one saved by Logic; its groups' volume and pan, filter, envelopes and matrix are not imported; SFZ LFO, pitch and filter envelope opcodes are not read)
@@ -748,7 +761,7 @@ test of all the features above on Windows and macOS.
 
 ---
 
-## 3b. Controls that do nothing yet (checked 2026-11-23)
+## 3b. Controls that do nothing yet (checked 2026-11-23, updated 2026-12-22)
 
 Everything here can be seen in the app but has no effect. All of it is greyed or dimmed, so a
 click never silently does nothing. The controls that looked active and did nothing were built
@@ -757,13 +770,16 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
 
 - Menus: every entry of the menu bar works (since 2026-12-22; `cargo xtask status` counts them
   and a test in `menus.rs` checks that none is left without an action)
-- Tracks area: Functions (Convert to New Sampler Track), every tool except Pointer, Fade and
-  Pencil (Pencil is done since 0.3.0), waveform zoom buttons
-- Mixer: Select Audio Channel Strips, Create New Output Channel Strip, Show Signal Flow
-- Inspector: Channel, Freeze Mode, Q-Reference, Flex Mode, MIDI In Port and Channel, and the
-  rows under More (Dynamics, Gate Time, Clip Length, Score, Q-Velocity, Q-Length, Q-Flam,
-  Q-Range, Q-Strength)
-- Library: Delete, Save
+- Mixer: Create New Output Channel Strip (the engine's output is stereo only)
+- Inspector: Channel (needs several tracks on one channel strip), Freeze Mode (no Freeze
+  feature), Q-Reference (no group quantize), Q-Velocity and Q-Length (need groove templates in
+  region Quantize), MIDI Out Channel on instrument tracks, and the Delay, No Transpose, No
+  Reset, Staff Style and Articulation Set rows of the Track Inspector
+- Mixer send menu: Independent Pan, Post Pan. Control bar: Tuner
+
+Built 2026-12-22: the Tracks area's tools, waveform zoom buttons and Functions entries; Select
+Audio Channel Strips, Show Signal Flow and Copy Fader to Send; the Region Inspector's Loop and
+MIDI rows; MIDI In Port and Channel and Flex Mode; Library Save and Delete.
 
 ---
 
