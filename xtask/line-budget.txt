@@ -1,4 +1,4 @@
-1165 crates/prowave-app/src/audio_rec.rs
+1163 crates/prowave-app/src/audio_rec.rs
 727 crates/prowave-app/src/automation.rs
 682 crates/prowave-app/src/bounce.rs
 689 crates/prowave-app/src/capstone_ui.rs
@@ -12,7 +12,7 @@
 831 crates/prowave-app/src/hornet_ui.rs
 1426 crates/prowave-app/src/inspector.rs
 1359 crates/prowave-app/src/logicx.rs
-2601 crates/prowave-app/src/main.rs
+2505 crates/prowave-app/src/main.rs
 1333 crates/prowave-app/src/menus.rs
 740 crates/prowave-app/src/midi_fx.rs
 613 crates/prowave-app/src/midi_out.rs

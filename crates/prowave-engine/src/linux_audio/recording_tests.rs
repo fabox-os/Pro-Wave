@@ -203,7 +203,9 @@ fn pwjack_measures_the_monitoring_delay() {
         let mut engine = start(PIPEWIRE_DEVICE, Some(period));
         let mut capture = open(PIPEWIRE_DEVICE);
         let mut feed = capture.take_monitor_feed();
-        feed.as_mut().map(|f| f.same_graph());
+        if let Some(f) = feed.as_mut() {
+            f.same_graph();
+        }
         assert!(feed.is_some() && engine.send(Command::SetInput(feed)));
         let song = Song::new(Vec::new(), vec![TrackMix::default()]);
         assert!(engine.send(Command::SetSong(Box::new(song))));

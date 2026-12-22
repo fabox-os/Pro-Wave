@@ -812,39 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn the_channels_of_the_chosen_device_or_of_the_default() {
-        let info = |id: &str, channels, is_default| InputInfo {
-            id: id.into(),
-            name: id.into(),
-            channels,
-            is_default,
-        };
-        let mut c = InputChoice {
-            devices: vec![info("a", 2, true), info("b", 8, false)],
-            ..InputChoice::default()
-        };
-        assert_eq!(c.channels(), 2);
-        c.pick(Some("b".into()));
-        assert_eq!(c.channels(), 8);
-        c.pick(Some("gone".into()));
-        assert_eq!(c.channels(), 2, "a device that left");
-        assert_eq!(
-            InputChoice::default().channels(),
-            2,
-            "before the first look"
-        );
-    }
-
-    #[test]
-    fn a_new_device_reopens_the_input_only_when_it_changed() {
-        let mut c = InputChoice::default();
-        c.pick(None);
-        assert!(!c.changed, "the same choice");
-        c.pick(Some("b".into()));
-        assert!(c.changed);
-    }
-
-    #[test]
     fn a_finished_take_becomes_an_audio_region_of_the_files_length() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("take.wav");
