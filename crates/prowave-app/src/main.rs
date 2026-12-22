@@ -81,7 +81,6 @@ mod groove;
 mod groove_follow;
 mod group_editor;
 mod groups;
-mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -92,6 +91,7 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
+mod keys;
 mod lantern;
 mod library;
 mod logicx;
@@ -284,8 +284,8 @@ pub struct UiState {
     pub capture_cmd: bool,
     pub show_quick_help: bool,
 
-    /// Help > Logic-style Key Commands…: the key list window (Helm).
-    pub show_key_commands: bool,
+    /// Help > Logic-style Key Commands…: the Key Commands window.
+    pub key_commands: keys::WindowState,
 
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
@@ -502,7 +502,7 @@ impl UiState {
             capture_cmd: false,
             show_quick_help: false,
 
-            show_key_commands: false,
+            key_commands: keys::WindowState::default(),
 
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
@@ -1340,8 +1340,10 @@ impl App {
     /// bar send no input events), never in the middle of a drag.
     fn track_history(&mut self, ctx: &egui::Context) {
         self.frames_since_record += 1;
+        let by_key = keys::ran(ctx);
         let (gesture_ended, dragging) = ctx.input(|i| {
-            let ended = i.pointer.any_released()
+            let ended = by_key
+                || i.pointer.any_released()
                 || i.events.iter().any(|e| {
                     matches!(
                         e,
@@ -1611,9 +1613,8 @@ impl App {
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(ctx) {
-            self.ui.file_cmd = Some(cmd);
-        }
+        let typing = ctx.egui_wants_keyboard_input();
+        keys::dispatch(ctx, &mut self.project, &mut self.ui, typing);
         if let Some(sync) = self.sync.as_mut() {
             sync.sync(&mut self.project);
         }
@@ -1694,18 +1695,12 @@ impl eframe::App for App {
             self.chooser_ui(ui, &ctx);
             return;
         }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.project.playing = !self.project.playing;
-        }
+        keys::capture(&ctx, &mut self.ui);
+        // Read before the panels: Return leaves a text field in the frame it is pressed.
+        let typing = ctx.egui_wants_keyboard_input();
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(&ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(&ctx) {
-            self.ui.file_cmd = Some(cmd);
-        }
-        menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
-        helm::handle(&ctx, &mut self.project, &mut self.ui);
-        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1861,6 +1856,7 @@ impl eframe::App for App {
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         menu_features::show_all(&ctx, p, s);
+        keys::show(&ctx, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);
@@ -1925,6 +1921,7 @@ impl eframe::App for App {
         } else {
             self.ui.audition.clear();
         }
+        keys::dispatch(&ctx, &mut self.project, &mut self.ui, typing);
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, &ctx);
         }
@@ -2769,6 +2766,7 @@ fn main() -> eframe::Result {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.ui_scale = ui_scale::load();
                 app.ui.toolbar = customize_toolbar::load();
+                keys::load_saved();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).

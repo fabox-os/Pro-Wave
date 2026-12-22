@@ -16,8 +16,8 @@ use crate::widgets::{
 };
 use crate::{Bottom, UiState};
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Key, KeyboardShortcut, Margin,
-    Modifiers, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect, Sense,
+    Shape, Stroke, StrokeKind, Ui,
 };
 
 const TOOLBAR_H: f32 = 30.0;
@@ -191,6 +191,10 @@ const TOOL_MENU_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2d);
 /// The row under the pointer, and the text on it.
 const TOOL_ROW_LIT: Color32 = Color32::from_rgb(20, 70, 190);
 const TOOL_ROW_TEXT: Color32 = Color32::from_rgb(0xd2, 0xd2, 0xd2);
+
+/// The lowest and tallest a track row can be zoomed to, in points.
+pub(crate) const MIN_ROW_H: f32 = 36.0;
+pub(crate) const MAX_ROW_H: f32 = 140.0;
 
 pub struct TracksView {
     /// Width of one bar in points (horizontal zoom).
@@ -1004,10 +1008,6 @@ fn draw_zoom_icon(g: &Painter, at: Pos2, c: Color32, vertical: bool) {
     ));
 }
 
-fn shortcut(ui: &Ui, mods: Modifiers, key: Key) -> String {
-    ui.ctx().format_shortcut(&KeyboardShortcut::new(mods, key))
-}
-
 // ------------------------------------------------------------------ toolbar
 
 fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
@@ -1069,7 +1069,8 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
         if ui
             .add_enabled(
                 sel.is_some(),
-                egui::Button::new(tr("Delete")).shortcut_text(tr("Del")),
+                egui::Button::new(tr("Delete"))
+                    .shortcut_text(crate::keys::hint(ui.ctx(), "Delete")),
             )
             .clicked()
         {
@@ -1107,7 +1108,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
             crate::region_edit::join_selected(p, v);
             ui.close();
         }
-        let rep = shortcut(ui, Modifiers::COMMAND, Key::R);
+        let rep = crate::keys::hint(ui.ctx(), "region.repeat");
         if ui
             .add_enabled(
                 sel.is_some(),
@@ -1240,10 +1241,10 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     draw_zoom_icon(&g, pos2(hz.left() - 13.0, cy), TEXT, false);
     // Vertical zoom (track height 36..140).
     let vz = Rect::from_min_size(pos2(hz.left() - 26.0 - 54.0, cy - 6.0), vec2(54.0, 12.0));
-    let t = ((v.row_h - 36.0) / (140.0 - 36.0)).clamp(0.0, 1.0);
+    let t = ((v.row_h - MIN_ROW_H) / (MAX_ROW_H - MIN_ROW_H)).clamp(0.0, 1.0);
     let t2 = mini_slider(ui, &g, vz, "vzoom", t);
     if t2 != t {
-        v.row_h = 36.0 + t2 * (140.0 - 36.0);
+        v.row_h = MIN_ROW_H + t2 * (MAX_ROW_H - MIN_ROW_H);
     }
     draw_zoom_icon(&g, pos2(vz.left() - 13.0, cy), TEXT, true);
     // What fits between the two sides; the rest is left out rather than drawn on top.
@@ -1817,9 +1818,7 @@ fn region_items(
             picked,
         );
     }
-    let repeat_key = ui
-        .ctx()
-        .format_shortcut(&egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::R));
+    let repeat_key = crate::keys::hint(ui.ctx(), "region.repeat");
     pick(
         ui,
         tr("Repeat Region"),
@@ -1835,7 +1834,14 @@ fn region_items(
         picked,
     );
     ui.separator();
-    pick(ui, tr("Delete"), "⌫", CtxAction::DeleteRegion, picked);
+    let delete_key = crate::keys::hint(ui.ctx(), "Delete");
+    pick(
+        ui,
+        tr("Delete"),
+        &delete_key,
+        CtxAction::DeleteRegion,
+        picked,
+    );
 }
 
 fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
@@ -2013,7 +2019,7 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
 
 /// Logic's Normalize Region Gain: finds the region's loudest sample on a background thread,
 /// then [`poll_normalize`] sets the gain that brings it to 0 dBFS. The file is not changed.
-fn start_normalize(p: &Project, s: &mut UiState, track: usize, region: usize) {
+pub(crate) fn start_normalize(p: &Project, s: &mut UiState, track: usize, region: usize) {
     let Some(audio) = p
         .tracks
         .get(track)
@@ -2131,7 +2137,7 @@ pub(crate) fn delete_selected(p: &mut Project, v: &mut TracksView) {
     p.song_rev += 1;
 }
 
-fn repeat_selected(p: &mut Project, v: &mut TracksView) {
+pub(crate) fn repeat_selected(p: &mut Project, v: &mut TracksView) {
     let mut made = Vec::new();
     for (t, r) in v.selection() {
         let Some(src) = p.tracks.get(t).and_then(|tr| tr.regions.get(r)).cloned() else {
@@ -2150,7 +2156,7 @@ fn repeat_selected(p: &mut Project, v: &mut TracksView) {
     }
 }
 
-fn set_locators_by_region(p: &mut Project, v: &TracksView) {
+pub(crate) fn set_locators_by_region(p: &mut Project, v: &TracksView) {
     // The span from the start of the first selected region to the end of the last one.
     let span = v
         .selection()
@@ -3493,17 +3499,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     });
 
     // ---- regions
-    // Command-G (Ctrl-G on Windows and Linux): Snap to Grid on or off.
-    if !ui.ctx().egui_wants_keyboard_input()
-        && ui.input_mut(|i| {
-            i.consume_shortcut(&egui::KeyboardShortcut::new(
-                egui::Modifiers::COMMAND,
-                egui::Key::G,
-            ))
-        })
-    {
-        v.mooring.on = !v.mooring.on;
-    }
     let unit = p.beat_unit_at(beat_of(lanes.left()));
     let step = v.mooring.step(v.snap, beat_px, bpb, unit);
     // Snapping to bars follows the signature, so it goes to the nearest bar line.
@@ -4064,22 +4059,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         &snap_pos,
     );
     let v = &mut s.tracks;
-
-    // ---- keyboard: Delete, Cmd/Ctrl+R
-    if !ui.ctx().egui_wants_keyboard_input() && !s.piano_focus {
-        let (del, rep) = ui.input(|i| {
-            (
-                i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
-                i.modifiers.command && i.key_pressed(Key::R),
-            )
-        });
-        if del {
-            delete_selected(p, v);
-        }
-        if rep {
-            repeat_selected(p, v);
-        }
-    }
 
     // ---- headers
     let gh = ui.painter_at(headers);

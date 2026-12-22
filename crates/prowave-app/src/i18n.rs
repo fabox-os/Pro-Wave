@@ -487,6 +487,10 @@ pub(crate) mod tests {
         for t in prowave_engine::tideswing::SHAPES {
             add(t);
         }
+        for c in crate::keys::commands() {
+            add(c.title);
+            add(c.group);
+        }
         for c in crate::library::CATEGORIES {
             add(c.name);
         }

@@ -35,7 +35,7 @@ const WINDOWS: &[Closable] = &[
     option!(mixer.fx_window),
     option!(mixer.auto_editor.track),
     flag!(show_plugin_manager),
-    flag!(show_key_commands),
+    flag!(key_commands.open),
     flag!(show_midi_fx),
     option!(settings_tab),
     flag!(show_colors),

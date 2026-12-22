@@ -120,7 +120,7 @@ cargo run -p prowave-engine --example beep           # 440 Hz test tone, reports
 ```
 
 Linux uses Ctrl where macOS uses Cmd: Space plays and stops, Ctrl+N/O/S new, open and save,
-Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer.
+Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer. **Help > Logic-style Key Commands…** (Alt+K) lists every command and lets you change its keys.
 
 ## Building
 
