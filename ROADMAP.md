@@ -792,9 +792,9 @@ test of all the features above on Windows and macOS.
 ### Platform: macOS
 - [x] Universal `.app` release build in CI (Apple Silicon and Intel), ad-hoc signed
 - [x] Microphone permission text in the app bundle
-- [~] Menus in the system menu bar: written; the CI job `macos-app` reads them back from the launched app, picks an entry and checks that the app followed (2026-12-22, not run yet; tick once it has passed)
+- [x] Menus in the system menu bar (2026-12-22: the CI job `macos-app` opened `Pro Wave.app` on macOS 26.7, read the system menu bar back from inside the app and through accessibility, picked View > Show Inspector and saw the app follow. The runner is a virtual machine on Apple hardware.)
 - [x] `cargo xtask check` passes in CI (checked 2026-10-31)
-- [ ] Launched on a real Mac (2026-12-22: the CI job `macos-app` builds `Pro Wave.app`, opens it and checks that it stays up with a window on screen; not run yet, tick once it has passed. GitHub's macOS runners are virtual machines on Apple hardware: that shows nothing about sound, or about any particular Mac.)
+- [~] Launched on a real Mac (2026-12-22: launched in CI on macOS 26.7: it stayed up with its window on screen and its menus in the system menu bar. That Mac is a GitHub virtual machine on Apple hardware, not a physical one, so the box stays open until someone opens it on a real Mac.)
 - [ ] Sound and audio recording confirmed through CoreAudio
 - [ ] Output latency measured against the roadmap target
 - [ ] Signed with a Developer ID and notarized
