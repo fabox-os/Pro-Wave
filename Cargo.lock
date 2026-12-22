@@ -3699,6 +3699,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-midi"
+version = "0.1.0"
+
+[[package]]
 name = "prowave-musicxml"
 version = "0.1.0"
 dependencies = [
