@@ -9,6 +9,8 @@ use crate::region_edit::{can_split_at_beat, join_selected, split_region};
 use crate::UiState;
 use egui::{Key, Modifiers};
 
+use super::region_stretch::{self as stretch, Target};
+
 const GROUP: &str = "Regions";
 const ALT: Modifiers = Modifiers::ALT;
 const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -41,9 +43,28 @@ pub(super) fn add(out: &mut Vec<Command>) {
     let mut reg = Reg::new(out, GROUP, Scope::Tracks);
     parameters(&mut reg);
     trimming(&mut reg);
+    stretching(&mut reg);
     naming(&mut reg);
     let mut reg = Reg::new(out, "Global Sections", Scope::Global);
     sections(&mut reg);
+}
+
+fn stretching(reg: &mut Reg) {
+    reg.cmd(
+        "region.stretch_locators",
+        "Time-Stretch Region to Locators",
+        |p, s| stretch::run(p, &selection(p, s), Target::Locators),
+    );
+    reg.cmd(
+        "region.stretch_bar",
+        "Time-Stretch Region to Nearest Bar",
+        |p, s| stretch::run(p, &selection(p, s), Target::NearestBar),
+    );
+    reg.cmd(
+        "region.stretch_next",
+        "Time-Stretch Region to Next Region",
+        |p, s| stretch::run(p, &selection(p, s), Target::NextRegion),
+    );
 }
 
 fn parameters(reg: &mut Reg) {

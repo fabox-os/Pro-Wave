@@ -24,6 +24,7 @@ mod piano;
 mod project_audio;
 mod quick_sampler;
 mod region_edits;
+mod region_stretch;
 mod regions;
 mod sampler;
 mod score;
@@ -43,6 +44,7 @@ mod tracks;
 mod transform;
 mod transport;
 mod views;
+mod views_extra;
 
 /// What a command does.
 type Run = fn(&mut Project, &mut UiState);
@@ -172,6 +174,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     select::add(out);
     mixer::add(out);
     mixer_parts::add(out);
+    views_extra::add(out);
     automation::add(out);
     views::add(out);
     tools::add(out);

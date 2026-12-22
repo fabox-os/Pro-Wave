@@ -214,6 +214,7 @@ fn instruments(s: &UiState) -> String {
             (i.sampler, i.quick, i.kit),
             (editor.tab, editor.group, editor.zone),
             &i.zone_clip,
+            s.piano.extras.color.label(),
             &i.error,
             i.kit_view.piece,
         )

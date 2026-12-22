@@ -120,5 +120,6 @@ pub(super) fn drum_kit(p: &mut Project, s: &mut UiState) {
 
 /// A Mixer with one row hidden, so that showing them all changes something.
 pub(super) fn hidden_row(_: &mut Project, s: &mut UiState) {
+    s.piano.extras.color = crate::piano_color::NoteColor::Pitch;
     s.mixer.hidden.toggle(crate::mixer::components::Part::Pan);
 }
