@@ -57,7 +57,7 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 235 | 0 | 235 | 100.00% |
+| Menu entries | 236 | 0 | 236 | 100.00% |
 | Roadmap items | 60 | 12 | 77 | 77.92% |
 <!-- status:end -->
 
