@@ -4,20 +4,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use prowave_engine::drum_machine::{PadKind, PadSend, PadSettings, PAD_SENDS};
 use prowave_engine::drumkit::{KitSettings, PieceSettings};
 use prowave_engine::sampler::{
     CcRange, EnvSettings, FilterMode, LfoShape, LoopMode, ModDest, ModSlot, ModSource,
     SamplerSettings,
 };
 use prowave_project::{
-    DrumsDoc, KitDoc, LfoDoc, MappingDoc, ModSlotDoc, PadDoc, PadSendDoc, PieceDoc, QuickDoc,
-    SamplerDoc, SamplerSettingsDoc, ZoneDoc, ZoneGroupDoc,
+    KitDoc, LfoDoc, MappingDoc, ModSlotDoc, PieceDoc, QuickDoc, SamplerDoc, SamplerSettingsDoc,
+    ZoneDoc, ZoneGroupDoc,
 };
 
 use super::mapping::{Group, Mapping, ZoneDef, MAX_GROUPS};
 use super::quick::{QuickDef, QuickMode, MAX_SLICES};
-use crate::drum_kit::{DrumsUse, MAX_PAD_INSERTS};
 use crate::model::SamplerUse;
 use crate::sampler_load::SamplerSource;
 
@@ -313,110 +311,6 @@ pub fn sampler_of(d: &SamplerDoc) -> Option<SamplerUse> {
     })
 }
 
-/// A track's Drum Machine as the file keeps it.
-pub fn drums_doc(d: &DrumsUse) -> DrumsDoc {
-    DrumsDoc {
-        pads: d
-            .pads
-            .iter()
-            .map(|p| {
-                let s = &p.settings;
-                PadDoc {
-                    kind: s.kind.name().to_string(),
-                    tune: s.tune,
-                    decay: s.decay,
-                    tone: s.tone,
-                    level_db: s.level_db,
-                    pan: s.pan,
-                    choke: s.choke,
-                    sample: p.sample.as_deref().map(path_string),
-                    start: s.start,
-                    end: s.end,
-                    reverse: s.reverse,
-                    gate: s.gate,
-                    looped: s.looped,
-                    loop_start: s.loop_start,
-                    loop_end: s.loop_end,
-                    attack_ms: s.attack_ms,
-                    release_ms: s.release_ms,
-                    filter: s.filter.map_or_else(String::new, |f| f.name().into()),
-                    cutoff_hz: s.cutoff_hz,
-                    resonance: s.resonance,
-                    mute: s.mute,
-                    solo: s.solo,
-                    sends: s
-                        .sends
-                        .iter()
-                        .map(|x| PadSendDoc {
-                            bus: x.bus,
-                            level: x.level,
-                        })
-                        .collect(),
-                    inserts: p
-                        .inserts
-                        .iter()
-                        .map(crate::project_io::insert_doc)
-                        .collect(),
-                }
-            })
-            .collect(),
-    }
-}
-
-/// The Drum Machine a file describes: pads that are missing from the file start as the starting
-/// kit's, an unknown drum is the starting kit's pad too, and every setting is put into range.
-pub fn drums_of(d: &DrumsDoc) -> DrumsUse {
-    let mut kit = DrumsUse::new();
-    for (pad, saved) in kit.pads.iter_mut().zip(&d.pads) {
-        let Some(kind) = PadKind::from_name(&saved.kind) else {
-            continue;
-        };
-        let mut sends = [PadSend::OFF; PAD_SENDS];
-        for (slot, s) in sends.iter_mut().zip(&saved.sends) {
-            *slot = PadSend {
-                bus: s.bus,
-                level: s.level,
-            };
-        }
-        pad.settings = PadSettings {
-            kind,
-            tune: saved.tune,
-            decay: saved.decay,
-            tone: saved.tone,
-            level_db: saved.level_db,
-            pan: saved.pan,
-            choke: saved.choke,
-            start: saved.start,
-            end: saved.end,
-            reverse: saved.reverse,
-            gate: saved.gate,
-            looped: saved.looped,
-            loop_start: saved.loop_start,
-            loop_end: saved.loop_end,
-            attack_ms: saved.attack_ms,
-            release_ms: saved.release_ms,
-            filter: FilterMode::from_name(&saved.filter),
-            cutoff_hz: saved.cutoff_hz,
-            resonance: saved.resonance,
-            mute: saved.mute,
-            solo: saved.solo,
-            sends,
-        }
-        .clamped();
-        pad.sample = saved
-            .sample
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && kind == PadKind::Sample)
-            .map(PathBuf::from);
-        pad.inserts = crate::project_io::inserts_from_fx_docs(&saved.inserts)
-            .into_iter()
-            .take(MAX_PAD_INSERTS)
-            .collect();
-    }
-    kit
-}
-
 pub fn kit_doc(k: &KitSettings) -> KitDoc {
     KitDoc {
         pieces: k
@@ -464,8 +358,6 @@ pub fn kit_of(d: &KitDoc) -> KitSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Insert;
-    use prowave_engine::drum_machine::PadKind;
     use prowave_engine::drumkit::KitPreset;
     use prowave_engine::sampler::{ModDest, ModSlot, ModSource};
 
@@ -520,23 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn forty_eight_pads_with_their_strips_and_an_acoustic_kit_come_back() {
-        let mut kit = DrumsUse::new();
-        let p = &mut kit.pads[40];
-        p.settings = PadKind::Sample.settings();
-        p.sample = Some("/k/x.wav".into());
-        (p.settings.start, p.settings.end, p.settings.reverse) = (0.25, 0.75, true);
-        (p.settings.gate, p.settings.solo) = (true, true);
-        p.settings.filter = Some(FilterMode::HighPass);
-        p.settings.sends[1] = PadSend { bus: 3, level: 0.4 };
-        p.inserts = vec![Insert::new(prowave_engine::FxKind::Compressor)];
-        let doc = drums_doc(&kit);
-        assert_eq!(doc.pads.len(), 48);
-        assert_eq!(drums_of(&doc), kit);
-        // An old project's sixteen pads load into the first bank.
-        let mut old = doc.clone();
-        old.pads.truncate(16);
-        assert_eq!(drums_of(&old).pads[40], DrumsUse::new().pads[40]);
+    fn an_acoustic_kit_comes_back() {
         let acoustic = KitPreset::Jazz.settings();
         assert_eq!(kit_of(&kit_doc(&acoustic)), acoustic);
         assert_eq!(kit_of(&KitDoc::default()).pieces[0].model, 0);

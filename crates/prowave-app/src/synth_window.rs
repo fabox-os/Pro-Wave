@@ -46,6 +46,7 @@ pub(crate) fn shown(t: &Track) -> String {
     match current(t) {
         Instrument::Plugin(kind) => kind.name().to_string(),
         Instrument::Hosted(plugin) => crate::hosted_plugins::name(plugin).to_string(),
+        Instrument::Pad => tr("Drum Pad").to_string(),
         _ => tr("None").to_string(),
     }
 }
@@ -111,7 +112,7 @@ pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     }
 }
 
-fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
+fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     let beat = p.playing.then_some(p.position_beats);
     for ti in opened(ctx) {
         let Some(t) = p.tracks.get_mut(ti) else {
@@ -119,6 +120,12 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
             continue;
         };
         let now = current(t);
+        if now == Instrument::Pad {
+            // A pad's instrument window is its drum's, in the Drum Machine above.
+            crate::drum_machine_ui::open_pad(p, s, ti);
+            close(ctx, ti);
+            continue;
+        }
         if !has_window(now) {
             close(ctx, ti);
             continue;

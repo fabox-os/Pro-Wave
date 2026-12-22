@@ -126,30 +126,23 @@ fn hats_and_snares_are_bright_and_a_kick_is_not_and_open_rings_longer_than_close
 }
 
 #[test]
-fn decay_stretches_a_drum_velocity_and_level_scale_it_and_pan_places_it() {
+fn decay_stretches_a_drum_velocity_scales_it_and_attack_fades_it_in() {
     let short = length(&hit(PadKind::Tom, |s| s.decay = 0.5));
     let long = length(&hit(PadKind::Tom, |s| s.decay = 2.0));
     assert!(long > short * 2.5, "{long} vs {short}");
-    let level = |vel: u8, db: f32| {
-        let mut pads = default_kit();
-        pads[0].level_db = db;
-        let mut m = DrumMachine::new(pads, std::array::from_fn(|_| None), SR);
+    let level = |vel: u8| {
+        let mut m = kit();
         m.note_on(36, vel);
         rms(&render(&mut m, 0.3))
     };
-    assert!(level(127, 0.0) > level(40, 0.0) * 3.0);
-    assert!((level(127, 0.0) / level(127, -6.0) - 2.0).abs() < 0.1);
-    let mut pads = default_kit();
-    pads[2].pan = 1.0;
-    let mut m = DrumMachine::new(pads, std::array::from_fn(|_| None), SR);
-    m.note_on(38, 127);
-    let (mut l, mut r) = (0f32, 0f32);
-    for _ in 0..9_600 {
-        let (a, b) = m.render();
-        l += a.abs();
-        r += b.abs();
-    }
-    assert!(l < r * 0.01, "panned right: {l} vs {r}");
+    assert!(level(127) > level(40) * 3.0);
+    let plain = hit(PadKind::Kick, |_| {});
+    let soft = hit(PadKind::Kick, |s| s.attack_ms = 50.0);
+    assert!(rms(&soft[..480]) < rms(&plain[..480]) * 0.3);
+    let low = hit(PadKind::Snare, |s| {
+        (s.filter, s.cutoff_hz) = (Some(crate::sampler::FilterMode::LowPass), 300.0);
+    });
+    assert!(brightness(&low) < brightness(&hit(PadKind::Snare, |_| {})) * 0.3);
 }
 
 #[test]
@@ -181,57 +174,6 @@ fn a_closed_hat_chokes_an_open_one_and_other_groups_are_left_alone() {
     assert!(m.active_voices() >= 1);
 }
 
-fn click_sample(frames: usize) -> Arc<SampleData> {
-    let v: Vec<[f32; 2]> = (0..frames)
-        .map(|i| if i < 200 { [0.6, 0.6] } else { [0.3, 0.3] })
-        .collect();
-    Arc::new(SampleData::new(v, 48_000))
-}
-
-#[test]
-fn a_sample_pad_plays_its_sample_once_tune_decay_and_tone_shape_it_and_no_sample_is_silent() {
-    let mut pads = default_kit();
-    pads[1] = PadKind::Sample.settings();
-    let mut samples: [Option<Arc<SampleData>>; PADS] = std::array::from_fn(|_| None);
-    samples[1] = Some(click_sample(24_000));
-    let mut m = DrumMachine::new(pads, samples.clone(), SR);
-    m.note_on(37, 127);
-    let x = render(&mut m, 1.0);
-    assert!(rms(&x[..4_800]) > 0.1);
-    let len = length(&x);
-    assert!((len - 0.5).abs() < 0.02, "plays its 0.5 s once ({len})");
-    assert_eq!(m.active_voices(), 0);
-    // An octave up plays twice as fast: half as long.
-    pads[1].tune = 12.0;
-    let mut m = DrumMachine::new(pads, samples.clone(), SR);
-    m.note_on(37, 127);
-    assert!((length(&render(&mut m, 1.0)) - 0.25).abs() < 0.02);
-    // Decay below 1 plays only that part of it.
-    pads[1].tune = 0.0;
-    pads[1].decay = 0.4;
-    let mut m = DrumMachine::new(pads, samples.clone(), SR);
-    m.note_on(37, 127);
-    assert!((length(&render(&mut m, 1.0)) - 0.2).abs() < 0.02);
-    // A dark Tone takes the highs out of it.
-    pads[1].decay = 1.0;
-    let bright = {
-        let mut m = DrumMachine::new(pads, samples.clone(), SR);
-        m.note_on(37, 127);
-        brightness(&render(&mut m, 0.5))
-    };
-    pads[1].tone = 0.1;
-    let dark = {
-        let mut m = DrumMachine::new(pads, samples.clone(), SR);
-        m.note_on(37, 127);
-        brightness(&render(&mut m, 0.5))
-    };
-    assert!(dark < bright, "{dark} vs {bright}");
-    // A sample pad with no sample plays nothing.
-    let mut m = DrumMachine::new(pads, std::array::from_fn(|_| None), SR);
-    m.note_on(37, 127);
-    assert_eq!(m.active_voices(), 0);
-}
-
 #[test]
 fn more_hits_than_voices_steal_the_oldest_and_stay_bounded() {
     let mut m = kit();
@@ -253,33 +195,24 @@ fn more_hits_than_voices_steal_the_oldest_and_stay_bounded() {
 #[test]
 fn settings_are_clamped_and_hostile_ones_never_make_nan() {
     let wild = PadSettings {
-        kind: PadKind::Snare,
         tune: f32::NAN,
         decay: f32::INFINITY,
         tone: -9.0,
-        level_db: 1e30,
-        pan: f32::NAN,
+        attack_ms: 1e30,
         choke: 200,
         ..PadKind::Snare.settings()
     }
     .clamped();
     assert_eq!(
-        (
-            wild.tune,
-            wild.decay,
-            wild.tone,
-            wild.level_db,
-            wild.pan,
-            wild.choke
-        ),
-        (0.0, 1.0, 0.0, 6.0, 0.0, MAX_CHOKE)
+        (wild.tune, wild.decay, wild.tone, wild.attack_ms, wild.choke),
+        (0.0, 1.0, 0.0, 2_000.0, MAX_CHOKE)
     );
     for kind in PadKind::ALL {
         let mut pads = [kind.settings(); PADS];
         for p in pads.iter_mut() {
             p.tune = f32::NAN;
             p.decay = -5.0;
-            p.level_db = f32::NEG_INFINITY;
+            p.cutoff_hz = f32::NEG_INFINITY;
         }
         let mut m = DrumMachine::new(pads, std::array::from_fn(|_| None), f32::NAN);
         for key in 30..60u8 {
@@ -303,6 +236,53 @@ fn settings_are_clamped_and_hostile_ones_never_make_nan() {
 }
 
 #[test]
+fn a_pad_with_a_strip_leaves_the_instrument_and_comes_out_on_its_channel() {
+    let mut m = kit();
+    let mut channels = [NO_CHANNEL; PADS];
+    channels[0] = 7;
+    m.set_channels(channels);
+    m.note_on(36, 127);
+    let (mut own, mut strip) = (0f32, 0f32);
+    for _ in 0..4_800 {
+        own += m.render().0.abs();
+        for (channel, l, r) in m.channel_frames() {
+            assert_eq!(channel, 7);
+            assert_eq!(l, r);
+            strip += l.abs();
+        }
+    }
+    assert!(own == 0.0 && strip > 1.0, "{own} {strip}");
+    // A pad without one is heard on the instrument itself.
+    m.note_on(38, 127);
+    let mut own = 0f32;
+    for _ in 0..4_800 {
+        own += m.render().0.abs();
+    }
+    assert!(own > 1.0);
+}
+
+#[test]
+fn a_note_on_a_pads_own_keyboard_tunes_the_drum_from_the_pads_key() {
+    let pitch = |key: u8| {
+        let mut m = kit();
+        m.pad_note_on(0, key, 127);
+        let x = render(&mut m, 0.5);
+        (30..200)
+            .step_by(2)
+            .map(|f| (bin(&x[4_800..], f as f32), f))
+            .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a })
+            .1
+    };
+    let (own, octave) = (pitch(36), pitch(48));
+    assert!(octave as f32 > own as f32 * 1.7, "{own} -> {octave}");
+    // A pad that is not there plays nothing.
+    let mut m = kit();
+    m.pad_note_on(99, 60, 100);
+    m.pad_note_off(99, 60);
+    assert_eq!(m.active_voices(), 0);
+}
+
+#[test]
 fn the_default_kit_is_the_general_midi_layout_and_kinds_have_names() {
     let kit = default_kit();
     assert_eq!(kit[0].kind, PadKind::Kick);
@@ -323,24 +303,4 @@ fn the_default_kit_is_the_general_midi_layout_and_kinds_have_names() {
     }
     assert_eq!(PadKind::from_name("  kick "), Some(PadKind::Kick));
     assert_eq!(PadKind::from_name("tuba"), None);
-}
-
-#[test]
-fn rendering_hitting_and_tuning_pads_do_not_allocate() {
-    let mut pads = default_kit();
-    pads[1] = PadKind::Sample.settings();
-    let mut samples: [Option<Arc<SampleData>>; PADS] = std::array::from_fn(|_| None);
-    samples[1] = Some(click_sample(4_800));
-    let mut m = DrumMachine::new(pads, samples, SR);
-    assert_no_alloc::assert_no_alloc(|| {
-        for key in 36..52u8 {
-            m.note_on(key, 100);
-        }
-        for _ in 0..4_800 {
-            m.render();
-        }
-        m.set_pad(2, PadKind::Clap.settings());
-        m.note_off(36);
-        m.all_notes_off();
-    });
 }

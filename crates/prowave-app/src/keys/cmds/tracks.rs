@@ -311,10 +311,16 @@ fn move_track(p: &mut Project, down: bool) {
 /// regions.
 fn duplicate(p: &mut Project, content: bool) -> bool {
     let i = p.selected_track;
+    // A Drum Machine is copied with its pads' tracks.
+    if p.duplicate_drum_stack(i, content) {
+        return true;
+    }
     let Some(source) = p.tracks.get(i) else {
         return false;
     };
     let mut track = source.clone();
+    // A copy of a pad's track is an ordinary track.
+    track.pad = None;
     if !content {
         track.regions.clear();
         track.live.clear();

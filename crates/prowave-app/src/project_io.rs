@@ -6,6 +6,7 @@
 use crate::arrangement::{Section, MAX_SECTIONS};
 use crate::chords::{Chord, Quality, MAX_CHORDS};
 use crate::import::audio_region;
+use crate::instruments::pad_docs;
 use crate::library::CATEGORIES;
 use crate::model::{
     CompSegment, Control, Generated, Generator, HeaderPart, Marker, Note, Project, Region,
@@ -535,6 +536,7 @@ fn doc_of(
             indent: t.indent,
             folded: t.folded,
             summing_stack: t.summing_stack,
+            pad: t.pad,
             smart: t.smart.as_ref().map(|l| l.to_doc()),
             vca: t.vca,
             midi_port: t.midi_port.clone(),
@@ -554,7 +556,7 @@ fn doc_of(
                 .as_ref()
                 .map(crate::instruments::docs::sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
-            drums: t.drums.as_ref().map(crate::instruments::docs::drums_doc),
+            drums: t.drums.as_ref().map(pad_docs::drums_doc),
             acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_doc),
             deepwater: t.deepwater.as_ref().map(|d| prowave_project::DeepwaterDoc {
                 sample: d.sample.clone().unwrap_or_default(),
@@ -1191,7 +1193,7 @@ fn project_of(
                 .as_ref()
                 .and_then(crate::instruments::docs::sampler_of),
             epiano: epiano_of(t),
-            drums: t.drums.as_ref().map(crate::instruments::docs::drums_of),
+            drums: t.drums.as_ref().map(pad_docs::drums_of),
             acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_of),
             deepwater: t.deepwater.as_ref().map(|d| crate::model::DeepwaterUse {
                 sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
@@ -1216,10 +1218,11 @@ fn project_of(
             } else {
                 0
             },
-            // Only an Aux strip with a bus of its own can be the parent of a Summing Stack.
+            // Only an Aux strip or a Drum Machine with a bus of its own can head a stack.
             summing_stack: t.summing_stack
-                && t.kind == TrackKindDoc::Aux
+                && (t.kind == TrackKindDoc::Aux || t.drums.is_some())
                 && (1..=prowave_engine::MAX_BUSES).contains(&usize::from(t.aux_bus)),
+            pad: t.pad,
             smart: t.smart.as_ref().map(smart_layout),
             midi_fx: t
                 .midi_fx
@@ -1373,8 +1376,7 @@ fn project_of(
         });
     }
     p.tracks = tracks;
-    // A hand-edited file cannot nest tracks deeper than the folders above them allow.
-    p.normalize_nesting();
+    pad_docs::build_tracks(&mut p, doc);
     p.playing = false;
     p.recording = false;
     // The notes of Pattern and Drummer regions are the ones the file holds.
@@ -3087,11 +3089,9 @@ pub(crate) mod tests {
         use crate::drum_kit::DrumsUse;
         use prowave_engine::drum_machine::PadKind;
         let mut kit = DrumsUse::new();
-        kit.pads[1].settings = PadKind::Sample.settings();
+        kit.pads[1].set_sound(1, Path::new("/kits/snap.wav"));
         kit.pads[1].settings.tune = -3.0;
-        kit.pads[1].sample = Some("/kits/snap.wav".into());
         kit.pads[6].settings.choke = 4;
-        kit.pads[0].settings.level_db = -4.5;
         let mut p = Project::empty();
         p.tracks[0].drums = Some(kit.clone());
         let (mut doc, _) = to_doc(&p);
@@ -3117,8 +3117,6 @@ pub(crate) mod tests {
                     tune: 99.0,
                     decay: f32::NAN,
                     tone: -1.0,
-                    level_db: 1e9,
-                    pan: 5.0,
                     choke: 200,
                     sample: Some("/x.wav".into()),
                     ..Default::default()
@@ -3134,11 +3132,11 @@ pub(crate) mod tests {
         let k = r.tracks[0].drums.clone().expect("a kit");
         let s0 = k.pads[0].settings;
         assert_eq!(
-            (s0.kind, s0.tune, s0.decay, s0.tone, s0.level_db, s0.pan),
-            (PadKind::Tom, 12.0, 1.0, 0.0, 6.0, 1.0)
+            (s0.kind, s0.tune, s0.decay, s0.tone),
+            (PadKind::Tom, 12.0, 1.0, 0.0)
         );
         assert_eq!(s0.choke, prowave_engine::drum_machine::MAX_CHOKE);
-        assert_eq!(k.pads[0].sample, None, "only a sample pad has a file");
+        assert_eq!(k.pads[0].sample(), None, "only a sample pad has a file");
         assert_eq!(
             k.pads[1],
             DrumsUse::new().pads[1],

@@ -44,8 +44,28 @@ pub fn path_of(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Saves the strip of `track` as the patch `name`, replacing one of that name.
+#[cfg(test)]
 pub fn save(dir: &Path, name: &str, track: &Track) -> Result<PathBuf, String> {
-    let patch = PatchDoc::new(name, crate::project_io::track_doc(track));
+    write(dir, name, crate::project_io::track_doc(track))
+}
+
+/// [`save`] for track `ti` of `p`; a Drum Machine's patch keeps its pads' strips too.
+pub fn save_track(dir: &Path, name: &str, p: &Project, ti: usize) -> Result<PathBuf, String> {
+    let track = p.tracks.get(ti).ok_or("no track")?;
+    let mut doc = crate::project_io::track_doc(track);
+    if let Some(drums) = &mut doc.drums {
+        crate::instruments::pad_docs::strips_into(p, ti, drums);
+    }
+    write(dir, name, doc)
+}
+
+/// The pads' strips a patch file holds, for a Drum Machine.
+pub fn pad_strips(path: &Path) -> Option<prowave_project::DrumsDoc> {
+    prowave_project::load_patch(path).ok()?.track.drums
+}
+
+fn write(dir: &Path, name: &str, track: prowave_project::TrackDoc) -> Result<PathBuf, String> {
+    let patch = PatchDoc::new(name, track);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = path_of(dir, name);
     prowave_project::save_patch(&path, &patch).map_err(|e| e.to_string())?;

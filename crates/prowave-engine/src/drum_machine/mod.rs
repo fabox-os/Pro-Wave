@@ -1,40 +1,50 @@
-//! The Drum Machine: 48 pads, each a synthesized drum or a sample, played from the keys 36 to
-//! 83 (the General MIDI percussion layout), as a track instrument. Logic Pro equivalent: Drum
-//! Machine Designer, whose pads are each a Quick Sampler with its own channel strip.
+//! The Drum Machine: 48 pads, each a synthesized drum or a Quick Sampler, played from the keys
+//! 36 to 83 (the General MIDI percussion layout), as a track instrument. Logic Pro equivalent:
+//! Drum Machine Designer.
 //!
 //! The synthesized drums are made from oscillators and noise, with no samples, in the manner of
-//! the classic analogue machines (see [`synth`]). A *Sample* pad plays a loaded sample: its
-//! part between Start and End, forwards or backwards, once (One Shot) or while the key is held
-//! (Gate, which can loop a part of it), with an attack and a release. Each pad has Tune, Decay, Tone and a Choke group:
-//! starting a pad cuts the sounding drums of the same group (a closed hi-hat cutting an open
-//! one). Then comes its channel strip: filter, insert effects, fader, pan, mute, solo and sends
-//! to the buses (see [`strip`]). 32 voices; the oldest is stolen.
+//! the classic analogue machines (see [`synth`]); each has Tune, Decay, Tone, Attack and a filter.
+//! A *Sample* pad is a [`Sampler`] of its own (modes, trim, loop, slices, filter, LFOs and
+//! modulation matrix). Starting a pad cuts the sounding pads of its Choke group (a closed hi-hat
+//! cutting an open one). 32 synthesized voices; the oldest is stolen.
 //!
-//! Loading samples reads files and effects allocate, so a kit is built off the audio thread
-//! (the app does it in the background); changing a pad's settings is allocation free and works
-//! while it plays.
+//! A pad has no strip here. As in Logic, each pad plays into a channel strip of the mixer (a
+//! subtrack of the drum machine's track stack): [`DrumMachine::set_channels`] says which, and
+//! [`DrumMachine::channel_frames`] gives what goes there. A pad with no strip is heard through
+//! the drum machine's own track.
+//!
+//! Loading samples reads files and allocates, so a kit is built off the audio thread (the app
+//! does it in the background); changing settings is allocation free and works while it plays.
 
-use std::sync::Arc;
-
-mod align;
-mod meters;
 mod pad;
-mod strip;
 mod synth;
 
 pub use crate::sample_file::SampleData;
-pub use meters::PadMeters;
 pub use pad::{
-    default_kit, key_of, pad_of, PadKind, PadSend, PadSettings, BANK, FIRST_KEY, MAX_CHOKE, PADS,
-    PAD_SENDS,
+    default_kit, key_of, pad_of, PadKind, PadSettings, BANK, FIRST_KEY, MAX_CHOKE, PADS,
 };
 
-use crate::fx::{Chain, MAX_FX_PARAMS};
-use strip::{Sends, Strip, TAIL_SECONDS};
-use synth::{corner, OnePole};
+use crate::sampler::filter::{Coeffs, Stage};
+use crate::sampler::{Sampler, SamplerSettings, PARAMS};
+use synth::OnePole;
 
-/// Drums that can sound at once.
+/// Synthesized drums that can sound at once.
 pub const VOICES: usize = 32;
+/// The channel of a pad that has no strip of its own.
+pub const NO_CHANNEL: u16 = u16::MAX;
+/// How long a synth pad's filter keeps running after its drum stopped, in seconds.
+const FILTER_TAIL: f32 = 0.5;
+/// How fast a choked pad fades.
+const CHOKE_SECONDS: f32 = 0.012;
+/// What a pad's sound leaves at: -3 dB, the head room of a centred drum.
+const OUTPUT_GAIN: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// A sample pad's Quick Sampler and the key the pad plays it at (the key its sound is at its
+/// own pitch, or the key of its first slice).
+pub struct PadSampler {
+    pub sampler: Box<Sampler>,
+    pub key: u8,
+}
 
 #[derive(Clone, Copy)]
 struct Voice {
@@ -53,12 +63,10 @@ struct Voice {
     ph: [f32; 6],
     f1: OnePole,
     f2: OnePole,
-    /// A sample pad's position, in frames from where it started.
-    pos: f64,
     /// Rising from 0 over the attack.
     attack: f32,
     attack_step: f32,
-    /// 1 normally; falling when the voice is being cut by a choke or let go.
+    /// 1 normally; falling when the voice is being cut by a choke.
     fade: f32,
     fade_mul: f32,
 }
@@ -78,7 +86,6 @@ impl Voice {
         ph: [0.0; 6],
         f1: OnePole(0.0),
         f2: OnePole(0.0),
-        pos: 0.0,
         attack: 1.0,
         attack_step: 1.0,
         fade: 1.0,
@@ -86,27 +93,33 @@ impl Voice {
     };
 }
 
-/// The drum machine: the pads, their strips and the voices.
+/// The drum machine: the pads and their voices.
 pub struct DrumMachine {
     sr: f32,
     pads: [PadSettings; PADS],
-    samples: [Option<Arc<SampleData>>; PADS],
-    strips: [Strip; PADS],
-    align: align::Align,
+    samplers: [Option<PadSampler>; PADS],
+    /// The mixer strip each pad plays into.
+    channels: [u16; PADS],
     voices: [Voice; VOICES],
-    /// Each pad's voices of this frame, summed.
+    filters: [[Stage; 2]; PADS],
+    coeffs: [Coeffs; PADS],
+    /// Frames left before a synth pad's filter is no longer run.
+    tails: [u32; PADS],
+    /// The pads whose sampler may be sounding, one bit each.
+    live: u64,
+    /// The pads that made sound in the last frame.
+    sounding: u64,
+    /// Each pad's sound of the last frame.
     frame: [[f32; 2]; PADS],
-    sends: Sends,
-    levels: meters::Levels,
     noise: u32,
 }
 
 impl DrumMachine {
-    /// A machine at `sample_rate` Hz with `pads` and the samples of its sample pads. Allocation
-    /// free; build it off the audio thread when it has samples (the app does).
+    /// A machine at `sample_rate` Hz with `pads` and the Quick Samplers of its sample pads
+    /// (made for the same rate). Allocation free; build the samplers off the audio thread.
     pub fn new(
         pads: [PadSettings; PADS],
-        samples: [Option<Arc<SampleData>>; PADS],
+        samplers: [Option<PadSampler>; PADS],
         sample_rate: f32,
     ) -> Self {
         let sr = if sample_rate.is_finite() {
@@ -114,73 +127,67 @@ impl DrumMachine {
         } else {
             48_000.0
         };
-        let pads = pads.map(PadSettings::clamped);
         let mut machine = Self {
             sr,
-            pads,
-            samples,
-            strips: std::array::from_fn(|_| Strip::default()),
-            align: align::Align::default(),
+            pads: pads.map(PadSettings::clamped),
+            samplers,
+            channels: [NO_CHANNEL; PADS],
             voices: [Voice::IDLE; VOICES],
+            filters: [[Stage::default(); 2]; PADS],
+            coeffs: [Coeffs::default(); PADS],
+            tails: [0; PADS],
+            live: 0,
+            sounding: 0,
             frame: [[0.0; 2]; PADS],
-            sends: Sends::new(),
-            levels: meters::Levels::default(),
             noise: 0x1234_5678,
         };
-        for (strip, s) in machine.strips.iter_mut().zip(&machine.pads) {
-            strip.set(s, sr);
+        for i in 0..PADS {
+            machine.apply(i);
         }
-        machine.sends.set(&machine.pads);
         machine
     }
 
-    /// Puts an insert chain on pad `index`. Call it while building the machine, before it goes
-    /// to the audio thread (it drops the chain it replaces).
-    pub fn set_chain(&mut self, index: usize, chain: Option<Box<Chain>>) {
-        if let Some(s) = self.strips.get_mut(index) {
-            s.chain = chain;
+    /// Takes over what pad `i`'s settings mean for its filter and sampler.
+    fn apply(&mut self, i: usize) {
+        let s = self.pads[i];
+        if s.filter.is_some() {
+            self.coeffs[i] = Coeffs::new(s.cutoff_hz, s.resonance, self.sr);
         }
-        self.align.make_room(&self.strips, self.sr);
-    }
-
-    /// Where the peak level of each pad's strip goes, for a mixer to read. Call it while
-    /// building the machine (it drops what it replaces).
-    pub fn set_meters(&mut self, meters: Arc<PadMeters>) {
-        self.levels.send_to(meters);
-    }
-
-    /// The delay the pads' look-ahead puts on the machine, in samples: every pad comes out this
-    /// late.
-    pub fn latency_samples(&self) -> usize {
-        self.align.latency()
-    }
-
-    /// New settings for effect `slot` of pad `index`'s inserts while it plays (no allocation).
-    pub fn set_pad_fx(
-        &mut self,
-        index: usize,
-        slot: usize,
-        params: [f32; MAX_FX_PARAMS],
-        bypass: bool,
-    ) {
-        if let Some(fx) = self
-            .strips
-            .get_mut(index)
-            .and_then(|s| s.chain.as_mut())
-            .and_then(|c| c.fx.get_mut(slot))
-        {
-            fx.set(params, bypass);
+        if let Some(p) = self.samplers[i].as_mut() {
+            p.sampler.set_transpose(s.tune);
         }
-        self.align.measure(&self.strips);
+    }
+
+    /// The mixer strip each pad plays into ([`NO_CHANNEL`]: none, the pad is heard on the drum
+    /// machine's own track). Allocation free.
+    pub fn set_channels(&mut self, channels: [u16; PADS]) {
+        self.channels = channels;
+    }
+
+    /// The mixer strip of each pad.
+    pub fn channels(&self) -> &[u16; PADS] {
+        &self.channels
     }
 
     /// New settings for pad `index` (put into range); allocation free, so a pad can be tuned
-    /// while the kit plays. A pad that is a different kind keeps its sample, if it has one.
+    /// while the kit plays.
     pub fn set_pad(&mut self, index: usize, settings: PadSettings) {
         if let Some(p) = self.pads.get_mut(index) {
             *p = settings.clamped();
-            self.strips[index].set(p, self.sr);
-            self.sends.set(&self.pads);
+            self.apply(index);
+        }
+    }
+
+    /// New dials and settings for the Quick Sampler of pad `index`. Allocation free.
+    pub fn set_pad_sampler(
+        &mut self,
+        index: usize,
+        params: [f32; PARAMS],
+        settings: SamplerSettings,
+    ) {
+        if let Some(Some(p)) = self.samplers.get_mut(index) {
+            p.sampler.set_params(params);
+            p.sampler.set_settings(settings);
         }
     }
 
@@ -189,40 +196,59 @@ impl DrumMachine {
         &self.pads
     }
 
-    /// How many drums are sounding.
+    /// How many drums are sounding (synthesized voices and Quick Sampler voices).
     pub fn active_voices(&self) -> usize {
+        let samplers = self.samplers.iter().flatten();
         self.voices.iter().filter(|v| v.active).count()
-    }
-
-    /// What the pads sent to the buses in the last frame: `(bus, left, right)`.
-    pub fn sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
-        self.sends.frames()
+            + samplers.map(|p| p.sampler.active_voices()).sum::<usize>()
     }
 
     /// Hits the pad `key` plays (36 to 83; any other key does nothing) at `velocity`.
     pub fn note_on(&mut self, key: u8, velocity: u8) {
-        let Some(pad) = pad_of(key) else {
+        if let Some(pad) = pad_of(key) {
+            let own = self.own_key(pad);
+            self.pad_note_on(pad, own, velocity);
+        }
+    }
+
+    /// The key coming up: a Quick Sampler that plays while the key is held lets go.
+    pub fn note_off(&mut self, key: u8) {
+        if let Some(pad) = pad_of(key) {
+            let own = self.own_key(pad);
+            self.pad_note_off(pad, own);
+        }
+    }
+
+    /// The key that plays pad `pad` at its own pitch.
+    fn own_key(&self, pad: usize) -> u8 {
+        self.samplers[pad]
+            .as_ref()
+            .map_or_else(|| key_of(pad), |p| p.key)
+    }
+
+    /// Plays pad `pad`'s own instrument at `key`, as a note on the pad's subtrack does: a Quick
+    /// Sampler takes the key (pitched, or a slice); a synthesized drum is tuned by the distance
+    /// from the pad's key.
+    pub fn pad_note_on(&mut self, pad: usize, key: u8, velocity: u8) {
+        let Some(&s) = self.pads.get(pad) else {
             return;
         };
-        let s = self.pads[pad];
-        if s.kind == PadKind::Empty
-            || (s.kind == PadKind::Sample
-                && self.samples[pad]
-                    .as_ref()
-                    .is_none_or(|d| d.frames.is_empty()))
-        {
+        let playable = match s.kind {
+            PadKind::Empty => false,
+            PadKind::Sample => self.samplers[pad].is_some(),
+            _ => true,
+        };
+        if !playable {
             return;
         }
-        // Choke: the sounding drums of this pad's group are cut short.
-        if s.choke > 0 {
-            let cut = (-6.9078 / (0.012 * self.sr)).exp();
-            for v in self
-                .voices
-                .iter_mut()
-                .filter(|v| v.active && v.choke == s.choke)
-            {
-                v.fade_mul = cut;
-            }
+        self.choke(s.choke, pad);
+        if let Some(p) = self.samplers[pad]
+            .as_mut()
+            .filter(|_| s.kind == PadKind::Sample)
+        {
+            p.sampler.note_on(key, velocity);
+            self.live |= 1 << pad;
+            return;
         }
         let slot = self
             .voices
@@ -238,6 +264,7 @@ impl DrumMachine {
             .unwrap_or(0);
         let vel = f32::from(velocity.clamp(1, 127)) / 127.0;
         let attack_frames = s.attack_ms / 1000.0 * self.sr;
+        let semitones = s.tune + (f32::from(key) - f32::from(key_of(pad)));
         self.voices[slot] = Voice {
             active: true,
             pad: pad as u8,
@@ -245,7 +272,7 @@ impl DrumMachine {
             choke: s.choke,
             vel,
             gain: vel.powf(1.3),
-            tune_ratio: 2f32.powf(s.tune / 12.0),
+            tune_ratio: 2f32.powf(semitones.clamp(-48.0, 48.0) / 12.0),
             decay: s.decay,
             tone: s.tone,
             attack: if attack_frames >= 1.0 { 0.0 } else { 1.0 },
@@ -254,22 +281,47 @@ impl DrumMachine {
         };
     }
 
-    /// The key coming up lets go of a Gate pad; the others play on.
-    pub fn note_off(&mut self, key: u8) {
-        let Some(pad) = pad_of(key) else {
-            return;
-        };
-        let s = &self.pads[pad];
-        if !s.gate {
+    /// The key of a note on a pad's subtrack coming up.
+    pub fn pad_note_off(&mut self, pad: usize, key: u8) {
+        if let Some(Some(p)) = self.samplers.get_mut(pad) {
+            p.sampler.note_off(key);
+        }
+    }
+
+    /// The pads of choke group `group` are cut short (pad `by` started).
+    fn choke(&mut self, group: u8, by: usize) {
+        if group == 0 {
             return;
         }
-        let fall = (-6.9078 / (s.release_ms / 1000.0 * self.sr).max(1.0)).exp();
+        let cut = (-6.9078 / (CHOKE_SECONDS * self.sr)).exp();
         for v in self
             .voices
             .iter_mut()
-            .filter(|v| v.active && usize::from(v.pad) == pad)
+            .filter(|v| v.active && v.choke == group)
         {
-            v.fade_mul = v.fade_mul.min(fall);
+            v.fade_mul = cut;
+        }
+        for (i, p) in self.samplers.iter_mut().enumerate() {
+            if let Some(p) = p.as_mut().filter(|_| self.pads[i].choke == group) {
+                // A pad that chokes its own group cuts its ringing hit too.
+                if self.live & (1 << i) != 0 || i == by {
+                    p.sampler.choke(CHOKE_SECONDS);
+                }
+            }
+        }
+    }
+
+    /// A MIDI controller (the pitch bend is 128) for every Quick Sampler of the kit.
+    pub fn controller(&mut self, number: u8, value: u16) {
+        for p in self.samplers.iter_mut().flatten() {
+            p.sampler.controller(number, value);
+        }
+    }
+
+    /// A MIDI controller for pad `pad`'s Quick Sampler alone.
+    pub fn pad_controller(&mut self, pad: usize, number: u8, value: u16) {
+        if let Some(Some(p)) = self.samplers.get_mut(pad) {
+            p.sampler.controller(number, value);
         }
     }
 
@@ -278,6 +330,9 @@ impl DrumMachine {
         let cut = (-6.9078 / (0.02 * self.sr)).exp();
         for v in self.voices.iter_mut().filter(|v| v.active) {
             v.fade_mul = cut;
+        }
+        for p in self.samplers.iter_mut().flatten() {
+            p.sampler.choke(0.02);
         }
     }
 
@@ -292,10 +347,9 @@ impl DrumMachine {
         (x as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
 
-    /// One frame of the voices, summed into their pads.
+    /// One frame of the synthesized voices, summed into their pads.
     fn render_voices(&mut self) {
-        self.frame = [[0.0; 2]; PADS];
-        let tail = (TAIL_SECONDS * self.sr) as u32;
+        let tail = (FILTER_TAIL * self.sr) as u32 + 1;
         for i in 0..VOICES {
             if !self.voices[i].active {
                 continue;
@@ -303,146 +357,99 @@ impl DrumMachine {
             let noise = self.white();
             let mut v = self.voices[i];
             let pad = usize::from(v.pad);
-            let (l, r) = if v.kind == PadKind::Sample {
-                self.sample_voice(&mut v)
-            } else {
-                let s = synth::next(&mut v, noise, self.sr);
-                (s, s)
-            };
+            let s = synth::next(&mut v, noise, self.sr);
             v.fade *= v.fade_mul;
             v.attack = (v.attack + v.attack_step).min(1.0);
-            let g = v.fade * v.attack * v.gain;
-            self.frame[pad][0] += l * g;
-            self.frame[pad][1] += r * g;
-            self.strips[pad].tail = tail;
+            let x = s * v.fade * v.attack * v.gain;
             v.n = v.n.saturating_add(1);
-            if v.fade < 1e-3 || !(l * g).is_finite() {
+            if v.fade < 1e-3 || !x.is_finite() {
                 v.active = false;
+            } else {
+                self.frame[pad][0] += x;
+                self.frame[pad][1] += x;
+                self.tails[pad] = tail;
             }
             self.voices[i] = v;
         }
     }
 
-    /// One frame of the machine, `(left, right)`. Does not allocate.
-    pub fn render(&mut self) -> (f32, f32) {
-        self.render_voices();
-        self.sends.clear();
-        let solo = self.pads.iter().any(|p| p.solo);
-        let (mut l, mut r) = (0.0f32, 0.0f32);
-        for (i, strip) in self.strips.iter_mut().enumerate() {
-            if strip.tail == 0 {
+    /// The synth pads' filters.
+    fn filter_pads(&mut self) {
+        for i in 0..PADS {
+            if self.tails[i] == 0 {
                 continue;
             }
-            strip.tail -= 1;
-            let s = &self.pads[i];
-            let (a, b) = strip.process(s, self.frame[i][0], self.frame[i][1]);
-            let (a, b) = self.align.delay(i, a, b);
-            if s.mute || (solo && !s.solo) || !(a.is_finite() && b.is_finite()) {
-                continue;
+            self.tails[i] -= 1;
+            self.sounding |= 1 << i;
+            if let Some(mode) = self.pads[i].filter {
+                let [l, r] = self.frame[i];
+                self.frame[i] = [
+                    self.filters[i][0].process(l, &self.coeffs[i], mode),
+                    self.filters[i][1].process(r, &self.coeffs[i], mode),
+                ];
             }
-            l += a;
-            r += b;
-            self.sends.add(s, a, b);
-            self.levels.hear(i, a, b);
         }
-        self.align.advance();
-        self.levels.advance();
+    }
+
+    /// The Quick Samplers that sound.
+    fn render_samplers(&mut self) {
+        let mut left = self.live;
+        while left != 0 {
+            let i = left.trailing_zeros() as usize;
+            left &= left - 1;
+            let Some(p) = self.samplers[i].as_mut() else {
+                self.live &= !(1 << i);
+                continue;
+            };
+            let (l, r) = p.sampler.render();
+            if l.is_finite() && r.is_finite() {
+                self.frame[i][0] += l;
+                self.frame[i][1] += r;
+            }
+            self.sounding |= 1 << i;
+            if p.sampler.active_voices() == 0 {
+                self.live &= !(1 << i);
+            }
+        }
+    }
+
+    /// One frame of the machine. Returns `(left, right)` of the pads that have no strip of
+    /// their own; [`DrumMachine::channel_frames`] gives the others. Does not allocate.
+    pub fn render(&mut self) -> (f32, f32) {
+        self.frame = [[0.0; 2]; PADS];
+        self.sounding = 0;
+        self.render_voices();
+        self.filter_pads();
+        self.render_samplers();
+        let (mut l, mut r) = (0.0f32, 0.0f32);
+        for (i, frame) in self.frame.iter().enumerate() {
+            if self.channels[i] == NO_CHANNEL {
+                l += frame[0];
+                r += frame[1];
+            }
+        }
         (
-            if l.is_finite() {
-                l.clamp(-4.0, 4.0)
-            } else {
-                0.0
-            },
-            if r.is_finite() {
-                r.clamp(-4.0, 4.0)
-            } else {
-                0.0
-            },
+            (l * OUTPUT_GAIN).clamp(-4.0, 4.0),
+            (r * OUTPUT_GAIN).clamp(-4.0, 4.0),
         )
     }
 
-    /// The next frame of a sample voice; sets `v.active` false when the part is over.
-    fn sample_voice(&self, v: &mut Voice) -> (f32, f32) {
-        let pad = usize::from(v.pad);
-        let Some(sample) = self.samples[pad].as_ref() else {
-            v.active = false;
-            return (0.0, 0.0);
-        };
-        let s = &self.pads[pad];
-        let frames = &sample.frames;
-        let len = frames.len() as f64;
-        let from = (len * f64::from(s.start)).floor();
-        let to = (len * f64::from(s.end)).ceil().min(len);
-        let part = (to - from).max(0.0);
-        let rate = f64::from(sample.sample_rate.max(1)) / f64::from(self.sr);
-        let step = (f64::from(v.tune_ratio) * rate).clamp(1e-4, 64.0);
-        // The loop, counted like `v.pos` (from the end of the part when it plays backwards).
-        let lap = (s.looped && s.gate)
-            .then(|| {
-                let a = (len * f64::from(s.loop_start)).floor() - from;
-                let b = (len * f64::from(s.loop_end)).ceil().min(len) - from;
-                let (a, b) = if s.reverse {
-                    (part - b, part - a)
-                } else {
-                    (a, b)
-                };
-                (a.clamp(0.0, part), b.clamp(0.0, part))
-            })
-            .filter(|(a, b)| b - a >= 2.0);
-        // The part of it that plays, and a short fade at its end.
-        let limit = (part * f64::from(v.decay.min(1.0))).max(2.0).min(part);
-        let fade_len = (0.005 * f64::from(sample.sample_rate)).max(1.0);
-        if lap.is_none() && v.pos >= limit {
-            v.active = false;
-            return (0.0, 0.0);
-        }
-        let i = v.pos.floor() as i64;
-        let f = (v.pos - i as f64) as f32;
-        let at = |j: i64| -> [f32; 2] {
-            // Past the loop's end comes its start again.
-            let j = match lap {
-                Some((a, b)) if j as f64 >= b => a as i64 + (j - b as i64) % (b - a) as i64,
-                _ => j,
-            };
-            if j < 0 || j as f64 >= part {
-                return [0.0, 0.0];
+    /// What the pads with a strip made in the last frame: `(strip, left, right)`.
+    pub fn channel_frames(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
+        let mut left = self.sounding;
+        std::iter::from_fn(move || {
+            while left != 0 {
+                let i = left.trailing_zeros() as usize;
+                left &= left - 1;
+                let channel = self.channels[i];
+                if channel != NO_CHANNEL {
+                    let [l, r] = self.frame[i];
+                    let out = |x: f32| (x * OUTPUT_GAIN).clamp(-4.0, 4.0);
+                    return Some((channel, out(l), out(r)));
+                }
             }
-            let k = if s.reverse {
-                to as i64 - 1 - j
-            } else {
-                from as i64 + j
-            };
-            usize::try_from(k)
-                .ok()
-                .and_then(|k| frames.get(k))
-                .copied()
-                .unwrap_or([0.0, 0.0])
-        };
-        let p = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-        let cubic = |c: usize| {
-            let (a, b, cc, d) = (p[0][c], p[1][c], p[2][c], p[3][c]);
-            b + 0.5
-                * f
-                * (cc - a + f * (2.0 * a - 5.0 * b + 4.0 * cc - d + f * (3.0 * (b - cc) + d - a)))
-        };
-        let (mut l, mut r) = (cubic(0), cubic(1));
-        let tail = match lap {
-            Some(_) => 1.0,
-            None => (((limit - v.pos) / fade_len) as f32).clamp(0.0, 1.0),
-        };
-        v.pos += step;
-        if let Some((a, b)) = lap {
-            if v.pos >= b {
-                v.pos = a + (v.pos - b) % (b - a);
-            }
-        }
-        // Tone is a low pass for a sample: fully open at 1.
-        if v.tone < 0.999 {
-            let k = corner(200.0 * 100f32.powf(v.tone), self.sr);
-            l = v.f1.low(l, k);
-            r = v.f2.low(r, k);
-        }
-        (l * tail, r * tail)
+            None
+        })
     }
 }
 
@@ -450,7 +457,4 @@ impl DrumMachine {
 mod tests;
 
 #[cfg(test)]
-mod tests_strip;
-
-#[cfg(test)]
-mod tests_loop;
+mod tests_quick;

@@ -35,6 +35,9 @@ const MAX_VOICES: usize = 48;
 const AUTO_BLOCK: u32 = 32;
 
 mod auto_play;
+mod drum_pads;
+#[cfg(test)]
+mod drum_pads_tests;
 mod expression;
 #[cfg(test)]
 mod expression_tests;
@@ -546,14 +549,20 @@ pub enum Command {
         track: u16,
         mics: crate::drumkit::MicSettings,
     },
-    /// Changes one insert effect of a pad's channel strip in the Drum Machine on `track` while
-    /// it plays (no allocation). Ignored when the track has no such pad or effect.
-    SetPadFx {
+    /// New dials and settings for the Quick Sampler of pad `pad` of the Drum Machine on `track`
+    /// (no allocation).
+    SetPadSampler {
         track: u16,
         pad: u8,
-        slot: u8,
-        params: [f32; crate::fx::MAX_FX_PARAMS],
-        bypass: bool,
+        params: [f32; crate::sampler::PARAMS],
+        settings: crate::sampler::SamplerSettings,
+    },
+    /// The tracks that play the pads of the Drum Machine on `track`
+    /// ([`NO_CHANNEL`](crate::drum_machine::NO_CHANNEL): none). Their notes go to the pad, and
+    /// the pad's sound goes into their strip.
+    SetDrumChannels {
+        track: u16,
+        channels: [u16; crate::drum_machine::PADS],
     },
     /// Changes the filter, envelope, LFOs and modulation matrix of the Sampler on `track` while
     /// it plays (no allocation). Ignored when the track's instrument is not a Sampler.
@@ -1053,6 +1062,7 @@ pub struct EngineCore {
     sf_tracks: Vec<u16>,
     /// The SoundFont notes sounding now (a fixed table: nothing is allocated per note).
     sf_notes: [SfNote; MAX_SF_NOTES],
+    pad_routes: drum_pads::PadRoutes,
     /// Effects per strip (an empty box for none), sends and bus inputs.
     chains: Vec<Option<Box<Chain>>>,
     /// The effects of the master bus.
@@ -1241,6 +1251,7 @@ impl EngineCore {
             sf: (0..MAX_TRACKS).map(|_| None).collect(),
             sf_tracks: Vec::with_capacity(MAX_TRACKS),
             sf_notes: [SfNote::default(); MAX_SF_NOTES],
+            pad_routes: drum_pads::PadRoutes::new(),
             chains: (0..MAX_TRACKS).map(|_| None).collect(),
             master_chain: None,
             pdc: (0..MAX_TRACKS).map(|_| None).collect(),
@@ -2108,20 +2119,15 @@ impl EngineCore {
                         self.sf_tracks.retain(|&x| x as usize != t);
                         if self.sf[t].is_some() {
                             self.sf_tracks.push(track);
+                            self.restore_drum_channels(track);
                         }
                     } else if let Some(p) = player {
                         let _ = self.trash.push(Garbage::SoundFont(p));
                     }
                 }
-                Command::SetDrumPad {
-                    track,
-                    pad,
-                    settings,
-                } => {
-                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
-                        player.set_drum_pad(usize::from(pad), settings);
-                    }
-                }
+                command @ (Command::SetDrumPad { .. }
+                | Command::SetPadSampler { .. }
+                | Command::SetDrumChannels { .. }) => self.drum_command(command),
                 Command::SetDeepwaterParam {
                     track,
                     index,
@@ -2157,17 +2163,6 @@ impl EngineCore {
                 Command::SetKitMics { track, mics } => {
                     if let Some(Some(player)) = self.sf.get_mut(track as usize) {
                         player.set_kit_mics(mics);
-                    }
-                }
-                Command::SetPadFx {
-                    track,
-                    pad,
-                    slot,
-                    params,
-                    bypass,
-                } => {
-                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
-                        player.set_pad_fx(usize::from(pad), usize::from(slot), params, bypass);
                     }
                 }
                 Command::SetSamplerSettings { track, settings } => {
@@ -2354,7 +2349,7 @@ impl EngineCore {
             return 0;
         }
         let sf_track = n.track.min(MAX_TRACKS as u16 - 1);
-        if self.sf.get(sf_track as usize).is_some_and(Option::is_some) {
+        if self.has_instrument(sf_track) {
             self.sf_note_on(sf_track, n.pitch, n.vel, n.end_beat, false);
             return 0;
         }
@@ -2450,7 +2445,7 @@ impl EngineCore {
             return;
         }
         let sf_track = track.min(MAX_TRACKS as u16 - 1);
-        if self.sf.get(sf_track as usize).is_some_and(Option::is_some) {
+        if self.has_instrument(sf_track) {
             self.sf_note_on(sf_track, pitch, vel, f64::MAX, true);
             return;
         }
@@ -2499,13 +2494,7 @@ impl EngineCore {
             return;
         };
         let chan = self.take_note_channel(track, pitch);
-        if let Some(Some(player)) = self.sf.get_mut(track as usize) {
-            if chan == 0 {
-                player.note_on(pitch, vel);
-            } else {
-                player.note_on_member(pitch, vel, chan, self.expression.of(track, chan));
-            }
-        }
+        self.player_note_on(track, pitch, vel, chan);
         self.sf_notes[slot] = SfNote {
             active: true,
             track,
@@ -2521,7 +2510,11 @@ impl EngineCore {
     /// Ends the SoundFont notes that are due: a timeline note at its end beat (or when the
     /// transport stops), a live note on its `NoteOff` (or after the safety time).
     fn sf_release_due(&mut self) {
-        for n in self.sf_notes.iter_mut().filter(|n| n.active) {
+        for i in 0..self.sf_notes.len() {
+            let n = &mut self.sf_notes[i];
+            if !n.active {
+                continue;
+            }
             let due = if n.live {
                 n.live_left = n.live_left.saturating_sub(1);
                 n.live_left == 0 || n.released
@@ -2530,9 +2523,8 @@ impl EngineCore {
             };
             if due {
                 n.active = false;
-                if let Some(Some(player)) = self.sf.get_mut(n.track as usize) {
-                    player.note_off_member(n.pitch, n.chan);
-                }
+                let (track, pitch, chan) = (n.track, n.pitch, n.chan);
+                self.player_note_off(track, pitch, chan);
             }
         }
     }
@@ -2572,8 +2564,8 @@ impl EngineCore {
                     self.dirty.push(t as u16);
                 }
             }
-            // A Drum Machine's pads send to the buses from their own strips. Buses above the
-            // highest one a strip uses are never read (or cleared).
+            // A hosted instrument's further outputs go to buses. Buses above the highest one a
+            // strip uses are never read (or cleared).
             for (bus, l, r) in player.pad_sends() {
                 let mut x = if audible {
                     (finite_or_zero(l), finite_or_zero(r))
@@ -2589,6 +2581,7 @@ impl EngineCore {
                     self.bus_r[bus - 1] += f64::from(x.1);
                 }
             }
+            self.add_pad_frames(t);
         }
     }
 
@@ -3575,8 +3568,7 @@ mod tests {
         assert!(heard > 5.0, "the kick sounds: {heard}");
         assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
         // A pad changes kind while it plays; a track with no drum machine ignores the command.
-        let mut pad = PadKind::Clap.settings();
-        pad.level_db = -3.0;
+        let pad = PadKind::Clap.settings();
         assert!(tx
             .push(Command::SetDrumPad {
                 track: 0,
@@ -3645,73 +3637,6 @@ mod tests {
             buf.iter().all(|x| x.abs() < 1e-4),
             "every mic down is silence"
         );
-    }
-
-    #[test]
-    fn a_drum_pad_sends_from_its_own_strip_to_an_aux_and_its_inserts_take_new_settings() {
-        use crate::drum_machine::{default_kit, DrumMachine, PadSend};
-        use crate::fx::{Chain, Fx, FxKind};
-        let play = |send: f32, track_muted: bool| {
-            let (mut e, mut tx, mut s) = rig();
-            let mut kit = default_kit();
-            kit[0].sends[0] = PadSend {
-                bus: 2,
-                level: send,
-            };
-            let mut machine = DrumMachine::new(kit, std::array::from_fn(|_| None), 48_000.0);
-            machine.set_chain(
-                0,
-                Some(Box::new(Chain::new(vec![Fx::new(
-                    FxKind::ChannelEq,
-                    FxKind::ChannelEq.defaults(),
-                    false,
-                    48_000.0,
-                )]))),
-            );
-            let mut mixes = vec![TrackMix::default(), TrackMix::default()];
-            mixes[0].mute = track_muted;
-            let song = Song::new(vec![], mixes);
-            assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
-            assert!(tx
-                .push(Command::SetTrackSoundFont {
-                    track: 0,
-                    player: Some(Box::new(SfPlayer::drum_machine(machine))),
-                })
-                .is_ok());
-            let aux = Route {
-                bus_in: 2,
-                ..Route::default()
-            };
-            assert!(tx
-                .push(Command::SetRoute {
-                    track: 1,
-                    route: aux
-                })
-                .is_ok());
-            assert!(tx
-                .push(Command::SetPadFx {
-                    track: 0,
-                    pad: 0,
-                    slot: 0,
-                    params: FxKind::ChannelEq.defaults(),
-                    bypass: true,
-                })
-                .is_ok());
-            assert!(tx
-                .push(Command::NoteOn {
-                    pitch: 36,
-                    vel: 127,
-                    track: 0
-                })
-                .is_ok());
-            let mut buf = vec![0.0f32; 4_800 * 2];
-            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
-            let (l, r) = s.read().track_peaks(1);
-            l.max(r)
-        };
-        assert!(play(0.7, false) > 0.05, "the aux hears the pad");
-        assert!(play(0.0, false) < 1e-6, "nothing without the send");
-        assert!(play(0.7, true) < 1e-6, "a muted track sends nothing");
     }
 
     #[test]

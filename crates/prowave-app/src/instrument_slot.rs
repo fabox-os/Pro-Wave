@@ -20,6 +20,8 @@ pub enum Instrument {
     ElectricPiano,
     Deepwater,
     DrumMachine,
+    /// A pad of the Drum Machine above: the track of its stack (see `drum_tracks.rs`).
+    Pad,
     /// The synthesized acoustic kits.
     DrumKit,
     Sampler,
@@ -53,6 +55,7 @@ impl Instrument {
             Self::Hosted(plugin) => hosted_plugins::name(plugin),
             Self::Installed(info) => &info.name,
             Self::Window => tr("Open Instrument Window"),
+            Self::Pad => tr("Drum Pad"),
         }
     }
 }
@@ -78,6 +81,8 @@ pub fn current(t: &Track) -> Instrument {
         Instrument::SoundFont
     } else if let Some(synth) = &t.synth {
         Instrument::Plugin(synth.kind)
+    } else if t.pad.is_some() {
+        Instrument::Pad
     } else if t.no_instrument {
         Instrument::None
     } else {
@@ -174,7 +179,7 @@ fn plugin_lines(current: Instrument, installed: &[PluginInfo]) -> Vec<Item<Instr
 pub fn has_window(instrument: Instrument) -> bool {
     matches!(
         instrument,
-        Instrument::Plugin(_) | Instrument::Hosted(_) | Instrument::ElectricPiano
+        Instrument::Plugin(_) | Instrument::Hosted(_) | Instrument::ElectricPiano | Instrument::Pad
     )
 }
 
@@ -212,6 +217,7 @@ pub fn pick(t: &mut Track, pick: Instrument) {
         | Instrument::Synth
         | Instrument::SoundFont
         | Instrument::Hosted(_)
+        | Instrument::Pad
         | Instrument::Window => {}
     }
 }

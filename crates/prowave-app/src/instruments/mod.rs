@@ -13,9 +13,12 @@ pub mod import;
 mod kit_window;
 mod map_view;
 pub mod mapping;
+pub mod pad_docs;
 pub mod pad_quick;
 pub mod patch;
 pub mod quick;
+mod quick_slicing;
+mod quick_wave;
 mod quick_window;
 pub use quick_window::load as load_quick;
 mod record;
@@ -51,15 +54,9 @@ pub struct State {
     pub held: Option<u8>,
     /// Why the last thing asked for in a window could not be done.
     pub error: Option<String>,
-    /// The end of a drum pad's sound being dragged.
-    pub pad_trim: Option<crate::drum_pad_ui::Trim>,
-    /// The drum pad insert whose effect window is open.
-    pub pad_fx: Option<crate::drum_pad_fx::Target>,
-    /// The tracks whose Drum Machine shows its pads' strips in the Mixer.
-    pub pad_stacks: Vec<usize>,
     /// The track and pad whose Quick Sampler window is open.
     pub pad_quick: Option<(usize, usize)>,
-    pub pad_quick_view: pad_quick::View,
+    pub pad_quick_view: quick_window::View,
     /// What opens the input the Quick Sampler records, instead of the audio device.
     pub open_input: Option<Box<record::OpenInput>>,
 }

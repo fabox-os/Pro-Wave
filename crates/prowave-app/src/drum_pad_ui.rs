@@ -1,113 +1,28 @@
-//! The selected pad of the Drum Machine window: its sound (waveform and trim, one shot or gate
-//! with a loop, envelope and filter; the Quick Sampler window has the same on a larger view) and
-//! its channel strip (mute, solo, inserts and sends).
+//! The selected pad of the Drum Machine window: the envelope and filter of a synthesized drum
+//! (a sample pad has its Quick Sampler for that) and the channel strip of the pad's track.
 
-use egui::{vec2, Color32, Ui};
-use prowave_engine::drum_machine::{PadKind, PadSettings, PAD_SENDS};
+use egui::Ui;
+use prowave_engine::drum_machine::PadSettings;
 use prowave_engine::sampler::FilterMode;
-use prowave_engine::MAX_BUSES;
+use prowave_engine::{MAX_BUSES, MAX_INSERTS};
 
-use crate::drum_kit::{PadUse, MAX_PAD_INSERTS};
-use crate::drum_pad_fx;
 use crate::i18n::{tr, trf};
 use crate::instruments::common::slider;
-use crate::instruments::waveform;
 use crate::mixer::MixerView;
-use crate::model::Insert;
+use crate::model::{Insert, Project, SendSlot};
 use crate::UiState;
 
-const WAVE: egui::Vec2 = vec2(280.0, 80.0);
-/// How close, in points, the pointer has to be to take hold of the start or end.
-const REACH: f32 = 8.0;
-
-/// The start or the end of the pad's sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trim {
-    Start,
-    End,
-}
-
-/// The waveform of a sample pad with its start and end.
-pub fn sample(ui: &mut Ui, s: &mut UiState, pad: &mut PadUse) {
-    let Some(path) = pad.sample.clone() else {
-        return;
-    };
-    let wave = match s.instruments.waves.get(ui.ctx(), &path) {
-        None => {
-            ui.add_sized(WAVE, egui::Spinner::new());
-            return;
-        }
-        Some(Err(e)) => {
-            ui.colored_label(
-                Color32::from_rgb(0xe0, 0x70, 0x60),
-                trf("Cannot load: {}", &[&e]),
-            );
-            return;
-        }
-        Some(Ok(wave)) => wave,
-    };
-    let len = wave.frames().max(1);
-    let st = &mut pad.settings;
-    let frame = |f: f32| (f.clamp(0.0, 1.0) * len as f32) as u32;
-    let (start, end) = (frame(st.start), frame(st.end).max(1));
-    let (response, axis) = waveform::draw(ui, &wave, WAVE, start, end);
-    if let Some(pos) = response.interact_pointer_pos() {
-        if response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-            let (a, b) = ((pos.x - axis.x(start)).abs(), (pos.x - axis.x(end)).abs());
-            s.instruments.pad_trim = if a <= b && a <= REACH {
-                Some(Trim::Start)
-            } else if b <= REACH {
-                Some(Trim::End)
-            } else {
-                None
-            };
-        }
-        if response.dragged() {
-            let at = axis.frame(pos.x) as f32 / len as f32;
-            match s.instruments.pad_trim {
-                Some(Trim::Start) => st.start = at.min(st.end - 0.01).max(0.0),
-                Some(Trim::End) => st.end = at.max(st.start + 0.01).min(1.0),
-                None => {}
-            }
-        }
-    }
-    if !ui.input(|i| i.pointer.primary_down()) {
-        s.instruments.pad_trim = None;
-    }
-    let trim = Color32::from_rgb(0x70, 0xd0, 0x80);
-    waveform::handle(ui, &axis, start, trim);
-    waveform::handle(ui, &axis, end, trim);
-}
-
-/// The pad's playback: how it is triggered, its envelope and its filter.
-pub fn playback(ui: &mut Ui, st: &mut PadSettings) {
-    egui::Grid::new("drum_pad_playback")
+/// The attack and filter of a synthesized drum.
+pub fn voice(ui: &mut Ui, st: &mut PadSettings) {
+    egui::Grid::new("drum_pad_voice")
         .num_columns(2)
         .spacing([10.0, 4.0])
         .show(ui, |ui| {
-            if st.kind == PadKind::Sample {
-                ui.label(tr("Playback"));
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut st.gate, false, tr("One Shot"));
-                    ui.selectable_value(&mut st.gate, true, tr("Gate"));
-                    ui.checkbox(&mut st.reverse, tr("Reverse"));
-                    ui.add_enabled(st.gate, egui::Checkbox::new(&mut st.looped, tr("Loop")));
-                });
-                ui.end_row();
-            }
             slider(
                 ui,
                 tr("Attack"),
                 &mut st.attack_ms,
                 0.0..=2000.0,
-                " ms",
-                false,
-            );
-            slider(
-                ui,
-                tr("Release"),
-                &mut st.release_ms,
-                0.0..=5000.0,
                 " ms",
                 false,
             );
@@ -135,23 +50,59 @@ pub fn playback(ui: &mut Ui, st: &mut PadSettings) {
         });
 }
 
-/// The pad's channel strip.
-pub fn strip(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, pad: &mut PadUse) {
-    let st = &mut pad.settings;
-    ui.horizontal(|ui| {
-        ui.toggle_value(&mut st.mute, tr("Mute"));
-        ui.toggle_value(&mut st.solo, tr("Solo"));
-    });
-    ui.strong(tr("Audio FX"));
-    inserts(ui, s, ti, index, &mut pad.inserts);
-    ui.strong(tr("Sends"));
+/// The channel strip of the track of pad `pad` of the Drum Machine on track `ti`: the same
+/// strip the Mixer shows, so what is set here is set there.
+pub fn strip(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, pad: usize) {
+    let Some(track) = p.pad_track(ti, pad) else {
+        ui.weak(tr("A pad with a sound has a channel strip"));
+        return;
+    };
+    let mut buses = Vec::new();
+    {
+        let Some(t) = p.tracks.get_mut(track) else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut t.mute, tr("Mute"));
+            ui.toggle_value(&mut t.solo, tr("Solo"));
+        });
+        egui::Grid::new("drum_pad_strip")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(tr("Level"));
+                ui.add(egui::Slider::new(&mut t.volume_db, -60.0..=6.0).suffix(" dB"));
+                ui.end_row();
+                ui.label(tr("Pan"));
+                ui.add(
+                    egui::Slider::new(&mut t.pan, -1.0..=1.0)
+                        .custom_formatter(|v, _| format!("{:+.0}", v * 100.0)),
+                );
+                ui.end_row();
+            });
+        ui.strong(tr("Audio FX"));
+        inserts(ui, s, track, &mut t.inserts);
+        ui.strong(tr("Sends"));
+        sends(ui, &mut t.sends, &mut buses);
+    }
+    // A bus a pad newly sends to gets an Aux strip to play it.
+    for bus in buses {
+        p.add_aux_for_bus(bus);
+    }
+}
+
+/// The strip's sends and an empty one to add another. Buses newly sent to go into `picked`.
+fn sends(ui: &mut Ui, sends: &mut Vec<SendSlot>, picked: &mut Vec<u16>) {
     egui::Grid::new("drum_pad_sends")
         .num_columns(2)
         .spacing([10.0, 4.0])
         .show(ui, |ui| {
-            for send in st.sends.iter_mut().take(PAD_SENDS) {
+            let rows = (sends.len() + 1).min(prowave_engine::MAX_SENDS);
+            for row in 0..rows {
+                let now = sends.get(row).and_then(|s| s.bus).unwrap_or(0);
+                let mut bus = now;
                 ui.add(
-                    egui::DragValue::new(&mut send.bus)
+                    egui::DragValue::new(&mut bus)
                         .speed(0.1)
                         .range(0..=MAX_BUSES as u16)
                         .custom_formatter(|v, _| {
@@ -162,12 +113,29 @@ pub fn strip(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, pad: &mut Pa
                             }
                         }),
                 );
-                let on = send.bus != 0;
-                ui.add_enabled(
-                    on,
-                    egui::Slider::new(&mut send.level, 0.0..=1.0)
-                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-                );
+                if bus != now {
+                    if row == sends.len() {
+                        sends.push(SendSlot {
+                            bus: None,
+                            level: 0.5,
+                            pre: false,
+                            tap: Default::default(),
+                        });
+                    }
+                    sends[row].bus = (bus > 0).then_some(bus);
+                    picked.extend(sends[row].bus);
+                }
+                match sends.get_mut(row).filter(|s| s.bus.is_some()) {
+                    Some(send) => {
+                        ui.add(
+                            egui::Slider::new(&mut send.level, 0.0..=1.0)
+                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                        );
+                    }
+                    None => {
+                        ui.label("");
+                    }
+                }
                 ui.end_row();
             }
         });
@@ -175,7 +143,7 @@ pub fn strip(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, pad: &mut Pa
 
 /// The strip's effects: each with its power switch, its name (which opens its window) and a
 /// remove button, and a button that opens the plug-in menu to add one.
-fn inserts(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, inserts: &mut Vec<Insert>) {
+fn inserts(ui: &mut Ui, s: &mut UiState, track: usize, inserts: &mut Vec<Insert>) {
     let mut remove = None;
     for (slot, insert) in inserts.iter_mut().enumerate() {
         ui.horizontal(|ui| {
@@ -183,14 +151,7 @@ fn inserts(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, inserts: &mut 
             ui.checkbox(&mut on, "");
             insert.bypass = !on;
             if ui.button(insert.label()).clicked() {
-                drum_pad_fx::open(
-                    s,
-                    drum_pad_fx::Target {
-                        track: ti,
-                        pad: index,
-                        slot,
-                    },
-                );
+                s.mixer.fx_window = Some((track, slot));
             }
             if ui.small_button("✕").clicked() {
                 remove = Some(slot);
@@ -199,19 +160,22 @@ fn inserts(ui: &mut Ui, s: &mut UiState, ti: usize, index: usize, inserts: &mut 
     }
     if let Some(slot) = remove {
         inserts.remove(slot);
-        s.instruments.pad_fx = None;
+        if s.mixer.fx_window.is_some_and(|(t, _)| t == track) {
+            s.mixer.fx_window = None;
+        }
     }
-    if inserts.len() < MAX_PAD_INSERTS {
+    if inserts.len() < MAX_INSERTS {
         let add = ui.button(tr("Add Effect"));
         if let Some(insert) = pick_effect(&add, &mut s.mixer) {
             inserts.push(insert);
+            s.mixer.fx_window = Some((track, inserts.len() - 1));
         }
     }
 }
 
 /// The plug-in menu of an empty effect slot, opened by a click on `response`: the same as a
 /// track's (every effect, LADSPA and hosted plug-ins). Returns the effect picked.
-pub fn pick_effect(response: &egui::Response, mixer: &mut MixerView) -> Option<Insert> {
+fn pick_effect(response: &egui::Response, mixer: &mut MixerView) -> Option<Insert> {
     let recent = mixer.recent_picks.clone();
     let choice =
         crate::native_popup::menu(response, || crate::plugin_picker::items(&recent, false))?;

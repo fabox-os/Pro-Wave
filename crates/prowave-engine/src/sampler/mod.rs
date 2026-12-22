@@ -140,6 +140,8 @@ pub struct Sampler {
     /// The last value of each controller, for zones switched by one.
     controllers: [u8; 128],
     rng: u32,
+    /// Semitones added to the notes that start from now on.
+    transpose: f64,
 }
 
 impl Sampler {
@@ -166,6 +168,7 @@ impl Sampler {
             pedal: false,
             controllers: [0; 128],
             rng: 0x2545_f491,
+            transpose: 0.0,
         };
         s.set_params(params);
         s
@@ -181,6 +184,26 @@ impl Sampler {
     /// move while notes ring.
     pub fn set_settings(&mut self, settings: SamplerSettings) {
         self.settings = settings.clamped();
+    }
+
+    /// Tunes the notes that start from now on by `semitones` (-48 to 48).
+    pub fn set_transpose(&mut self, semitones: f32) {
+        self.transpose = if semitones.is_finite() {
+            f64::from(semitones.clamp(-48.0, 48.0))
+        } else {
+            0.0
+        };
+    }
+
+    /// Cuts the sounding notes short with a fade of about `seconds` (a choke).
+    pub fn choke(&mut self, seconds: f32) {
+        let fast = fall(seconds, self.sr);
+        for v in self.voices.iter_mut().filter(|v| v.active) {
+            v.stage = Phase::Release;
+            v.release_mul = fast;
+            v.looping = false;
+            v.held_by_pedal = false;
+        }
     }
 
     /// The settings in use.
@@ -294,7 +317,7 @@ impl Sampler {
         } else {
             0.0
         };
-        let tune = keys + cents / 100.0;
+        let tune = keys + cents / 100.0 + self.transpose;
         let rate = f64::from(zone.sample.sample_rate.max(1)) / f64::from(sr);
         let step = (2f64.powf(tune / 12.0) * rate).clamp(1e-4, 64.0);
         let v = (f32::from(vel) / 127.0).powf(1.6);

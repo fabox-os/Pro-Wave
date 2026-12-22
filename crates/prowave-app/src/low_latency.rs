@@ -176,7 +176,7 @@ pub fn plan(p: &Project, sample_rate: f32) -> Plan {
             &t.inserts,
             sample_rate,
             limit,
-            crate::pdc::instrument_latency(t, sample_rate),
+            crate::pdc::instrument_latency(t),
             &mut plan.tracks[i],
         );
         let route = &routes[i];
@@ -186,7 +186,7 @@ pub fn plan(p: &Project, sample_rate: f32) -> Plan {
             // Follow the chain of Aux strips this bus leads through.
             let (mut bus, mut used, mut seen) = (first, used, Vec::new());
             while bus > 0 {
-                let Some(j) = routes.iter().position(|r| r.bus_in == bus) else {
+                let Some(j) = routes.iter().position(|r| r.bus_in.max(r.input_bus) == bus) else {
                     break;
                 };
                 if seen.contains(&j) {

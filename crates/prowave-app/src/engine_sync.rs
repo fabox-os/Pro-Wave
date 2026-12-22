@@ -35,10 +35,12 @@ struct Mix {
     pan: f32,
 }
 
+mod drums;
 mod forget;
 mod hosted;
 mod kit;
 
+use drums::DrumJob;
 use forget::Playing;
 
 /// The delay compensation a track was last given: (before, after) and its send delays.
@@ -70,6 +72,8 @@ pub struct EngineSync {
     drum_kits: Vec<Option<DrumsUse>>,
     /// Drum machines being built off the UI thread, by track.
     drum_jobs: std::collections::HashMap<usize, DrumJob>,
+    /// The tracks each Drum Machine's pads play into, as last sent, by track.
+    drum_channels: Vec<[u16; prowave_engine::drum_machine::PADS]>,
     /// The Sampler each track was last given, by track (`None`: none).
     samplers: Vec<Option<SamplerUse>>,
     /// Samplers being loaded off the UI thread, by track.
@@ -131,18 +135,6 @@ fn ir_key(insert: &Insert) -> Vec<u32> {
 
 /// The key of the master bus in the Space Designer jobs (no track has this number).
 const MASTER_KEY: usize = usize::MAX;
-
-/// A Drum Machine being built on a background thread.
-struct DrumJob {
-    kit: DrumsUse,
-    rx: Option<std::sync::mpsc::Receiver<BuiltDrums>>,
-}
-
-/// A built Drum Machine and the meters its pads fill.
-type BuiltDrums = (
-    prowave_engine::drum_machine::DrumMachine,
-    std::sync::Arc<prowave_engine::drum_machine::PadMeters>,
-);
 
 /// A Deepwater being built on a background thread (it reads its one-shot, if it has one).
 struct DeepwaterJob {
@@ -222,13 +214,16 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
         return Route::default();
     };
     // An audio track whose input is a bus hears it while its I button is on (as a device input
-    // is heard), through the strip that is fed from the bus.
+    // is heard), through the strip that is fed from the bus. So does a Drum Machine's track,
+    // which adds what its pads' tracks play into the bus.
+    let pads = crate::drum_tracks::is_drum_stack(t);
     let input_bus = match t.input {
+        _ if pads => t.aux_bus,
         InputSource::Bus(bus) if t.kind == TrackKind::Audio && t.monitor => bus,
         _ => 0,
     };
     let mut route = Route {
-        bus_in: p.aux_bus_of(i),
+        bus_in: if pads { 0 } else { p.aux_bus_of(i) },
         input_bus,
         output: t.output,
         ..Route::default()
@@ -771,6 +766,7 @@ impl EngineSync {
             soundfonts: Vec::new(),
             drum_kits: Vec::new(),
             drum_jobs: std::collections::HashMap::new(),
+            drum_channels: Vec::new(),
             deepwaters: Vec::new(),
             deepwater_jobs: std::collections::HashMap::new(),
             samplers: Vec::new(),
@@ -1093,6 +1089,7 @@ impl EngineSync {
                 .resize(self.externals.len().max(i + 1), false);
             self.externals[i] = external;
         }
+        self.sync_drum_channels(p);
         self.sync_strips(p);
         // Mixer moves. Until a song is accepted, its `SetSong` carries the mix instead.
         if self.layout.is_some() {
@@ -1295,112 +1292,6 @@ impl EngineSync {
                 job.next = Some((w.params, w.ir_file));
             }
             *have = *w;
-        }
-        true
-    }
-
-    /// Keeps track `i`'s Drum Machine in step with `want`: pad settings that changed move live;
-    /// a change in which pads play which sample files builds the kit again in the background
-    /// and swaps it in when it is ready (the old kit plays until then). Returns false when the
-    /// engine's queue was full.
-    fn sync_drums(&mut self, i: usize, want: &DrumsUse) -> bool {
-        if self.drum_kits.len() <= i {
-            self.drum_kits.resize(i + 1, None);
-        }
-        if let Some(sent) = self.drum_kits[i].clone() {
-            if sent.sample_pads() == want.sample_pads()
-                && sent.insert_shape() == want.insert_shape()
-                && sent
-                    .pads
-                    .iter()
-                    .map(|p| p.settings.kind)
-                    .eq(want.pads.iter().map(|p| p.settings.kind))
-            {
-                self.drum_jobs.remove(&i);
-                for (pad, (a, b)) in sent.pads.iter().zip(&want.pads).enumerate() {
-                    if a.settings != b.settings {
-                        let cmd = Command::SetDrumPad {
-                            track: i as u16,
-                            pad: pad as u8,
-                            settings: b.settings,
-                        };
-                        if !self.send(cmd) {
-                            return false;
-                        }
-                        if let Some(s) = self.drum_kits[i].as_mut() {
-                            s.pads[pad].settings = b.settings;
-                        }
-                    }
-                    for (slot, (x, y)) in a.inserts.iter().zip(&b.inserts).enumerate() {
-                        if (x.params, x.bypass) != (y.params, y.bypass) {
-                            let cmd = Command::SetPadFx {
-                                track: i as u16,
-                                pad: pad as u8,
-                                slot: slot as u8,
-                                params: y.params,
-                                bypass: y.bypass,
-                            };
-                            if !self.send(cmd) {
-                                return false;
-                            }
-                        }
-                    }
-                    if let Some(s) = self.drum_kits[i].as_mut() {
-                        s.pads[pad].inserts.clone_from(&b.inserts);
-                    }
-                }
-                return true;
-            }
-        }
-        if !self.drum_jobs.get(&i).is_some_and(|j| j.kit == *want) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let kit = want.clone();
-            let sr = self.engine.sample_rate() as f32;
-            let spawned = crate::host::Builder::new()
-                .name("drum-kit-load".into())
-                .spawn(move || {
-                    let mut machine = crate::drum_kit::build_machine(&kit, sr);
-                    let meters = std::sync::Arc::default();
-                    machine.set_meters(std::sync::Arc::clone(&meters));
-                    let _ = tx.send((machine, meters));
-                });
-            self.drum_jobs.insert(
-                i,
-                DrumJob {
-                    kit: want.clone(),
-                    rx: spawned.is_ok().then_some(rx),
-                },
-            );
-        }
-        let Some(job) = self.drum_jobs.get_mut(&i) else {
-            return true;
-        };
-        let machine = match job.rx.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
-            Some(Ok(machine)) => Some(machine),
-            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
-                self.retry = true;
-                None
-            }
-            _ => None,
-        };
-        if let Some((machine, meters)) = machine {
-            let kit = job.kit.clone();
-            let cmd = Command::SetTrackSoundFont {
-                track: i as u16,
-                player: Some(Box::new(SfPlayer::drum_machine(machine))),
-            };
-            // A rejected command drops the built kit with it; the next frame builds it again.
-            if !self.send(cmd) {
-                self.drum_jobs.remove(&i);
-                return false;
-            }
-            crate::drum_kit::set_meters(i, meters);
-            self.drum_kits[i] = Some(kit);
-            if self.soundfonts.len() <= i {
-                self.soundfonts.resize(i + 1, None);
-            }
-            self.soundfonts[i] = None;
-            self.drum_jobs.remove(&i);
         }
         true
     }
@@ -1884,6 +1775,7 @@ mod tests {
             hosted_instrument: 0,
             hosted_outputs: Vec::new(),
             summing_stack: false,
+            pad: None,
             smart: None,
             midi_channel: 1,
             stereo_width: None,

@@ -14,8 +14,8 @@ const MAX_DELAY: u32 = 192_000;
 pub struct SendDelays {
     /// The strip's send slots.
     pub slots: [u32; MAX_SENDS],
-    /// A Drum Machine's pads, one entry per bus they send to: (bus, samples). The pads leave
-    /// from their own strips, before the track's effects, so they wait for those too.
+    /// A hosted instrument's further outputs, one entry per bus they play into: (bus, samples).
+    /// They leave before the track's effects, so they wait for those too.
     pub pads: Vec<(u16, u32)>,
 }
 

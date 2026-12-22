@@ -212,7 +212,7 @@ fn dropped_files_go_to_the_open_instrument() {
     s.drum_pad = 20;
     assert!(drop_file(&mut p, &mut s, &wav));
     let pad = p.tracks[0].drums.as_ref().map(|k| k.pads[20].clone());
-    assert_eq!(pad.and_then(|p| p.sample), Some(wav.clone()));
+    assert_eq!(pad.as_ref().and_then(|p| p.sample()), Some(wav.as_path()));
     assert!(!drop_file(&mut p, &mut s, Path::new("/x/song.mid")));
     s.show_drum_machine = None;
     // The Sampler takes instruments.

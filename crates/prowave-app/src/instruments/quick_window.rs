@@ -1,42 +1,29 @@
 //! The Quick Sampler window (Logic: Quick Sampler): one sound dragged, loaded or recorded in,
-//! trimmed on its waveform and played Classic, One Shot or cut into Slices.
+//! trimmed on its waveform and played Classic, One Shot or cut into Slices. The window of a Drum
+//! Machine pad (`pad_quick.rs`) is the same one on the pad's Quick Sampler.
 
 use std::path::Path;
 
-use egui::{vec2, Color32, Ui};
+use egui::{Color32, Ui};
 
-use super::common::{hold_key, pick_audio};
+use super::common::pick_audio;
 use super::mapping::note_in_name;
-use super::quick::{slice_at_beats, slice_at_transients, QuickDef, QuickMode, MAX_SLICES};
+use super::quick::{QuickDef, QuickMode};
 use super::record::Recording;
-use super::waveform::{self, Wave};
+use super::waveform::Wave;
+use super::{quick_slicing, quick_wave};
 use crate::drum_machine_ui::key_name;
 use crate::i18n::{tr, trf};
 use crate::model::{Project, SamplerUse};
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
 
-const TRIM: Color32 = Color32::from_rgb(0x70, 0xd0, 0x80);
-const LOOP: Color32 = Color32::from_rgb(0xe8, 0xc8, 0x50);
-const SLICE: Color32 = Color32::from_rgb(0xff, 0x9f, 0x40);
-/// How close, in points, the pointer has to be to take hold of a handle.
-const REACH: f32 = 7.0;
-pub(super) const WAVE_SIZE: egui::Vec2 = vec2(640.0, 150.0);
+pub(super) const WAVE_SIZE: egui::Vec2 = egui::vec2(640.0, 150.0);
 
-/// A handle on the waveform.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Handle {
-    Start,
-    End,
-    LoopStart,
-    LoopEnd,
-    Slice(usize),
-}
-
-/// What the window remembers that is not part of the instrument.
+/// What a window remembers that is not part of the instrument.
 pub struct View {
-    recording: Option<Recording>,
-    drag: Option<Handle>,
+    pub(super) recording: Option<Recording>,
+    pub(super) drag: Option<quick_wave::Handle>,
     pub(super) by_beat: bool,
     pub(super) sensitivity: f32,
     /// The slice length in quarter notes.
@@ -51,6 +38,39 @@ impl Default for View {
             by_beat: false,
             sensitivity: 0.7,
             beats: 1.0,
+        }
+    }
+}
+
+/// Whose Quick Sampler a window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Host {
+    /// A track's instrument.
+    Track(usize),
+    /// Pad `pad` of the Drum Machine on track `track`.
+    Pad { track: usize, pad: usize },
+}
+
+impl Host {
+    pub(super) fn view(self) -> fn(&mut UiState) -> &mut View {
+        match self {
+            Host::Track(_) => |s| &mut s.instruments.quick_view,
+            Host::Pad { .. } => |s| &mut s.instruments.pad_quick_view,
+        }
+    }
+
+    /// The track whose keys play what the window shows: a pad's own track.
+    fn played_on(self, p: &Project) -> usize {
+        match self {
+            Host::Track(track) => track,
+            Host::Pad { track, pad } => p.pad_track(track, pad).unwrap_or(track),
+        }
+    }
+
+    fn load(self, p: &mut Project, s: &mut UiState, path: &Path) {
+        match self {
+            Host::Track(track) => load(p, s, track, path),
+            Host::Pad { track, pad } => super::pad_quick::load(p, s, track, pad, path),
         }
     }
 }
@@ -80,10 +100,10 @@ pub fn load(p: &mut Project, s: &mut UiState, ti: usize, path: &Path) {
 }
 
 /// Ends the recording, if one is running, and loads it.
-fn finish_recording(p: &mut Project, s: &mut UiState, ti: usize) {
-    if let Some(recording) = s.instruments.quick_view.recording.take() {
+pub(super) fn finish_recording(p: &mut Project, s: &mut UiState, host: Host) {
+    if let Some(recording) = host.view()(s).recording.take() {
         match recording.stop() {
-            Ok(path) => load(p, s, ti, &path),
+            Ok(path) => host.load(p, s, &path),
             Err(e) => s.instruments.error = Some(e),
         }
     }
@@ -101,11 +121,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let mut next = current.clone();
     let mut open = true;
     let title = format!("{} · {}", tr("Quick Sampler"), p.tracks[ti].name);
+    let host = Host::Track(ti);
     egui::Window::new(title)
         .id(egui::Id::unique("quick_sampler_window"))
         .open(&mut open)
         .resizable(false)
-        .show(ctx, |ui| body(ui, p, s, ti, &mut next));
+        .show(ctx, |ui| scrolled(ui, |ui| body(ui, p, s, host, &mut next)));
     if next != current {
         // A file loaded or recorded in this frame has already replaced the track's Sampler.
         if p.tracks[ti].sampler.as_ref() == Some(&current) {
@@ -113,13 +134,28 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
     if !open {
-        finish_recording(p, s, ti);
+        finish_recording(p, s, host);
         s.instruments.quick = None;
     }
 }
 
-fn body(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut SamplerUse) {
-    toolbar(ui, p, s, ti);
+/// A window taller than the screen scrolls.
+pub(super) fn scrolled(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let room = (ui.ctx().content_rect().height() - 90.0).max(200.0);
+    egui::ScrollArea::vertical()
+        .max_height(room)
+        .min_scrolled_height(room)
+        .show(ui, add);
+}
+
+pub(super) fn body(
+    ui: &mut Ui,
+    p: &mut Project,
+    s: &mut UiState,
+    host: Host,
+    next: &mut SamplerUse,
+) {
+    toolbar(ui, p, s, host);
     if let Some(e) = &s.instruments.error {
         ui.colored_label(Color32::from_rgb(0xe0, 0x70, 0x60), e);
     }
@@ -155,7 +191,8 @@ fn body(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut Sam
         }
         Some(Ok(wave)) => wave,
     };
-    waveform_area(ui, s, ti, q, &wave);
+    let play = host.played_on(p);
+    quick_wave::waveform_area(ui, s, host.view(), play, q, &wave);
     let name = q.path.file_name().map(|n| n.to_string_lossy().into_owned());
     ui.label(format!(
         "{} · {:.2} s",
@@ -164,38 +201,43 @@ fn body(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut Sam
     ));
     ui.horizontal(|ui| {
         if ui.button(tr("Trim Silence")).clicked() {
-            trim_silence(q, &wave);
+            quick_wave::trim_silence(q, &wave);
         }
         if ui.button(tr("Whole File")).clicked() {
             (q.start, q.end) = (0, 0);
         }
     });
     ui.separator();
+    let mut copy = false;
     match q.mode {
         QuickMode::Classic => classic(ui, q, &wave),
-        QuickMode::Slice => slicing(ui, p, s, ti, q, &wave),
+        QuickMode::Slice => copy = quick_slicing::controls(ui, p, s, host, play, q, &wave),
         QuickMode::OneShot => root_key(ui, q),
     }
     ui.separator();
     sound(ui, &mut next.params, &mut next.settings);
+    if copy {
+        quick_slicing::to_pads(p, s, host, next, wave.frames());
+    }
 }
 
-fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize) {
+fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, host: Host) {
     ui.horizontal(|ui| {
         if ui.button(tr("Load Sample…")).clicked() {
             if let Some(path) = pick_audio() {
-                load(p, s, ti, &path);
+                host.load(p, s, &path);
             }
         }
-        match &mut s.instruments.quick_view.recording {
+        match &mut host.view()(s).recording {
             None => {
                 if record_button(ui) {
-                    s.instruments.quick_view.recording = begin_recording(s);
+                    let recording = begin_recording(s);
+                    host.view()(s).recording = recording;
                 }
             }
             Some(recording) => {
                 if recording_meter(ui, recording) {
-                    finish_recording(p, s, ti);
+                    finish_recording(p, s, host);
                 }
             }
         }
@@ -235,124 +277,6 @@ pub(super) fn recording_meter(ui: &mut Ui, recording: &mut Recording) -> bool {
     stop
 }
 
-/// Which handle is within reach of `x`, the nearest one.
-fn handle_at(q: &QuickDef, wave: &Wave, axis: &waveform::Axis, x: f32) -> Option<Handle> {
-    handles(q, wave)
-        .into_iter()
-        .map(|(h, frame)| (h, (axis.x(frame) - x).abs()))
-        .filter(|(_, d)| *d <= REACH)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(h, _)| h)
-}
-
-/// The handles shown and where they are.
-pub(super) fn handles(q: &QuickDef, wave: &Wave) -> Vec<(Handle, u32)> {
-    let len = wave.frames();
-    let end = if q.end == 0 { len } else { q.end.min(len) };
-    let mut all = vec![(Handle::Start, q.start), (Handle::End, end)];
-    if q.mode == QuickMode::Classic && q.looped {
-        let loop_end = if q.loop_end == 0 { end } else { q.loop_end };
-        all.push((Handle::LoopStart, q.loop_start.max(q.start)));
-        all.push((Handle::LoopEnd, loop_end));
-    }
-    if q.mode == QuickMode::Slice {
-        all.extend(
-            q.slices
-                .iter()
-                .enumerate()
-                .map(|(i, &f)| (Handle::Slice(i), f)),
-        );
-    }
-    all
-}
-
-/// Moves a handle to `frame`, keeping the start before the end.
-pub(super) fn move_handle(q: &mut QuickDef, wave: &Wave, handle: Handle, frame: u32) {
-    let len = wave.frames();
-    let end = if q.end == 0 { len } else { q.end.min(len) };
-    match handle {
-        Handle::Start => q.start = frame.min(end.saturating_sub(16)),
-        Handle::End => {
-            let at = frame.max(q.start.saturating_add(16)).min(len);
-            q.end = if at == len { 0 } else { at };
-        }
-        Handle::LoopStart => q.loop_start = frame.clamp(q.start, end.saturating_sub(16)),
-        Handle::LoopEnd => q.loop_end = frame.clamp(q.loop_start.saturating_add(16).min(end), end),
-        Handle::Slice(i) => {
-            if let Some(slice) = q.slices.get_mut(i) {
-                *slice = frame.clamp(q.start, end);
-            }
-        }
-    }
-}
-
-/// The waveform with its handles. Dragging a handle moves it; in Slice mode a press on a slice
-/// plays it, a double click cuts there and a right click on a cut removes it.
-pub(super) fn waveform_area(
-    ui: &mut Ui,
-    s: &mut UiState,
-    ti: usize,
-    q: &mut QuickDef,
-    wave: &Wave,
-) {
-    let (response, axis) = waveform::draw(ui, wave, WAVE_SIZE, q.start, q.end);
-    let pointer = response.interact_pointer_pos().or(response.hover_pos());
-    let pressed = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
-    if let Some(pos) = pointer {
-        if pressed {
-            s.instruments.quick_view.drag = handle_at(q, wave, &axis, pos.x);
-            if s.instruments.quick_view.drag.is_none() {
-                audition(s, ti, q, axis.frame(pos.x));
-            }
-        }
-        if response.dragged() {
-            if let Some(h) = s.instruments.quick_view.drag {
-                move_handle(q, wave, h, axis.frame(pos.x));
-            }
-        }
-        if q.mode == QuickMode::Slice {
-            if response.double_clicked() && q.slices.len() < MAX_SLICES - 1 {
-                q.slices.push(axis.frame(pos.x));
-                q.slices.sort_unstable();
-                q.slices.dedup();
-            }
-            if response.secondary_clicked() {
-                if let Some(Handle::Slice(i)) = handle_at(q, wave, &axis, pos.x) {
-                    q.slices.remove(i);
-                }
-            }
-        }
-    }
-    if !ui.input(|i| i.pointer.primary_down()) {
-        // Slices are kept in order once the drag is over.
-        if s.instruments.quick_view.drag.take().is_some() {
-            q.slices.sort_unstable();
-            q.slices.dedup();
-        }
-    }
-    for (h, frame) in handles(q, wave) {
-        let color = match h {
-            Handle::Start | Handle::End => TRIM,
-            Handle::LoopStart | Handle::LoopEnd => LOOP,
-            Handle::Slice(_) => SLICE,
-        };
-        waveform::handle(ui, &axis, frame, color);
-    }
-}
-
-/// Plays what was pressed: the slice at `frame`, or the sound on its root key.
-fn audition(s: &mut UiState, ti: usize, q: &QuickDef, frame: u32) {
-    let key = match q.mode {
-        QuickMode::Slice => {
-            let at = q.slice_points().iter().rposition(|&p| p <= frame);
-            let Some(at) = at else { return };
-            (usize::from(q.slice_key) + at).min(127) as u8
-        }
-        _ => q.root,
-    };
-    hold_key(s, ti, key, 100);
-}
-
 fn root_key(ui: &mut Ui, q: &mut QuickDef) {
     ui.horizontal(|ui| {
         ui.label(tr("Root Key"));
@@ -373,119 +297,7 @@ fn classic(ui: &mut Ui, q: &mut QuickDef, wave: &Wave) {
     }
 }
 
-fn slicing(
-    ui: &mut Ui,
-    p: &mut Project,
-    s: &mut UiState,
-    ti: usize,
-    q: &mut QuickDef,
-    wave: &Wave,
-) {
-    let view = &mut s.instruments.quick_view;
-    let mut slice = false;
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut view.by_beat, false, tr("Transient"));
-        ui.selectable_value(&mut view.by_beat, true, tr("Beat"));
-        if view.by_beat {
-            for (beats, name) in [
-                (4.0, "1/1"),
-                (2.0, "1/2"),
-                (1.0, "1/4"),
-                (0.5, "1/8"),
-                (0.25, "1/16"),
-            ] {
-                ui.selectable_value(&mut view.beats, beats, name);
-            }
-        } else {
-            ui.label(tr("Sensitivity"));
-            ui.add(egui::Slider::new(&mut view.sensitivity, 0.0..=1.0).show_value(false));
-        }
-        slice = ui.button(tr("Slice")).clicked();
-    });
-    if slice {
-        let rate = wave.sample.sample_rate;
-        let end = if q.end == 0 { wave.frames() } else { q.end };
-        q.slices = if view.by_beat {
-            let bpm = f64::from(p.tempo_at(p.position_beats));
-            slice_at_beats(rate, q.start, end, bpm, view.beats)
-        } else {
-            slice_at_transients(&wave.sample.frames, rate, q.start, q.end, view.sensitivity)
-        };
-    }
-    let count = q.slice_points().len();
-    ui.horizontal(|ui| {
-        ui.label(trf("Slices: {}", &[&count.to_string()]));
-        if ui.button(tr("Clear Slices")).clicked() {
-            q.slices.clear();
-        }
-        ui.label(tr("First Key"));
-        ui.add(
-            egui::DragValue::new(&mut q.slice_key)
-                .range(0..=127)
-                .custom_formatter(|v, _| key_name(v as u8)),
-        );
-    });
-    ui.horizontal_wrapped(|ui| {
-        for i in 0..count {
-            let key = (usize::from(q.slice_key) + i).min(127) as u8;
-            let button = ui.add(egui::Button::new(key_name(key)).min_size(vec2(36.0, 24.0)));
-            if button.is_pointer_button_down_on() {
-                hold_key(s, ti, key, 100);
-            }
-        }
-    });
-    if ui.button(tr("Copy Slices to Drum Pads")).clicked() {
-        to_pads(p, s, ti, q, wave);
-    }
-}
-
-/// Gives a new track a Drum Machine whose first pads play the slices.
-fn to_pads(p: &mut Project, s: &mut UiState, ti: usize, q: &QuickDef, wave: &Wave) {
-    let len = wave.frames().max(1);
-    let end = if q.end == 0 { len } else { q.end.min(len) };
-    let points = q.slice_points();
-    let mut kit = crate::drum_kit::DrumsUse::new();
-    for (i, pad) in kit.pads.iter_mut().enumerate() {
-        match points.get(i) {
-            Some(&from) => {
-                let to = points.get(i + 1).copied().unwrap_or(end);
-                pad.settings = prowave_engine::drum_machine::PadKind::Sample.settings();
-                pad.settings.start = from as f32 / len as f32;
-                pad.settings.end = to as f32 / len as f32;
-                pad.settings.reverse = q.reverse;
-                pad.sample = Some(q.path.clone());
-            }
-            None => pad.settings = prowave_engine::drum_machine::PadKind::Empty.settings(),
-        }
-    }
-    let name = p
-        .tracks
-        .get(ti)
-        .map_or_else(String::new, |t| t.name.clone());
-    let new = p.add_track(crate::model::TrackKind::Instrument);
-    if let Some(t) = p.tracks.get_mut(new) {
-        t.name = format!("{name} {}", tr("Slices"));
-        t.drums = Some(kit);
-    }
-    s.show_drum_machine = Some(new);
-}
-
-/// Moves the trim to the first and last sound above -60 dB.
-pub(super) fn trim_silence(q: &mut QuickDef, wave: &Wave) {
-    let loud = |f: &[f32; 2]| f[0].abs().max(f[1].abs()) > 0.001;
-    let frames = &wave.sample.frames;
-    let Some(first) = frames.iter().position(loud) else {
-        return;
-    };
-    let last = frames
-        .iter()
-        .rposition(loud)
-        .map_or(frames.len(), |l| l + 1);
-    q.start = first.min(u32::MAX as usize) as u32;
-    q.end = if last >= frames.len() { 0 } else { last as u32 };
-}
-
-/// The dials and the filter.
+/// The dials, the filter and, folded away, the envelopes, LFOs and modulation matrix.
 fn sound(
     ui: &mut Ui,
     params: &mut [f32; prowave_engine::sampler::PARAMS],
@@ -493,7 +305,9 @@ fn sound(
 ) {
     super::synth_ui::dials(ui, params);
     super::synth_ui::filter(ui, &mut settings.filter);
+    ui.collapsing(tr("Modulation"), |ui| {
+        super::synth_ui::generators(ui, settings);
+        ui.separator();
+        super::synth_ui::matrix(ui, settings);
+    });
 }
-
-#[cfg(test)]
-mod tests;

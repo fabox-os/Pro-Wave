@@ -2,7 +2,9 @@
 use super::catalog::CATEGORIES;
 use super::factory;
 use super::LibraryView;
+use crate::instruments::pad_docs;
 use crate::model::{Project, Track, TrackKind};
+use prowave_project::DrumsDoc;
 use std::path::Path;
 
 /// The strip the track had before patches were auditioned on it.
@@ -10,6 +12,8 @@ use std::path::Path;
 pub struct Saved {
     pub track: usize,
     strip: Track,
+    /// The strips of a Drum Machine's pads.
+    pads: Option<DrumsDoc>,
 }
 
 /// Copies the channel strip and instrument of `from` onto `to`; regions, kind, mute, solo, the
@@ -41,6 +45,25 @@ fn copy_strip(to: &mut Track, from: &Track, whole: bool) {
     }
 }
 
+/// [`copy_strip`] onto track `ti` of `p`; a Drum Machine's pad tracks follow the new kit and
+/// take the strips of `pads`, when the patch holds them.
+fn put_strip(p: &mut Project, ti: usize, from: &Track, whole: bool, pads: Option<&DrumsDoc>) {
+    let Some(t) = p.tracks.get_mut(ti) else {
+        return;
+    };
+    let old = t.drums.clone();
+    copy_strip(t, from, whole);
+    // Through `set_drums`, so tracks still named after their pads follow.
+    if let (Some(old), Some(new)) = (old, t.drums.clone()) {
+        t.drums = Some(old);
+        p.set_drums(ti, new);
+    }
+    p.sync_pad_tracks();
+    if let Some(pads) = pads {
+        pad_docs::strips_from(p, ti, pads);
+    }
+}
+
 /// The selected track, if a patch can go on it: a folder only groups tracks and a VCA has no
 /// strip of its own.
 fn target(p: &Project) -> Option<usize> {
@@ -57,7 +80,12 @@ fn remember(p: &Project, v: &mut LibraryView, ti: usize) {
         if let Some(t) = p.tracks.get(ti) {
             let mut strip = t.clone();
             strip.regions.clear();
-            v.saved = Some(Saved { track: ti, strip });
+            let pads = pad_docs::strips_of(p, ti);
+            v.saved = Some(Saved {
+                track: ti,
+                strip,
+                pads,
+            });
         }
     }
 }
@@ -87,8 +115,8 @@ pub fn factory_patch(
         let voice = factory::voice(c.name, name);
         factory::install(&mut strip, &voice, sounds).map_err(|e| e.to_string())?;
     }
+    put_strip(p, ti, &strip, false, None);
     if let Some(t) = p.tracks.get_mut(ti) {
-        copy_strip(t, &strip, false);
         t.icon = None;
     }
     v.loaded = Some((cat, patch));
@@ -100,9 +128,7 @@ pub fn factory_patch(
 pub fn user_strip(p: &mut Project, v: &mut LibraryView, strip: &Track, path: &Path) {
     let Some(ti) = target(p) else { return };
     remember(p, v, ti);
-    if let Some(t) = p.tracks.get_mut(ti) {
-        copy_strip(t, strip, true);
-    }
+    put_strip(p, ti, strip, true, super::user::pad_strips(path).as_ref());
     v.loaded = None;
     v.loaded_user = Some(path.to_path_buf());
 }
@@ -110,9 +136,7 @@ pub fn user_strip(p: &mut Project, v: &mut LibraryView, strip: &Track, path: &Pa
 /// Puts back what the track had before the first patch.
 pub fn revert(p: &mut Project, v: &mut LibraryView) {
     if let Some(s) = v.saved.take() {
-        if let Some(t) = p.tracks.get_mut(s.track) {
-            copy_strip(t, &s.strip, true);
-        }
+        put_strip(p, s.track, &s.strip, true, s.pads.as_ref());
         v.loaded = None;
         v.loaded_user = None;
     }

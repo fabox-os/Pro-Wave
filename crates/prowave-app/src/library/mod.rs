@@ -195,15 +195,15 @@ pub fn load_patch_file(p: &mut Project, s: &mut UiState, path: &Path, ctx: &egui
 
 /// Saves the selected track's strip as the user patch `name`.
 fn save_as(p: &Project, s: &mut UiState, name: &str) -> bool {
-    let Some(track) = p.tracks.get(p.selected_track) else {
+    if p.tracks.get(p.selected_track).is_none() {
         return false;
-    };
+    }
     let v = &mut s.library;
     let Some(dir) = v.patch_dir() else {
         s.status = Some(tr("Cannot save the patch: there is no config folder").into());
         return false;
     };
-    match user::save(&dir, name, track) {
+    match user::save_track(&dir, name, p, p.selected_track) {
         Ok(path) => {
             v.user = None;
             v.loaded = None;

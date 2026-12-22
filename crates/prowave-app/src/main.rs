@@ -72,8 +72,8 @@ mod deepwater_ui;
 mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
-mod drum_pad_fx;
 mod drum_pad_ui;
+mod drum_tracks;
 mod drummers;
 mod ebbtide;
 mod eddy;
@@ -1151,7 +1151,7 @@ impl App {
             && (gesture_ended || undo_cmd.is_some() || self.frames_since_record >= 30)
         {
             self.frames_since_record = 0;
-            self.history.record(&self.project);
+            self.history.record(self.project.follow());
         }
         let changed = match undo_cmd {
             Some(undo::UndoCmd::Undo) => self.history.undo(&mut self.project),
@@ -1459,8 +1459,8 @@ impl eframe::App for App {
         }
         self.follow_time_code(&ctx);
         self.follow_clock(&ctx);
-        // Pattern and Drummer regions follow their length and the bars under them.
-        self.project.refresh_generated();
+        // Pattern and Drummer regions and Drum Machine pad tracks follow what they are made of.
+        self.project.follow();
         let bouncing = self.bounce.is_some();
         low_latency::apply(&mut self.project, self.ui.low_latency, bouncing);
         if let Some(sync) = self.sync.as_mut() {

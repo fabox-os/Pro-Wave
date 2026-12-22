@@ -5,37 +5,21 @@
 //! latest of them at the fader. A bus fills when the latest strip playing into it has arrived:
 //! a strip fed from a bus (Aux, or a track monitoring one) may feed another bus, which then
 //! fills later. Every path into a bus or the Stereo Out waits for it: the output after the
-//! fader, and each send and Drum Machine pad send on its own.
+//! fader, and each send and further instrument output on its own.
 
 use crate::engine_sync::route_of;
 use crate::model::{Insert, Project, Track, TrackKind};
 use prowave_engine::{SendDelays, MAX_SENDS};
 use std::collections::HashMap;
 
-/// Samples of delay the instrument of `t` adds: its instrument plug-in's, or, for a Drum
-/// Machine whose pads have look-ahead inserts, that of the pads, which are lined up.
-pub fn instrument_latency(t: &Track, sample_rate: f32) -> usize {
-    let hosted = match t.hosted_instrument {
+/// Samples of delay the instrument of `t` adds: its instrument plug-in's. (A Drum Machine adds
+/// none: its pads' effects are on their own tracks.)
+pub fn instrument_latency(t: &Track) -> usize {
+    match t.hosted_instrument {
         0 => 0,
         _ if t.kind == TrackKind::ExternalMidi => 0,
         plugin => crate::hosted_plugins::latency_samples(plugin),
-    };
-    let Some(drums) = &t.drums else {
-        return hosted;
-    };
-    let pads = drums
-        .pads
-        .iter()
-        .map(|pad| {
-            pad.inserts
-                .iter()
-                .filter(|i| !i.bypass)
-                .map(|i| i.kind.latency_samples(sample_rate))
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0);
-    hosted + pads
+    }
 }
 
 /// Samples of delay one effect adds, when it is not bypassed.
@@ -55,7 +39,7 @@ pub fn latency_of(t: &Track, sample_rate: f32) -> usize {
         .filter(|i| !i.bypass)
         .map(|i| insert_latency(i, sample_rate))
         .sum();
-    effects + instrument_latency(t, sample_rate)
+    effects + instrument_latency(t)
 }
 
 /// Whether the strip of track `i` is heard at all (VCA and folder tracks carry no sound).
@@ -66,7 +50,7 @@ fn sounds(t: &Track) -> bool {
 /// Where each sounding strip is: what it waits for and what it feeds. Buses count from 1.
 struct Stage {
     latency: usize,
-    /// The instrument's part of the latency: a Drum Machine's pads send from before the rest.
+    /// The instrument's part of the latency: its further outputs leave from before the rest.
     instrument: usize,
     /// The bus the strip is fed from.
     input: Option<u16>,
@@ -74,7 +58,7 @@ struct Stage {
     output: Option<u16>,
     /// The bus of each send slot (0 for none).
     sends: [u16; MAX_SENDS],
-    /// The buses its pads send to.
+    /// The buses its instrument's further outputs play into.
     pads: Vec<u16>,
     /// Low Latency Mode: the strip is played as it comes, nobody waits for it and it waits
     /// for nobody.
@@ -108,20 +92,18 @@ fn stages(p: &Project, sample_rate: f32) -> Vec<Option<Stage>> {
                     0 => route.sends.map(|s| s.bus),
                     _ => [0; MAX_SENDS],
                 };
+                // A multi-output instrument's further pairs leave as soon as it makes them.
                 let mut pads: Vec<u16> = t
-                    .drums
+                    .hosted_outputs
                     .iter()
-                    .flat_map(|d| d.pads.iter().flat_map(|pad| pad.settings.sends))
-                    .map(|s| s.bus)
-                    // A multi-output instrument's further pairs leave from it as pads do.
-                    .chain(t.hosted_outputs.iter().copied())
+                    .copied()
                     .filter(|&bus| bus > 0)
                     .collect();
                 pads.sort_unstable();
                 pads.dedup();
                 Stage {
                     latency: latency_of(t, sample_rate) - bypassed,
-                    instrument: instrument_latency(t, sample_rate),
+                    instrument: instrument_latency(t),
                     input: (input > 0).then_some(input),
                     output: (route.output > 0).then_some(route.output),
                     sends,
@@ -202,7 +184,7 @@ impl<'a> Times<'a> {
 pub struct Plan {
     /// (before the fader and sends, after them), in samples.
     pub strips: Vec<(usize, usize)>,
-    /// What each send and pad send waits on top.
+    /// What each send and further instrument output waits on top.
     pub sends: Vec<SendDelays>,
 }
 
@@ -229,7 +211,7 @@ pub fn pdc_plan(p: &Project, sample_rate: f32) -> Plan {
                 delays.slots[slot] = wait(bus);
             }
         }
-        // The pads leave as soon as the instrument has made them.
+        // These leave as soon as the instrument has made them.
         for &bus in &s.pads {
             let wait = times.bus(bus).saturating_sub(s.instrument) as u32;
             if wait > 0 {
@@ -293,41 +275,23 @@ mod tests {
     }
 
     #[test]
-    fn a_drum_machine_with_a_limiter_on_a_pad_is_an_instrument_that_is_late() {
-        let look = FxKind::Limiter.latency_samples(SR);
-        let mut p = bare();
-        p.add_track(TrackKind::Audio);
-        let drums = p.add_track(TrackKind::Drummer);
-        let mut kit = crate::drum_kit::DrumsUse::new();
-        kit.pads[3].inserts = vec![limiter()];
-        p.tracks[drums].drums = Some(kit);
-        assert_eq!(latency_of(&p.tracks[drums], SR), look);
-        let plan = pdc_plan(&p, SR).strips;
-        assert_eq!(plan[drums].0, 0);
-        assert_eq!(plan[0].0, look, "the other tracks wait for the drums");
-    }
-
-    #[test]
-    fn a_pad_send_waits_for_what_the_drum_strip_waits_for() {
+    fn a_drum_pad_strip_is_lined_up_like_any_track() {
         let look = FxKind::Limiter.latency_samples(SR);
         let mut p = bare();
         let audio = p.add_track(TrackKind::Audio);
         let drums = p.add_track(TrackKind::Drummer);
-        let mut kit = crate::drum_kit::DrumsUse::new();
-        kit.pads[0].settings.sends[0] =
-            prowave_engine::drum_machine::PadSend { bus: 1, level: 0.5 };
-        p.tracks[drums].drums = Some(kit);
-        // A limiter on the other track: the drum strip waits for it before its fader.
-        p.tracks[audio].inserts = vec![limiter()];
-        let plan = pdc_plan(&p, SR);
-        assert_eq!(plan.strips[drums].0, look);
-        assert_eq!(plan.sends[drums].pads, vec![(1, look as u32)]);
-        // One on the drum strip itself is after the pads' send point too.
-        p.tracks[audio].inserts.clear();
-        p.tracks[drums].inserts = vec![limiter()];
-        let plan = pdc_plan(&p, SR);
-        assert_eq!(plan.strips[drums].0, 0);
-        assert_eq!(plan.sends[drums].pads, vec![(1, look as u32)]);
+        p.tracks[drums].drums = Some(crate::drum_kit::DrumsUse::new());
+        p.sync_pad_tracks();
+        let (late, other) = match (p.pad_track(drums, 3), p.pad_track(drums, 4)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => panic!("the pads have tracks"),
+        };
+        p.tracks[late].inserts = vec![limiter()];
+        let plan = pdc_plan(&p, SR).strips;
+        assert_eq!(plan[late], (0, 0));
+        assert_eq!(plan[other].0, look, "the other pads wait");
+        assert_eq!(plan[audio].0, look, "and so do the other tracks");
+        assert_eq!(plan[drums], (0, 0), "the stack's strip gets them lined up");
     }
 
     #[test]

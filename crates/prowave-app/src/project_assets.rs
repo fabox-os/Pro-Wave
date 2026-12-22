@@ -3,7 +3,7 @@
 //! Management > Consolidate… copies them into the run's media folder, under
 //! `assets/<one folder each>/`, and those are saved inside the project file: `embed` puts them
 //! there when saving and `resolve` finds them again after loading.
-use prowave_project::{MediaFile, ProjectDoc, MEDIA_DIR};
+use prowave_project::{MediaFile, ProjectDoc, SamplerDoc, MEDIA_DIR};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -41,20 +41,16 @@ fn visit(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
             f(AssetKind::SoundFont, path);
         }
         if let Some(sampler) = &mut t.sampler {
-            // A Quick Sampler's file is one sound, not an instrument with samples of its own.
-            let kind = if sampler.kind == "quick" {
-                AssetKind::DrumSample
-            } else {
-                AssetKind::Sampler
-            };
-            f(kind, &mut sampler.path);
-            for zone in sampler.mapping.iter_mut().flat_map(|m| &mut m.zones) {
-                f(AssetKind::DrumSample, &mut zone.path);
-            }
+            visit_sampler(sampler, f);
         }
         if let Some(drums) = &mut t.drums {
-            for path in drums.pads.iter_mut().filter_map(|p| p.sample.as_mut()) {
-                f(AssetKind::DrumSample, path);
+            for pad in &mut drums.pads {
+                if let Some(path) = &mut pad.sample {
+                    f(AssetKind::DrumSample, path);
+                }
+                if let Some(sampler) = &mut pad.sampler {
+                    visit_sampler(sampler, f);
+                }
             }
         }
         if let Some(deepwater) = &mut t.deepwater {
@@ -69,6 +65,20 @@ fn visit(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
     }
     for path in doc.master_fx.iter_mut().filter_map(|i| i.ir_file.as_mut()) {
         f(AssetKind::ImpulseResponse, path);
+    }
+}
+
+/// The files a Sampler or Quick Sampler of a document plays.
+fn visit_sampler(sampler: &mut SamplerDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
+    // A Quick Sampler's file is one sound, not an instrument with samples of its own.
+    let kind = if sampler.kind == "quick" {
+        AssetKind::DrumSample
+    } else {
+        AssetKind::Sampler
+    };
+    f(kind, &mut sampler.path);
+    for zone in sampler.mapping.iter_mut().flat_map(|m| &mut m.zones) {
+        f(AssetKind::DrumSample, &mut zone.path);
     }
 }
 
