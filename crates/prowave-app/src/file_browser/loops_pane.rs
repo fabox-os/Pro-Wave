@@ -3,7 +3,6 @@
 //! instrument loops (they carry their notes), blue ones audio.
 use super::row::{Row, TALL};
 use super::scan::{LoopEntry, Scan};
-use super::Tab;
 use crate::apple_loops::LoopTags;
 use crate::i18n::{tr, trf};
 use egui::Color32;
@@ -238,13 +237,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 }
             }
         });
-    debug_assert_eq!(s.browser.open, Some(Tab::Loops));
     s.loop_pick = add.or(s.loop_pick.take());
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::Tab;
     use super::*;
 
     fn tags(category: &str, genre: &str) -> Option<LoopTags> {

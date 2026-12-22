@@ -740,6 +740,19 @@ test of all the features above on Windows and macOS.
     a folder. Not ticked: no real Apple Loop was available to check against; a software
     instrument (green) Apple Loop is added as its audio, not as a MIDI region; a loop does not
     follow later tempo or key changes; no preview by clicking in the browser.
+  - Done (2026-12-22, later): an audio loop in the song keeps following the project's tempo and
+    key (stretched without a pitch change; the project saves the loop itself, so following makes
+    no undo step), and the Region Inspector transposes it. A green loop with a MIDI chunk comes
+    in as an editable MIDI region that follows the key, on a track with a Pro Wave instrument
+    chosen from its category (an existing instrument track keeps its own). A click previews a
+    loop at the project tempo and key, in time with the song. The Loop Browser lists subfolders
+    and filters by instrument and genre; All Files has Back, Home, Computer, sorting and preview.
+    Tested with loops and files that Pro Wave builds itself, and driven in the running app on Linux
+    under a virtual display. Not ticked: no real Apple Loop was available, so the tags, the MIDI chunk
+    (undocumented in AIFF, where it is searched for) and the fit of real loops are unverified.
+    Also not done: the instrument and effect settings inside a green loop are not read; a looped
+    region keeps its first pass's stretch across a tempo change; the browser build does not
+    stretch or transpose audio loops; no key or scale filter or favorites in the Loop Browser.
 - [x] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
   - Done (2026-12-22): File > Movie, a movie that follows the playhead in the Video window and
     the Movie pane with the movie's timecode, Track > Show Movie Track (pictures at their places
