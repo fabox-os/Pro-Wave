@@ -20,6 +20,7 @@ pub(crate) mod navigate;
 pub(crate) mod nudge;
 mod piano;
 mod project_audio;
+mod quick_sampler;
 mod region_edits;
 mod regions;
 mod sampler;
@@ -182,6 +183,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     transform::add(out);
     drum_pads::add(out);
     sampler::add(out);
+    quick_sampler::add(out);
     smart_tempo::add(out);
     navigate::add(out);
     region_edits::add(out);

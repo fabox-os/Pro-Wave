@@ -17,6 +17,7 @@ pub mod pad_docs;
 pub mod pad_quick;
 pub mod patch;
 pub mod quick;
+pub(crate) mod quick_ops;
 mod quick_slicing;
 mod quick_wave;
 mod quick_window;

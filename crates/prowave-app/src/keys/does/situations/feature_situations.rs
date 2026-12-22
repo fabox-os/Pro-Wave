@@ -1,6 +1,7 @@
 //! The situations of the commands of newer features (see [`super`]).
 use super::audio;
 use crate::instruments::mapping::{Group, Mapping, ZoneDef};
+use crate::instruments::quick::{QuickDef, QuickMode};
 use crate::model::{Project, SamplerUse, TrackKind};
 use crate::sampler_load::SamplerSource;
 use crate::waterline::Range;
@@ -84,4 +85,35 @@ pub(super) fn sampler(p: &mut Project, s: &mut UiState) {
 pub(super) fn sampler_first_zone(p: &mut Project, s: &mut UiState) {
     sampler(p, s);
     s.instruments.editor.zone = Some(0);
+}
+
+/// A looped, reversed, trimmed Quick Sampler in Slice mode with one cut, its window open.
+pub(super) fn quick(p: &mut Project, s: &mut UiState) {
+    let t = p.add_track(TrackKind::Instrument);
+    let mut q = QuickDef::new(tone());
+    (q.mode, q.root, q.slices) = (QuickMode::Slice, 40, vec![50_000]);
+    (q.start, q.end, q.slice_key) = (1_000, 100_000, 40);
+    p.tracks[t].sampler = Some(SamplerUse::new(SamplerSource::Quick(Box::new(q))));
+    p.selected_track = t;
+    s.instruments.quick = Some(t);
+}
+
+/// The same Quick Sampler in Classic mode, playing the whole file without a loop.
+pub(super) fn quick_classic(p: &mut Project, s: &mut UiState) {
+    quick(p, s);
+    let t = p.selected_track;
+    let mut q = QuickDef::new(tone());
+    q.reverse = true;
+    p.tracks[t].sampler = Some(SamplerUse::new(SamplerSource::Quick(Box::new(q))));
+}
+
+/// Drum Kit Designer open on a changed snare.
+pub(super) fn drum_kit(p: &mut Project, s: &mut UiState) {
+    let t = p.add_track(TrackKind::Instrument);
+    let mut kit = prowave_engine::drumkit::KitPreset::ALL[1].settings();
+    kit.pieces[prowave_engine::drumkit::Piece::Snare.index()].level_db = -20.0;
+    p.tracks[t].acoustic = Some(kit);
+    p.selected_track = t;
+    s.instruments.kit = Some(t);
+    s.instruments.kit_view.piece = prowave_engine::drumkit::Piece::Snare;
 }

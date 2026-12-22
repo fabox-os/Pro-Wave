@@ -214,6 +214,7 @@ fn instruments(s: &UiState) -> String {
             (editor.tab, editor.group, editor.zone),
             &i.zone_clip,
             &i.error,
+            i.kit_view.piece,
         )
     )
 }
