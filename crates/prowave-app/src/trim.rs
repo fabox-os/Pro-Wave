@@ -42,7 +42,9 @@ impl TrimPass {
         let small = match self.target {
             AutoTarget::Volume => 0.1,
             AutoTarget::Pan => 0.01,
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => 0.004,
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                0.004
+            }
         };
         let kept = self.kept.filter(|(b, _)| beat >= *b);
         match kept {

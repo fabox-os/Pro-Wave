@@ -70,6 +70,7 @@ impl RegionAuto {
                     AutoTarget::Pan => ("pan", 0, 0),
                     AutoTarget::Fx { slot, param } => ("fx", slot, param),
                     AutoTarget::Send { slot } => ("send", slot, 0),
+                    AutoTarget::Instrument { param } => ("instrument", 0, param),
                 };
                 prowave_project::RegionLaneDoc {
                     lane: lane.into(),
@@ -97,6 +98,7 @@ impl RegionAuto {
                     }
                 }
                 "send" if usize::from(d.slot) < MAX_SENDS => AutoTarget::Send { slot: d.slot },
+                "instrument" => AutoTarget::Instrument { param: d.param },
                 _ => continue,
             };
             if auto.lanes.len() >= MAX_REGION_LANES || !auto.lane(target).is_empty() {

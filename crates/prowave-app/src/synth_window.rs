@@ -98,7 +98,7 @@ pub(crate) fn electric_piano(ui: &mut Ui, piano: &mut EPianoUse) {
 /// The content of the window of `t`. `beat` is the playhead while the song plays.
 pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     if let Instrument::Hosted(plugin) = current(t) {
-        hosted::content(ui, t, plugin);
+        hosted::content(ui, t, plugin, beat);
     } else if let (Instrument::Plugin(_), Some(before)) = (current(t), t.synth.as_ref()) {
         let mut edited = before.clone();
         crate::synth_views::show(ui, &mut edited, beat);

@@ -117,6 +117,7 @@ mod i18n;
 mod import;
 mod inkwave;
 mod inspector;
+mod instrument_automation;
 mod instrument_slot;
 mod instruments;
 mod ir_files;

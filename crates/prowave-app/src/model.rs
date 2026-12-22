@@ -420,6 +420,7 @@ impl AutoMode {
 }
 
 /// What an automation lane moves and its points (the engine's own types).
+pub use crate::instrument_automation::InstrumentLane;
 pub use prowave_engine::{AutoPoint, AutoTarget};
 
 /// The automation of one effect parameter: slot and parameter number, and the points, whose
@@ -449,6 +450,8 @@ pub struct Automation {
     pub pan: Vec<AutoPoint>,
     pub fx: Vec<FxLane>,
     pub sends: Vec<SendLane>,
+    /// The hosted instrument's parameters.
+    pub instrument: Vec<InstrumentLane>,
     /// The control held (Touch), or held and let go but still writing (Latch): the strip
     /// plays that control's own value, not its lane. Not saved.
     pub held: Option<AutoTarget>,
@@ -481,6 +484,11 @@ impl Automation {
                 .sends
                 .iter()
                 .find(|l| l.slot == slot)
+                .map_or(&[], |l| &l.points),
+            AutoTarget::Instrument { param } => self
+                .instrument
+                .iter()
+                .find(|l| l.param == param)
                 .map_or(&[], |l| &l.points),
         }
     }
@@ -521,6 +529,9 @@ impl Automation {
                 };
                 &mut self.sends[i].points
             }
+            AutoTarget::Instrument { param } => {
+                crate::instrument_automation::lane_mut(&mut self.instrument, param)
+            }
         }
     }
 
@@ -546,6 +557,11 @@ impl Automation {
                 .iter()
                 .map(|l| (AutoTarget::Send { slot: l.slot }, &l.points[..])),
         )
+        .chain(
+            self.instrument
+                .iter()
+                .map(|l| (AutoTarget::Instrument { param: l.param }, &l.points[..])),
+        )
     }
 
     /// Whether any lane has points.
@@ -557,6 +573,7 @@ impl Automation {
     pub fn prune(&mut self) {
         self.fx.retain(|l| !l.points.is_empty());
         self.sends.retain(|l| !l.points.is_empty());
+        self.instrument.retain(|l| !l.points.is_empty());
     }
 
     /// Whether the engine plays the lane of `target` (rather than the fader or knob).
@@ -602,7 +619,9 @@ impl Automation {
         match target {
             AutoTarget::Volume => (-60.0, 6.0),
             AutoTarget::Pan => (-1.0, 1.0),
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => (0.0, 1.0),
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                (0.0, 1.0)
+            }
         }
     }
 
@@ -616,7 +635,9 @@ impl Automation {
         let moved = match target {
             AutoTarget::Volume => 0.1,
             AutoTarget::Pan => 0.01,
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => 0.004,
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                0.004
+            }
         };
         let last = self.last.filter(|(b, _)| beat >= *b);
         if let Some((lb, lv)) = last {
@@ -642,6 +663,7 @@ impl Automation {
         self.pan.clear();
         self.fx.clear();
         self.sends.clear();
+        self.instrument.clear();
         self.last = None;
     }
 

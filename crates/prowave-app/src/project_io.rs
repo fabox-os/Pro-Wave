@@ -329,6 +329,22 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
             }
         }
     }
+    for l in t
+        .auto_instrument
+        .iter()
+        .take(crate::instrument_automation::MAX_PARAMS)
+    {
+        let target = AutoTarget::Instrument { param: l.param };
+        if t.instrument_plugin.is_some() && a.lane(target).is_empty() {
+            let points = points_from_doc(target, &l.points);
+            if !points.is_empty() {
+                a.instrument.push(crate::model::InstrumentLane {
+                    param: l.param,
+                    points,
+                });
+            }
+        }
+    }
     a
 }
 
@@ -483,6 +499,15 @@ fn doc_of(
                 .iter()
                 .map(|l| prowave_project::AutoSendDoc {
                     slot: l.slot,
+                    points: points_to_doc(&l.points),
+                })
+                .collect(),
+            auto_instrument: t
+                .auto
+                .instrument
+                .iter()
+                .map(|l| prowave_project::AutoInstrumentDoc {
+                    param: l.param,
                     points: points_to_doc(&l.points),
                 })
                 .collect(),

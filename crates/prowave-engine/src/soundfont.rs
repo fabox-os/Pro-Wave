@@ -349,6 +349,14 @@ impl SfPlayer {
         }
     }
 
+    /// Automation of the hosted instrument's parameter `index` (other instruments have their
+    /// own automation, if any).
+    pub(crate) fn set_hosted_param(&mut self, index: usize, norm: f32) {
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.set_param(index, norm);
+        }
+    }
+
     /// Tells a hosted plug-in where the song is (see `InstrumentSlot::set_clock`).
     pub(crate) fn set_host_clock(&mut self, clock: &HostPosition, rate: f32) {
         if let Some(h) = self.hosted.as_mut() {

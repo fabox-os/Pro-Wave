@@ -493,6 +493,9 @@ pub struct TrackDoc {
     pub auto_fx: Vec<AutoFxDoc>,
     /// The lanes of the send levels; a point's value is a knob position 0..=1.
     pub auto_send: Vec<AutoSendDoc>,
+    /// The lanes of a hosted instrument's parameters; a point's value is a position 0..=1.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auto_instrument: Vec<AutoInstrumentDoc>,
     /// The mix group of the track (index into `ProjectDoc::groups`).
     pub group: Option<usize>,
     /// Individual track height (factor of the global track zoom).
@@ -687,6 +690,14 @@ pub struct AutoFxDoc {
     pub points: Vec<PointDoc>,
 }
 
+/// The automation lane of one parameter of a hosted instrument.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AutoInstrumentDoc {
+    pub param: u8,
+    pub points: Vec<PointDoc>,
+}
+
 /// The automation lane of one send level.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -791,6 +802,7 @@ impl Default for TrackDoc {
             auto_pan: Vec::new(),
             auto_fx: Vec::new(),
             auto_send: Vec::new(),
+            auto_instrument: Vec::new(),
             group: None,
             height: 1.0,
             indent: 0,

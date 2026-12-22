@@ -1,7 +1,7 @@
 //! End to end with a real plug-in: the host crate's C test plug-ins, built here, played
 //! through the app's rack and engine. Skipped where there is no C compiler.
 use crate::hosted_plugins::{self as plugins, Format, PluginInfo};
-use crate::model::{Note, Project, Track, TrackKind};
+use crate::model::{AutoMode, AutoTarget, Note, Project, Track, TrackKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::OnceLock;
@@ -204,4 +204,65 @@ fn a_project_keeps_its_plug_in_instrument() {
     assert_ne!(again, 0);
     assert!(plugins::info(again).is_some_and(|i| i.instrument && i.id == info.id));
     assert_eq!(plugins::state(again), Some(0.5f64.to_ne_bytes().to_vec()));
+}
+
+#[test]
+fn a_plug_in_instruments_parameter_follows_its_lane() {
+    let Some(info) = synth() else {
+        return;
+    };
+    let mut p = song(plugins::add(&info, None));
+    // "Level" stays full for a beat, then drops to a quarter.
+    let lane = AutoTarget::Instrument { param: 0 };
+    let auto = &mut p.tracks[0].auto;
+    auto.mode = AutoMode::Read;
+    for (beat, value) in [(0.0, 1.0), (0.999, 1.0), (1.0, 0.25)] {
+        auto.set_point(lane, beat, value);
+    }
+    let heard = bounce(p);
+    // Two beats at 120 are a second: beat 1 is 24000 samples in, one plug-in block later.
+    let before = peak(&heard[4_800..23_000]);
+    let after = peak(&heard[25_000..46_000]);
+    assert!(before > 0.1, "{before}");
+    assert!((after / before - 0.25).abs() < 0.01, "{after} of {before}");
+}
+
+#[test]
+fn a_move_of_an_instruments_parameter_is_written_and_kept() {
+    let Some(info) = synth() else {
+        return;
+    };
+    let plugin = plugins::add(&info, None);
+    let _player = plugins::instrument(plugin, 48_000.0);
+    let mut p = song(plugin);
+    let lane = AutoTarget::Instrument { param: 0 };
+    assert_eq!(
+        crate::automation::lane_label(&p.tracks[0], lane),
+        "Test Synth · Level"
+    );
+    // Touch: the slider is held while the song plays, and the pass is written.
+    p.tracks[0].auto.mode = AutoMode::Touch;
+    p.playing = true;
+    p.position_beats = 1.0;
+    crate::automation::moved(&mut p.tracks[0], lane, 0.5);
+    assert_eq!(plugins::param(plugin, 0), 0.5);
+    crate::automation::tick(&mut p);
+    p.position_beats = 2.0;
+    crate::automation::released(&mut p.tracks[0], lane, 2.0, true);
+    let written: Vec<(f64, f32)> = p.tracks[0]
+        .auto
+        .lane(lane)
+        .iter()
+        .map(|point| (point.beat, point.value))
+        .collect();
+    assert_eq!(written, [(1.0, 0.5), (2.0, 0.5)]);
+
+    let (doc, _) = crate::project_io::to_doc(&p);
+    let (read, _) =
+        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    assert_eq!(read.tracks[0].auto.lane(lane), p.tracks[0].auto.lane(lane));
+
+    // Another instrument in the slot: the parameters are not its, and their lanes go.
+    crate::instruments::clear(&mut p.tracks[0]);
+    assert!(p.tracks[0].auto.lane(lane).is_empty());
 }

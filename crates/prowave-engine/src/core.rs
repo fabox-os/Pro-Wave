@@ -15,7 +15,7 @@ use crate::pan::pan_gains;
 use crate::routing::AutoPoint;
 #[cfg(test)]
 use crate::routing::SendSpec;
-use crate::routing::{AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
+use crate::routing::{AutoLane, Route, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -2289,10 +2289,11 @@ impl EngineCore {
                         chain.restore();
                     }
                     self.auto_any = self.automation.iter().any(|l| l.follow);
-                    for lane in self.automation.iter().filter(|l| {
-                        l.follow
-                            && !matches!(l.target, AutoTarget::Fx { .. } | AutoTarget::Send { .. })
-                    }) {
+                    for lane in self
+                        .automation
+                        .iter()
+                        .filter(|l| l.follow && l.target.moves_fader())
+                    {
                         let t = lane.track as usize;
                         if t < MAX_TRACKS && !self.auto_on[t] {
                             self.auto_on[t] = true;
@@ -3024,6 +3025,7 @@ fn flush_denormals() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routing::AutoTarget;
 
     #[cfg(target_arch = "x86_64")]
     #[test]
