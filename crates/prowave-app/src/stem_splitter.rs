@@ -64,8 +64,11 @@ struct Source {
     params: crate::model::RegionParams,
 }
 
+/// The stem files written, or `None` when the job was cancelled.
+type Split = Result<Option<Vec<(Stem, PathBuf)>>, String>;
+
 struct Job {
-    handle: JoinHandle<Result<Option<Vec<(Stem, PathBuf)>>, String>>,
+    handle: JoinHandle<Split>,
     cancel: Arc<AtomicBool>,
     /// Thousandths done.
     done: Arc<AtomicU32>,
@@ -140,7 +143,7 @@ fn render(
     dir: &Path,
     cancel: &AtomicBool,
     done: &AtomicU32,
-) -> Result<Option<Vec<(Stem, PathBuf)>>, String> {
+) -> Split {
     let report = |x: f32| {
         done.store((x * 1000.0) as u32, Ordering::Relaxed);
         !cancel.load(Ordering::Acquire)
@@ -379,7 +382,7 @@ mod tests {
             .collect();
         write_wav(&wav, &samples, 48_000).unwrap();
         let mut p = Project::empty();
-        p.tracks.truncate(0);
+        p.tracks.clear();
         crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
         let mut s = UiState::new();
         s.tracks.select_only(0, 0);

@@ -130,7 +130,12 @@ impl Splitter {
 /// The masks of Vocals, Drums and Bass for the frame `centre`, from the frames around it.
 fn masks(around: &[&Frame], centre: &Frame, rate: f32, out: &mut [Vec<f32>; 3]) {
     let mut scratch = [0f32; SPAN];
-    for b in 0..BINS {
+    let [vocals, drums_mask, bass] = out;
+    let bins = vocals
+        .iter_mut()
+        .zip(drums_mask.iter_mut())
+        .zip(bass.iter_mut());
+    for (b, ((vocals, drums_mask), bass)) in bins.enumerate() {
         // Steady over time: harmonic. Spread over frequency: percussive.
         let n = around.len().min(SPAN);
         for (s, f) in scratch.iter_mut().zip(around) {
@@ -151,9 +156,9 @@ fn masks(around: &[&Frame], centre: &Frame, rate: f32, out: &mut [Vec<f32>; 3]) 
         let power = l.0 * l.0 + l.1 * l.1 + r.0 * r.0 + r.1 * r.1;
         let alike = (2.0 * (l.0 * r.0 + l.1 * r.1) / (power + 1e-12)).clamp(0.0, 1.0);
         let centred = alike * alike * alike * alike;
-        out[0][b] = steady * (1.0 - low) * band * centred;
-        out[1][b] = drums;
-        out[2][b] = steady * low;
+        *vocals = steady * (1.0 - low) * band * centred;
+        *drums_mask = drums;
+        *bass = steady * low;
     }
 }
 
