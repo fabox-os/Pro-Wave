@@ -155,6 +155,8 @@ mod ruler_marks;
 mod sampler_load;
 mod scales;
 mod score;
+mod score_edit;
+mod score_engrave;
 mod score_export;
 mod score_import;
 mod score_pane;

@@ -6,10 +6,12 @@
 //!
 //! The notation is a reading of the notes, not a second copy of them: starts and lengths are
 //! rounded to sixteenths for the drawing only. The chords of the Chord track are named above
-//! the staves. There are no beams or voices yet. Click on a staff to add a note (a quarter note at the nearest eighth, spelled in the
-//! key), right-click a note to delete it.
+//! the staves. Chords, voices and beams are in `score_engrave`. Click on a staff to add a note
+//! (a quarter note at the nearest eighth, spelled in the key), click a note to select it and
+//! change its length (`score_edit`), right-click it to delete it.
 use crate::i18n::tr;
 use crate::model::{Note, Project};
+use crate::score_engrave::{beat_groups, bottom_step, engrave, shapes, Engraving, Prim};
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
 use egui::{
@@ -25,6 +27,8 @@ const HALF: f32 = SPACE / 2.0;
 const INK: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
 const STAFF_INK: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 const PAPER: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
+/// How far before its first beat a bar line is drawn.
+const BAR_GAP: f32 = 13.0;
 /// Width reserved at the left for the clefs.
 const CLEF_W: f32 = 50.0;
 /// The height of the strip with the key picker above the staves.
@@ -425,14 +429,6 @@ fn fingerprint(notes: &[Note], bars: &[f32], fifths: i8) -> u64 {
 
 // ------------------------------------------------------------------------- the staves
 
-/// The diatonic step of the bottom line of a staff.
-fn bottom_step(staff: Staff) -> i32 {
-    match staff {
-        Staff::Treble => 37, // E4
-        Staff::Bass => 25,   // G2
-    }
-}
-
 /// The steps the sharps and flats of a key signature are written on, first to last.
 pub fn signature_steps(fifths: i8, staff: Staff) -> Vec<i32> {
     // Treble sharps: F5 C5 G5 D5 A4 E5 B4. Flats: B4 E5 A4 D5 G4 C5 F4. The bass is two
@@ -486,7 +482,15 @@ pub struct ScoreView {
     pub beat_px: f32,
     scroll_x: f32,
     /// The layout of the notes on show, and what it was made from.
-    cache: Option<(u64, Arc<Vec<Item>>)>,
+    cache: Option<(u64, Arc<Written>)>,
+    /// The note whose length is being edited, in region `.0`.
+    selected: Option<((usize, usize), usize)>,
+}
+
+/// The written notes and rests and how they are engraved.
+struct Written {
+    items: Vec<Item>,
+    engraving: Engraving,
 }
 
 impl Default for ScoreView {
@@ -495,6 +499,7 @@ impl Default for ScoreView {
             beat_px: 56.0,
             scroll_x: 0.0,
             cache: None,
+            selected: None,
         }
     }
 }
@@ -523,6 +528,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     // ---- the key
     let strip = Rect::from_min_size(body.min, vec2(body.width(), STRIP_H));
     let mut key = p.key;
+    let notes = &mut p.tracks[ti].regions[ri].notes;
+    let selected = s
+        .score
+        .selected
+        .filter(|(at, i)| *at == (ti, ri) && *i < notes.len())
+        .map(|(_, i)| i);
+    let mut resized = false;
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(strip.shrink2(vec2(10.0, 2.0)))
@@ -539,8 +551,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
                         }
                     }
                 });
+            if let Some(i) = selected {
+                ui.add_space(12.0);
+                resized = crate::score_edit::length_popup(ui, &mut notes[i]);
+            }
         },
     );
+    if resized {
+        p.song_rev += 1;
+    }
     if key != p.key {
         p.key = key;
         p.song_rev += 1;
@@ -559,7 +578,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
         }
     }
     // What stands before the first note: the key signature and the time signature.
-    let lead = 14.0 + fifths.unsigned_abs() as f32 * 9.0 + 30.0;
+    let lead = 14.0 + fifths.unsigned_abs() as f32 * 9.0 + 30.0 + BAR_GAP;
     let v = &mut s.score;
     if ui
         .input(|i| i.pointer.hover_pos())
@@ -646,7 +665,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     );
     let bars = bar_lines(p, origin, len_beats);
     for (i, &b) in bars.iter().enumerate().take(bars.len().saturating_sub(1)) {
-        let x = x_of(b);
+        // A bar line stands clear of the notes of its first beat.
+        let x = x_of(b) - BAR_GAP;
         if x < score.left() - 2.0 || x > score.right() + 2.0 {
             continue;
         }
@@ -674,15 +694,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     );
 
     // ---- notes and rests: laid out again only when something changed
-    let print = fingerprint(&p.tracks[ti].regions[ri].notes, &bars, fifths);
-    let items = match &s.score.cache {
-        Some((seen, items)) if *seen == print => items.clone(),
+    let groups = beat_groups(&bars, |i| {
+        p.signature_of_bar(p.beats_to_bar(origin).floor().max(0.0) as u32 + i as u32)
+    });
+    let mut print = fingerprint(&p.tracks[ti].regions[ri].notes, &bars, fifths);
+    print ^= groups.len() as u64;
+    let written = match &s.score.cache {
+        Some((seen, written)) if *seen == print => written.clone(),
         _ => {
-            let items = Arc::new(layout(&p.tracks[ti].regions[ri].notes, &bars, fifths));
-            s.score.cache = Some((print, items.clone()));
-            items
+            let items = layout(&p.tracks[ti].regions[ri].notes, &bars, fifths);
+            let engraving = engrave(&items, &bars, &groups);
+            let written = Arc::new(Written { items, engraving });
+            s.score.cache = Some((print, written.clone()));
+            written
         }
     };
+    let items = &written.items;
     // Only the items in view are drawn (the layout is sorted by position).
     let (from, to) = (beat_at(score.left() - 24.0), beat_at(score.right() + 24.0));
     let lo = items.partition_point(|it| it.at() < from - 4.0);
@@ -691,13 +718,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     for it in visible {
         match it {
             Item::Note(n) => {
-                draw_note(&gs, &lay, x_of(n.at), n);
+                draw_accidental(&gs, &lay, x_of(n.at), n);
                 if let Some(next) = n.tie_to {
                     draw_tie(&gs, &lay, x_of(n.at), x_of(next), n);
                 }
             }
             Item::Rest(r) => draw_rest(&gs, &lay, x_of(r.at), r),
         }
+    }
+    let range = (from - 4.0, to);
+    let y_of = |staff, step| lay.y(staff, step);
+    for shape in shapes(&written.engraving, range, x_of, y_of, SPACE) {
+        draw_shape(&gs, shape);
     }
     let playhead = (p.position_beats - origin) as f32;
     if playhead >= 0.0 && f64::from(playhead) <= len_beats {
@@ -713,19 +745,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
     g.text(
         pos2(body.right() - 10.0, body.bottom() - 10.0),
         Align2::RIGHT_BOTTOM,
-        tr("Click to add a note, right-click a note to delete it"),
+        tr("Click to add or select a note, right-click a note to delete it"),
         FontId::proportional(11.0),
         TEXT_DIM,
     );
 
     // ---- editing
-    let resp = ui.interact(score, ui.scope_id().with(("score", ti, ri)), Sense::click());
-    let Some(pt) = resp.interact_pointer_pos() else {
-        return;
-    };
-    let beat = beat_at(pt.x);
-    if resp.secondary_clicked() {
-        let hit = visible.iter().find_map(|it| match it {
+    let note_at = |pt: Pos2| {
+        visible.iter().find_map(|it| match it {
             Item::Note(n)
                 if (x_of(n.at) - pt.x).abs() < 8.0
                     && (lay.y(n.staff, n.step) - pt.y).abs() < HALF + 1.0 =>
@@ -733,12 +760,59 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
                 Some(n.note)
             }
             _ => None,
-        });
-        if let Some(note) = hit {
-            p.tracks[ti].regions[ri].notes.remove(note);
+        })
+    };
+    let resp = ui.interact(score, ui.scope_id().with(("score", ti, ri)), Sense::click());
+    // The selected note's duration bar lies over the staff, so it takes the pointer first.
+    let region = &mut p.tracks[ti].regions[ri];
+    let head = selected.and_then(|i| {
+        visible.iter().find_map(|it| match it {
+            Item::Note(n) if n.note == i => Some((i, x_of(n.at), lay.y(n.staff, n.step))),
+            _ => None,
+        })
+    });
+    if let Some((i, x, y)) = head {
+        if let Some(note) = region.notes.get_mut(i) {
+            let end = x_of(note.start + note.len);
+            let id = ui.scope_id().with(("score_length", ti, ri));
+            if crate::score_edit::duration_bar(ui, &gs, note, x, end, y, beat_at, id) {
+                p.song_rev += 1;
+            }
+        }
+    }
+    let hovered = ui
+        .input(|i| i.pointer.hover_pos())
+        .is_some_and(|pt| score.contains(pt));
+    let delete = hovered
+        && !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
+    if let (true, Some(i)) = (delete, selected) {
+        if i < p.tracks[ti].regions[ri].notes.len() {
+            p.tracks[ti].regions[ri].notes.remove(i);
+            s.score.selected = None;
             p.song_rev += 1;
         }
-    } else if resp.clicked() && beat >= 0.0 && f64::from(beat) < len_beats {
+        return;
+    }
+    let Some(pt) = resp.interact_pointer_pos() else {
+        return;
+    };
+    let beat = beat_at(pt.x);
+    if resp.secondary_clicked() {
+        if let Some(note) = note_at(pt) {
+            p.tracks[ti].regions[ri].notes.remove(note);
+            s.score.selected = None;
+            p.song_rev += 1;
+        }
+    } else if resp.clicked() {
+        if let Some(note) = note_at(pt) {
+            s.score.selected = Some(((ti, ri), note));
+            return;
+        }
+        if beat < 0.0 || f64::from(beat) >= len_beats {
+            s.score.selected = None;
+            return;
+        }
         let (staff, step) = lay.step_at(pt.y);
         let pitch = pitch_in_key(step, fifths);
         // On the staff it was clicked on, not past the other one's middle C.
@@ -752,6 +826,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
                 art: 0,
                 chan: 0,
             });
+            let added = p.tracks[ti].regions[ri].notes.len() - 1;
+            s.score.selected = Some(((ti, ri), added));
             p.song_rev += 1;
             s.audition.push(crate::piano_roll::Audition::On {
                 pitch,
@@ -765,74 +841,42 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
 
 // ------------------------------------------------------------------------- drawing
 
-fn draw_note(g: &egui::Painter, lay: &Staves, x: f32, n: &NoteItem) {
+fn draw_accidental(g: &egui::Painter, lay: &Staves, x: f32, n: &NoteItem) {
     let y = lay.y(n.staff, n.step);
-    let bottom = bottom_step(n.staff);
-    // Ledger lines for notes above or below the staff.
-    let (lo, hi) = (bottom, bottom + 8);
-    let ledger = |step: i32| {
-        let ly = lay.y(n.staff, step);
-        g.line_segment(
-            [pos2(x - 9.0, ly), pos2(x + 9.0, ly)],
-            Stroke::new(1.0, STAFF_INK),
-        );
-    };
-    if n.step < lo {
-        for step in (n.step..lo).filter(|st| (lo - st) % 2 == 0) {
-            ledger(step);
-        }
-    }
-    if n.step > hi {
-        for step in ((hi + 1)..=n.step).filter(|st| (st - hi) % 2 == 0) {
-            ledger(step);
-        }
-    }
-    let head = pos2(x, y);
-    let radius = vec2(5.6, 4.2);
-    if n.value >= 2.0 {
-        g.add(Shape::ellipse_stroke(head, radius, Stroke::new(1.6, INK)));
-    } else {
-        g.add(Shape::ellipse_filled(head, radius, INK));
-    }
     match n.accidental {
         Some(Accidental::Sharp) => sharp(g, pos2(x - 13.0, y)),
         Some(Accidental::Flat) => flat(g, pos2(x - 12.0, y)),
         Some(Accidental::Natural) => natural(g, pos2(x - 12.0, y)),
         None => {}
     }
-    if dotted(n.value) {
-        g.circle_filled(pos2(x + 9.0, y - 2.0), 1.6, INK);
-    }
-    if n.value < 4.0 {
-        // The stem goes up for notes below the middle line of their staff.
-        let up = n.step < bottom + 4;
-        let (sx, y0, y1) = if up {
-            (x + 5.2, y - 1.0, y - 3.4 * SPACE)
-        } else {
-            (x - 5.2, y + 1.0, y + 3.4 * SPACE)
-        };
-        g.line_segment([pos2(sx, y0), pos2(sx, y1)], Stroke::new(1.2, INK));
-        let flags = if n.value <= 0.375 {
-            2
-        } else if n.value <= 0.75 {
-            1
-        } else {
-            0
-        };
-        for f in 0..flags {
-            let dy = f as f32 * 5.0;
-            let (a, b) = if up {
-                (pos2(sx, y1 + dy), pos2(sx + 8.0, y1 + 12.0 + dy))
-            } else {
-                (pos2(sx, y1 - dy), pos2(sx + 8.0, y1 - 12.0 - dy))
-            };
-            g.line_segment([a, b], Stroke::new(1.6, INK));
-        }
-    }
 }
 
-fn dotted(value: f32) -> bool {
-    [0.75, 1.5, 3.0].iter().any(|d| (value - d).abs() < 1e-3)
+fn draw_shape(g: &egui::Painter, shape: Prim) {
+    let at = |p: (f32, f32)| pos2(p.0, p.1);
+    let line = |from, to, width, color| {
+        g.line_segment([at(from), at(to)], Stroke::new(width, color));
+    };
+    match shape {
+        Prim::Head { at: c, filled } => {
+            let radius = vec2(5.6, 4.2);
+            g.add(if filled {
+                Shape::ellipse_filled(at(c), radius, INK)
+            } else {
+                Shape::ellipse_stroke(at(c), radius, Stroke::new(1.6, INK))
+            });
+        }
+        Prim::Ledger { from, to } => line(from, to, 1.0, STAFF_INK),
+        Prim::Stem { from, to } => line(from, to, 1.2, INK),
+        Prim::Flag { from, to } => line(from, to, 1.6, INK),
+        Prim::Beam {
+            from,
+            to,
+            thickness,
+        } => line(from, to, thickness, INK),
+        Prim::Dot { at: c } => {
+            g.circle_filled(at(c), 1.6, INK);
+        }
+    }
 }
 
 /// A curved line between two notes of the same pitch.
@@ -1005,6 +1049,10 @@ fn bass_clef(g: &egui::Painter, at: Pos2) {
         g.circle_filled(p((2.45, dy)), 0.28 * SPACE, INK);
     }
 }
+
+#[cfg(test)]
+#[path = "score_pointer_tests.rs"]
+mod pointer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1197,7 +1245,7 @@ mod tests {
         // A dotted half stays one note.
         let items = notes_of(&layout(&[n(0.0, 3.0, 64)], &FOUR_BARS, 0));
         assert_eq!(items.len(), 1);
-        assert!(dotted(items[0].value));
+        assert_eq!(items[0].value, 3.0);
         // A note that runs past the end of the region is cut there.
         let items = notes_of(&layout(&[n(15.0, 9.0, 64)], &FOUR_BARS, 0));
         assert_eq!(items.iter().map(|i| i.value).sum::<f32>(), 1.0);
@@ -1316,7 +1364,7 @@ mod tests {
         let mut h = Harness::new(1000.0, 420.0);
         h.settle(|ui| show(ui, &mut p, &mut s, ti, ri, body));
         // Beat 2 on the top line of the treble staff: F5, an F sharp in G major.
-        let lead = 14.0 + 9.0 + 30.0;
+        let lead = 14.0 + 9.0 + 30.0 + BAR_GAP;
         let at = pos2(CLEF_W + lead + 2.0 * 56.0, STRIP_H + 40.0);
         let has = |p: &Project| {
             p.tracks[ti].regions[ri]
