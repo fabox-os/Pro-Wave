@@ -50,6 +50,8 @@ pub(super) fn content(ui: &mut Ui, t: &mut Track, plugin: u32, beat: Option<f64>
     }
     let config = crate::recent_files::config_dir();
     crate::plugin_settings_ui::row(ui, plugin, &instance, &info, config.as_deref());
+    let pairs = instance.extra_outputs();
+    crate::plugin_outputs_ui::section(ui, &mut t.hosted_outputs, pairs);
     let mut search: String = ui.data(|d| d.get_temp(search_id())).unwrap_or_default();
     ui.add(
         egui::TextEdit::singleline(&mut search)

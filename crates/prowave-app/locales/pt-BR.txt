@@ -2101,3 +2101,5 @@ Reset Parameters = Redefinir Parâmetros
 Setting name = Nome do ajuste
 Could not load the setting “{}”. = Não foi possível carregar o ajuste “{}”.
 Could not save the setting “{}”. = Não foi possível salvar o ajuste “{}”.
+Multi-Output = Multissaída
+Output {} = Saída {}

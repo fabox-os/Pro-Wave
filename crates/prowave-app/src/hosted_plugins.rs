@@ -16,6 +16,7 @@
 //!   removed plug-in back with its settings. [`play`] is how the engine plays one.
 pub mod docs;
 mod lists;
+mod outputs;
 mod play;
 mod scan;
 pub(crate) mod settings;
@@ -23,6 +24,7 @@ pub(crate) mod settings;
 mod tests_plugin;
 
 pub use lists::{Failure, Reason, MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS};
+pub use outputs::{outputs_from_doc, set_outputs};
 pub use play::{fx, instrument, private_instances};
 pub use prowave_plugin_host::{Format, Instance, PluginInfo};
 pub use scan::{run_scan_if_requested, scan, Scan};

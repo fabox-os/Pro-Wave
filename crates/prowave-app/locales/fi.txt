@@ -2101,3 +2101,5 @@ Reset Parameters = Palauta parametrit
 Setting name = Asetuksen nimi
 Could not load the setting “{}”. = Asetusta ”{}” ei voitu ladata.
 Could not save the setting “{}”. = Asetusta ”{}” ei voitu tallentaa.
+Multi-Output = Monilähtö
+Output {} = Lähtö {}

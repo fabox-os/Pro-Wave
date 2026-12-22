@@ -58,6 +58,8 @@ pub(crate) struct Remote {
     /// Fixed for as long as the plug-in is the same one (the audio side's buffer is made
     /// for it).
     has_side_chain: bool,
+    /// Also fixed: the engine made its buffers for them.
+    extra_outputs: usize,
     pub(super) mirror: Arc<Mirror>,
     /// The plug-in's wording of each parameter, for the position it was asked at.
     texts: Mutex<HashMap<usize, (u32, String)>>,
@@ -136,6 +138,7 @@ impl Remote {
             map,
             wake,
             has_side_chain: hello.has_side_chain,
+            extra_outputs: hello.extra_outputs,
             audio: UnsafeCell::new(audio),
             offline: AtomicBool::new(false),
             waiting: Mutex::new(None),
@@ -280,6 +283,10 @@ impl Remote {
 
     pub(crate) fn has_side_chain(&self) -> bool {
         self.has_side_chain
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.extra_outputs
     }
 
     pub(crate) fn has_editor(&self) -> bool {

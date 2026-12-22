@@ -11,6 +11,7 @@ use crate::clap_events::{
     DIALECT_MPE,
 };
 use crate::clap_expression::Voices;
+use crate::outputs::ExtraOutputs;
 use crate::{
     buffer_text, c_text, Backend, Block, EditorParent, Error, Format, ParamInfo, PluginInfo,
 };
@@ -414,6 +415,8 @@ struct Audio {
     out_buffers: Vec<AudioBuffer>,
     events: InputList,
     voices: Voices,
+    /// An instrument's output ports after the first.
+    extra: ExtraOutputs,
     /// An instrument gets silence in, and only its own sound comes out.
     instrument: bool,
     /// What the note port takes (`DIALECT_*`).
@@ -757,6 +760,14 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
         out_buffers: Vec::new(),
         events: InputList::new(),
         voices: Voices::new(),
+        extra: ExtraOutputs::new(
+            if info.instrument {
+                outs.get(1..).unwrap_or_default()
+            } else {
+                &[]
+            },
+            block,
+        ),
         instrument: info.instrument,
         dialects,
     };
@@ -782,7 +793,11 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBac
             .map(|c| match (index, c) {
                 (0, 0) => audio.output[0].as_mut_ptr(),
                 (0, 1) => audio.output[1].as_mut_ptr(),
-                _ => audio.spare.as_mut_ptr(),
+                (0, _) => audio.spare.as_mut_ptr(),
+                (n, c) => audio
+                    .extra
+                    .pointer(n - 1, c as usize)
+                    .unwrap_or(audio.spare.as_mut_ptr()),
             })
             .collect();
         audio.out_ports.push(Port { channels: list });
@@ -999,6 +1014,16 @@ impl Backend for ClapBackend {
             unsafe { set_size(self.plugin, width, height) };
         }
         Some((width, height))
+    }
+
+    fn main_extra_outputs(&self) -> usize {
+        // SAFETY: `extra` is made at load and its length never changes.
+        unsafe { &*self.audio.get() }.extra.len()
+    }
+
+    fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        // SAFETY: called by the audio thread between blocks.
+        unsafe { &*self.audio.get() }.extra.copy(pair, left, right);
     }
 
     fn main_has_side_chain(&self) -> bool {

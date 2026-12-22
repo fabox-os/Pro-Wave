@@ -73,6 +73,8 @@ struct Shared {
     events: [AtomicU64; MAX_EVENTS],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.
     audio: [[AtomicU32; MAX_BLOCK]; 2],
+    /// The extra outputs of an instrument after the block, pair by pair.
+    extra: [[[AtomicU32; MAX_BLOCK]; 2]; crate::MAX_EXTRA_OUTPUTS],
     /// Frames of side chain in `side` for this block (0: none).
     side_frames: AtomicU32,
     /// The side chain's signal, as `f32` bits.

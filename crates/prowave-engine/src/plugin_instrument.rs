@@ -6,10 +6,13 @@
 //! frame, renders them as one block and plays it one block later. That is [`PLUGIN_BLOCK`]
 //! samples of latency, which delay compensation makes up for.
 //!
+//! A multi-output instrument's further pairs are played beside it (`plugin_outputs.rs`).
+//!
 //! Per-note expression is told as MPE tells it: a note of member channel 2 to 16 is played on
 //! that channel, with the channel's pitch bend (±48 semitones), pressure and controller 74.
 
 use crate::plugin::{HostPosition, Moves, PLUGIN_BLOCK};
+use crate::plugin_outputs::Outputs;
 use crate::soundfont::PITCH_BEND_CONTROL;
 use prowave_instruments::{NoteExpression, PRESSURE};
 
@@ -30,6 +33,21 @@ pub trait BlockInstrument: Send {
     /// Renders one block of [`PLUGIN_BLOCK`] frames into `left` and `right`, which come in
     /// silent.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
+
+    /// The stereo outputs it has beyond the main one. Asked once, when it is given to the
+    /// engine.
+    fn extra_outputs(&self) -> usize {
+        0
+    }
+
+    /// The bus extra pair `pair` plays into, or 0: nothing hears it.
+    fn extra_bus(&self, _pair: usize) -> u16 {
+        0
+    }
+
+    /// Extra pair `pair` of the block [`BlockInstrument::process`] rendered last, into
+    /// buffers that come in silent.
+    fn extra_output(&mut self, _pair: usize, _left: &mut [f32], _right: &mut [f32]) {}
 
     /// Clears the plug-in's memory (tails, filters).
     fn reset(&mut self) {}
@@ -59,6 +77,7 @@ pub(crate) struct InstrumentSlot {
     plugin: Option<Box<dyn BlockInstrument>>,
     left: [f32; PLUGIN_BLOCK],
     right: [f32; PLUGIN_BLOCK],
+    extra: Outputs,
     /// The frame of the block being gathered (and of the last block being played).
     pos: usize,
     /// The keys that are down on each channel, one bit each.
@@ -76,8 +95,10 @@ pub(crate) struct InstrumentSlot {
 
 impl InstrumentSlot {
     pub(crate) fn new(plugin: Option<Box<dyn BlockInstrument>>) -> Self {
+        let extra = Outputs::new(plugin.as_deref());
         Self {
             plugin,
+            extra,
             left: [0.0; PLUGIN_BLOCK],
             right: [0.0; PLUGIN_BLOCK],
             pos: 0,
@@ -203,10 +224,16 @@ impl InstrumentSlot {
         self.send([0xB0, 123, 0]);
     }
 
+    /// What the further outputs sent to the buses in the frame rendered last.
+    pub(crate) fn extra_frames(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
+        self.extra.frames()
+    }
+
     /// The next stereo frame.
     #[inline]
     pub(crate) fn render(&mut self) -> (f32, f32) {
         let out = (self.left[self.pos], self.right[self.pos]);
+        self.extra.step(self.pos);
         if self.pos == 0 {
             self.block_start = self.clock.advanced(self.since, self.rate);
         }
@@ -219,6 +246,7 @@ impl InstrumentSlot {
             if let Some(p) = self.plugin.as_mut() {
                 p.set_position(&self.block_start);
                 p.process(&mut self.left, &mut self.right);
+                self.extra.take(p.as_mut());
             }
         }
         out
@@ -288,6 +316,50 @@ mod tests {
             }
             self.clicks = 0;
         }
+    }
+
+    /// Its second output pair says 2 to the left and 3 to the right, to the bus it is given.
+    struct Splitter(std::sync::Arc<std::sync::atomic::AtomicU16>);
+
+    impl BlockInstrument for Splitter {
+        fn midi(&mut self, _offset: u32, _message: [u8; 3]) {}
+        fn process(&mut self, _left: &mut [f32], _right: &mut [f32]) {}
+        fn extra_outputs(&self) -> usize {
+            2
+        }
+        fn extra_bus(&self, pair: usize) -> u16 {
+            if pair == 1 {
+                self.0.load(std::sync::atomic::Ordering::Relaxed)
+            } else {
+                0
+            }
+        }
+        fn extra_output(&mut self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+            left.fill(pair as f32 + 1.0);
+            right.fill(pair as f32 + 2.0);
+        }
+    }
+
+    #[test]
+    fn a_further_output_plays_into_its_bus_with_the_instruments_delay() {
+        let bus = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(7));
+        let mut slot = InstrumentSlot::new(Some(Box::new(Splitter(bus.clone()))));
+        let mut frames = |n: usize| -> Vec<Vec<(u16, f32, f32)>> {
+            (0..n)
+                .map(|_| {
+                    slot.render();
+                    slot.extra_frames().collect()
+                })
+                .collect()
+        };
+        let first = frames(PLUGIN_BLOCK);
+        assert!(first.iter().all(Vec::is_empty), "nothing is rendered yet");
+        let second = frames(PLUGIN_BLOCK);
+        assert!(second.iter().all(|f| f == &[(7, 2.0, 3.0)]), "{second:?}");
+        // The routing is asked at every block; a pair without a bus is not heard.
+        bus.store(0, std::sync::atomic::Ordering::Relaxed);
+        frames(PLUGIN_BLOCK);
+        assert!(frames(PLUGIN_BLOCK).iter().all(Vec::is_empty));
     }
 
     #[test]
@@ -419,6 +491,14 @@ mod tests {
                     slot.all_notes_off();
                 }
                 slot.render();
+            }
+        });
+        let bus = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(1));
+        let mut slot = InstrumentSlot::new(Some(Box::new(Splitter(bus))));
+        assert_no_alloc::assert_no_alloc(|| {
+            for _ in 0..PLUGIN_BLOCK * 3 {
+                slot.render();
+                assert!(slot.extra_frames().count() <= 1);
             }
         });
     }

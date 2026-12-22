@@ -7,6 +7,7 @@
 //! `Contents/x86_64-linux`, `Contents/x86_64-win`); the library exports `GetPluginFactory`. As
 //! with CLAP, a library is loaded once and never unloaded.
 
+use crate::outputs::{ExtraOutputs, MAX_EXTRA_OUTPUTS};
 use crate::vst3_changes::Changes;
 use crate::vst3_events::{EventList, MidiMap, IID_MIDI_MAPPING};
 use crate::{Backend, Block, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES};
@@ -1438,6 +1439,8 @@ struct Audio {
     output: [Vec<f32>; 2],
     silence: Vec<f32>,
     spare: Vec<f32>,
+    /// An instrument's output buses after the first.
+    extra: ExtraOutputs,
     /// What the side chain's bus reads, for a plug-in that has one.
     side: Option<[Vec<f32>; 2]>,
     /// The channel pointers of each bus; `in_buses` and `out_buses` point into these.
@@ -2056,6 +2059,15 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
         if has_side {
             (comp.activate_bus)(component, AUDIO, INPUT, 1, 1);
         }
+        // An instrument's further outputs (outputs 3-4 and so on) are switched on too.
+        let extra_buses: Vec<u32> = if info.instrument {
+            outs.iter().skip(1).map(|&c| c as u32).collect()
+        } else {
+            Vec::new()
+        };
+        for bus in 1..=extra_buses.len().min(MAX_EXTRA_OUTPUTS) as i32 {
+            (comp.activate_bus)(component, AUDIO, OUTPUT, bus, 1);
+        }
         if (comp.bus_count)(component, EVENT, INPUT) > 0 {
             (comp.activate_bus)(component, EVENT, INPUT, 0, 1);
         } else if info.instrument {
@@ -2139,6 +2151,7 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
             output: [vec![0.0; block], vec![0.0; block]],
             silence: vec![0.0; block],
             spare: vec![0.0; block],
+            extra: ExtraOutputs::new(&extra_buses, block),
             side,
             _in_channels: Vec::new(),
             _out_channels: Vec::new(),
@@ -2182,7 +2195,11 @@ pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Bac
                     .map(|c| match (bus, c) {
                         (0, 0) => audio.output[0].as_mut_ptr(),
                         (0, 1) => audio.output[1].as_mut_ptr(),
-                        _ => audio.spare.as_mut_ptr(),
+                        (0, _) => audio.spare.as_mut_ptr(),
+                        (n, c) => audio
+                            .extra
+                            .pointer(n - 1, c as usize)
+                            .unwrap_or(audio.spare.as_mut_ptr()),
                     })
                     .collect()
             })
@@ -2330,6 +2347,16 @@ impl Backend for Vst3Backend {
         ok
     }
 
+    fn main_extra_outputs(&self) -> usize {
+        // SAFETY: `extra` is made at load and its length never changes.
+        unsafe { &*self.audio.get() }.extra.len()
+    }
+
+    fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        // SAFETY: called by the audio thread between blocks.
+        unsafe { &*self.audio.get() }.extra.copy(pair, left, right);
+    }
+
     fn main_has_side_chain(&self) -> bool {
         // SAFETY: `side` is set at load and never changed.
         unsafe { &*self.audio.get() }.side.is_some()
@@ -2393,6 +2420,7 @@ impl Backend for Vst3Backend {
             unsafe { (table::<ProcessorTable>(self.processor).process)(self.processor, &mut data) };
         audio.context.continuous_samples += frames as i64;
         if result != OK {
+            audio.extra.clear();
             return;
         }
         left[..frames].copy_from_slice(&audio.output[0][..frames]);

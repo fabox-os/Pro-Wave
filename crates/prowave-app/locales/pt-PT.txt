@@ -2101,3 +2101,5 @@ Reset Parameters = Repor parâmetros
 Setting name = Nome da definição
 Could not load the setting “{}”. = Não foi possível carregar a definição “{}”.
 Could not save the setting “{}”. = Não foi possível guardar a definição “{}”.
+Multi-Output = Multissaída
+Output {} = Saída {}

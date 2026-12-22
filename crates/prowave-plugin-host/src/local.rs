@@ -212,6 +212,10 @@ impl LocalInstance {
         self.0.backend.main_has_side_chain()
     }
 
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.0.backend.main_extra_outputs()
+    }
+
     /// The handle the audio thread plays.
     pub fn processor(&self) -> LocalProcessor {
         LocalProcessor(Arc::clone(&self.0))
@@ -263,6 +267,14 @@ impl LocalProcessor {
 
     pub(crate) fn has_side_chain(&self) -> bool {
         self.0.backend.main_has_side_chain()
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.0.backend.main_extra_outputs()
+    }
+
+    pub(crate) fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        self.0.backend.extra_output(pair, left, right);
     }
 
     /// A note or controller for the next block, on the audio thread.

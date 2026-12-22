@@ -177,6 +177,11 @@ impl Instance {
         each!(self, x => x.has_side_chain())
     }
 
+    /// The stereo output pairs an instrument has beyond its main one.
+    pub fn extra_outputs(&self) -> usize {
+        each!(self, x => x.extra_outputs())
+    }
+
     /// Whether the plug-in's own window can be shown (it runs in a process of its own and the
     /// system has a window system).
     pub fn has_editor(&self) -> bool {
@@ -231,6 +236,17 @@ impl Processor {
     /// Whether the plug-in has a side-chain input.
     pub fn has_side_chain(&self) -> bool {
         each_processor!(&self.0, p => p.has_side_chain())
+    }
+
+    /// The stereo output pairs an instrument has beyond its main one.
+    pub fn extra_outputs(&self) -> usize {
+        each_processor!(&self.0, p => p.extra_outputs())
+    }
+
+    /// Extra output pair `pair` (0 is outputs 3-4) of the last [`Processor::process`], on the
+    /// audio thread; silence for a pair there is none of. No allocation, no lock.
+    pub fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        each_processor!(&self.0, p => p.extra_output(pair, left, right))
     }
 
     /// The side chain's signal (left, right) for the next [`Processor::process`], as long as

@@ -496,6 +496,9 @@ pub struct TrackDoc {
     /// The lanes of a hosted instrument's parameters; a point's value is a position 0..=1.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub auto_instrument: Vec<AutoInstrumentDoc>,
+    /// The bus of each further output pair of a multi-output instrument plug-in (0: none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hosted_outputs: Vec<u16>,
     /// The mix group of the track (index into `ProjectDoc::groups`).
     pub group: Option<usize>,
     /// Individual track height (factor of the global track zoom).
@@ -810,6 +813,7 @@ impl Default for TrackDoc {
             auto_fx: Vec::new(),
             auto_send: Vec::new(),
             auto_instrument: Vec::new(),
+            hosted_outputs: Vec::new(),
             group: None,
             height: 1.0,
             indent: 0,

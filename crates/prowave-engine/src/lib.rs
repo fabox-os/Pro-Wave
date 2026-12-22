@@ -52,6 +52,7 @@ mod output;
 mod pan;
 pub mod plugin;
 pub mod plugin_instrument;
+mod plugin_outputs;
 pub mod plumbline;
 pub mod pult_eq;
 pub mod riptide;

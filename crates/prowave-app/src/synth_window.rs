@@ -134,6 +134,7 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
         } else {
             egui::vec2(1_040.0, 720.0)
         };
+        let outputs = t.hosted_outputs.clone();
         egui::Window::new(title)
             .id(Id::unique(("instrument_window", ti, sliders)))
             .open(&mut open)
@@ -151,6 +152,7 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
             close(ctx, ti);
             hosted::close_editor(t.hosted_instrument);
         }
+        crate::plugin_outputs_ui::make_audible(p, ti, &outputs);
     }
 }
 

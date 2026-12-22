@@ -2101,3 +2101,5 @@ Reset Parameters = 还原参数
 Setting name = 设置名称
 Could not load the setting “{}”. = 无法载入设置“{}”。
 Could not save the setting “{}”. = 无法存储设置“{}”。
+Multi-Output = 多路输出
+Output {} = 输出 {}

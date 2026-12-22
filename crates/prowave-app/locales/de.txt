@@ -2101,3 +2101,5 @@ Reset Parameters = Parameter zurücksetzen
 Setting name = Name der Einstellung
 Could not load the setting “{}”. = Die Einstellung „{}“ konnte nicht geladen werden.
 Could not save the setting “{}”. = Die Einstellung „{}“ konnte nicht gesichert werden.
+Multi-Output = Multi-Output
+Output {} = Ausgang {}

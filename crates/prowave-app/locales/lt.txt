@@ -2101,3 +2101,5 @@ Reset Parameters = Atstatyti parametrus
 Setting name = Nustatymo pavadinimas
 Could not load the setting “{}”. = Nepavyko įkelti nustatymo „{}“.
 Could not save the setting “{}”. = Nepavyko įrašyti nustatymo „{}“.
+Multi-Output = Kelios išvestys
+Output {} = Išvestis {}

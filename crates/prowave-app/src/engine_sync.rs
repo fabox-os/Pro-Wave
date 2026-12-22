@@ -953,7 +953,7 @@ impl EngineSync {
             let external = t.kind == TrackKind::ExternalMidi;
             // An instrument plug-in wins over everything.
             if t.hosted_instrument != 0 && !external {
-                if !self.sync_hosted(i, t.hosted_instrument) {
+                if !self.sync_hosted(i, t.hosted_instrument, &t.hosted_outputs) {
                     break;
                 }
                 self.forget_others(i, Playing::Hosted);
@@ -1882,6 +1882,7 @@ mod tests {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             summing_stack: false,
             smart: None,
             midi_channel: 1,

@@ -23,7 +23,9 @@ impl HostedInstruments {
 
 impl EngineSync {
     /// Returns false when the engine's queue was full.
-    pub(super) fn sync_hosted(&mut self, i: usize, plugin: u32) -> bool {
+    /// `outputs` are the buses of its further outputs, which the player follows as they are.
+    pub(super) fn sync_hosted(&mut self, i: usize, plugin: u32, outputs: &[u16]) -> bool {
+        crate::hosted_plugins::set_outputs(plugin, outputs);
         let want = (plugin, crate::hosted_plugins::revision());
         if self.hosted.sent.get(&i) == Some(&want) {
             return true;

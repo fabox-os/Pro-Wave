@@ -522,6 +522,7 @@ fn doc_of(
             instrument: t.instrument.map(str::to_string),
             no_instrument: t.no_instrument,
             instrument_plugin: crate::hosted_plugins::docs::doc(t.hosted_instrument),
+            hosted_outputs: t.hosted_outputs.clone(),
             category: t.category.map(str::to_string),
             transpose: t.params.transpose,
             velocity: t.params.velocity,
@@ -1145,6 +1146,7 @@ fn project_of(
                 .as_ref()
                 .and_then(|d| crate::hosted_plugins::docs::from_doc(d, true))
                 .unwrap_or(0),
+            hosted_outputs: crate::hosted_plugins::outputs_from_doc(&t.hosted_outputs),
             regions,
             live,
             params: TrackParams {

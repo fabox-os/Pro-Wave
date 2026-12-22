@@ -89,6 +89,7 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
     let mut left = vec![0.0f32; block];
     let mut right = vec![0.0f32; block];
     let mut side = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut pair = [vec![0.0f32; block], vec![0.0f32; block]];
     loop {
         wake.wait();
         if shared.quit.load(Ordering::Acquire) != 0 {
@@ -133,6 +134,20 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
             processor.set_side_chain(&side[0][..given], &side[1][..given]);
         }
         processor.process(&mut left[..frames], &mut right[..frames]);
+        for (n, channels) in shared
+            .extra
+            .iter()
+            .enumerate()
+            .take(processor.extra_outputs())
+        {
+            let [l, r] = &mut pair;
+            processor.extra_output(n, &mut l[..frames], &mut r[..frames]);
+            for (samples, slots) in pair.iter().zip(channels) {
+                for (slot, sample) in slots.iter().zip(&samples[..frames]) {
+                    slot.store(sample.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
         for i in 0..frames {
             shared.audio[0][i].store(left[i].to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(right[i].to_bits(), Ordering::Relaxed);
@@ -390,8 +405,9 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     );
     let latency = instance.latency_samples();
     let has_side = local.backend().main_has_side_chain();
+    let extra_outputs = local.backend().main_extra_outputs();
     out.line(&format!(
-        "r\tready\t{latency}\t{}\t{}",
+        "r\tready\t{latency}\t{}\t{}\t{extra_outputs}",
         u8::from(has_editor),
         u8::from(has_side)
     ));

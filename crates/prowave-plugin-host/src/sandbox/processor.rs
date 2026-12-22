@@ -29,6 +29,8 @@ pub(super) struct AudioSide {
     position: SongPosition,
     /// The next block's side chain, for a plug-in that has the input.
     pub(super) side: Option<SideBuffer>,
+    /// Frames of the last block that came back: its extra outputs are there to read.
+    answered: usize,
 }
 
 #[derive(Clone)]
@@ -48,6 +50,7 @@ impl RemoteProcessor {
     pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let remote = Arc::as_ptr(&self.0);
         let audio = self.audio();
+        audio.answered = 0;
         // SAFETY: `remote` points into the `Arc` this handle holds.
         let remote = unsafe { &*remote };
         let shared = remote.map.get();
@@ -142,6 +145,29 @@ impl RemoteProcessor {
             // Whatever the other process wrote, only sound goes on.
             *l = if a.is_finite() { a } else { 0.0 };
             *r = if b.is_finite() { b } else { 0.0 };
+        }
+        audio.answered = frames;
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.0.extra_outputs()
+    }
+
+    /// Extra output pair `pair` of the last block; silence if that block passed dry.
+    pub(crate) fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        left.fill(0.0);
+        right.fill(0.0);
+        // SAFETY: as in `audio`; the audio thread reads between its own blocks.
+        let frames = unsafe { &*self.0.audio.get() }.answered;
+        let channels = self.0.map.get().extra.get(pair);
+        let Some(channels) = channels.filter(|_| pair < self.0.extra_outputs()) else {
+            return;
+        };
+        for (out, slots) in [left, right].into_iter().zip(channels) {
+            for (sample, slot) in out.iter_mut().zip(slots).take(frames) {
+                let value = f32::from_bits(slot.load(Ordering::Relaxed));
+                *sample = if value.is_finite() { value } else { 0.0 };
+            }
         }
     }
 

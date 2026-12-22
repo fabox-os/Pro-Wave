@@ -403,3 +403,28 @@ fn a_setting_is_saved_stepped_to_and_deleted_from_the_window() {
     row.click("Delete");
     assert!(plugins::settings::list(&folder).is_empty());
 }
+
+#[test]
+fn a_further_output_is_heard_on_its_aux_strip_and_kept_with_the_song() {
+    let Some(info) = synth() else {
+        return;
+    };
+    // The instrument's own strip at its lowest: only its outputs 3-4 can be heard.
+    let mut p = song(plugins::add(&info, None));
+    p.tracks[0].volume_db = -96.0;
+    let unrouted = peak(&bounce(p.clone()));
+    assert!(unrouted < 1e-4, "no bus, nothing heard: {unrouted}");
+
+    p.tracks[0].hosted_outputs = vec![3];
+    p.add_aux_for_bus(3).expect("an Aux strip");
+    let heard = bounce(p.clone());
+    let half = &heard[4_800..23_000];
+    assert!(peak(half) > 0.05, "{}", peak(half));
+    let changes = sign_changes(half);
+    assert!((331..=335).contains(&changes), "A 440: {changes}");
+
+    let (doc, _) = crate::project_io::to_doc(&p);
+    let (read, _) =
+        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    assert_eq!(read.tracks[0].hosted_outputs, [3]);
+}

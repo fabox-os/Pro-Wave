@@ -237,9 +237,11 @@ impl SfPlayer {
         self.drums.as_ref().map_or(0, |d| d.latency_samples())
     }
 
-    /// What a Drum Machine's pads sent to the buses in the last frame: `(bus, left, right)`.
+    /// What a Drum Machine's pads, or a hosted instrument's further outputs, sent to the
+    /// buses in the last frame: `(bus, left, right)`.
     pub fn pad_sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
-        self.drums.iter().flat_map(|d| d.sends())
+        let further = self.hosted.iter().flat_map(|h| h.extra_frames());
+        self.drums.iter().flat_map(|d| d.sends()).chain(further)
     }
 
     /// A player that plays a [`Sampler`] (zones built off the audio thread from SFZ, EXS or an

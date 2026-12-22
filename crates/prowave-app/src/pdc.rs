@@ -113,6 +113,8 @@ fn stages(p: &Project, sample_rate: f32) -> Vec<Option<Stage>> {
                     .iter()
                     .flat_map(|d| d.pads.iter().flat_map(|pad| pad.settings.sends))
                     .map(|s| s.bus)
+                    // A multi-output instrument's further pairs leave from it as pads do.
+                    .chain(t.hosted_outputs.iter().copied())
                     .filter(|&bus| bus > 0)
                     .collect();
                 pads.sort_unstable();

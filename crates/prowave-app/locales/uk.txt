@@ -2101,3 +2101,5 @@ Reset Parameters = Скинути параметри
 Setting name = Назва налаштування
 Could not load the setting “{}”. = Не вдалося завантажити налаштування «{}».
 Could not save the setting “{}”. = Не вдалося зберегти налаштування «{}».
+Multi-Output = Кілька виходів
+Output {} = Вихід {}

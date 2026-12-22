@@ -2101,3 +2101,5 @@ Reset Parameters = Tilbakestill parametere
 Setting name = Navn på innstillingen
 Could not load the setting “{}”. = Kunne ikke laste inn innstillingen «{}».
 Could not save the setting “{}”. = Kunne ikke arkivere innstillingen «{}».
+Multi-Output = Flerutgang
+Output {} = Utgang {}

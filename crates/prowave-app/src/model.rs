@@ -951,6 +951,8 @@ pub struct Track {
     /// The instrument plug-in the track plays (its number in `crate::hosted_plugins`), or 0;
     /// it wins over every other instrument.
     pub hosted_instrument: u32,
+    /// The bus each further output pair of that plug-in plays into (0: not heard).
+    pub hosted_outputs: Vec<u16>,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -1085,6 +1087,7 @@ impl Track {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             midi_channel: 1,
             stereo_width: None,
@@ -1348,6 +1351,7 @@ impl Project {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1427,6 +1431,7 @@ impl Project {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             summing_stack: false,
             smart: None,

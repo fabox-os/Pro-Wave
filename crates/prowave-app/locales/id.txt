@@ -2101,3 +2101,5 @@ Reset Parameters = Atur Ulang Parameter
 Setting name = Nama pengaturan
 Could not load the setting “{}”. = Tidak dapat memuat pengaturan “{}”.
 Could not save the setting “{}”. = Tidak dapat menyimpan pengaturan “{}”.
+Multi-Output = Multi-Output
+Output {} = Output {}

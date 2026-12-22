@@ -169,3 +169,28 @@ fn a_member_channels_bend_and_pressure_reach_its_note_alone() {
         processor.send_midi(MidiEvent::note_off(0, 1, 69));
     }
 }
+
+#[test]
+fn a_further_output_pair_is_read_beside_the_main_one() {
+    for (place, instance) in both() {
+        assert_eq!(instance.extra_outputs(), 1, "{place}");
+        let mut processor = instance.processor();
+        assert_eq!(processor.extra_outputs(), 1, "{place}");
+        processor.send_midi(MidiEvent::note_on(40, 0, 69, 127));
+        let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+        processor.process(&mut l, &mut r);
+        // The fixture's outputs 3-4 are a quarter and a half of its main one.
+        let (mut a, mut b) = ([9.0f32; 128], [9.0f32; 128]);
+        processor.extra_output(0, &mut a, &mut b);
+        assert_eq!(onset(&a), Some(40), "{place}");
+        for i in 0..128 {
+            assert!((a[i] - 0.25 * l[i]).abs() < 1e-6, "{place}: {i}");
+            assert!((b[i] - 0.5 * l[i]).abs() < 1e-6, "{place}: {i}");
+        }
+        processor.extra_output(1, &mut a, &mut b);
+        assert!(
+            a.iter().chain(&b).all(|s| *s == 0.0),
+            "{place}: there is no 5-6"
+        );
+    }
+}

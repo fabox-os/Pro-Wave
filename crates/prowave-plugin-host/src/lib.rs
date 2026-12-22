@@ -60,6 +60,7 @@ mod lv2;
 #[cfg(target_os = "macos")]
 mod mac;
 mod midi;
+mod outputs;
 mod sandbox;
 mod scan;
 mod side;
@@ -75,6 +76,7 @@ pub(crate) mod x11;
 pub use folders::{folders, installed};
 pub use handle::{Instance, Processor, Revival};
 pub use midi::{MidiEvent, MAX_EVENTS};
+pub use outputs::MAX_EXTRA_OUTPUTS;
 pub use sandbox::restrict_this_process;
 pub use scan::{
     info_line, parse_info_line, scan_audio_units, scan_file, scan_in_child,
@@ -245,6 +247,16 @@ pub(crate) trait Backend {
     /// Whether the plug-in has a side-chain input.
     fn main_has_side_chain(&self) -> bool {
         false
+    }
+    /// The stereo output pairs an instrument has beyond its main one (up to
+    /// [`MAX_EXTRA_OUTPUTS`]).
+    fn main_extra_outputs(&self) -> usize {
+        0
+    }
+    /// What extra pair `pair` got in the last block, on the audio thread.
+    fn extra_output(&self, _pair: usize, left: &mut [f32], right: &mut [f32]) {
+        left.fill(0.0);
+        right.fill(0.0);
     }
     /// One block in place, with what `block` brings. A format that can takes each parameter
     /// move at its frame. An instrument's input is silence; it writes its sound.

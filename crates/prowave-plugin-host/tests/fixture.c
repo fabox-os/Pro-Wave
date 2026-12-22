@@ -303,8 +303,13 @@ static int32_t s_process(const plugin_t *p, const process_t *process) {
             double semitones = k - 69 + s->tune[k];
             s->phase[k] += 6.283185307179586 * 440.0 * pow(2.0, semitones / 12.0) / s->rate;
         }
-        for (uint32_t c = 0; c < 2; c++)
+        for (uint32_t c = 0; c < 2; c++) {
             process->outputs[0].data32[c][i] = (float)(sum * s->level * s->volume);
+            /* Outputs 3-4: a quarter of it to the left, half of it to the right. */
+            if (process->output_count > 1)
+                process->outputs[1].data32[c][i] =
+                    (float)(sum * s->level * s->volume * 0.25 * (c + 1));
+        }
     }
     return 1;
 }
@@ -348,7 +353,7 @@ static bool s_state_load(const plugin_t *p, const istream_t *i) {
     synth(p)->level = value;
     return true;
 }
-static uint32_t s_ports_count(const plugin_t *p, bool input) { (void)p; return input ? 0 : 1; }
+static uint32_t s_ports_count(const plugin_t *p, bool input) { (void)p; return input ? 0 : 2; }
 
 static uint32_t params_count(const plugin_t *p) { (void)p; return 5; }
 static bool params_info(const plugin_t *p, uint32_t index, param_info_t *info) {
@@ -489,10 +494,21 @@ static const struct {
     void (*flush)(const plugin_t *, const void *, const void *);
 } S_PARAMS = {s_params_count, s_params_info, s_params_value, params_text, params_from_text,
               params_flush};
+static bool s_ports_get(const plugin_t *p, uint32_t index, bool input, port_info_t *info) {
+    (void)p;
+    if (input || index > 1) return false;
+    memset(info, 0, sizeof *info);
+    info->channel_count = 2;
+    info->id = index;
+    info->flags = index == 0;
+    info->port_type = "stereo";
+    info->in_place_pair = UINT32_MAX;
+    return true;
+}
 static const struct {
     uint32_t (*count)(const plugin_t *, bool);
     bool (*get)(const plugin_t *, uint32_t, bool, port_info_t *);
-} S_PORTS = {s_ports_count, ports_get};
+} S_PORTS = {s_ports_count, s_ports_get};
 static const struct {
     bool (*save)(const plugin_t *, const ostream_t *);
     bool (*load)(const plugin_t *, const istream_t *);

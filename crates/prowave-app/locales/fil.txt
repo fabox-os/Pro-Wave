@@ -2101,3 +2101,5 @@ Reset Parameters = I-reset ang mga parameter
 Setting name = Pangalan ng setting
 Could not load the setting “{}”. = Hindi ma-load ang setting na “{}”.
 Could not save the setting “{}”. = Hindi ma-save ang setting na “{}”.
+Multi-Output = Maramihang output
+Output {} = Output {}
