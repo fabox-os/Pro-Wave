@@ -223,6 +223,7 @@ mod scripter;
 mod semaphore;
 mod send_menu;
 mod session_player;
+mod settings_store;
 mod share_song;
 mod shelf_kit;
 mod shelf_sort;

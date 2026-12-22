@@ -65,7 +65,7 @@ impl QuickAccess {
     /// The setup with the saved controller.
     pub fn load() -> Self {
         let learned = file()
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|f| crate::settings_store::read(&f, 1024).ok())
             .and_then(|text| Self::parse(&text));
         Self {
             learned,
@@ -82,11 +82,7 @@ impl QuickAccess {
         let text = self
             .learned
             .map_or_else(String::new, |(c, n)| format!("cc={c},{n}\n"));
-        let result = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&file, text));
-        if let Err(e) = result {
+        if let Err(e) = crate::settings_store::write(&file, &text) {
             tracing::warn!("could not save the Automation Quick Access controller: {e}");
         }
     }
@@ -147,7 +143,7 @@ impl QuickAccess {
 }
 
 fn file() -> Option<PathBuf> {
-    Some(crate::recent_files::config_dir()?.join("quick_access.txt"))
+    crate::settings_store::file("quick_access.txt")
 }
 
 fn apply(_label: &str, _p: &mut Project, s: &mut UiState) {

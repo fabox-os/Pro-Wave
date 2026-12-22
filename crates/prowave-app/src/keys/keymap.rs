@@ -7,7 +7,6 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// A key commands file larger than this is not read.
@@ -228,33 +227,21 @@ impl Keymap {
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("file too large".into());
-        }
-        let mut map: Keymap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let text = crate::settings_store::read(path, MAX_BYTES).map_err(|e| e.to_string())?;
+        let mut map: Keymap = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         map.sanitize();
         Ok(map)
     }
 
     pub fn write(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        crate::settings_store::write(path, &json).map_err(|e| e.to_string())
     }
 }
 
 /// Where the settings and presets go, if there is a config folder.
 pub fn default_dir() -> Option<PathBuf> {
-    crate::recent_files::config_dir()
+    crate::settings_store::dir()
 }
 
 pub fn settings_file(dir: &Path) -> PathBuf {
@@ -301,6 +288,7 @@ pub fn load_saved() {
     if let Some(dir) = default_dir() {
         match Keymap::read(&settings_file(&dir)) {
             Ok(map) => set_current(map),
+            // No file yet is not a fault.
             Err(e) if settings_file(&dir).exists() => {
                 tracing::warn!(error = %e, "key commands not read");
             }

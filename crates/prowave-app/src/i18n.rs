@@ -248,25 +248,19 @@ pub fn choose(lang: Lang) {
 #[cfg(not(test))]
 mod choice {
     use super::Lang;
-    use std::path::PathBuf;
+    use crate::settings_store::{file, read, write};
 
-    fn file() -> Option<PathBuf> {
-        Some(crate::recent_files::config_dir()?.join("language.txt"))
-    }
+    const NAME: &str = "language.txt";
 
     pub fn load() -> Option<Lang> {
-        file()
-            .and_then(|f| std::fs::read_to_string(f).ok())
+        file(NAME)
+            .and_then(|f| read(&f, 64).ok())
             .and_then(|t| Lang::from_code(&t))
     }
 
     pub fn save(lang: Lang) {
-        let Some(f) = file() else { return };
-        let written = f
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(&f, format!("{}\n", lang.code())));
-        if let Err(e) = written {
+        let Some(f) = file(NAME) else { return };
+        if let Err(e) = write(&f, &format!("{}\n", lang.code())) {
             tracing::warn!("cannot save the language to {}: {e}", f.display());
         }
     }

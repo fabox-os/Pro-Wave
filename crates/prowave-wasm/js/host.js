@@ -105,6 +105,20 @@ export function audioError() {
   return audio ? audio.error : "";
 }
 
+// The settings, in the page's local storage. A browser that refuses storage (private windows,
+// blocked site data) throws: reading then gives nothing and writing fails.
+export function settingRead(key) {
+  try {
+    return localStorage.getItem("prowave:" + key) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function settingWrite(key, value) {
+  localStorage.setItem("prowave:" + key, value);
+}
+
 async function projects() {
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle("projects", { create: true });
