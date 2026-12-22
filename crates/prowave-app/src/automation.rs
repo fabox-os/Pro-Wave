@@ -232,8 +232,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .selected_text(lane_label(t, target))
                     .width(190.0)
                     .show_ui(ui, |ui| {
-                        let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
-                        choices.extend(crate::atmos::lane_choices(t).map(|c| c.1));
+                        let mut choices = targets::of_the_strip(t);
                         for (slot, ins) in t.inserts.iter().enumerate() {
                             // A lane names its parameter in one byte: a hosted plug-in's
                             // first 256 can be automated.
@@ -590,7 +589,6 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Automation;
     use prowave_engine::FxKind;
 
     fn project() -> Project {
@@ -741,7 +739,7 @@ mod tests {
 
     #[test]
     fn points_stay_sorted_in_range_and_bounded() {
-        let mut a = Automation::default();
+        let mut a = crate::model::Automation::default();
         a.set_point(AutoTarget::Volume, 4.0, 3.0);
         a.set_point(AutoTarget::Volume, 2.0, -500.0);
         a.set_point(AutoTarget::Volume, 4.0, -3.0);
@@ -757,7 +755,7 @@ mod tests {
         assert_eq!(value_text(&t, AutoTarget::Pan, -0.5), "L 32");
         assert_eq!(value_text(&t, AutoTarget::Volume, -3.25), "-3.2 dB");
         for target in [AutoTarget::Volume, AutoTarget::Pan] {
-            let (lo, hi) = Automation::range(target);
+            let (lo, hi) = crate::model::Automation::range(target);
             assert!((value_of(target, frac_of(target, lo)) - lo).abs() < 0.5);
             assert!((value_of(target, frac_of(target, hi)) - hi).abs() < 0.5);
         }

@@ -5,6 +5,13 @@ use crate::i18n::{tr, trf};
 use crate::mixer::{db_to_frac, frac_to_db};
 use crate::model::{AutoTarget, Automation, Track};
 
+/// The lanes every strip has: its fader, its pan knob and, for a placed track, its position.
+pub(super) fn of_the_strip(t: &Track) -> Vec<AutoTarget> {
+    let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
+    choices.extend(crate::atmos::lane_choices(t).map(|c| c.1));
+    choices
+}
+
 /// The value of a control in its lane's units: dB, pan, or for an effect parameter its
 /// position 0..=1 along its range.
 pub(crate) fn current(t: &Track, target: AutoTarget) -> f32 {
