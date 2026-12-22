@@ -2023,3 +2023,4 @@ Project Signature… = Projektsignatur …
 signed by {} (your key) = signiert von {} (dein Schlüssel)
 signed by {} (a key you trust) = signiert von {} (ein Schlüssel, dem du vertraust)
 signed by {} (a key you have not trusted: see File > Project Signature) = signiert von {} (ein Schlüssel, dem du nicht vertraut hast: siehe Ablage > Projektsignatur)
+Select = Auswählen

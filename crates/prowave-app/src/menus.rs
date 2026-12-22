@@ -586,6 +586,9 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
     if SettingsTab::from_menu(label).is_some() {
         return true;
     }
+    if let Some(on) = crate::note_select::menu_enabled(label, s) {
+        return on;
+    }
     match label {
         "Undo" => s.can_undo,
         "Redo" => s.can_redo,
@@ -786,6 +789,9 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
     }
     if let Some(lang) = Lang::from_native_name(label) {
         i18n::choose(lang);
+        return;
+    }
+    if crate::note_select::menu(label, s) {
         return;
     }
     match label {

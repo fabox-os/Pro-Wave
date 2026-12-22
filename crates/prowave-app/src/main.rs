@@ -100,6 +100,7 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
+mod key_focus;
 mod keys;
 mod lantern;
 mod library;
@@ -140,6 +141,7 @@ mod native_menu;
 mod native_popup;
 mod new_track_dialog;
 mod note_edit;
+mod note_select;
 mod output_ui;
 mod page_setup;
 mod pan_puck;
@@ -1808,7 +1810,10 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
+            .show(ui, |ui| {
+                tracks_area::show(ui, p, s, &meters);
+                key_focus::tracks(ui, s);
+            });
         fx_ui::show(&ctx, p, s, &meters);
         mixer_window::show(&ctx, p, s, &meters);
         s.fx_tap.update(self.sync.as_mut());

@@ -2023,3 +2023,4 @@ Project Signature… = Lagda ng Proyekto…
 signed by {} (your key) = nilagdaan ni {} (iyong key)
 signed by {} (a key you trust) = nilagdaan ni {} (key na pinagkakatiwalaan mo)
 signed by {} (a key you have not trusted: see File > Project Signature) = nilagdaan ni {} (key na hindi mo pa pinagkakatiwalaan: tingnan ang File > Lagda ng Proyekto)
+Select = Pumili

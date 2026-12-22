@@ -2023,3 +2023,4 @@ Project Signature… = Tanda Tangan Proyek…
 signed by {} (your key) = ditandatangani oleh {} (kunci Anda)
 signed by {} (a key you trust) = ditandatangani oleh {} (kunci yang Anda percayai)
 signed by {} (a key you have not trusted: see File > Project Signature) = ditandatangani oleh {} (kunci yang belum Anda percayai: lihat File > Tanda Tangan Proyek)
+Select = Pilih

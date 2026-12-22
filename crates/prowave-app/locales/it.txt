@@ -1971,3 +1971,4 @@ Project Signature… = Firma del progetto…
 signed by {} (your key) = firmato da {} (la tua chiave)
 signed by {} (a key you trust) = firmato da {} (una chiave attendibile)
 signed by {} (a key you have not trusted: see File > Project Signature) = firmato da {} (una chiave non attendibile: vedi File > Firma del progetto)
+Select = Seleziona

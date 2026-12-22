@@ -2023,3 +2023,4 @@ Project Signature… = Підпис проєкту…
 signed by {} (your key) = підписано: {} (ваш ключ)
 signed by {} (a key you trust) = підписано: {} (довірений ключ)
 signed by {} (a key you have not trusted: see File > Project Signature) = підписано: {} (ключ, якому ви не довіряли: див. Файл > Підпис проєкту)
+Select = Вибрати

@@ -2023,3 +2023,4 @@ Project Signature… = プロジェクトの署名…
 signed by {} (your key) = {}の署名（あなたのキー）
 signed by {} (a key you trust) = {}の署名（信頼しているキー）
 signed by {} (a key you have not trusted: see File > Project Signature) = {}の署名（信頼していないキー: ファイル > プロジェクトの署名を確認）
+Select = 選択

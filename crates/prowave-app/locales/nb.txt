@@ -2023,3 +2023,4 @@ Project Signature… = Prosjektsignatur…
 signed by {} (your key) = signert av {} (din nøkkel)
 signed by {} (a key you trust) = signert av {} (en nøkkel du stoler på)
 signed by {} (a key you have not trusted: see File > Project Signature) = signert av {} (en nøkkel du ikke har stolt på: se Arkiv > Prosjektsignatur)
+Select = Velg

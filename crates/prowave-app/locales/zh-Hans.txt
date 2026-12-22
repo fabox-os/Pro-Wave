@@ -2023,3 +2023,4 @@ Project Signature… = 项目签名…
 signed by {} (your key) = 由 {} 签名（你的密钥）
 signed by {} (a key you trust) = 由 {} 签名（你信任的密钥）
 signed by {} (a key you have not trusted: see File > Project Signature) = 由 {} 签名（你尚未信任的密钥：参见 文件 > 项目签名）
+Select = 选择

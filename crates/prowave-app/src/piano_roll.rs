@@ -10,6 +10,7 @@
 use crate::i18n::{tr, trf};
 use crate::model::{Note, Project, Track, TrackKind};
 use crate::note_edit::{self, GRIDS, MODES, ROOTS};
+use crate::note_select::{self, NoteCommand};
 use crate::piano_color::NoteColor;
 use crate::piano_extras::{self, PianoExtras};
 use crate::tracks_area::{snap_step, snap_to, Snap};
@@ -135,6 +136,12 @@ pub struct PianoView {
     scroll_x: f32,
     scroll_y: f32,
     pub selected: Vec<usize>,
+    /// The Piano Roll was clicked last (Logic's key focus), so it takes the editing keys.
+    pub key_focus: bool,
+    /// An Edit menu command to run on the notes in the next frame.
+    pub command: Option<note_select::NoteCommand>,
+    /// Notes copied or cut here.
+    pub clipboard: Vec<Note>,
     grid: usize,
     strength: f32,
     swing: f32,
@@ -162,6 +169,9 @@ impl Default for PianoView {
             scroll_x: 0.0,
             scroll_y: 0.0,
             selected: Vec::new(),
+            key_focus: false,
+            command: None,
+            clipboard: Vec::new(),
             grid: 3,
             strength: 1.0,
             swing: 0.0,
@@ -339,8 +349,7 @@ fn tabs(ui: &Ui, g: &Painter, bar: Rect, active: usize, switch: bool) -> Option<
 }
 
 struct Actions {
-    delete: bool,
-    select_all: bool,
+    command: Option<NoteCommand>,
     quantize: bool,
     scale: bool,
     /// Note Repeat at this rate.
@@ -430,24 +439,8 @@ fn toolbar(
         ui.set_min_width(230.0);
         crate::widgets::undo_items(ui, act.can_undo, act.can_redo, &mut act.undo);
         ui.separator();
-        if ui
-            .add_enabled(
-                has_sel,
-                egui::Button::new(tr("Delete"))
-                    .shortcut_text(crate::keys::hint(ui.ctx(), "piano.delete")),
-            )
-            .clicked()
-        {
-            act.delete = true;
-            ui.close();
-        }
-        let sc = crate::keys::hint(ui.ctx(), "piano.select_all");
-        if ui
-            .add(egui::Button::new(tr("Select All")).shortcut_text(sc))
-            .clicked()
-        {
-            act.select_all = true;
-            ui.close();
+        if let Some(command) = note_select::edit_menu(ui, has_sel, !v.clipboard.is_empty()) {
+            act.command = Some(command);
         }
         ui.separator();
         if ui
@@ -665,7 +658,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let hovered = ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|pt| area.contains(pt));
-    s.piano_focus = hovered;
+    s.piano.key_focus |= crate::key_focus::pressed_in(ui, area);
+    s.piano_focus = hovered || s.piano.key_focus;
 
     let has_sel = !s.piano.selected.is_empty();
     let track = region.map(|(t, r)| {
@@ -674,8 +668,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         (&p.tracks[t], art)
     });
     let mut act = Actions {
-        delete: false,
-        select_all: false,
+        command: s.piano.command.take(),
         quantize: false,
         scale: false,
         repeat: None,
@@ -1263,10 +1256,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let notes = &mut p.tracks[ti].regions[ri].notes;
 
     // ---- Keyboard (only while the pointer is over the editor; the keys are in Key Commands)
-    if hovered && !ui.ctx().egui_wants_keyboard_input() {
+    if s.piano_focus && !ui.ctx().egui_wants_keyboard_input() {
         let take = |id| crate::keys::take(ui, id);
-        act.delete |= take("piano.delete");
-        act.select_all |= take("piano.select_all");
+        act.command = note_select::keys(ui).or(act.command);
         act.quantize |= take("piano.quantize");
         if take("piano.pencil") {
             v.tool = Tool::Pencil;
@@ -1290,9 +1282,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
             v.dirty = true;
         }
-    }
-    if act.select_all {
-        v.selected = (0..notes.len()).collect();
     }
 
     // ---- Inspector (left): quantize, scale quantize, velocity
@@ -1600,15 +1589,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
         }
     }
-    if act.delete && !v.selected.is_empty() {
-        let mut sel = std::mem::take(&mut v.selected);
-        sel.sort_unstable_by(|a, b| b.cmp(a));
-        for i in sel {
-            if i < notes.len() {
-                notes.remove(i);
-            }
-        }
-        v.dirty = true;
+    if let Some(command) = act.command {
+        note_select::claim_clipboard(ui.ctx(), command);
+        let target = note_select::Target {
+            notes,
+            selected: &mut v.selected,
+            clipboard: &mut v.clipboard,
+            paste_at: (position.clamp(0.0, f64::from(len_beats))) as f32,
+            color: v.extras.color,
+        };
+        v.dirty |= note_select::run(command, target);
     }
 
     // ---- Draw keys, notes, ruler, playhead (after edits so they show immediately)

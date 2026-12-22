@@ -2023,3 +2023,4 @@ Project Signature… = Projekto parašas…
 signed by {} (your key) = pasirašė {} (jūsų raktas)
 signed by {} (a key you trust) = pasirašė {} (raktas, kuriuo pasitikite)
 signed by {} (a key you have not trusted: see File > Project Signature) = pasirašė {} (raktas, kuriuo nepasitikite: žr. Failas > Projekto parašas)
+Select = Pažymėti
