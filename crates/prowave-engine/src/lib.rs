@@ -35,6 +35,8 @@ pub mod hornet;
 pub mod hydrogen;
 pub mod ir_file;
 pub mod kestrel_eq;
+#[cfg(target_os = "linux")]
+pub mod linux_audio;
 mod lookout;
 #[cfg(not(target_arch = "wasm32"))]
 mod mapped;
@@ -118,6 +120,8 @@ pub use crate::output::{
     buffer_choices, buffer_range, output_devices, peak_of, Engine, EngineError, OutputDevice,
     BUFFER_CHOICES,
 };
+#[cfg(target_os = "linux")]
+pub use crate::output::{JACK_DEVICE, PIPEWIRE_DEVICE};
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
 pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{

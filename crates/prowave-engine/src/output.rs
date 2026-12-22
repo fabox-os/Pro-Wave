@@ -183,10 +183,8 @@ fn device_label(d: &cpal::Device) -> String {
 /// cannot be asked; never panics.
 pub fn output_devices() -> Vec<OutputDevice> {
     let host = cpal::default_host();
-    let Ok(devices) = host.output_devices() else {
-        return Vec::new();
-    };
-    devices
+    let devices = host.output_devices().into_iter().flatten();
+    let found = devices
         .filter_map(|d| {
             let id = d.id().ok()?.to_string();
             if id.is_empty() || id.len() > MAX_DEVICE_ID_CHARS {
@@ -197,7 +195,11 @@ pub fn output_devices() -> Vec<OutputDevice> {
                 id,
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Linux: our own JACK and PipeWire clients, when their servers answer.
+    #[cfg(target_os = "linux")]
+    let found = [linux::devices(), found].concat();
+    found
 }
 
 /// The default audio system's output device with this id, if it is still there.
@@ -243,6 +245,11 @@ pub fn clamp_buffer(n: u32, range: Option<(u32, u32)>) -> u32 {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{JACK_DEVICE, PIPEWIRE_DEVICE};
+
 /// The running audio output. Dropping it stops the sound.
 enum Output {
     Cpal(#[allow(dead_code)] Stream),
@@ -256,6 +263,9 @@ enum Output {
         #[allow(dead_code)] crate::slipstream::Stream,
         Option<Box<crate::monitor::InputFeed>>,
     ),
+    /// Linux: our own JACK or PipeWire client, with the monitoring feed of a duplex one.
+    #[cfg(target_os = "linux")]
+    Native(linux::Running, Option<Box<crate::monitor::InputFeed>>),
     /// No device: the engine is driven by [`Engine::render_offline`].
     Offline,
 }
@@ -383,6 +393,10 @@ impl Engine {
 
     /// Whether this engine runs on Slipstream, which monitors the input of its own device.
     pub fn is_slipstream(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Output::Native(client, _) = &self._output {
+            return client.monitors();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         {
             matches!(self._output, Output::Slipstream(..))
@@ -398,6 +412,10 @@ impl Engine {
     pub fn take_slipstream_feed(&mut self) -> Option<Box<crate::monitor::InputFeed>> {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Output::Slipstream(_, feed) = &mut self._output {
+            return feed.take();
+        }
+        #[cfg(target_os = "linux")]
+        if let Output::Native(_, feed) = &mut self._output {
             return feed.take();
         }
         None
@@ -419,6 +437,10 @@ impl Engine {
         let Some(id) = device_id else {
             return Self::start_with(buffer_frames);
         };
+        #[cfg(target_os = "linux")]
+        if let Some(started) = linux::start(id, buffer_frames) {
+            return started;
+        }
         let device = find_output(id)
             .ok_or_else(|| EngineError::Backend(format!("output device {id} is not there")))?;
         Self::start_on_device(&device, buffer_frames).map(|mut engine| {

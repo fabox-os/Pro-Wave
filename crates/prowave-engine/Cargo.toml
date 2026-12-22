@@ -42,6 +42,8 @@ cpal = { version = "0.18.2", features = ["realtime"] }
 # cpal already uses).
 alsa = "0.11"
 audio_thread_priority = "0.35"
+# libjack and libpipewire, loaded at run time (already in the workspace for plug-ins).
+libloading = "0.8"
 
 # Windows: our own WASAPI stream (IAudioClient3) for the smallest shared-mode period.
 [target.'cfg(windows)'.dependencies.windows]

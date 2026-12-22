@@ -3625,6 +3625,7 @@ dependencies = [
  "assert_no_alloc",
  "audio_thread_priority",
  "cpal",
+ "libloading 0.8.9",
  "memmap2",
  "prowave-drumkit",
  "prowave-fx",
