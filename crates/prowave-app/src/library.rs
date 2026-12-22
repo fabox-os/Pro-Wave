@@ -1,6 +1,7 @@
 //! Library (Logic Pro: Library pane): "Library / All Sounds" header, the selected patch's
 //! icon and name, Search Sounds, the category column with the patch column next to it,
-//! and the Revert / Delete / Save… footer.
+//! and the Revert / Delete / Save… footer. User Patches lists the channel strips saved with
+//! Save… (see `user_patches.rs`).
 //!
 //! Choosing a patch loads it on the selected track: the track takes the patch name, its
 //! instrument slot and Audio FX chain change, and the icon follows the category. Revert
@@ -243,14 +244,10 @@ pub static CATEGORIES: &[Category] = &[
     },
 ];
 
-/// What the track had before patches were auditioned on it (for Revert).
-#[derive(Clone)]
+/// What a track was before patches were tried on it, for Revert.
 struct Saved {
     track: usize,
-    name: String,
-    inserts: Vec<crate::model::Insert>,
-    category: Option<&'static str>,
-    smart: Option<Box<crate::smart_layout::Layout>>,
+    before: Box<crate::model::Track>,
 }
 
 #[derive(Default)]
@@ -260,51 +257,96 @@ pub struct LibraryView {
     /// (category, patch) last loaded.
     pub loaded: Option<(usize, usize)>,
     saved: Option<Saved>,
+    pub user: crate::user_patches::UserPatches,
     scroll_left: f32,
     scroll_right: f32,
+}
+
+impl LibraryView {
+    /// The Library with the patches saved on this computer.
+    pub fn standard() -> Self {
+        Self {
+            user: crate::user_patches::UserPatches::standard(),
+            ..Self::default()
+        }
+    }
 }
 
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("library", key))
 }
 
-fn load_patch(p: &mut Project, v: &mut LibraryView, cat: usize, patch: usize) {
-    let Some(c) = CATEGORIES.get(cat) else { return };
-    let Some(name) = c.patches.get(patch) else {
-        return;
+/// The category that lists the saved patches.
+const USER: usize = 0;
+
+/// The names in category `cat`'s patch column.
+fn patch_names(v: &mut LibraryView, cat: usize) -> Vec<String> {
+    match CATEGORIES.get(cat) {
+        _ if cat == USER => v.user.names().to_vec(),
+        Some(c) => c.patches.iter().map(|n| n.to_string()).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Loads patch `patch` of category `cat` on the selected track. `Err` says why a saved patch
+/// could not be.
+fn load_patch(
+    p: &mut Project,
+    v: &mut LibraryView,
+    ctx: &egui::Context,
+    cat: usize,
+    patch: usize,
+) -> Result<(), String> {
+    let Some(c) = CATEGORIES.get(cat) else {
+        return Ok(());
+    };
+    let Some(name) = patch_names(v, cat).into_iter().nth(patch) else {
+        return Ok(());
     };
     let ti = p.selected_track;
     let Some(t) = p.tracks.get_mut(ti) else {
-        return;
+        return Ok(());
     };
     // A folder only groups tracks; there is no channel strip to load a patch into.
     if t.kind == TrackKind::Folder {
-        return;
+        return Ok(());
     }
+    let user = if cat == USER {
+        let user = v.user.read(&name, ctx)?;
+        if user.kind != t.kind {
+            return Err(tr("This patch is for another kind of track").into());
+        }
+        Some(user)
+    } else {
+        None
+    };
     if v.saved.as_ref().is_none_or(|s| s.track != ti) {
         v.saved = Some(Saved {
             track: ti,
-            name: t.name.clone(),
-            inserts: t.inserts.clone(),
-            category: t.category,
-            smart: t.smart.clone(),
+            before: Box::new(t.clone()),
         });
     }
-    t.name = (*name).to_string();
-    t.category = Some(c.name);
-    t.inserts = crate::model::inserts_from_names(c.fx);
-    // The patch brings its own Smart Controls.
-    t.smart = None;
+    match user {
+        Some(user) => crate::user_patches::take_sound(t, &user),
+        None => {
+            t.category = Some(c.name);
+            t.inserts = crate::model::inserts_from_names(c.fx);
+            // The patch brings its own Smart Controls.
+            t.smart = None;
+        }
+    }
+    t.name = name;
     v.loaded = Some((cat, patch));
+    p.song_rev += 1;
+    Ok(())
 }
 
 fn revert(p: &mut Project, v: &mut LibraryView) {
     if let Some(s) = v.saved.take() {
         if let Some(t) = p.tracks.get_mut(s.track) {
-            t.name = s.name;
-            t.inserts = s.inserts;
-            t.category = s.category;
-            t.smart = s.smart;
+            crate::user_patches::take_sound(t, &s.before);
+            t.name.clone_from(&s.before.name);
+            p.song_rev += 1;
         }
         v.loaded = None;
     }
@@ -508,27 +550,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(panel.right(), panel.bottom() - footer_h),
     );
     let query = v.search.trim().to_lowercase();
+    let mut pick = None;
     if !query.is_empty() {
         // Search results: one column of "Patch" rows across every category.
-        let hits: Vec<(usize, usize)> = CATEGORIES
-            .iter()
-            .enumerate()
-            .flat_map(|(ci, c)| {
-                c.patches
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, n)| n.to_lowercase().contains(&query))
-                    .map(move |(pi, _)| (ci, pi))
-            })
-            .collect();
-        let items: Vec<String> = hits
-            .iter()
-            .map(|(ci, pi)| CATEGORIES[*ci].patches[*pi].to_string())
-            .collect();
+        let mut hits: Vec<(usize, usize)> = Vec::new();
+        let mut items: Vec<String> = Vec::new();
+        for ci in 0..CATEGORIES.len() {
+            for (pi, name) in patch_names(v, ci).into_iter().enumerate() {
+                if name.to_lowercase().contains(&query) {
+                    hits.push((ci, pi));
+                    items.push(name);
+                }
+            }
+        }
         let sel = v.loaded.and_then(|l| hits.iter().position(|h| *h == l));
         if let Some(i) = column(ui, &g, cols, 2, &mut v.scroll_right, &items, sel, false) {
-            let (ci, pi) = hits[i];
-            load_patch(p, v, ci, pi);
+            pick = Some(hits[i]);
         }
         if hits.is_empty() {
             g.text(
@@ -566,11 +603,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 [pos2(split, cols.top()), pos2(split, cols.bottom())],
                 Stroke::new(1.0, Color32::from_gray(0x2c)),
             );
-            let items: Vec<String> = CATEGORIES[ci]
-                .patches
-                .iter()
-                .map(|n| n.to_string())
-                .collect();
+            let items = patch_names(v, ci);
             let sel = v.loaded.filter(|(c, _)| *c == ci).map(|(_, pi)| pi);
             if let Some(pi) = column(
                 ui,
@@ -582,8 +615,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 sel,
                 false,
             ) {
-                load_patch(p, v, ci, pi);
+                pick = Some((ci, pi));
             }
+        }
+    }
+
+    if let Some((ci, pi)) = pick {
+        if let Err(e) = load_patch(p, v, ui.ctx(), ci, pi) {
+            s.status = Some(e);
         }
     }
 
@@ -605,22 +644,37 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     ) {
         revert(p, v);
     }
-    footer_button(
+    // Only saved patches can be deleted.
+    let chosen = v
+        .loaded
+        .filter(|(c, _)| *c == USER)
+        .and_then(|(_, i)| v.user.names().get(i).cloned());
+    if footer_button(
         ui,
         &g,
         Rect::from_min_size(pos2(left + 16.0 + bw, fy), vec2(bw, 22.0)),
         "delete",
         tr("Delete"),
-        false,
-    );
-    footer_button(
+        chosen.is_some(),
+    ) {
+        v.user.deleting = chosen;
+        v.loaded = None;
+    }
+    let ti = p.selected_track;
+    let strip = p.tracks.get(ti).filter(|t| t.kind != TrackKind::Folder);
+    if footer_button(
         ui,
         &g,
         Rect::from_min_size(pos2(left + 24.0 + 2.0 * bw, fy), vec2(bw, 22.0)),
         "save",
         tr("Save…"),
-        false,
-    );
+        v.user.dir.is_some() && strip.is_some(),
+    ) {
+        v.user.naming = strip.map(|t| crate::user_patches::clean_name(&t.name));
+    }
+    if let Some(status) = crate::user_patches::windows(ui.ctx(), &mut v.user, p, ti) {
+        s.status = Some(status);
+    }
 }
 
 #[cfg(test)]
@@ -640,8 +694,9 @@ mod tests {
         p.selected_track = 0;
         let before = (p.tracks[0].name.clone(), p.tracks[0].inserts.clone());
         let mut v = LibraryView::default();
+        let ctx = egui::Context::default();
         let synth = category("Synthesizer");
-        load_patch(&mut p, &mut v, synth, 0);
+        load_patch(&mut p, &mut v, &ctx, synth, 0).unwrap();
         let t = &p.tracks[0];
         assert_eq!(t.name, CATEGORIES[synth].patches[0]);
         // A patch names no instrument: the track keeps its own, and the sound is the patch's.
@@ -652,7 +707,7 @@ mod tests {
         );
         assert_eq!(t.category, Some("Synthesizer"));
         // A second audition keeps the original state for Revert.
-        load_patch(&mut p, &mut v, category("Bass"), 1);
+        load_patch(&mut p, &mut v, &ctx, category("Bass"), 1).unwrap();
         revert(&mut p, &mut v);
         let t = &p.tracks[0];
         assert_eq!((t.name.clone(), t.inserts.clone()), before);
@@ -665,7 +720,14 @@ mod tests {
         let mut p = Project::demo();
         p.selected_track = 0;
         let mut v = LibraryView::default();
-        load_patch(&mut p, &mut v, category("Guitar Amp"), 0);
+        load_patch(
+            &mut p,
+            &mut v,
+            &egui::Context::default(),
+            category("Guitar Amp"),
+            0,
+        )
+        .unwrap();
         assert_eq!(p.tracks[0].category, Some("Guitar Amp"));
         assert!(p.tracks[0]
             .inserts
@@ -678,13 +740,27 @@ mod tests {
         let mut p = Project::demo();
         let aux = p.add_track(TrackKind::Aux);
         let mut v = LibraryView::default();
-        load_patch(&mut p, &mut v, category("Guitar"), 0);
+        load_patch(
+            &mut p,
+            &mut v,
+            &egui::Context::default(),
+            category("Guitar"),
+            0,
+        )
+        .unwrap();
         assert_eq!(p.tracks[aux].instrument, None);
         assert_eq!(p.tracks[aux].category, Some("Guitar"));
 
         let folder = p.add_track(TrackKind::Folder);
         let name = p.tracks[folder].name.clone();
-        load_patch(&mut p, &mut v, category("Bass"), 0);
+        load_patch(
+            &mut p,
+            &mut v,
+            &egui::Context::default(),
+            category("Bass"),
+            0,
+        )
+        .unwrap();
         assert_eq!(p.tracks[folder].name, name);
         assert_eq!(p.tracks[folder].category, None);
     }
@@ -699,7 +775,14 @@ mod tests {
             .unwrap_or(0);
         p.selected_track = audio;
         let mut v = LibraryView::default();
-        load_patch(&mut p, &mut v, category("Guitar"), 0);
+        load_patch(
+            &mut p,
+            &mut v,
+            &egui::Context::default(),
+            category("Guitar"),
+            0,
+        )
+        .unwrap();
         assert_eq!(p.tracks[audio].instrument, None);
         assert_eq!(p.tracks[audio].category, Some("Guitar"));
     }

@@ -243,6 +243,7 @@ mod undertow;
 mod undo;
 mod undo_history;
 mod updater;
+mod user_patches;
 mod vamp;
 mod view_options;
 mod vortex_ui;
@@ -524,7 +525,7 @@ impl UiState {
             },
             group_watch: groups::GroupWatch::default(),
             inspector: inspector::InspectorView::default(),
-            library: library::LibraryView::default(),
+            library: library::LibraryView::standard(),
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
             editors: editor_pane::Windows::default(),
