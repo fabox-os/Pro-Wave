@@ -1782,3 +1782,6 @@ Select a MIDI region first = Valitse ensin MIDI-alue
 Step Editor = Askeleditori
 Add Lane = Lisää kaista
 Click or drag to set a step, right-click to clear it = Aseta askel napsauttamalla tai vetämällä, tyhjennä oikealla painikkeella
+My Presets: = Omat esiasetukset:
+Preset name = Esiasetuksen nimi
+Save Preset = Tallenna esiasetus

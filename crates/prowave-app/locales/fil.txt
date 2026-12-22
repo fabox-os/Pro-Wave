@@ -1782,3 +1782,6 @@ Select a MIDI region first = Pumili muna ng MIDI region
 Step Editor = Step Editor
 Add Lane = Magdagdag ng lane
 Click or drag to set a step, right-click to clear it = I-click o i-drag para itakda ang step, i-right-click para alisin
+My Presets: = Mga preset ko:
+Preset name = Pangalan ng preset
+Save Preset = I-save ang preset

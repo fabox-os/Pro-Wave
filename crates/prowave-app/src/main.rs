@@ -213,6 +213,7 @@ mod track_dialogs;
 mod track_icons;
 mod tracks_area;
 mod transform;
+mod transform_presets;
 mod transform_ui;
 mod transport;
 mod ui_scale;

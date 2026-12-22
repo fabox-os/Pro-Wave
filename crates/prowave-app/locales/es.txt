@@ -1782,3 +1782,6 @@ Select a MIDI region first = Selecciona primero un pasaje MIDI
 Step Editor = Editor de pasos
 Add Lane = Añadir línea
 Click or drag to set a step, right-click to clear it = Haz clic o arrastra para fijar un paso, clic derecho para borrarlo
+My Presets: = Mis preajustes:
+Preset name = Nombre del preajuste
+Save Preset = Guardar preajuste

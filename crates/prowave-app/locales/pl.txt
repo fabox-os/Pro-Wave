@@ -1782,3 +1782,6 @@ Select a MIDI region first = Najpierw zaznacz region MIDI
 Step Editor = Edytor krokowy
 Add Lane = Dodaj tor
 Click or drag to set a step, right-click to clear it = Kliknij lub przeciągnij, aby ustawić krok, prawym przyciskiem wyczyść
+My Presets: = Moje presety:
+Preset name = Nazwa presetu
+Save Preset = Zapisz preset

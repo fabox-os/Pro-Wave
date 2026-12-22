@@ -1782,3 +1782,6 @@ Select a MIDI region first = Markera en MIDI-region först
 Step Editor = Stegredigerare
 Add Lane = Lägg till bana
 Click or drag to set a step, right-click to clear it = Klicka eller dra för att ange ett steg, högerklicka för att rensa
+My Presets: = Mina förinställningar:
+Preset name = Förinställningens namn
+Save Preset = Spara förinställning

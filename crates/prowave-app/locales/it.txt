@@ -1730,3 +1730,6 @@ Select a MIDI region first = Seleziona prima una regione MIDI
 Step Editor = Editor a step
 Add Lane = Aggiungi corsia
 Click or drag to set a step, right-click to clear it = Clicca o trascina per impostare uno step, clic destro per cancellarlo
+My Presets: = I miei preset:
+Preset name = Nome del preset
+Save Preset = Salva preset

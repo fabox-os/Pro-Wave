@@ -1782,3 +1782,6 @@ Select a MIDI region first = Спочатку виберіть MIDI-регіон
 Step Editor = Покроковий редактор
 Add Lane = Додати смугу
 Click or drag to set a step, right-click to clear it = Клацніть або перетягніть, щоб задати крок; правою кнопкою — очистити
+My Presets: = Мої пресети:
+Preset name = Назва пресета
+Save Preset = Зберегти пресет

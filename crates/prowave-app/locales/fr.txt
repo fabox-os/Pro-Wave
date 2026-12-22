@@ -1782,3 +1782,6 @@ Select a MIDI region first = Sélectionnez d'abord une région MIDI
 Step Editor = Éditeur pas à pas
 Add Lane = Ajouter une ligne
 Click or drag to set a step, right-click to clear it = Cliquez ou glissez pour régler un pas, clic droit pour l’effacer
+My Presets: = Mes préréglages :
+Preset name = Nom du préréglage
+Save Preset = Enregistrer le préréglage

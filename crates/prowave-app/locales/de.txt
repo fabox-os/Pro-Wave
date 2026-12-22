@@ -1782,3 +1782,6 @@ Select a MIDI region first = Zuerst eine MIDI-Region auswählen
 Step Editor = Step-Editor
 Add Lane = Spur hinzufügen
 Click or drag to set a step, right-click to clear it = Klicken oder ziehen, um einen Step zu setzen, Rechtsklick löscht
+My Presets: = Eigene Presets:
+Preset name = Preset-Name
+Save Preset = Preset sichern

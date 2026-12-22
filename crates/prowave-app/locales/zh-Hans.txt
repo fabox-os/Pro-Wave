@@ -1782,3 +1782,6 @@ Select a MIDI region first = 请先选择一个 MIDI 片段
 Step Editor = 步进编辑器
 Add Lane = 添加轨道条
 Click or drag to set a step, right-click to clear it = 单击或拖动设置步，右键单击清除
+My Presets: = 我的预置：
+Preset name = 预置名称
+Save Preset = 存储预置

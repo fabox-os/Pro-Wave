@@ -1782,3 +1782,6 @@ Select a MIDI region first = 先にMIDIリージョンを選択してくださ�
 Step Editor = ステップエディタ
 Add Lane = レーンを追加
 Click or drag to set a step, right-click to clear it = クリックまたはドラッグでステップを設定、右クリックで消去
+My Presets: = マイプリセット:
+Preset name = プリセット名
+Save Preset = プリセットを保存

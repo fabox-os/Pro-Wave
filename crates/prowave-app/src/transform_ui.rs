@@ -1,10 +1,13 @@
 //! The MIDI Transform window (Piano Roll > Functions > MIDI Transform…): pick which notes of
-//! the region (a range of pitches, velocities and lengths) and what to do to each of the four
-//! things a note has, then Apply. It works on the selected notes, or on all of them when none
-//! is selected, and one Undo takes it back.
+//! the region (ranges of pitch, velocity, length, position and MPE channel) and what to do to
+//! each thing a note has, then Apply. It works on the selected notes, or on all of them when
+//! none is selected, and one Undo takes it back. A setting can be kept as your own preset.
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::transform::{apply, LengthOp, PitchOp, PositionOp, Preset, Transform, VelocityOp};
+use crate::transform::{
+    apply, ChannelOp, LengthOp, PitchOp, PositionOp, Preset, Transform, VelocityOp,
+};
+use crate::transform_presets::{OwnPresets, MOST_NAME};
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
 
@@ -12,6 +15,9 @@ use egui::{ComboBox, DragValue, Ui};
 pub struct TransformView {
     pub open: bool,
     pub t: Transform,
+    pub own: OwnPresets,
+    /// The name typed for the next preset to save.
+    name: String,
     /// Changes with every Apply, so a randomizing transform gives another take each time.
     seed: u32,
 }
@@ -21,6 +27,8 @@ impl Default for TransformView {
         Self {
             open: false,
             t: Preset::Transpose.transform(),
+            own: OwnPresets::default(),
+            name: String::new(),
             seed: 1,
         }
     }
@@ -224,6 +232,58 @@ fn position_row(ui: &mut Ui, op: &mut PositionOp) {
     });
 }
 
+fn channel_row(ui: &mut Ui, op: &mut ChannelOp) {
+    ui.horizontal(|ui| {
+        ui.label(tr("Channel:"));
+        let names = [tr("Keep"), tr("Set")];
+        let current = match op {
+            ChannelOp::Keep => 0,
+            ChannelOp::Set(_) => 1,
+        };
+        match pick(ui, "tf_channel", &names, current) {
+            Some(0) => *op = ChannelOp::Keep,
+            Some(_) => *op = ChannelOp::Set(0),
+            None => {}
+        }
+        if let ChannelOp::Set(c) = op {
+            let mut shown = *c + 1;
+            ui.add(DragValue::new(&mut shown).range(1..=16));
+            *c = shown.clamp(1, 16) - 1;
+        }
+    });
+}
+
+/// Your own presets: press one to use it, save the settings shown under a name.
+fn own_presets(ui: &mut Ui, view: &mut TransformView) {
+    view.own.load();
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("My Presets:"));
+        for (i, preset) in view.own.list.iter().enumerate() {
+            if ui.button(&preset.name).clicked() {
+                view.t = preset.t;
+            }
+            if ui.small_button("×").clicked() {
+                remove = Some(i);
+            }
+        }
+    });
+    if let Some(i) = remove {
+        view.own.delete(i);
+    }
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut view.name)
+                .char_limit(MOST_NAME)
+                .desired_width(140.0)
+                .hint_text(tr("Preset name")),
+        );
+        if ui.button(tr("Save Preset")).clicked() {
+            view.own.save(&view.name, view.t);
+        }
+    });
+}
+
 /// The two ends of a range, kept in order.
 fn range_row<T: egui::emath::Numeric>(
     ui: &mut Ui,
@@ -287,6 +347,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     }
                 }
             });
+            own_presets(ui, &mut s.transform);
             ui.separator();
             ui.strong(tr("Notes that match"));
             let t = &mut s.transform.t;
@@ -295,12 +356,20 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             let mut len = (t.length.0, t.length.1.min(64.0));
             range_row(ui, tr("Length:"), &mut len, 0.0, 64.0);
             t.length = (len.0, if len.1 >= 64.0 { f32::MAX } else { len.1 });
+            let most = 1024.0;
+            let mut at = (t.position.0, t.position.1.min(most));
+            range_row(ui, tr("Position:"), &mut at, 0.0, most);
+            t.position = (at.0, if at.1 >= most { f32::MAX } else { at.1 });
+            let mut channel = (t.channel.0 + 1, t.channel.1.min(15) + 1);
+            range_row(ui, tr("Channel:"), &mut channel, 1, 16);
+            t.channel = (channel.0.max(1) - 1, channel.1.max(1) - 1);
             ui.separator();
             ui.strong(tr("What is done to them"));
             pitch_row(ui, &mut t.pitch_op);
             velocity_row(ui, &mut t.velocity_op);
             length_row(ui, &mut t.length_op);
             position_row(ui, &mut t.position_op);
+            channel_row(ui, &mut t.channel_op);
             ui.separator();
             let which = if selected > 0 {
                 trf("{} selected notes", &[&selected])
@@ -352,6 +421,7 @@ mod tests {
                 velocity_op: VelocityOp::Scale(50),
                 length_op: LengthOp::Set(1.0),
                 position_op: PositionOp::Shift(0.5),
+                channel_op: ChannelOp::Set(3),
                 ..Transform::default()
             },
             Transform {
