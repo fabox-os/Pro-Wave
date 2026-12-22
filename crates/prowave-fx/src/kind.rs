@@ -19,10 +19,11 @@ pub enum Kind {
     Pedalboard,
     MatchEq,
     AmpDesigner,
+    ChannelEq,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Ensemble,
         Kind::Flanger,
         Kind::Tremolo,
@@ -39,6 +40,7 @@ impl Kind {
         Kind::Pedalboard,
         Kind::MatchEq,
         Kind::AmpDesigner,
+        Kind::ChannelEq,
     ];
 
     /// Names, ranges and defaults of the parameters.
@@ -60,6 +62,7 @@ impl Kind {
             Kind::Pedalboard => &crate::pedalboard::PARAMS,
             Kind::MatchEq => &crate::match_eq::PARAMS,
             Kind::AmpDesigner => &crate::amp::PARAMS,
+            Kind::ChannelEq => &crate::channel_eq::PARAMS,
         }
     }
 
@@ -90,6 +93,20 @@ impl Kind {
             (Kind::AmpDesigner, crate::amp::idx::AMP) => Some(&crate::amp::AMP_MODELS),
             (Kind::AmpDesigner, crate::amp::idx::CABINET) => Some(&crate::amp::AMP_CABS),
             (Kind::AmpDesigner, crate::amp::idx::MIC_TYPE) => Some(&crate::amp::MIC_TYPES),
+            (Kind::ChannelEq, i) if i < crate::channel_eq::OUTPUT => {
+                use crate::channel_eq::{BandKind, GAIN, KINDS, ON, SLOPES};
+                match i % 4 {
+                    ON => Some(&OFF_ON),
+                    GAIN if matches!(KINDS[i / 4], BandKind::HighPass | BandKind::LowPass) => {
+                        Some(&SLOPES)
+                    }
+                    _ => None,
+                }
+            }
+            (Kind::ChannelEq, crate::channel_eq::COUPLE) => Some(&crate::channel_eq::COUPLES),
+            (Kind::ChannelEq, crate::channel_eq::PROCESSING) => {
+                Some(&crate::channel_eq::PROCESSINGS)
+            }
             _ => None,
         }
     }
@@ -124,6 +141,7 @@ impl Kind {
             Kind::Pedalboard => Box::new(crate::pedalboard::Pedalboard::new(sr)),
             Kind::MatchEq => Box::new(crate::match_eq::MatchEq::new(sr)),
             Kind::AmpDesigner => Box::new(crate::amp::AmpDesigner::new(sr)),
+            Kind::ChannelEq => Box::new(crate::channel_eq::ChannelEq::new(sr)),
         }
     }
 

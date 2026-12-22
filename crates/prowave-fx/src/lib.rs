@@ -11,6 +11,7 @@ mod param;
 
 pub mod amp;
 pub mod autofilter;
+pub mod channel_eq;
 pub mod chromaverb;
 pub mod delay_designer;
 pub mod distortion;

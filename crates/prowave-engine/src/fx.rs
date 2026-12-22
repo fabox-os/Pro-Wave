@@ -27,7 +27,7 @@ pub use prowave_fx::ParamInfo;
 use prowave_fx::{p, pl, Processor};
 
 /// Most parameters one effect has.
-pub const MAX_FX_PARAMS: usize = 32;
+pub const MAX_FX_PARAMS: usize = 40;
 /// Most effects in one channel strip.
 pub const MAX_INSERTS: usize = 15;
 
@@ -91,13 +91,6 @@ pub enum FxKind {
     MatchEq,
 }
 
-const EQ_PARAMS: [ParamInfo; 5] = [
-    p("Low", -18.0, 18.0, 0.0, "dB"),
-    p("Mid", -18.0, 18.0, 0.0, "dB"),
-    pl("Mid Freq", 100.0, 8000.0, 1000.0, "Hz"),
-    pl("Mid Q", 0.3, 8.0, 1.0, ""),
-    p("High", -18.0, 18.0, 0.0, "dB"),
-];
 const COMP_PARAMS: [ParamInfo; 5] = [
     p("Threshold", -60.0, 0.0, -18.0, "dB"),
     p("Ratio", 1.0, 20.0, 3.0, ":1"),
@@ -199,7 +192,7 @@ const LIMIT_PARAMS: [ParamInfo; 3] = [
     p("Ceiling", -12.0, 0.0, -0.3, "dB"),
     pl("Release", 10.0, 1000.0, 100.0, "ms"),
 ];
-/// A hosted plug-in's parameters: 32 positions from 0 to 1. The app names them and shows
+/// A hosted plug-in's parameters: positions from 0 to 1. The app names them and shows
 /// their real ranges from the plug-in's own description.
 const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [
     p("Parameter 1", 0.0, 1.0, 0.5, ""),
@@ -234,6 +227,14 @@ const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [
     p("Parameter 30", 0.0, 1.0, 0.5, ""),
     p("Parameter 31", 0.0, 1.0, 0.5, ""),
     p("Parameter 32", 0.0, 1.0, 0.5, ""),
+    p("Parameter 33", 0.0, 1.0, 0.5, ""),
+    p("Parameter 34", 0.0, 1.0, 0.5, ""),
+    p("Parameter 35", 0.0, 1.0, 0.5, ""),
+    p("Parameter 36", 0.0, 1.0, 0.5, ""),
+    p("Parameter 37", 0.0, 1.0, 0.5, ""),
+    p("Parameter 38", 0.0, 1.0, 0.5, ""),
+    p("Parameter 39", 0.0, 1.0, 0.5, ""),
+    p("Parameter 40", 0.0, 1.0, 0.5, ""),
 ];
 /// Pult EQ's dials (see `pult_eq.rs`): the selectors are whole numbers, the boosts and cuts run
 /// 0 to 10 like the hardware's dials.
@@ -454,6 +455,7 @@ impl FxKind {
             FxKind::Pedalboard => K::Pedalboard,
             FxKind::MatchEq => K::MatchEq,
             FxKind::Amp => K::AmpDesigner,
+            FxKind::ChannelEq => K::ChannelEq,
             _ => return None,
         })
     }
@@ -578,7 +580,6 @@ impl FxKind {
     /// Names, ranges and defaults of the parameters.
     pub fn params(self) -> &'static [ParamInfo] {
         match self {
-            FxKind::ChannelEq => &EQ_PARAMS,
             FxKind::Compressor => &COMP_PARAMS,
             FxKind::MultiComp => &MULTICOMP_PARAMS,
             FxKind::Reverb => &REVERB_PARAMS,
@@ -617,7 +618,8 @@ impl FxKind {
             | FxKind::DelayDesigner
             | FxKind::Pedalboard
             | FxKind::MatchEq
-            | FxKind::Amp => self.ext().map_or(&[], prowave_fx::Kind::params),
+            | FxKind::Amp
+            | FxKind::ChannelEq => self.ext().map_or(&[], prowave_fx::Kind::params),
         }
     }
 
@@ -645,15 +647,6 @@ impl FxKind {
     }
 }
 
-/// The Channel EQ's three filters for `params`.
-fn eq_filters(params: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 3] {
-    [
-        Biquad::make(Shape::LowShelf, 120.0, 0.7, params[0], sr),
-        Biquad::make(Shape::Peak, params[2], params[3], params[1], sr),
-        Biquad::make(Shape::HighShelf, 8000.0, 0.7, params[4], sr),
-    ]
-}
-
 /// The Multi-Band EQ's six filters: a low shelf, four bells and a high shelf.
 fn multi_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 6] {
     [
@@ -670,8 +663,14 @@ fn multi_filters(pr: &[f32; MAX_FX_PARAMS], sr: f32) -> [Biquad; 6] {
 /// `freqs`, for drawing its curve.
 pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> Vec<f32> {
     let params = kind.clamp_params(params);
+    if kind == FxKind::ChannelEq {
+        let p = &params[..kind.params().len()];
+        return freqs
+            .iter()
+            .map(|f| prowave_fx::channel_eq::response_db(p, *f, sr))
+            .collect();
+    }
     let filters: Vec<Biquad> = match kind {
-        FxKind::ChannelEq => eq_filters(&params, sr).to_vec(),
         FxKind::MultiEq => multi_filters(&params, sr).to_vec(),
         FxKind::PultEq if params[crate::pult_eq::idx::MODE].round() as i32 != 0 => {
             crate::pult_eq::filters(&params, sr).to_vec()
@@ -898,7 +897,6 @@ enum State {
     MultiEq([[Biquad; 6]; 2]),
     Gate(GateState),
     Limiter(Box<LimiterState>),
-    Eq([[Biquad; 3]; 2]),
     Comp(CompState),
     MultiComp(Box<MultiCompState>),
     Reverb(Box<SpaceState>),
@@ -943,7 +941,6 @@ impl Fx {
             48_000.0
         };
         let state = match kind {
-            FxKind::ChannelEq => State::Eq([[Biquad::unity(); 3]; 2]),
             FxKind::Compressor => State::Comp(CompState { reduction: 0.0 }),
             FxKind::MultiComp => State::MultiComp(Box::new(MultiCompState::new())),
             FxKind::Reverb => {
@@ -1010,7 +1007,8 @@ impl Fx {
             | FxKind::DelayDesigner
             | FxKind::Pedalboard
             | FxKind::MatchEq
-            | FxKind::Amp => State::Ext(
+            | FxKind::Amp
+            | FxKind::ChannelEq => State::Ext(
                 kind.ext()
                     .map_or_else(|| prowave_fx::Kind::Echo.make(sr), |k| k.make(sr)),
             ),
@@ -1140,15 +1138,6 @@ impl Fx {
         let pr = self.params;
         let sr = self.sr;
         match &mut self.state {
-            State::Eq(f) => {
-                let new = eq_filters(&pr, sr);
-                for ch in f.iter_mut() {
-                    for (old, n) in ch.iter_mut().zip(new) {
-                        // Keep the memory so changing a knob does not click.
-                        *old = old.retuned(n);
-                    }
-                }
-            }
             State::Reverb(s) => {
                 let new = space_eq(&pr, sr);
                 for ch in s.eq.iter_mut() {
@@ -1245,12 +1234,6 @@ impl Fx {
         let pr = self.params;
         let sr = self.sr;
         let (ol, or) = match &mut self.state {
-            State::Eq(f) => {
-                let [left, right] = f;
-                let a = left.iter_mut().fold(l, |x, filter| filter.tick(x));
-                let b = right.iter_mut().fold(r, |x, filter| filter.tick(x));
-                (a, b)
-            }
             State::Comp(c) => {
                 let level = l.abs().max(r.abs()).max(1e-6);
                 let target = compression_reduction(20.0 * level.log10(), pr[0], pr[1]);
@@ -1503,7 +1486,6 @@ impl Fx {
     pub fn reset(&mut self) {
         let sr = self.sr;
         match &mut self.state {
-            State::Eq(f) => f.iter_mut().flatten().for_each(|b| *b = b.cleared()),
             State::Filter(f) => f.iter_mut().for_each(|b| *b = b.cleared()),
             State::MultiEq(f) => f.iter_mut().flatten().for_each(|b| *b = b.cleared()),
             State::Gate(g) => {
@@ -1831,17 +1813,17 @@ mod tests {
 
     #[test]
     fn the_eq_boosts_and_cuts_where_asked() {
-        let mut up = with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0)]);
+        let mut up = with(FxKind::ChannelEq, &[(14, 12.0), (13, 1000.0)]);
         let tone = sine(1000.0, 0.5, 0.1);
         let boosted = rms(&run(&mut up, &tone)[12_000..]) / rms(&tone[12_000..]);
         assert!((boosted - 4.0).abs() < 0.3, "{boosted}");
-        let mut far = with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0), (3, 4.0)]);
+        let mut far = with(FxKind::ChannelEq, &[(14, 12.0), (13, 1000.0), (15, 4.0)]);
         let low = sine(100.0, 0.5, 0.1);
         let ratio = rms(&run(&mut far, &low)[12_000..]) / rms(&low[12_000..]);
         assert!((ratio - 1.0).abs() < 0.1, "{ratio}");
         // The drawn curve agrees with the sound.
         let curve = eq_response_db(
-            with(FxKind::ChannelEq, &[(1, 12.0), (2, 1000.0)]).params,
+            with(FxKind::ChannelEq, &[(14, 12.0), (13, 1000.0)]).params,
             &[1000.0, 50.0],
             SR,
         );
@@ -2024,7 +2006,7 @@ mod tests {
 
     #[test]
     fn changing_a_knob_does_not_click_and_a_chain_runs_in_order() {
-        let mut fx = with(FxKind::ChannelEq, &[(1, 6.0)]);
+        let mut fx = with(FxKind::ChannelEq, &[(14, 6.0)]);
         let tone = sine(300.0, 0.4, 0.5);
         let mut last = 0.0f32;
         let mut worst = 0.0f32;
@@ -2159,30 +2141,30 @@ mod tests {
 
     #[test]
     fn automation_moves_a_parameter_and_restore_puts_the_users_value_back() {
-        let mut fx = with(FxKind::ChannelEq, &[(1, 6.0)]);
+        let mut fx = with(FxKind::ChannelEq, &[(14, 6.0)]);
         let tone = sine(1000.0, 0.4, 0.1);
         let base = rms(&run(&mut fx, &tone)[10_000..]);
-        fx.set_param(1, -12.0);
-        assert_eq!(fx.current()[1], -12.0);
+        fx.set_param(14, -12.0);
+        assert_eq!(fx.current()[14], -12.0);
         let moved = rms(&run(&mut fx, &tone)[10_000..]);
         assert!(moved < base * 0.4, "{moved} {base}");
-        fx.set_param(1, 500.0);
-        assert_eq!(fx.current()[1], 18.0, "put into range");
+        fx.set_param(14, 500.0);
+        assert_eq!(fx.current()[14], 24.0, "put into range");
         fx.set_param(99, 1.0);
         fx.set_param(0, f32::NAN);
         fx.restore();
-        assert_eq!(fx.current()[1], 6.0);
+        assert_eq!(fx.current()[14], 6.0);
         // Setting new base values forgets an automated one.
-        fx.set_param(1, 0.0);
+        fx.set_param(14, 0.0);
         let mut p = fx.current();
-        p[1] = 3.0;
+        p[14] = 3.0;
         fx.set(p, false);
-        assert_eq!(fx.current()[1], 3.0);
+        assert_eq!(fx.current()[14], 3.0);
         let mut chain = Chain::new(vec![fx]);
-        chain.set_param(0, 1, -3.0);
-        chain.set_param(7, 1, -3.0);
+        chain.set_param(0, 14, -3.0);
+        chain.set_param(7, 14, -3.0);
         chain.restore();
-        assert_eq!(chain.fx[0].current()[1], 3.0);
+        assert_eq!(chain.fx[0].current()[14], 3.0);
     }
 
     /// Amplitude of the sine at `hz` in `x` (a one-bin DFT).
