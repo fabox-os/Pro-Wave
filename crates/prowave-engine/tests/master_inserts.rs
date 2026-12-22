@@ -70,5 +70,7 @@ fn the_master_chain_filters_the_mix_and_follows_settings() {
     // Replacing the chain hands the old one back to be freed off the audio thread.
     assert!(tx.push(Command::SetMasterInserts(Box::default())).is_ok());
     rms(&mut core, 256);
-    assert!(matches!(grx.pop(), Ok(Garbage::Chain(_))));
+    // The first chain replaced nothing, so its return slot came back empty.
+    let returned = std::iter::from_fn(|| grx.pop().ok()).find(|g| !matches!(g, Garbage::Nothing));
+    assert!(matches!(returned, Some(Garbage::Chain(_))));
 }
