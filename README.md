@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives"></a>
+</p>
+
+<p align="center">
   <a href="https://fabox-os.github.io/Pro-Wave/">Website</a> •
   <a href="#downloads">Download</a> •
   <a href="#features">Features</a> •
@@ -22,6 +26,8 @@
   <a href="ROADMAP.md">Roadmap</a> •
   <a href="AGENTS.md">Contributing</a>
 </p>
+
+> 📌 **Project Status:** ProWave is currently in low-maintenance mode. Core development is on pause, but the project remains fully open-source. Community contributions, pull requests, and forks are warmly welcomed!
 
 ![Pro Wave: Tracks area with MIDI and audio regions, the Library, inspector and Mixer](docs/screenshots/tracks-and-mixer.webp)
 
@@ -51,7 +57,7 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 103 | 0 | 180 | 57.22% |
+| Menu entries | 128 | 0 | 208 | 61.54% |
 | Roadmap items | 25 | 15 | 77 | 32.47% |
 <!-- status:end -->
 
@@ -66,9 +72,9 @@ Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW:
 - **Recording.** MIDI and audio recording with count-in, cycle and takes. Follow or send MIDI clock and MIDI Time Code; MIDI output with program, bank, pitch bend and SysEx.
 - **Piano Roll, Score and more editors.** Draw, select, move and resize notes; time and scale quantize with strength and swing; velocity lane, Event List, Step Sequencer and MIDI Transform. A Score view with clefs, key and time signatures, rests and ties, and **MusicXML export**.
 - **Mixer and automation.** Channel strips with sends, buses, groups, VCA, pan, faders and meters. Automation for faders, pan, send levels and every effect parameter, with Read, Touch, Latch and Write modes.
-- **Real effects.** Channel EQ, Multi-Band EQ, Compressor, **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (Volume and Filter envelopes, X-Over, Output EQ, mastering presets), Tape Delay, Chorus, Phaser, Overdrive, Filter and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
-- **Plug-ins.** CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS), automation, state and delay compensation, and a Plugin Manager. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
-- **Instruments and sounds.** A built-in subtractive synthesizer with drum-kit modes (48 voices), **SoundFont (.sf2)** instruments, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
+- **Real effects.** Channel EQ, Multi-Band EQ, **Pult EQ** (Pultec-style tube EQ), **Kestrel EQ** (console-style EQ with an input transformer), **Mosaic Decimator** (bit and sample-rate reducer), **Dustbowl Lo-Fi** (worn tape and vinyl), Compressor, **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (Volume and Filter envelopes, X-Over, Output EQ, mastering presets), Tape Delay, Chorus, Phaser, Overdrive, Filter and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
+- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS, and CLAP/VST3 on Linux/X11), automation, state and delay compensation, and a Plugin Manager. Sliders are the portable default; Editor is opt-in. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
+- **Instruments and sounds.** A built-in subtractive synthesizer with drum-kit modes (48 voices), **SoundFont (.sf2)** instruments, a physically modelled **Electric Piano**, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
 - **Flex Time, Flex Pitch and Smart Tempo.** Warp and re-pitch audio, detect tempo, and make a project follow a recording.
 - **Audio regions.** WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk; region gain, fades, crossfades, reverse and normalize, never destructive.
 - **Bounce and export.** Bounce the project or a cycle section to a 32-bit WAV, export one track, and write the selection as a MIDI file.
@@ -118,13 +124,13 @@ Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer.
 
 ## Building
 
-Rust stable is required. On Linux, install ALSA's development files and `pkg-config` first:
+Rust stable is required. On Linux, install the development files of ALSA and lilv (LV2 plug-in hosting) and `pkg-config` first:
 
 | Distribution family | Packages |
 |---|---|
-| Debian, Ubuntu, Mint | `libasound2-dev pkg-config` |
-| Fedora, RHEL | `alsa-lib-devel pkgconf-pkg-config` |
-| Arch, Manjaro, EndeavourOS | `alsa-lib pkgconf` |
+| Debian, Ubuntu, Mint | `libasound2-dev liblilv-dev pkg-config` |
+| Fedora, RHEL | `alsa-lib-devel lilv-devel pkgconf-pkg-config` |
+| Arch, Manjaro, EndeavourOS | `alsa-lib lilv pkgconf` |
 
 ```sh
 cargo build --release -p prowave-app   # the program is target/release/prowave
@@ -171,6 +177,11 @@ not a Rust tier-1 target; a report from a build there is welcome.
 | [`LOGICX-FORMAT-SPEC.md`](LOGICX-FORMAT-SPEC.md) | Notes for reading Logic Pro `.logicx` projects |
 | [`GARAGEBAND-FORMAT-SPEC.md`](GARAGEBAND-FORMAT-SPEC.md) | Notes for reading GarageBand `.band` projects (plan for issue #35) |
 | [`SECURITY.md`](SECURITY.md) | Reporting security problems |
+
+## Pro Wave derived forks
+
+Projects that grew out of Pro Wave and are developed on their own are listed in
+[`DERIVED-FORKS.md`](DERIVED-FORKS.md).
 
 ## License
 

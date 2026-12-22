@@ -1,7 +1,8 @@
 //! Logic's "Create New Track" dialog: the + above the track headers opens it, rather than
 //! adding a software instrument track straight away. It offers two of Logic's four families (MIDI
-//! and Audio; Pattern and Session Player are left out), a choice inside each, a Details panel with the options of the chosen family, and
-//! how many tracks to create.
+//! and Audio; Pattern and Session Player are left out; the Aria singing voice sits with MIDI), a
+//! choice inside each, a Details panel with the options of the chosen family, and how many tracks
+//! to create.
 
 use egui::{
     pos2, vec2, Align, Align2, Color32, Layout, Margin, Painter, Pos2, RichText, Sense, Stroke,
@@ -37,6 +38,7 @@ pub enum Choice {
     #[default]
     SoftwareInstrument,
     ExternalMidi,
+    Aria,
     AudioMic,
     AudioGuitar,
 }
@@ -46,6 +48,7 @@ impl Choice {
         match self {
             Self::SoftwareInstrument => TrackKind::Instrument,
             Self::ExternalMidi => TrackKind::ExternalMidi,
+            Self::Aria => TrackKind::Aria,
             Self::AudioMic | Self::AudioGuitar => TrackKind::Audio,
         }
     }
@@ -54,6 +57,7 @@ impl Choice {
         match self {
             Self::SoftwareInstrument => tr("Software Instrument"),
             Self::ExternalMidi => tr("External MIDI"),
+            Self::Aria => tr("Aria"),
             Self::AudioMic => tr("Mic or Line"),
             Self::AudioGuitar => tr("Guitar or Bass"),
         }
@@ -122,6 +126,7 @@ fn families() -> [Family; 2] {
             entries: vec![
                 Entry::offered(Choice::SoftwareInstrument),
                 Entry::offered(Choice::ExternalMidi),
+                Entry::offered(Choice::Aria),
             ],
         },
         Family {
@@ -356,7 +361,7 @@ fn choice_button(ui: &mut egui::Ui, entry: &Entry, color: Color32, chosen: &mut 
 }
 
 /// The "Details" line that folds the panel below the cards away and back.
-pub(crate) fn details_header(ui: &mut egui::Ui, closed: &mut bool) {
+fn details_header(ui: &mut egui::Ui, closed: &mut bool) {
     ui.horizontal(|ui| {
         let (chevron_rect, chevron) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::click());
         draw_chevron(ui.painter(), chevron_rect.center(), *closed);
@@ -444,6 +449,7 @@ mod tests {
     fn each_choice_creates_its_track_kind() {
         assert_eq!(Choice::SoftwareInstrument.kind(), TrackKind::Instrument);
         assert_eq!(Choice::ExternalMidi.kind(), TrackKind::ExternalMidi);
+        assert_eq!(Choice::Aria.kind(), TrackKind::Aria);
         assert_eq!(Choice::AudioMic.kind(), TrackKind::Audio);
         assert_eq!(Choice::AudioGuitar.kind(), TrackKind::Audio);
     }

@@ -12,6 +12,9 @@ pub enum TrackKind {
     Instrument,
     Audio,
     Drummer,
+    /// Aria: a sung line. Its regions hold notes and words; the voice (Cantor) sings them, and
+    /// the sound it makes plays in place of the notes (see `aria_track.rs`).
+    Aria,
     Bus,
     Output,
     /// Auxiliary channel strip: gets its sound from a bus, so it has no regions.
@@ -31,7 +34,7 @@ impl TrackKind {
     pub fn has_regions(self) -> bool {
         matches!(
             self,
-            Self::Instrument | Self::Audio | Self::Drummer | Self::ExternalMidi
+            Self::Instrument | Self::Audio | Self::Drummer | Self::ExternalMidi | Self::Aria
         )
     }
 }
@@ -109,6 +112,8 @@ pub struct Region {
     pub params: RegionParams,
     /// A Pattern or Drummer region: the settings its `notes` are made from.
     pub generated: Option<Generated>,
+    /// A region of an Aria track: the words and the voice that sing its notes.
+    pub aria: Option<crate::aria_voice::AriaPart>,
 }
 
 /// What makes the notes of a Pattern or Drummer region (see `pattern.rs`).
@@ -164,6 +169,14 @@ pub struct RegionParams {
     /// Crossfade with the audio region this one overlaps (Logic: Drag > X-Fade): it fades in
     /// over the overlap while the earlier region fades out, with the region's curve.
     pub crossfade: bool,
+
+    /// The region's own colour (Tinge): it keeps it when its track's colour changes. `None`: the
+    /// track's colour.
+    pub color: Option<Color32>,
+
+    /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
+    /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
+    pub loop_beats: f32,
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the
@@ -204,7 +217,7 @@ impl RegionParams {
 /// strip's signal to the bus; the Aux strip that listens to the bus plays it.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct SendSlot {
-    /// Bus number 1..=8, or `None` for an empty slot.
+    /// Bus number 1..=[`prowave_engine::MAX_BUSES`], or `None` for an empty slot.
     pub bus: Option<u16>,
     /// 0..=1 send level (the knob; see `prowave_engine::send_gain`).
     pub level: f32,
@@ -222,9 +235,14 @@ pub struct Insert {
     pub kind: prowave_engine::FxKind,
     pub bypass: bool,
     pub params: [f32; prowave_engine::MAX_FX_PARAMS],
-    /// A hosted plug-in (CLAP, VST3, Audio Unit): its number in `crate::plugins`, or 0 for one
-    /// of Pro Wave's own effects. The plug-in keeps its own settings; `params` is unused.
-    pub plugin: u32,
+    /// For a Space Designer set to `IR Type` 2: the impulse-response file it plays.
+    pub ir_file: Option<crate::ir_files::IrFileId>,
+    /// For a `Plug-in` effect: the LADSPA plug-in (its settings in `params` are positions from
+    /// 0 to 1 along each control's range).
+    pub plugin: Option<crate::plugins::PluginId>,
+    /// A hosted CLAP, VST3 or Audio Unit plug-in: its number in `crate::hosted_plugins`, or 0 for
+    /// anything else. The plug-in keeps its own settings; `params` is unused.
+    pub hosted: u32,
 }
 
 impl Insert {
@@ -234,23 +252,48 @@ impl Insert {
             kind,
             bypass: false,
             params: kind.defaults(),
-            plugin: 0,
+            ir_file: None,
+            plugin: None,
+            hosted: 0,
         }
     }
 
-    /// The hosted plug-in with number `plugin` in `crate::plugins`.
-    pub fn hosted(plugin: u32) -> Self {
+    /// A new effect that is the LADSPA plug-in `plugin`, with the plug-in's default settings.
+    pub fn new_plugin(plugin: crate::plugins::PluginId) -> Self {
         Self {
-            plugin,
-            ..Self::new(prowave_engine::FxKind::External)
+            kind: prowave_engine::FxKind::Plugin,
+            bypass: false,
+            params: crate::plugins::default_params(plugin),
+            ir_file: None,
+            plugin: Some(plugin),
+            hosted: 0,
         }
     }
 
+    /// The hosted CLAP, VST3 or Audio Unit plug-in with number `hosted` in
+    /// `crate::hosted_plugins`.
+    pub fn new_hosted(hosted: u32) -> Self {
+        Self {
+            hosted,
+            ..Self::new(prowave_engine::FxKind::Plugin)
+        }
+    }
+
+    /// The effect's kind name; for a plug-in see [`Insert::label`].
     pub fn name(&self) -> &'static str {
-        if self.plugin != 0 {
-            crate::plugins::name(self.plugin)
+        if self.hosted != 0 {
+            crate::hosted_plugins::name(self.hosted)
         } else {
             self.kind.name()
+        }
+    }
+
+    /// What the strip's slot and the effect window show: the plug-in's own name for a plug-in.
+    pub fn label(&self) -> String {
+        match self.plugin {
+            Some(id) => crate::plugins::name(id),
+            None if self.hosted != 0 => crate::hosted_plugins::name(self.hosted).to_string(),
+            None => self.kind.name().to_string(),
         }
     }
 }
@@ -703,6 +746,8 @@ pub struct Track {
     pub pan: f32,
     pub inserts: Vec<Insert>,
     pub instrument: Option<&'static str>,
+    /// No Instrument was chosen in the Instrument slot: the track's synth patch is silent.
+    pub no_instrument: bool,
     pub regions: Vec<Region>,
     pub params: TrackParams,
     /// Sends to buses, in slot order (up to [`MAX_SENDS`]; an emptied slot is removed).
@@ -733,6 +778,18 @@ pub struct Track {
     pub midi_fx: Vec<crate::midi_fx::FxSlot>,
     /// A SoundFont (`.sf2`) instrument the track plays instead of its synth patch.
     pub soundfont: Option<SoundFontUse>,
+    /// The Sampler the track plays instead of its synth patch or SoundFont (it wins over a
+    /// SoundFont): an SFZ or EXS instrument, or one audio file across the keyboard.
+    pub sampler: Option<SamplerUse>,
+    /// The physically modelled Electric Piano the track plays instead of its synth patch or
+    /// SoundFont (it wins over a SoundFont).
+    pub epiano: Option<EPianoUse>,
+    /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
+    /// SoundFont).
+    pub deepwater: Option<DeepwaterUse>,
+    /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
+    /// Sampler and a SoundFont).
+    pub drums: Option<crate::drum_kit::DrumsUse>,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -741,6 +798,54 @@ pub struct Track {
     pub summing_stack: bool,
 }
 
+/// The Sampler on a track: where its sounds come from, and its dials (see
+/// `prowave_engine::sampler::dial`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SamplerUse {
+    pub source: crate::sampler_load::SamplerSource,
+    pub params: [f32; prowave_engine::sampler::PARAMS],
+}
+
+impl SamplerUse {
+    /// A Sampler for `source` with the dials at their start values.
+    pub fn new(source: crate::sampler_load::SamplerSource) -> Self {
+        Self {
+            source,
+            params: prowave_engine::sampler::defaults(),
+        }
+    }
+}
+
+/// Deepwater on a track: the one-shot it plays (none: the synthesized voice) and its dials (see
+/// `prowave_engine::deepwater::DEEPWATER_PARAMS`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepwaterUse {
+    pub sample: Option<String>,
+    pub params: [f32; prowave_engine::deepwater::PARAMS],
+}
+
+impl Default for DeepwaterUse {
+    fn default() -> Self {
+        Self {
+            sample: None,
+            params: prowave_engine::deepwater::defaults(),
+        }
+    }
+}
+
+/// The Electric Piano on a track: its dials (see `prowave_engine::epiano::dial`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EPianoUse {
+    pub params: [f32; prowave_engine::epiano::PARAMS],
+}
+
+impl Default for EPianoUse {
+    fn default() -> Self {
+        Self {
+            params: prowave_engine::epiano::defaults(),
+        }
+    }
+}
 /// The colour of a track stack's parent row (purple, as Logic draws stacks).
 pub const STACK_COLOR: Color32 = Color32::from_rgb(0x8f, 0x78, 0xb8);
 
@@ -759,17 +864,19 @@ impl Track {
     pub const MIN_HEIGHT: f32 = 0.5;
     pub const MAX_HEIGHT: f32 = 6.0;
 
-    /// A new track of `kind` with default settings and no regions: software instruments get
-    /// the Sampler, and every kind its own colour.
+    /// A new track of `kind` with default settings and no regions. A software instrument names
+    /// no instrument until one is chosen: it plays the built-in synth patch until then. Every
+    /// kind has its own colour.
     pub fn new(name: impl Into<String>, kind: TrackKind) -> Self {
         let (color, instrument) = match kind {
-            TrackKind::Instrument => (Color32::from_rgb(0x4e, 0xb0, 0x4a), Some("Sampler")),
+            TrackKind::Instrument => (Color32::from_rgb(0x4e, 0xb0, 0x4a), None),
             TrackKind::Drummer => (Color32::from_rgb(0xd9, 0xaa, 0x2a), Some("Drum Kit")),
             TrackKind::Audio => (Color32::from_rgb(0x3f, 0x5f, 0xc0), None),
             TrackKind::Aux => (Color32::from_rgb(0x2a, 0xa8, 0xa8), None),
             TrackKind::Folder => (Color32::from_rgb(0x88, 0x8c, 0x98), None),
             TrackKind::Vca => (Color32::from_rgb(0x9a, 0x6c, 0xd0), None),
             TrackKind::ExternalMidi => (Color32::from_rgb(0xd0, 0x84, 0x3c), None),
+            TrackKind::Aria => (Color32::from_rgb(0xd0, 0x5a, 0x8a), None),
             TrackKind::Bus | TrackKind::Output => (Color32::from_rgb(0x7a, 0x4f, 0xc0), None),
         };
         Self {
@@ -787,6 +894,7 @@ impl Track {
             pan: 0.0,
             inserts: vec![],
             instrument,
+            no_instrument: false,
             regions: vec![],
             params: TrackParams::default(),
             sends: Vec::new(),
@@ -799,6 +907,10 @@ impl Track {
             vca: None,
             midi_port: None,
             soundfont: None,
+            sampler: None,
+            epiano: None,
+            deepwater: None,
+            drums: None,
             icon: None,
             midi_channel: 1,
             midi_program: None,
@@ -909,6 +1021,9 @@ pub struct Project {
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
     pub markers: Vec<Marker>,
+    /// The region held with the Solo tool: while it is set only that region is heard (not saved,
+    /// not an undo step; see `spotlight.rs`).
+    pub spotlight: Option<(usize, usize)>,
     /// Time signature of the first bar. Later changes are in `sig_changes`.
     pub sig: (u8, u8),
     /// Signature track: signature changes after bar 1, sorted by bar (see
@@ -1010,7 +1125,8 @@ impl Project {
             volume_db: 0.0,
             pan: 0.0,
             inserts: vec![],
-            instrument: Some("Sampler"),
+            instrument: None,
+            no_instrument: false,
             regions: vec![],
             params: TrackParams::default(),
             category: None,
@@ -1023,6 +1139,10 @@ impl Project {
             vca: None,
             midi_port: None,
             soundfont: None,
+            sampler: None,
+            epiano: None,
+            deepwater: None,
+            drums: None,
             icon: None,
             summing_stack: false,
             midi_channel: 1,
@@ -1062,6 +1182,7 @@ impl Project {
             pan: 0.0,
             inserts: inserts_from_names(&ins),
             instrument: inst,
+            no_instrument: false,
             regions: vec![Region {
                 name: name.into(),
                 start_bar: 1.0,
@@ -1074,6 +1195,7 @@ impl Project {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: None,
                 params: RegionParams::default(),
             }],
@@ -1088,6 +1210,10 @@ impl Project {
             vca: None,
             midi_port: None,
             soundfont: None,
+            sampler: None,
+            epiano: None,
+            deepwater: None,
+            drums: None,
             icon: None,
             summing_stack: false,
             midi_channel: 1,
@@ -1100,7 +1226,7 @@ impl Project {
                 "Classic Electric Piano",
                 TrackKind::Instrument,
                 green,
-                Some("E-Piano"),
+                None,
                 vec!["Tape Delay", "Channel EQ"],
                 1,
                 -3.2,
@@ -1109,7 +1235,7 @@ impl Project {
                 "Steinway Grand Piano",
                 TrackKind::Instrument,
                 green,
-                Some("Sampler"),
+                None,
                 vec!["Channel EQ", "Compressor"],
                 2,
                 -2.7,
@@ -1190,6 +1316,7 @@ impl Project {
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
+            spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,
             smpte_start: [1, 0, 0, 0],
@@ -1495,6 +1622,31 @@ impl Project {
         self.bar_to_beats(r.start_bar as f64 - 1.0 + r.len_bars as f64)
     }
 
+    /// Where a region's loop ends, in quarter notes: its own end when it does not loop.
+    pub fn region_loop_end_beats(&self, r: &Region) -> f64 {
+        self.region_end_beats(r) + f64::from(r.params.loop_beats.max(0.0))
+    }
+
+    /// The repeats of a looped region, each as the beat it starts at and how long of it plays in
+    /// quarter notes: whole copies, then a shorter last one when the loop ends part way through
+    /// a copy. Empty when the region does not loop.
+    pub fn loop_repeats(&self, r: &Region) -> Vec<(f64, f64)> {
+        const MOST: usize = 4096;
+        let len = self.region_len_beats(r);
+        let total = f64::from(r.params.loop_beats.max(0.0));
+        let mut out = Vec::new();
+        if len <= 1e-6 || total <= 1e-6 {
+            return out;
+        }
+        let start = self.region_start_beats(r);
+        let mut done = 0.0;
+        while total - done > 1e-6 && out.len() < MOST {
+            out.push((start + len + done, len.min(total - done)));
+            done += len;
+        }
+        out
+    }
+
     /// How long a region is, in quarter notes.
     pub fn region_len_beats(&self, r: &Region) -> f64 {
         self.region_end_beats(r) - self.region_start_beats(r)
@@ -1605,6 +1757,7 @@ impl Project {
             TrackKind::Folder => format!("Folder {n}"),
             TrackKind::Vca => format!("VCA {n}"),
             TrackKind::ExternalMidi => format!("External MIDI {n}"),
+            TrackKind::Aria => format!("Aria {n}"),
             TrackKind::Bus => format!("Bus {n}"),
             TrackKind::Output => format!("Output {n}"),
         };
@@ -1736,8 +1889,10 @@ impl Project {
         if !track.kind.has_regions() || track.kind == TrackKind::Audio {
             return None;
         }
+        // A drum track: a Drummer track, a Drum Machine, or a Library drum kit.
         let drums = track.kind == TrackKind::Drummer
-            || track.instrument.is_some_and(|i| i.contains("Drum"));
+            || track.drums.is_some()
+            || track.category.is_some_and(|c| c.contains("Drum"));
         let (name, source) = if drummer {
             (
                 "Drummer",
@@ -1758,6 +1913,7 @@ impl Project {
             audio: None,
             params: RegionParams::default(),
             generated: Some(Generated::new(source)),
+            aria: None,
         });
         let ri = track.regions.len() - 1;
         self.regenerate(ti, ri);
@@ -1781,9 +1937,37 @@ impl Project {
             audio: None,
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         self.song_rev += 1;
         Some(track.regions.len() - 1)
+    }
+
+    /// Adds an empty MIDI region of `len_bars` bars to track `ti`, starting at the bar
+    /// `start_bar` (1-based). This is what the Pencil tool draws on a MIDI track (Logic: Pencil
+    /// tool, click or drag on an empty stretch of a software or external MIDI track); the notes
+    /// are then drawn in the Piano Roll. Returns its index; `None` for a track that holds no
+    /// MIDI regions or for a region with no length.
+    pub fn add_midi_region(&mut self, ti: usize, start_bar: f32, len_bars: f32) -> Option<usize> {
+        let track = self.tracks.get_mut(ti)?;
+        if !track.kind.has_regions() || track.kind == TrackKind::Audio || len_bars <= 0.0 {
+            return None;
+        }
+        track.regions.push(Region {
+            name: track.name.clone(),
+            start_bar: start_bar.max(1.0),
+            len_bars,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+            aria: None,
+        });
+        let ri = track.regions.len() - 1;
+        self.song_rev += 1;
+        Some(ri)
     }
 
     /// Turns a generated region into an ordinary MIDI region with the notes it has now, which
@@ -2103,8 +2287,10 @@ impl Project {
         }
     }
 
-    /// The bus an Aux strip listens to: Aux 1 takes Bus 1, the next Aux Bus 2, and so on up to
-    /// Bus 8. 0 for any other strip, and for an Aux strip past the eighth.
+    /// The bus an Aux strip listens to: an Aux strip made for a bus says which, the others
+    /// take the bus of their rank among them (Aux 1 takes Bus 1, the next Aux Bus 2, and so on
+    /// up to [`prowave_engine::MAX_BUSES`]). 0 for any other strip, and for an Aux strip past
+    /// that.
     pub fn aux_bus_of(&self, i: usize) -> u16 {
         match self.tracks.get(i) {
             // An Aux strip made for a bus (a send to a bus nothing listened to) says which.
@@ -2729,6 +2915,7 @@ mod tests {
                 controls: Vec::new(),
                 folder: None,
                 generated: None,
+                aria: None,
                 audio: Some(test_audio()),
                 params: RegionParams::default(),
             });
@@ -2902,7 +3089,7 @@ mod tests {
     #[test]
     fn new_tracks_have_the_defaults_of_their_kind() {
         let inst = Track::new("Inst 1", TrackKind::Instrument);
-        assert_eq!((inst.instrument, inst.regions.len()), (Some("Sampler"), 0));
+        assert_eq!((inst.instrument, inst.regions.len()), (None, 0));
         for kind in [TrackKind::Aux, TrackKind::Folder] {
             let t = Track::new("x", kind);
             assert!(t.instrument.is_none() && !kind.has_regions());
@@ -3219,6 +3406,54 @@ mod tests {
             let t = p.add_track(kind);
             assert!(p.add_generated_region(t, true, 1.0).is_none(), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_library_drum_kit_gets_a_drum_pattern_and_a_synth_patch_a_melodic_one() {
+        let mut p = Project::empty();
+        let kit = p.add_track(TrackKind::Instrument);
+        p.tracks[kit].category = Some("Drum Kit");
+        let r = p
+            .add_generated_region(kit, false, 1.0)
+            .expect("a MIDI track");
+        let got = p.tracks[kit].regions[r]
+            .generated
+            .as_ref()
+            .map(|g| g.source.clone());
+        assert_eq!(got, Some(Generator::Pattern(PatternParams::drums())));
+
+        let synth = p.add_track(TrackKind::Instrument);
+        p.tracks[synth].category = Some("Synthesizer");
+        let r = p
+            .add_generated_region(synth, false, 1.0)
+            .expect("a MIDI track");
+        let got = p.tracks[synth].regions[r]
+            .generated
+            .as_ref()
+            .map(|g| g.source.clone());
+        assert_eq!(got, Some(Generator::Pattern(PatternParams::melodic())));
+    }
+
+    #[test]
+    fn the_pencil_draws_an_empty_midi_region_on_a_midi_track_only() {
+        let mut p = Project::empty();
+        let synth = p.add_track(TrackKind::Instrument);
+        let rev = p.song_rev;
+        let r = p
+            .add_midi_region(synth, 3.0, 2.0)
+            .expect("a MIDI track takes a region");
+        let region = &p.tracks[synth].regions[r];
+        assert!(region.notes.is_empty() && region.generated.is_none() && region.audio.is_none());
+        assert_eq!((region.start_bar, region.len_bars), (3.0, 2.0));
+        assert_eq!(region.name, p.tracks[synth].name);
+        assert_ne!(p.song_rev, rev, "the engine is told about the new region");
+
+        // Audio and bus tracks take no MIDI region, and an empty region is no region.
+        let audio = p.add_track(TrackKind::Audio);
+        assert!(p.add_midi_region(audio, 1.0, 1.0).is_none());
+        let aux = p.add_track(TrackKind::Aux);
+        assert!(p.add_midi_region(aux, 1.0, 1.0).is_none());
+        assert!(p.add_midi_region(synth, 1.0, 0.0).is_none());
     }
 
     #[test]

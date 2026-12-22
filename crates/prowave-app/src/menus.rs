@@ -74,7 +74,20 @@ const SUBMENUS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Movie", &["Open Movie…", "Remove Movie"]),
-    ("Import", &["Audio File…", "MIDI File…", "Other Projects…"]),
+    (
+        "Import",
+        &[
+            "Audio File…",
+            "Paint Image to Audio…",
+            "MIDI File…",
+            "MusicXML Score…",
+            "Guitar Pro…",
+            "Hydrogen Song…",
+            "REX Loop…",
+            "LogicX Project (Preview)…",
+            "Other Projects…",
+        ],
+    ),
     (
         "Export",
         &[
@@ -114,7 +127,6 @@ pub(crate) fn submenu(label: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Every entry that runs something, submenus included (not separators or submenu titles).
-#[cfg(test)]
 pub(crate) fn all_entries() -> Vec<&'static str> {
     let mut out = Vec::new();
     for (_, items) in MENUS {
@@ -142,10 +154,16 @@ const EDIT: &[&str] = &[
     "-",
     "Select All",
     "Deselect All",
+    "Select Similar Regions",
+    "Select Equal Regions",
+    "Select Same Colored Regions",
     "-",
     "Split at Playhead",
     "Join",
     "Bounce and Join",
+    "-",
+    "Shuffle Left within Selection",
+    "Shuffle Right within Selection",
 ];
 const TRACK: &[&str] = &[
     "New",
@@ -178,6 +196,8 @@ const NAVIGATE: &[&str] = &[
     "-",
     "Go to Left Locator",
     "Go to Right Locator",
+    "Move Locators Forward by Cycle Length",
+    "Move Locators Backward by Cycle Length",
     "-",
     "Go to Next Marker",
     "Go to Previous Marker",
@@ -218,6 +238,7 @@ const MIX: &[&str] = &[
     "Pre-Fader Metering",
     "Mastering",
     "Create Mastering Track",
+    "Capstone…",
     "Stem Splitter…",
     "-",
     "Space Designer",
@@ -255,6 +276,7 @@ const VIEW: &[&str] = &[
     "Show Movie",
     "Show Media Browser",
     "-",
+    "Color Regions by Track Color",
     "Show Toolbar",
     "Customize Toolbar…",
     "-",
@@ -281,7 +303,15 @@ const WINDOW: &[&str] = &[
     "Smart Tempo",
     "Piano Roll",
     "Mixer",
+    "Show Musical Typing",
     "Plugin Manager",
+    "Lantern",
+    "Tidegauge",
+    "Chartroom",
+    "Skimmer",
+    "Aria",
+    "Onyx Drum Vault",
+    "Ripplegrid",
     "Video",
     "-",
     "Bring All to Front",
@@ -289,6 +319,7 @@ const WINDOW: &[&str] = &[
 const HELP: &[&str] = &[
     "Quick Help",
     "Logic-style Key Commands…",
+    "Allow Control by Other Programs",
     "-",
     "Language",
     "-",
@@ -306,6 +337,7 @@ const LANGUAGE: &[&str] = &[
     "Français",
     "Deutsch",
     "Español",
+    "Italiano",
     "Português (Portugal)",
     "Português (Brasil)",
     "Filipino",
@@ -347,6 +379,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Project Notes",
     "Show Media Browser",
     "Check for Updates Automatically",
+    "Allow Control by Other Programs",
     "Show Toolbar",
     "Show Track Header",
     "Show Ruler",
@@ -411,8 +444,13 @@ pub fn bar_fill(light: bool) -> Color32 {
     look(light).bar
 }
 
-/// Logic's default key commands for the entries this app implements.
-fn shortcut(label: &str) -> Option<KeyboardShortcut> {
+pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
+    shortcut(label).or_else(|| crate::helm::shortcut_of(label))
+}
+
+/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
+/// has the others).
+pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
     }
@@ -441,6 +479,16 @@ fn shortcut(label: &str) -> Option<KeyboardShortcut> {
         "Show Inspector" => Key::I,
         "Show List Editors" => Key::D,
         "Show Mixer" => Key::X,
+        // Logic's key command for Musical Typing.
+        "Show Musical Typing" => {
+            return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
+        }
+        "Chartroom" => {
+            return Some(KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Key::P,
+            ))
+        }
         _ => return None,
     };
     Some(KeyboardShortcut::new(Modifiers::NONE, key))
@@ -492,6 +540,9 @@ fn show_space_designer(
 /// Whether `label` can be chosen now. Entries that are not implemented yet are greyed out,
 /// so a click never silently does nothing; others are greyed while there is nothing to act on.
 pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
+    if let Some(on) = crate::lookalike::enabled(label, p, s) {
+        return on;
+    }
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
     }
@@ -502,15 +553,19 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Undo" => s.can_undo,
         "Redo" => s.can_redo,
         "Delete Undo History" => s.can_undo || s.can_redo,
-        "Delete" | "Deselect All" | "Copy" | "Cut" => s.tracks.selected.is_some(),
+        "Delete" | "Copy" | "Cut" => {
+            s.tracks.selected.is_some() || crate::waterline::has_material(p, &s.tracks)
+        }
+        "Deselect All" => s.tracks.selected.is_some(),
         "Rename Track" | "Assign Track Color…" | "Assign Track Icon…" => {
             p.tracks.get(p.selected_track).is_some()
         }
         "Configure Track Header…" | "Show Master Track" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
         "Edit Groups…" => true,
-        // Window > Plugin Manager: the installed plug-ins and the ones in use.
-        "Plugin Manager" => true,
+        "Show Musical Typing" => true,
+        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
+        | "Tidegauge" | "Chartroom" | "Skimmer" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -523,8 +578,18 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Paste" => crate::region_edit::can_paste(p, &s.region_clip),
         "Paste Replace" => crate::region_edit::can_paste(p, &s.region_clip),
         "Select All" => p.tracks.iter().any(|t| !t.regions.is_empty()),
+        "Color Regions by Track Color" => crate::tinge::can_reset(p, s),
+        "Show Colors" => true,
+        "Move Locators Forward by Cycle Length" => p.cycle_end > p.cycle_start,
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::can_move_back(p),
+        "Show Flex Editor" => crate::crest::can_open(p, s),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
-        "Split at Playhead" => crate::region_edit::can_split(p, &s.tracks),
+        "Split at Playhead" => {
+            crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)
+        }
+        "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
+            crate::undertow::can_shuffle(p, &s.tracks)
+        }
         // Mix > Show Automation: the Automation editor on the selected track.
         "Show Automation" => p.tracks.get(p.selected_track).is_some(),
         // Mix > Delete Automation: the lane the editor shows must have points.
@@ -542,9 +607,15 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         // Edit > Undo History…: the history window (empty until the first edit).
         "Undo History…" => true,
         // File > Import > Audio File…: any audio file the engine can read.
-        "Audio File…" => true,
+        "Audio File…" | "Paint Image to Audio…" => true,
         // File > Import > Other Projects…: imports a GarageBand bundle's audio.
         "Other Projects…" => true,
+        // File > Import > MusicXML / Guitar Pro / Hydrogen Song: any file the readers accept.
+        "MusicXML Score…"
+        | "Guitar Pro…"
+        | "Hydrogen Song…"
+        | "REX Loop…"
+        | "LogicX Project (Preview)…" => true,
         // File > Bounce > Project or Section…: something must be there to bounce, and one
         // bounce at a time.
         "Project or Section…" => !s.bouncing && p.tracks.iter().any(|t| !t.regions.is_empty()),
@@ -605,6 +676,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Record"
         | "Capture Recording"
         | "Quick Help"
+        | "Logic-style Key Commands…"
         | "Show Quick Help"
         | "Show Toolbar"
         | "Show Project Notes"
@@ -616,6 +688,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Show List Editors"
         | "Check for Updates…"
         | "Check for Updates Automatically"
+        | "Allow Control by Other Programs"
         | "Show Tempo Track"
         | "Show Marker Track"
         | "Show Signature Track"
@@ -657,6 +730,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Project Notes" => s.show_notes,
         "Show Media Browser" => s.browser.open == Some(crate::file_browser::Tab::Files),
         "Check for Updates Automatically" => s.update_auto,
+        "Allow Control by Other Programs" => s.control_on,
         "Show Tempo Track" => s.tracks.show_tempo,
         "Show Marker Track" => s.tracks.show_markers,
         "Show Signature Track" => s.tracks.show_signatures,
@@ -665,7 +739,8 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
             Lang::from_native_name(label) == Some(i18n::current())
         }
         // Always visible in this app.
-        "Show Track Header" | "Show Ruler" | "Show Colors" | "Show Grid" => true,
+        "Show Colors" => s.show_colors,
+        "Show Track Header" | "Show Ruler" | "Show Grid" => true,
         _ => false,
     }
 }
@@ -678,6 +753,9 @@ fn forget_region_selection(s: &mut crate::UiState) {
 
 /// Runs a menu entry (File entries are queued in `UiState::file_cmd` for `App`).
 pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
+    if crate::lookalike::apply(label, p, s) {
+        return;
+    }
     if let Some(lang) = Lang::from_native_name(label) {
         i18n::choose(lang);
         return;
@@ -694,8 +772,29 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         }
         "Show Master Track" => p.show_master_track = !p.show_master_track,
         "Edit Groups…" => s.show_groups = true,
+        // Window > Show Musical Typing (Cmd+K): the computer keyboard plays the selected
+        // instrument; closing it lets go of every key.
+        "Show Musical Typing" => {
+            s.typing.open = !s.typing.open;
+            if !s.typing.open {
+                s.typing.release_all();
+            }
+        }
         "Plugin Manager" => s.show_plugin_manager = true,
+        "Tidegauge" => crate::tidegauge_ui::toggle(&mut s.tidegauge),
+        "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
+        "Skimmer" => crate::skimmer_ui::toggle(&mut s.skimmer),
+        // The ports are listed again whenever the window is opened.
+        "Capstone…" => crate::capstone_ui::toggle(s),
+        "Onyx Drum Vault" => s.shelf.open = !s.shelf.open,
+        "Ripplegrid" => crate::ripplegrid::toggle(s),
+        "Lantern" => {
+            s.lantern.open = true;
+            s.lantern.refresh_ports();
+        }
         "Select All" => s.tracks.select_all(p),
+        "Show Colors" => s.show_colors = !s.show_colors,
+        "Color Regions by Track Color" => crate::tinge::color_by_track(p, s),
         "Join" => crate::region_edit::join_selected(p, &mut s.tracks),
         "Show Mixer" | "Mixer" => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
@@ -705,6 +804,15 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show Inspector" => s.show_inspector = !s.show_inspector,
         "Show List Editors" => s.show_lists = !s.show_lists,
         "Show Quick Help" | "Quick Help" => s.show_quick_help = !s.show_quick_help,
+
+        "Logic-style Key Commands…" => crate::helm::toggle(s),
+
+        "Allow Control by Other Programs" => {
+            s.control_on = !s.control_on;
+            crate::semaphore::remember(s.control_on);
+        }
+
+        "Show Flex Editor" => crate::crest::toggle(p, s),
         "Show Toolbar" => s.show_toolbar = !s.show_toolbar,
         "Show Project Notes" => s.show_notes = !s.show_notes,
         "Show Media Browser" => s.browser.toggle(crate::file_browser::Tab::Files),
@@ -773,6 +881,14 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         }
         "MIDI File…" => s.midi_cmd = Some(crate::midi_file::MidiCmd::Import),
         "Audio File…" => s.import_audio_cmd = true,
+        "Paint Image to Audio…" => s.inkwave.pick = true,
+        "MusicXML Score…" => s.import_cmd = Some(crate::score_import::ImportCmd::MusicXml),
+        "Guitar Pro…" => s.import_cmd = Some(crate::score_import::ImportCmd::GuitarPro),
+        "Hydrogen Song…" => s.import_cmd = Some(crate::score_import::ImportCmd::Hydrogen),
+        "REX Loop…" => s.import_cmd = Some(crate::score_import::ImportCmd::Rex),
+        "LogicX Project (Preview)…" => {
+            s.import_cmd = Some(crate::score_import::ImportCmd::LogicX)
+        }
         "Other Projects…" => s.open_band_cmd = true,
         "Selection as MIDI File…" => s.midi_cmd = Some(crate::midi_file::MidiCmd::Export),
         "Score as MusicXML…" => s.export_xml_cmd = true,
@@ -818,14 +934,28 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Undo History…" => s.show_undo_history = true,
         "Redo" => s.undo_cmd = Some(UndoCmd::Redo),
         "Delete Undo History" => s.undo_cmd = Some(UndoCmd::Clear),
+        "Delete" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::delete(p, &mut s.tracks);
+        }
         "Delete" => crate::tracks_area::delete_selected(p, &mut s.tracks),
+        "Copy" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::copy(p, &s.tracks, &mut s.region_clip);
+        }
         "Copy" => {
             crate::region_edit::copy_selected(p, &s.tracks, &mut s.region_clip);
+        }
+        "Cut" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::cut(p, &mut s.tracks, &mut s.region_clip);
         }
         "Cut" => crate::region_edit::cut_selected(p, &mut s.tracks, &mut s.region_clip),
         "Paste" => crate::region_edit::paste_at_playhead(p, &mut s.tracks, &s.region_clip),
         "Paste Replace" => crate::region_edit::paste_replace(p, &mut s.tracks, &s.region_clip),
+        "Split at Playhead" if s.tracks.marquee.active().is_some() => {
+            crate::waterline::split(p, &mut s.tracks);
+        }
         "Split at Playhead" => crate::region_edit::split_at_playhead(p, &mut s.tracks),
+        "Shuffle Left within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, false),
+        "Shuffle Right within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, true),
         "Deselect All" => s.tracks.clear_selection(),
         "Go to End" => {
             p.position_beats = p
@@ -835,6 +965,8 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 .map(|r| p.region_end_beats(r))
                 .fold(0.0, f64::max);
         }
+        "Move Locators Forward by Cycle Length" => crate::whirlpool::move_by_length(p, true),
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::move_by_length(p, false),
         "Go to Left Locator" => p.position_beats = p.cycle_start,
         "Go to Right Locator" => p.position_beats = p.cycle_end,
         "Go to Next Region" => {
@@ -909,7 +1041,7 @@ fn menu_width(ui: &egui::Ui, labels: &[String]) -> f32 {
     let (mut title, mut key) = (0.0f32, 0.0f32);
     for it in labels.iter().filter(|l| *l != "-") {
         title = title.max(width(tr(it)));
-        if let Some(k) = shortcut(it) {
+        if let Some(k) = shortcut_of(it) {
             key = key.max(width(&ui.ctx().format_shortcut(&k)));
         }
         if submenu(it).is_some() || it == "Open Recent" {
@@ -1065,7 +1197,7 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
             }
             continue;
         }
-        let key = shortcut(it).map(|k| ui.ctx().format_shortcut(&k));
+        let key = shortcut_of(it).map(|k| ui.ctx().format_shortcut(&k));
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);
@@ -1106,10 +1238,20 @@ fn menu_style(light: bool) -> impl Fn(&mut egui::Style) + Send + Sync + 'static 
 
 /// Key commands of the View entries above (Y, I, X), unless a text field has focus.
 pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    // The Chartroom opens (and closes) even while a text field has the keyboard.
+    if let Some(k) = shortcut("Chartroom") {
+        if ctx.input_mut(|i| i.consume_shortcut(&k)) {
+            apply("Chartroom", p, s);
+        }
+    }
     if ctx.egui_wants_keyboard_input() {
         return;
     }
     for label in ["Show Library", "Show Inspector", "Show Mixer"] {
+        // With Musical Typing open the letter keys are notes (Y, I and X included).
+        if s.typing.open {
+            break;
+        }
         if let Some(k) = shortcut(label) {
             if ctx.input_mut(|i| i.consume_shortcut(&k)) {
                 apply(label, p, s);
@@ -1136,6 +1278,7 @@ pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState)
         "Bigger Interface",
         "Smaller Interface",
         "Actual Interface Size",
+        "Show Musical Typing",
     ] {
         if let Some(k) = shortcut(label) {
             if ctx.input_mut(|i| i.consume_shortcut(&k)) {
@@ -1247,6 +1390,8 @@ mod tests {
                         s.import_audio_cmd,
                         s.export_xml_cmd,
                         s.open_band_cmd,
+                        s.import_cmd,
+                        s.inkwave.pick,
                     ),
                 ),
                 (
@@ -1259,7 +1404,24 @@ mod tests {
                     p.header_hidden.len(),
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),
-                    (s.show_groups, s.show_plugin_manager)
+                    (
+                        s.show_groups,
+                        s.typing.open,
+                        s.show_plugin_manager,
+                        s.lantern.open,
+                        s.shelf.open,
+                        s.ripple.open,
+                        s.show_colors,
+                        s.show_key_commands,
+                        s.control_on,
+                        s.capstone.open,
+                        (
+                            s.tidegauge.open,
+                            s.chartroom.open,
+                            s.skimmer.open,
+                            s.crest.open
+                        )
+                    )
                 ),
                 (
                     s.tracks.show_tempo,
@@ -1332,6 +1494,10 @@ mod tests {
                 "Go to Next Region",
                 "Actual Interface Size",
                 "English (Default)",
+                // Nothing else of the kind may be there to add.
+                "Select Similar Regions",
+                "Select Equal Regions",
+                "Select Same Colored Regions",
             ]
             .contains(&label);
             assert!(

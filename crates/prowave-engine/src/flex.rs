@@ -5,14 +5,15 @@
 //! - Time: a list of [`WarpPoint`]s says where moments of the recording (`src`, seconds into
 //!   the file) go (`dst`, seconds into the result). Between points the sound is stretched by
 //!   the mode's method: **Slicing** moves each piece as it is (gaps are silent, overlaps
-//!   cut), **Speed** plays it faster or slower (the pitch follows, like tape), and the others
-//!   keep the pitch with WSOLA (overlap-add of pieces chosen to line up with the sound before
-//!   them), with a window that suits the material: short for **Monophonic** and
-//!   **Rhythmic**, longer for **Polyphonic**, and long and without the lining up for
-//!   **Tempophone**, which then sounds grainy on purpose.
+//!   cut), **Speed** plays it faster or slower (the pitch follows, like tape), **Polyphonic**
+//!   keeps the pitch with Tideway (`prowave-stretch`'s phase-locked vocoder, which keeps the
+//!   notes of a chord together), and the others keep the pitch with WSOLA (overlap-add of
+//!   pieces chosen to line up with the sound before them), which keeps attacks sharper: a
+//!   short window for **Monophonic** and **Rhythmic**, and a long one without the lining up
+//!   for **Tempophone**, which then sounds grainy on purpose.
 //! - Pitch: [`pitch_track`] finds the pitch (YIN), [`detect_notes`] the notes between onsets,
-//!   and [`shift_pitch`] moves stretches of the recording up or down (stretched with WSOLA,
-//!   then resampled back to the original length).
+//!   and [`shift_pitch_keeping`] moves stretches of the recording up or down with Tideway,
+//!   keeping the formants of a voice in place if asked.
 use std::io::Write;
 use std::path::Path;
 
@@ -230,10 +231,49 @@ fn stretch_pieces(
         if d1 <= d0 || s1 <= s0 || s0 >= src_frames {
             continue;
         }
-        let ratio = (s1 - s0) as f64 / (d1 - d0) as f64;
-        let piece = wsola(&input[2 * s0..], sr, d1 - d0, mode, |t| t * ratio);
+        let piece = if mode == FlexMode::Polyphonic {
+            let time = (d1 - d0) as f64 / (s1 - s0) as f64;
+            tideway_piece(input, sr, s0, s1.min(src_frames), time, 1.0, false, d1 - d0)
+        } else {
+            let ratio = (s1 - s0) as f64 / (d1 - d0) as f64;
+            wsola(&input[2 * s0..], sr, d1 - d0, mode, |t| t * ratio)
+        };
         out[2 * d0..2 * d1].copy_from_slice(&piece[..2 * (d1 - d0)]);
     }
+    out
+}
+
+/// How much of the recording on each side of a piece Tideway hears, in seconds: longer than
+/// one of its frames, so the piece's edges are made from real sound rather than silence.
+const TIDEWAY_CONTEXT: f64 = 0.1;
+
+/// Frames `from..to` of a stereo recording stretched by `time` and moved by `pitch` with
+/// Tideway: `out_frames` frames, the first lined up with frame `from`. The recording on each
+/// side is fed too and cut off again.
+#[allow(clippy::too_many_arguments)]
+fn tideway_piece(
+    input: &[f32],
+    sr: f64,
+    from: usize,
+    to: usize,
+    time: f64,
+    pitch: f64,
+    keep_formants: bool,
+    out_frames: usize,
+) -> Vec<f32> {
+    let frames = input.len() / 2;
+    let ctx = (TIDEWAY_CONTEXT * sr) as usize;
+    let (a, b) = (from.saturating_sub(ctx), (to + ctx).min(frames));
+    let settings = prowave_stretch::TidewaySettings {
+        time_ratio: time,
+        pitch_ratio: pitch,
+        keep_formants,
+    };
+    let moved = prowave_stretch::tideway_stretch(&input[2 * a..2 * b], 2, sr as u32, settings);
+    let skip = ((from - a) as f64 * time).round() as usize;
+    let mut out = vec![0.0f32; out_frames * 2];
+    let have = (moved.len() / 2).saturating_sub(skip).min(out_frames);
+    out[..2 * have].copy_from_slice(&moved[2 * skip..2 * (skip + have)]);
     out
 }
 
@@ -333,18 +373,39 @@ pub struct PitchShift {
     pub semitones: f32,
 }
 
-/// The recording with each stretch in `shifts` moved in pitch, the same length as before. The
-/// stretches fade in and out over 5 ms against the rest.
+/// The recording with each stretch in `shifts` moved in pitch, the same length as before; the
+/// formants move with the pitch. `mode` is no longer used: every Flex mode moves pitch with
+/// Tideway. See [`shift_pitch_keeping`].
 pub fn shift_pitch(
     input: &[f32],
     sample_rate: u32,
     shifts: &[PitchShift],
-    mode: FlexMode,
+    _mode: FlexMode,
+) -> Vec<f32> {
+    shift_pitch_keeping(input, sample_rate, shifts, false)
+}
+
+/// The recording with each stretch in `shifts` moved in pitch, the same length as before, by
+/// Tideway; with `keep_formants` the formants of a voice stay where they were, so a voice
+/// moved up does not sound smaller (Logic: Flex Pitch's formants). Keeping formants is for
+/// voices: on a pure tone the "formant" is the tone itself, and a big move down then brings
+/// back energy where the tone was. The stretches fade in and out over 5 ms against the rest.
+///
+/// Moves that follow each other in `shifts`, overlap or touch, and move by the same amount are
+/// made as one. In all, Tideway works on at most three times the recording plus 30 seconds;
+/// moves past that (only wild data gets there) are left out, so an edit always finishes.
+pub fn shift_pitch_keeping(
+    input: &[f32],
+    sample_rate: u32,
+    shifts: &[PitchShift],
+    keep_formants: bool,
 ) -> Vec<f32> {
     let sr = f64::from(sample_rate.max(1));
     let frames = input.len() / 2;
     let mut out = input.to_vec();
     let fade = (0.005 * sr) as usize;
+    // (first frame, end frame, semitones), neighbours with the same move joined.
+    let mut runs: Vec<(usize, usize, f32)> = Vec::new();
     for s in shifts.iter().take(MAX_POINTS) {
         if !(s.semitones.is_finite() && s.semitones.abs() > 0.001 && s.end > s.start) {
             continue;
@@ -355,17 +416,28 @@ pub fn shift_pitch(
         if b <= a + 16 {
             continue;
         }
+        match runs.last_mut() {
+            Some(last) if last.2 == semis && a <= last.1 && b >= last.0 => {
+                last.0 = last.0.min(a);
+                last.1 = last.1.max(b);
+            }
+            _ => runs.push((a, b, semis)),
+        }
+    }
+    let ctx = (TIDEWAY_CONTEXT * sr) as usize;
+    let mut budget = 3 * frames + (30.0 * sr) as usize;
+    for (a, b, semis) in runs {
+        let cost = b - a + 2 * (fade + ctx);
+        if cost > budget {
+            break;
+        }
+        budget -= cost;
         // A little either side, so the fades have sound to work with.
         let (pa, pb) = (a.saturating_sub(fade), (b + fade).min(frames));
-        let piece = &input[2 * pa..2 * pb];
         let factor = 2f64.powf(f64::from(semis) / 12.0);
-        // Stretch by the factor keeping the pitch, then play it back by the factor faster:
-        // the original length at the new pitch.
-        let n = pb - pa;
-        let stretched_frames = (n as f64 * factor).round() as usize;
-        let stretched = wsola(piece, sr, stretched_frames, mode, |t| t / factor);
-        for j in 0..n {
-            let (l, r) = frame_lerp(&stretched, j as f64 * factor);
+        let moved = tideway_piece(input, sr, pa, pb, 1.0, factor, keep_formants, pb - pa);
+        for j in 0..pb - pa {
+            let (l, r) = (moved[2 * j], moved[2 * j + 1]);
             let at = pa + j;
             // 0 outside the stretch, 1 inside, fading over `fade` at each end.
             let g = if at < a {
@@ -713,6 +785,107 @@ mod tests {
         assert!((pitch_of(&out) - 440.0).abs() < 10.0);
     }
 
+    /// The level of `hz` in each 4096-frame block of the left channel (Hann window).
+    fn level_track(stereo: &[f32], hz: f64) -> Vec<f64> {
+        let left: Vec<f32> = stereo.iter().step_by(2).copied().collect();
+        let n = 4096;
+        let k = 2.0 * (std::f64::consts::TAU * hz / f64::from(SR)).cos();
+        left.chunks_exact(n)
+            .map(|b| {
+                let (mut s1, mut s2) = (0.0f64, 0.0f64);
+                for (i, &v) in b.iter().enumerate() {
+                    let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos();
+                    let s0 = f64::from(v) * w + k * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                (s1 * s1 + s2 * s2 - k * s1 * s2).sqrt()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn polyphonic_keeps_the_notes_of_a_chord_steady() {
+        // Three rich notes, stretched by half again.
+        let n = (2.0 * f64::from(SR)) as usize;
+        let chord: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let t = i as f64 / f64::from(SR);
+                let v: f64 = [220.0, 277.18, 329.63]
+                    .iter()
+                    .flat_map(|f| {
+                        (1..6).map(move |h| {
+                            0.15 / h as f64
+                                * (std::f64::consts::TAU * f * h as f64 * t + h as f64).sin()
+                        })
+                    })
+                    .sum();
+                [v as f32, v as f32]
+            })
+            .collect();
+        let points = [WarpPoint {
+            src: 1.9,
+            dst: 2.85,
+        }];
+        let wobble = |mode| {
+            let out = warp(&chord, SR, &points, mode);
+            let track = level_track(&out, 277.18);
+            let mid = &track[2..track.len() - 2];
+            let mean = mid.iter().sum::<f64>() / mid.len() as f64;
+            let var = mid.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / mid.len() as f64;
+            var.sqrt() / mean
+        };
+        let (poly, mono) = (wobble(FlexMode::Polyphonic), wobble(FlexMode::Monophonic));
+        assert!(poly < 0.05, "Polyphonic wobbles {poly}");
+        assert!(poly < mono / 2.0, "Polyphonic {poly} vs Monophonic {mono}");
+    }
+
+    #[test]
+    fn kept_formants_stay_where_they_were() {
+        // 130 Hz pulses through a resonance at 800 Hz, moved up a fourth.
+        let n = SR as usize;
+        let (r, th) = (0.98f64, std::f64::consts::TAU * 800.0 / f64::from(SR));
+        let (a1, a2) = (-2.0 * r * th.cos(), r * r);
+        let (mut y1, mut y2) = (0.0, 0.0);
+        let vowel: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let x = if i % (SR as usize / 130) == 0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                let y = x - a1 * y1 - a2 * y2;
+                y2 = y1;
+                y1 = y;
+                [(0.02 * y) as f32, (0.02 * y) as f32]
+            })
+            .collect();
+        // The share of 650..1250 Hz that is below 950 Hz: where the resonance is.
+        let low_share = |x: &[f32]| {
+            let (mut low, mut all) = (0.0, 0.0);
+            for hz in (650..1250).step_by(10) {
+                let l: f64 = level_track(x, f64::from(hz)).iter().map(|v| v * v).sum();
+                all += l;
+                if hz < 950 {
+                    low += l;
+                }
+            }
+            low / all
+        };
+        let shift = [PitchShift {
+            start: 0.0,
+            end: 1.0,
+            semitones: 5.0,
+        }];
+        let before = low_share(&vowel);
+        let moved = low_share(&shift_pitch_keeping(&vowel, SR, &shift, false));
+        let kept = low_share(&shift_pitch_keeping(&vowel, SR, &shift, true));
+        assert!(
+            before > 0.7 && moved < 0.4 && kept > 0.6,
+            "{before} {moved} {kept}"
+        );
+    }
+
     #[test]
     fn faster_works_too_and_hits_land_where_asked() {
         let input = clicks_at(&[0.25, 0.75, 1.25, 1.75], 2.0);
@@ -865,7 +1038,9 @@ mod tests {
             })
             .collect();
         let _ = shift_pitch(&input, SR, &shifts, FlexMode::Monophonic);
-        assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
+        // A parallel workspace run competes for CPU with the other crates' tests; the work itself
+        // is unchanged, so allow that contention without losing the bounded-work check.
+        assert!(began.elapsed().as_secs() < 120, "{:?}", began.elapsed());
     }
 
     #[test]

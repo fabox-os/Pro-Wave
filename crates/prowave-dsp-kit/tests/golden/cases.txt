@@ -1,0 +1,217 @@
+# name | sample rate | command line words after the input and output options (the original dsp's syntax)
+lowpass_1 | 48000 | lowpass_1 1k
+highpass_1 | 48000 | highpass_1 2k
+allpass_1 | 48000 | allpass_1 500
+lowshelf_1 | 48000 | lowshelf_1 300 6
+highshelf_1 | 48000 | highshelf_1 3k -4
+lowpass_1p | 48000 | lowpass_1p 800
+lowpass | 48000 | lowpass 1k 0.7q
+lowpass_bw4 | 48000 | lowpass 2k bw4.0 lowpass 2k bw4.1
+highpass_oct | 48000 | highpass 100 0.5o
+bandpass_skirt | 48000 | bandpass_skirt 1k 1q
+bandpass_peak_hz | 48000 | bandpass_peak 1k 100h
+notch | 48000 | notch 5k 2q
+allpass | 48000 | allpass 1k 0.5q
+eq | 48000 | eq 1k 1q 6
+eq_oct | 48000 | eq 4k 0.3o -9
+lowshelf_slope | 48000 | lowshelf 200 0.5s 6
+lowshelf_slope_db | 48000 | lowshelf 200 6d 6
+highshelf_slope_db | 48000 | highshelf 4k 6d -5
+highshelf | 48000 | highshelf 4k 0.7q -5
+lowpass_transform | 48000 | lowpass_transform 100 0.7q 50 0.5q
+highpass_transform | 48000 | highpass_transform 50 0.7q 25 0.7q
+linkwitz | 48000 | linkwitz_transform 50 0.7q 25 0.7q
+deemph | 48000 | deemph
+biquad | 48000 | biquad 1 0.5 0.25 1.2 -0.3 0.1
+gain | 48000 | gain -3
+mult | 48000 | mult 0.25
+add | 48000 | add 0.01
+st2ms | 48000 | st2ms
+ms2st | 48000 | ms2st
+st2ms_ms2st | 48000 | st2ms ms2st
+selector_filter | 48000 | :0 lowpass 1k 0.7q
+selector_gain | 48000 | :1 gain -6 :0 gain 6
+selector_ms | 48000 | st2ms :0 highpass 200 0.7q :- ms2st
+crossfeed | 48000 | crossfeed 700 4.5
+crossfeed_sel | 48000 | :0,1 crossfeed 1k 6
+noise_db | 48000 | noise -90
+noise_bits | 48000 | noise 16b
+noise_sel | 48000 | :1 noise -60
+remix_swap | 48000 | remix 1 0
+remix_mono | 48000 | remix 0,1
+remix_both | 48000 | remix 0,1 0,1
+remix_three | 48000 | remix 0 1 0,1
+remix_silence | 48000 | remix 0 .
+dither_flat | 48000 | dither flat 12
+dither_flat_q | 48000 | dither flat 10 16
+dither_sloped | 48000 | dither sloped 12
+dither_sloped2 | 48000 | dither sloped2 14
+dither_wan3 | 48000 | dither wan3 16
+dither_wan9 | 48000 | dither wan9 16
+dither_lipshitz | 44100 | dither lipshitz 16
+dither_fallback | 48000 | dither lipshitz 16
+dither_bits | 48000 | dither 12
+dither_sel | 48000 | :1 dither 14
+decorrelate | 48000 | decorrelate -s 1
+decorrelate_mono | 48000 | decorrelate -m -s 7 3
+decorrelate_opts | 48000 | decorrelate -s 3 -f 2k -l 50m -h 4m -d 1m -D 2m 2
+delay_int | 48000 | delay 100S
+delay_ms | 48000 | delay 1m
+delay_sel0 | 48000 | :0 delay 100S
+delay_sel1 | 48000 | :1 delay 30S
+delay_two | 48000 | :0 delay 100S :1 delay 50S
+delay_then_gain | 48000 | delay 100S :0 gain -6
+delay_frac_default | 48000 | delay -f 0.5S
+delay_frac_half | 48000 | delay 0.5S
+delay_frac_1 | 48000 | delay -f1 7.3S
+delay_frac_2 | 48000 | delay -f2 12.75S
+delay_frac_3 | 48000 | delay -f3 20.4S
+delay_frac_sel | 48000 | :1 delay -f 33.25S
+delay_then_st2ms | 48000 | delay -f 3.5S st2ms
+delay_neg | 48000 | :0 delay -f 0.3S
+delay_two_effects | 48000 | delay 40S delay -f 2.5S
+delay_after_filter | 48000 | lowpass 2k 0.7q delay 64S
+delay_mod | 48000 | delay -m 1m 0
+delay_mod_mono | 48000 | delay -M 0.5m -b 8 0
+delay_mod_q0 | 48000 | delay -m 0.4m -q 0 0
+delay_mod_q2 | 48000 | delay -m 5% -q 2 3m
+delay_mod_frac | 48000 | delay -f -m 1m 2.5S
+fir_direct | 48000 | fir coefs:0.5,0.25,-0.125,0.0625
+fir_direct_2ch | 48000 | fir coefs:1,0.5,0.25/0.5,0.25,0.125
+fir_fft | 48000 | sinc 3k
+fir_fft_coefs | 48000 | fir coefs:0.1,0.2,0.3,0.4,0.5,0.4,0.3,0.2,0.1,0.05,0.025,0.0125,0.00625,0.003,0.0015,0.0007,0.0003,0.0001
+fir_align | 48000 | fir -a coefs:0.1,0.2,0.9,0.4,0.5,0.4,0.3,0.2,0.1,0.05,0.025,0.0125,0.00625,0.003,0.0015,0.0007,0.0003,0.0001
+fir_align_offset | 48000 | fir -a4 coefs:0.1,0.2,0.9,0.4,0.5,0.4,0.3,0.2,0.1,0.05,0.025,0.0125,0.00625,0.003,0.0015,0.0007,0.0003,0.0001
+fir_align_neg | 48000 | fir -a-2 coefs:0.1,0.2,0.9,0.4,0.5,0.4,0.3,0.2,0.1,0.05,0.025,0.0125,0.00625,0.003,0.0015,0.0007,0.0003,0.0001
+fir_selector | 48000 | :0 fir coefs:0.5,0.5
+fir_p_short | 48000 | fir_p coefs:0.3,0.3,0.3
+fir_p_long | 48000 | sinc -p 1k
+fir_p_max | 48000 | sinc -p -t 0.1 2k
+fir_p_part | 48000 | fir_p 64 coefs:-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000,0.0273,-0.0545,0.0727,-0.0091,-0.0909,0.0364,-0.0455,0.0818,0.0000,-0.0818,0.0455,-0.0364,0.0909,0.0091,-0.0727,0.0545,-0.0273,0.1000,0.0182,-0.0636,0.0636,-0.0182,-0.1000
+sinc_lp | 48000 | sinc -c 5k
+sinc_hp | 48000 | sinc -hc 5k
+sinc_hann | 48000 | sinc -c -w hann -t 0.2 8k
+sinc_blackman | 48000 | sinc -w blackman 2k
+sinc_nuttall | 48000 | sinc -c -w nuttall4c1 6k
+sinc_albrecht | 48000 | sinc -c -w albrecht9c3 -t 0.8 7k
+sinc_rect | 48000 | sinc -w rect 12k
+sinc_kaiser_beta | 48000 | sinc -c -w kaiser:6 4k
+sinc_wide | 48000 | sinc -c -t 2 20k
+hilbert | 48000 | hilbert 101
+hilbert_c | 48000 | hilbert -c 255
+hilbert_angle | 48000 | hilbert -c -a 45 63
+hilbert_p | 48000 | hilbert -pc 513
+sinc_after_gain | 48000 | gain -3 sinc -h 300 gain 3
+sinc_chain | 44100 | sinc -c 10k lowpass 5k 0.7q
+resample_up | 44100 | resample 48k
+resample_down | 48000 | resample 44100
+resample_x2 | 48000 | resample x2
+resample_div | 48000 | resample /2
+resample_bw | 44100 | resample 0.8 96k
+resample_2_3 | 48000 | resample 32k
+resample_same | 48000 | resample 48000 gain -2
+resample_chain | 48000 | gain -1 resample 22050 lowpass 2k 0.7q
+resample_x4 | 24000 | resample x4
+resample_sixth | 48000 | resample 8k
+riir_lowpass_1 | 48000 | lowpass_1 -r 1k
+riir_lowpass_1p | 48000 | lowpass_1p -r 800
+riir_highpass_1 | 48000 | highpass_1 -r 2k
+riir_lowpass | 48000 | lowpass -r 2k 0.7q
+riir_highpass | 48000 | highpass -r 200 0.7q
+riir_peak | 48000 | eq -r 1k 1q 6
+riir_bandpass | 48000 | bandpass_skirt -r 1k 1q
+riir_notch | 48000 | notch -r 5k 2q
+riir_allpass | 48000 | allpass -r 1k 0.5q
+riir_lowshelf | 48000 | lowshelf -r 300 0.7q 6
+riir_highshelf | 48000 | highshelf -r 3k 0.7q -5
+riir_thresh | 48000 | lowpass -r40 3k 0.7q
+riir_biquad | 48000 | biquad -r 1 0.5 0.25 1.2 -0.3 0.1
+riir_merge | 48000 | highpass -r 100 0.7q lowpass -r 5k 0.7q
+riir_merge3 | 48000 | highpass -r 100 0.7q eq -r 1k 1q 3 lowpass -r 5k 0.7q
+riir_merge_sel | 48000 | :0 lowpass -r 1k 0.7q :1 lowpass -r 3k 0.7q
+riir_across_gain | 48000 | lowpass -r 1k 0.7q gain -3 highpass -r 100 0.7q
+riir_across_biquad | 48000 | lowpass -r 1k 0.7q eq 2k 1q 3 highpass -r 100 0.7q
+riir_same_pole | 48000 | lowpass -r 1k 0.7q lowpass -r 1k 0.7q
+riir_bw4 | 48000 | lowpass -r 2k bw4.0 lowpass -r 2k bw4.1
+riir_selector_one | 48000 | :1 lowpass -r 1k 0.7q
+riir_44k | 44100 | lowpass -r 8k 0.5q
+matrix4 | 48000 | matrix4
+long_matrix4 | 48000 | matrix4
+long_matrix4_level | 48000 | matrix4 -2/0
+long_matrix4_2_4 | 48000 | matrix4 layout=2/4
+long_matrix4_dp_event | 48000 | matrix4 direct_path=event
+long_matrix4_dp_static_2_4 | 48000 | matrix4 layout=2/4,direct_path=static
+long_matrix4_v1 | 48000 | matrix4 matrix=v1
+long_matrix4_v3 | 48000 | matrix4 matrix=v3
+long_matrix4_v4 | 48000 | matrix4 matrix=v4:0.3:0.8
+long_matrix4_shelf | 48000 | matrix4 shelf=-3:800,lowpass=4k:0.8
+long_matrix4_flat | 48000 | matrix4 shelf=none,lowpass=none
+long_matrix4_phase_flip | 48000 | matrix4 phase_flip
+long_matrix4_dpwr | 48000 | matrix4 dpwr_decouple=false,contour_pwrcmp=0.5
+long_matrix4_lookahead | 44100 | matrix4 lookahead=1.0,rear_event_mask=2
+long_matrix4_mb | 48000 | matrix4_mb
+long_matrix4_mb_13band | 48000 | matrix4_mb filter_bank=13band
+long_matrix4_mb_13band_lfx | 48000 | matrix4_mb filter_bank=13band_lfx
+long_matrix4_mb_2_4 | 48000 | matrix4_mb layout=2/4 -4/-1
+long_matrix4_mb_dp | 48000 | matrix4_mb layout=2/4,direct_path=event
+long_matrix4_mb_none | 48000 | matrix4_mb unaligned_event_action=none
+long_matrix4_mb_neutralize | 48000 | matrix4_mb unaligned_event_action=neutralize
+long_matrix4_mb_butterworth | 48000 | matrix4_mb filter_bank=13band,filter_type=butterworth
+long_matrix4_mb_cheby1 | 48000 | matrix4_mb filter_bank=13band,filter_type=chebyshev1:30
+long_matrix4_mb_cheby2 | 48000 | matrix4_mb filter_bank=13band,filter_type=chebyshev2:28
+long_matrix4_mb_elliptic | 44100 | matrix4_mb filter_type=elliptic:40:55
+long_matrix4_mb_fir_p | 48000 | matrix4_mb filter_bank=13band,use_fir_p
+long_matrix4_mb_phase_flip | 48000 | matrix4_mb phase_flip,matrix=v3
+long_matrix4_mb_shelf | 48000 | matrix4_mb shelf=-4:700,lowpass=5k:0.7,dpwr_decouple=false
+long_matrix4_mb_xtc | 48000 | matrix4_mb filter_bank=13band,xtc=14:300:100-3k
+long_matrix4_mb_32k | 32000 | matrix4_mb filter_bank=13band
+spaced_matrix4_mb | 48000 | matrix4_mb
+spaced_matrix4_mb_13band | 48000 | matrix4_mb filter_bank=13band
+spaced_matrix4_mb_neutralize | 48000 | matrix4_mb unaligned_event_action=neutralize
+spaced_matrix4_mb_none | 48000 | matrix4_mb unaligned_event_action=none
+spaced_matrix4_mb_2_4_dp | 48000 | matrix4_mb layout=2/4,direct_path
+spaced_matrix4_mb_44k | 44100 | matrix4_mb filter_bank=13band_lfx,rear_event_mask=1
+spaced_matrix4 | 48000 | matrix4
+block_gain | 48000 | :1 { gain -6 }
+block_masked | 48000 | :0,1 { :1 gain -6 :0 lowpass 1k 0.7q }
+block_nested | 48000 | { :1 { :0 gain -3 } lowpass 2k 0.7q }
+block_remix | 48000 | :1 { remix 0 0 :1 gain -6 } gain -1
+block_after_remix | 48000 | remix 0 1 0 :2 gain -6 { :0 gain 3 }
+block_shrink | 48000 | remix 0 1 0 { remix 0,2 1 :1 gain 2 }
+block_shrink_mask | 48000 | remix 0 1 0 1 :1-3 { remix 0 1,2 :1 gain -4 } :2 gain -2
+allow_fail_unknown | 48000 | ! nonexistent 1 2 gain -3
+allow_fail_init | 48000 | ! lowpass 99999k 0.7q gain -3
+levels_pass | 48000 | levels gain -3 levels -t 1
+stats_plain | 48000 | stats
+stats_interp | 48000 | stats -i
+stats_ref | 48000 | stats 0.5
+stats_narrow | 48000 | stats -w 40 -i
+stats_sel | 48000 | :1 stats -i
+stats_two | 48000 | stats gain -6 stats -i
+stats_block | 48000 | :1 { gain -2 stats } stats -w 0
+merge_gain | 48000 | gain -3 mult 0.8 :1 gain 2
+merge_add | 48000 | add 0.1 :0 add -0.05
+merge_delay_frac | 48000 | delay -f 2.3S delay -f 1.4S
+merge_delay_sel | 48000 | :0 delay -f 1.3S :1 delay -f2 0.6S :0 delay -f 0.5S
+merge_delay_across | 48000 | :0 delay -f 1.3S :1 noise -40 :0 delay -f 0.4S
+merge_delay_blocked | 48000 | :0 delay -f 1.3S :0 noise -40 :0 delay -f 0.4S
+merge_dither | 48000 | :0 dither 16 :1 dither 16
+merge_dither_shaped | 44100 | :0 dither lipshitz 16 :1 dither flat 12
+merge_biquad | 48000 | :0 lowpass 1k 0.7q :1 lowpass 1k 0.7q
+merge_biquad_remix | 48000 | lowpass 1k 0.7q remix 1 0 :0 highpass 200 0.7q
+merge_biquad_partial | 48000 | :0 lowpass 1k 0.7q :0,1 remix 0 0 1 :0-2 highpass 300 0.7q
+merge_mixed | 48000 | :1 gain -2 lowpass 2k 0.7q :0 gain -4 :1 delay -f 0.7S highpass 100 0.7q :0 delay -f 0.2S
+file_basic | 48000 | @effects/basic.txt gain -1
+file_subst | 48000 | @effects/rate_%r_%c.txt
+file_khz | 44100 | @effects/rate_%k.txt
+file_sel | 48000 | :1 @effects/nested/inner.txt gain -1
+file_block | 48000 | @effects/block_file.txt gain -1
+thread_barrier | 48000 | delay -f 2.3S new_thread delay -f 1.4S
+thread_plain | 48000 | lowpass 1k 0.7q new_thread gain -3 new_thread
+watch_basic | 48000 | watch effects/basic.txt gain -1
+watch_sel | 48000 | :1 watch effects/nested/inner.txt gain -1
+watch_eof | 48000 | watch -e effects/eof.txt
+watch_delay | 48000 | watch effects/delay.txt gain -2
+watch_dither | 48000 | watch effects/dither.txt
+watch_channels | 48000 | watch effects/block_file.txt :2 gain 1
+watch_rate | 48000 | watch effects/rate.txt

@@ -122,7 +122,7 @@ fn draw<A: Clone>(ui: &mut Ui, items: &[Item<A>]) -> Option<A> {
                 ui.add_enabled_ui(*enabled, |ui| {
                     ui.menu_button(text.as_str(), |ui| {
                         ui.set_min_width(190.0);
-                        if let Some(action) = draw(ui, items) {
+                        if let Some(action) = scrolled(ui, |ui| draw(ui, items)) {
                             picked = Some(action);
                         }
                     });
@@ -131,6 +131,20 @@ fn draw<A: Clone>(ui: &mut Ui, items: &[Item<A>]) -> Option<A> {
         }
     }
     picked
+}
+
+/// The tallest a menu drawn by egui may be, and never more than three quarters of the window:
+/// a submenu with hundreds of plug-ins (one vendor's whole bundle) scrolls instead of running
+/// off the screen.
+const LIST_HEIGHT: f32 = 360.0;
+
+fn scrolled<R>(ui: &mut Ui, add_rows: impl FnOnce(&mut Ui) -> R) -> R {
+    let height = (ui.ctx().content_rect().height() * 0.75).clamp(120.0, LIST_HEIGHT);
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([true, true])
+        .show(ui, add_rows)
+        .inner
 }
 
 /// Whether menus are the system's own here. `PROWAVE_EGUI_MENUS` (any value) keeps egui's.
@@ -170,7 +184,7 @@ fn show<A: Clone + Send + 'static>(
         return popup
             .show(|ui| {
                 ui.set_min_width(190.0);
-                draw(ui, &items())
+                scrolled(ui, |ui| draw(ui, &items()))
             })
             .and_then(|shown| shown.inner);
     }
@@ -200,6 +214,7 @@ fn show<A: Clone + Send + 'static>(
 
 /// A menu-bar event that belongs to a pop-up menu: true when `id` was one of its lines (the
 /// caller, the menu bar's handler, then has nothing more to do with it).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn route(id: &str) -> bool {
     #[cfg(target_os = "macos")]
     {

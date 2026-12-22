@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 /// The real project studied for the format notes. Read-only: the tests copy the small files
 /// they need and never open its media.
-const REAL_PROJECT: &str = "/Users/maximerandazzo/Downloads/Projet.logicx";
+/// A Logic project to test against, from the environment (`PROWAVE_REAL_LOGICX`); the tests that
+/// need it skip when it is not set. Projects are never committed.
+static REAL_PROJECT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| std::env::var("PROWAVE_REAL_LOGICX").unwrap_or_default());
 
 const MAGIC: [u8; 4] = [0x23, 0x47, 0xC0, 0xAB];
 
@@ -165,9 +168,9 @@ fn a_synthetic_bundle_gives_its_strips_and_plug_ins() {
 
 #[test]
 fn a_real_project_gives_its_three_tracks_and_plug_ins() {
-    let real = Path::new(REAL_PROJECT);
+    let real = Path::new(REAL_PROJECT.as_str());
     if !real.join("Alternatives/000/ProjectData").exists() {
-        eprintln!("skipping: {REAL_PROJECT} is not on this machine");
+        eprintln!("skipping: set PROWAVE_REAL_LOGICX to a Logic project to run this");
         return;
     }
     // Copy the metadata and the ProjectData only: the media folder is hundreds of megabytes.
@@ -255,7 +258,7 @@ fn a_real_project_gives_its_three_tracks_and_plug_ins() {
 /// Each cut must give an error, and never a panic. The cuts cover the whole file.
 #[test]
 fn truncated_project_data_is_an_error_at_every_cut() {
-    let real = Path::new(REAL_PROJECT).join("Alternatives/000/ProjectData");
+    let real = Path::new(REAL_PROJECT.as_str()).join("Alternatives/000/ProjectData");
     let whole = match fs::read(&real) {
         Ok(bytes) => bytes,
         Err(_) => project_data(&synthetic_payload()),
@@ -279,7 +282,7 @@ fn truncated_project_data_is_an_error_at_every_cut() {
 /// Random byte changes never panic. A change may read or error, but not crash.
 #[test]
 fn mutated_project_data_never_panics() {
-    let real = Path::new(REAL_PROJECT).join("Alternatives/000/ProjectData");
+    let real = Path::new(REAL_PROJECT.as_str()).join("Alternatives/000/ProjectData");
     let base = match fs::read(&real) {
         Ok(bytes) => bytes,
         Err(_) => project_data(&synthetic_payload()),

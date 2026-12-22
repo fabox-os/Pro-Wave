@@ -367,6 +367,9 @@ pub enum Command {
     /// Every finished frame (the master mix, after the master fader) goes into this sink, for
     /// a bounce; a full ring drops the frame and counts it. `None` stops capturing.
     SetCapture(Option<CaptureSink>),
+    /// A second listener to the same master frames, for the Tidegauge window; it never
+    /// disturbs a bounce. `None` stops it.
+    SetTidegaugeTap(Option<CaptureSink>),
     /// The live input, for monitoring. Replaces the one before.
     SetInput(Option<Box<InputFeed>>),
     /// The tracks that hear their input now (the first `count` of `tracks`).
@@ -444,6 +447,15 @@ pub enum Command {
     },
     /// Releases a live pitch only on its instrument track, like Logic's per-track MIDI
     /// routing. Other tracks and timeline notes are unaffected; unknown tracks are ignored.
+    /// A controller played live on `track` (computer keyboard, a bend or modulation control): a
+    /// controller `number` 0-127 with a 7-bit `value`, or [`crate::PITCH_BEND_CONTROL`] with a
+    /// 14-bit one. It reaches an external instrument as MIDI and a SoundFont instrument as the
+    /// same message; the other instruments ignore it.
+    LiveControl {
+        track: u16,
+        number: u8,
+        value: u16,
+    },
     NoteOffTrack {
         pitch: u8,
         track: u16,
@@ -465,6 +477,32 @@ pub enum Command {
     SetTrackSoundFont {
         track: u16,
         player: Option<Box<SfPlayer>>,
+    },
+    /// New settings for pad `pad` of the Drum Machine on `track` while it plays (no allocation).
+    /// Ignored when the track's instrument is not a Drum Machine.
+    SetDrumPad {
+        track: u16,
+        pad: u8,
+        settings: crate::drum_machine::PadSettings,
+    },
+    /// Sets parameter `index` of Deepwater on `track` while it plays (no allocation). Ignored
+    /// when the track's instrument is not Deepwater.
+    SetDeepwaterParam {
+        track: u16,
+        index: u16,
+        value: f32,
+    },
+    /// Moves the dials of the Sampler on `track` while it plays (no allocation). Ignored when the
+    /// track's instrument is not a Sampler.
+    SetSamplerParams {
+        track: u16,
+        params: [f32; crate::sampler::PARAMS],
+    },
+    /// Moves the dials of the Electric Piano on `track` while it plays (no allocation). Ignored
+    /// when the track's instrument is not an Electric Piano.
+    SetPianoParams {
+        track: u16,
+        params: [f32; crate::epiano::PARAMS],
     },
     /// The effects of a channel strip (Logic: Audio FX slots), made off the audio thread. The
     /// strip's old effects come back through the garbage queue; their tails stop.
@@ -582,6 +620,9 @@ pub struct EngineState {
     pub gain_reduction: [f32; MAX_TRACKS],
     /// Level (linear) going into the Space Designer of each strip, for its Input meter.
     pub fx_input: [f32; MAX_TRACKS],
+    /// What the pitch corrector of each strip last heard, made and aimed at (MIDI notes; NaN
+    /// when it has none or the sound is not voiced), for its window.
+    pub pitch: [[f32; 3]; MAX_TRACKS],
     /// The same two for the master bus's effects: gain reduction in dB and Space Designer input.
     pub master_reduction: f32,
     pub master_fx_input: f32,
@@ -600,6 +641,7 @@ impl Default for EngineState {
             track_peaks: [(0.0, 0.0); MAX_TRACKS],
             gain_reduction: [0.0; MAX_TRACKS],
             fx_input: [0.0; MAX_TRACKS],
+            pitch: [[f32::NAN; 3]; MAX_TRACKS],
             master_reduction: 0.0,
             master_fx_input: 0.0,
             block_frames: 0,
@@ -617,6 +659,11 @@ impl EngineState {
     /// The level going into the Space Designer of `track` (linear; 0 when it has none).
     pub fn fx_input(&self, track: usize) -> f32 {
         self.fx_input.get(track).copied().unwrap_or(0.0)
+    }
+
+    /// The pitch corrector's reading on `track`: heard, made, aimed at (NaN when none).
+    pub fn pitch(&self, track: usize) -> [f32; 3] {
+        self.pitch.get(track).copied().unwrap_or([f32::NAN; 3])
     }
 
     /// Post-fader (left, right) peak of `track`, linear; silence for a track out of range.
@@ -803,6 +850,7 @@ pub struct EngineCore {
     input: Option<Box<InputFeed>>,
     /// Where the finished master frames go while a bounce is running.
     capture: Option<CaptureSink>,
+    tide_tap: Option<CaptureSink>,
     /// Offline rendering: not in real time, so clips and plug-ins wait for their data (see
     /// [`EngineCore::set_offline`]).
     offline: bool,
@@ -964,6 +1012,7 @@ impl EngineCore {
             count_step: 1,
             input: None,
             capture: None,
+            tide_tap: None,
             offline: false,
             monitors: [MonitorTrack::default(); MAX_MONITORS],
             monitor_count: 0,
@@ -1032,6 +1081,33 @@ impl EngineCore {
         }
         for chain in self.chains.iter_mut().flatten() {
             chain.set_offline(offline);
+        }
+    }
+
+    /// Tells every hosted plug-in where the song is at the first frame of this buffer: the
+    /// beat, the tempo, the time signature and bar, the cycle and whether it plays. The plug-in
+    /// slots carry it forward to the start of their own blocks.
+    fn tell_plugins_the_song_position(&mut self) {
+        let beat = self.beat.max(0.0);
+        let at = self.tempo_map.position(beat);
+        let clock = crate::plugin::HostPosition {
+            playing: self.playing,
+            recording: false,
+            beat,
+            seconds: self.tempo_map.seconds_at(beat),
+            tempo: f64::from(self.tempo_map.tempo_at(beat)),
+            sig_num: u32::from(at.num),
+            sig_den: u32::from(at.den),
+            bar_start: self.tempo_map.beat_of_bar(at.bar),
+            bar_number: at.bar as i32,
+            cycle: self.cycle,
+        };
+        let rate = self.sr;
+        if let Some(chain) = self.master_chain.as_mut() {
+            chain.set_clock(&clock, rate);
+        }
+        for chain in self.chains.iter_mut().flatten() {
+            chain.set_clock(&clock, rate);
         }
     }
 
@@ -1657,6 +1733,11 @@ impl EngineCore {
                         let _ = self.trash.push(Garbage::Capture(Box::new(old)));
                     }
                 }
+                Command::SetTidegaugeTap(sink) => {
+                    if let Some(old) = std::mem::replace(&mut self.tide_tap, sink) {
+                        let _ = self.trash.push(Garbage::Capture(Box::new(old)));
+                    }
+                }
                 Command::SetCycle {
                     on,
                     start_beat,
@@ -1680,6 +1761,28 @@ impl EngineCore {
                 }
                 Command::NoteOff { pitch } => self.live_note_off(pitch, None),
                 Command::NoteOffTrack { pitch, track } => self.live_note_off(pitch, Some(track)),
+                Command::LiveControl {
+                    track,
+                    number,
+                    value,
+                } => {
+                    if self
+                        .track_external
+                        .get(track as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        // The pitch bend is event number 128 on the timeline too.
+                        self.send_control(ControlEvent {
+                            beat: 0.0,
+                            track,
+                            number,
+                            value,
+                        });
+                    } else if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.control(number, value);
+                    }
+                }
                 Command::SetTrackExternal { track, external } => {
                     if let Some(slot) = self.track_external.get_mut(track as usize) {
                         let was = std::mem::replace(slot, external);
@@ -1717,6 +1820,34 @@ impl EngineCore {
                         }
                     } else if let Some(p) = player {
                         let _ = self.trash.push(Garbage::SoundFont(p));
+                    }
+                }
+                Command::SetDrumPad {
+                    track,
+                    pad,
+                    settings,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_drum_pad(usize::from(pad), settings);
+                    }
+                }
+                Command::SetDeepwaterParam {
+                    track,
+                    index,
+                    value,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_deepwater_param(usize::from(index), value);
+                    }
+                }
+                Command::SetSamplerParams { track, params } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_sampler_params(params);
+                    }
+                }
+                Command::SetPianoParams { track, params } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_piano_params(params);
                     }
                 }
                 Command::SetInserts { mut chain, track } => {
@@ -2067,6 +2198,7 @@ impl EngineCore {
     pub fn process(&mut self, out: &mut [f32]) {
         flush_denormals();
         self.drain_commands();
+        self.tell_plugins_the_song_position();
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -2336,6 +2468,11 @@ impl EngineCore {
                     capture.dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
+            if let Some(tap) = self.tide_tap.as_mut() {
+                if tap.frames.push([l, r]).is_err() {
+                    tap.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
             // Render events at the current sample position, then advance to the next one.
             if self.playing {
                 let prev = self.beat;
@@ -2421,6 +2558,9 @@ impl EngineCore {
             let t = t as usize;
             shown.gain_reduction[t] = self.chains[t].as_ref().map_or(0.0, |c| c.reduction_db());
             shown.fx_input[t] = self.chains[t].as_ref().map_or(0.0, |c| c.input_level());
+            shown.pitch[t] = self.chains[t]
+                .as_ref()
+                .map_or([f32::NAN; 3], |c| c.pitch_reading());
         }
         shown.master_reduction = self.master_chain.as_ref().map_or(0.0, |c| c.reduction_db());
         shown.master_fx_input = self.master_chain.as_ref().map_or(0.0, |c| c.input_level());
@@ -2828,6 +2968,274 @@ mod tests {
             "the note sounds: {first_half_second}"
         );
         assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+    }
+
+    #[test]
+    fn a_deepwater_track_plays_a_low_note_and_takes_new_settings_while_playing() {
+        use crate::deepwater::{Deepwater, DeepwaterSpec, DEEPWATER_LEVEL};
+        let (mut e, mut tx, mut s) = rig();
+        let (voice, problems) = Deepwater::new(&DeepwaterSpec::default(), 48_000);
+        assert!(problems.is_empty());
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(SfPlayer::deepwater(voice))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 36,
+                vel: 127,
+                track: 0
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 24_000 * 2];
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+        let loud: f32 = buf.iter().map(|x| x.abs()).sum();
+        assert!(loud > 5.0, "the bass sounds: {loud}");
+        assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+        // The level drops 40 dB while it rings; a track with no Deepwater ignores the command.
+        for track in [0, 7] {
+            assert!(tx
+                .push(Command::SetDeepwaterParam {
+                    track,
+                    index: DEEPWATER_LEVEL as u16,
+                    value: -46.0,
+                })
+                .is_ok());
+        }
+        e.process(&mut buf);
+        let quiet: f32 = buf.iter().map(|x| x.abs()).sum();
+        assert!(quiet < loud * 0.1, "quieter: {quiet} vs {loud}");
+    }
+
+    #[test]
+    fn a_drum_machine_track_plays_its_pads_and_takes_new_pad_settings_while_playing() {
+        use crate::drum_machine::{default_kit, DrumMachine, PadKind};
+        let (mut e, mut tx, mut s) = rig();
+        let machine = DrumMachine::new(default_kit(), std::array::from_fn(|_| None), 48_000.0);
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(SfPlayer::drum_machine(machine))),
+            })
+            .is_ok());
+        // The test song's note is middle C (60): no pad. Live notes on the kick's key sound.
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 36,
+                vel: 127,
+                track: 0
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 24_000 * 2];
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+        let heard: f32 = buf.iter().map(|x| x.abs()).sum();
+        assert!(heard > 5.0, "the kick sounds: {heard}");
+        assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+        // A pad changes kind while it plays; a track with no drum machine ignores the command.
+        let mut pad = PadKind::Clap.settings();
+        pad.level_db = -3.0;
+        assert!(tx
+            .push(Command::SetDrumPad {
+                track: 0,
+                pad: 0,
+                settings: pad
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetDrumPad {
+                track: 7,
+                pad: 0,
+                settings: pad
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 36,
+                vel: 100,
+                track: 0
+            })
+            .is_ok());
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_live_pitch_bend_changes_a_soundfont_note_and_other_controllers_are_accepted() {
+        let crossings = |bend: Option<u16>| {
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    vec![],
+                    vec![TrackMix::default()]
+                ))))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetTrackSoundFont {
+                    track: 0,
+                    player: Some(sine_player(48_000.0)),
+                })
+                .is_ok());
+            if let Some(value) = bend {
+                assert!(tx
+                    .push(Command::LiveControl {
+                        track: 0,
+                        number: crate::PITCH_BEND_CONTROL,
+                        value,
+                    })
+                    .is_ok());
+            }
+            // Modulation, the sustain pedal and a controller past the range are all accepted.
+            for (number, value) in [(1u8, 100u16), (64, 127), (200, 5)] {
+                assert!(tx
+                    .push(Command::LiveControl {
+                        track: 0,
+                        number,
+                        value
+                    })
+                    .is_ok());
+            }
+            assert!(tx
+                .push(Command::NoteOn {
+                    pitch: 69,
+                    vel: 100,
+                    track: 0
+                })
+                .is_ok());
+            let mut buf = vec![0.0f32; 24_000 * 2];
+            e.process(&mut buf);
+            assert!(buf.iter().all(|x| x.is_finite()));
+            let left: Vec<f32> = buf.chunks(2).map(|f| f[0]).collect();
+            left[2_000..]
+                .windows(2)
+                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+                .count()
+        };
+        let centre = crossings(None);
+        let up = crossings(Some(16383));
+        let down = crossings(Some(0));
+        // A sine font's pitch bend range is two semitones: about 12 % up and 11 % down.
+        assert!(up as f32 > centre as f32 * 1.08, "{up} vs {centre}");
+        assert!((down as f32) < centre as f32 * 0.94, "{down} vs {centre}");
+        // A track with no player, or one past the limit, ignores it.
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx
+            .push(Command::LiveControl {
+                track: 3,
+                number: 1,
+                value: 50
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::LiveControl {
+                track: u16::MAX,
+                number: 128,
+                value: 9_000
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 512];
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn a_live_controller_on_an_external_track_goes_out_as_midi() {
+        let (mut e, mut tx, _s) = rig();
+        let Some(mut out) = e.take_midi_out_reader() else {
+            panic!("the MIDI out queue");
+        };
+        assert!(tx
+            .push(Command::SetTrackExternal {
+                track: 0,
+                external: true
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::LiveControl {
+                track: 0,
+                number: crate::PITCH_BEND_CONTROL,
+                value: 12_000
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::LiveControl {
+                track: 0,
+                number: 1,
+                value: 90
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::LiveControl {
+                track: 1,
+                number: 1,
+                value: 90
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 512];
+        e.process(&mut buf);
+        let Ok(first) = out.pop() else {
+            panic!("the bend");
+        };
+        assert_eq!(
+            (first.controller, first.pitch, first.value, first.track),
+            (true, 128, 12_000, 0)
+        );
+        let Ok(second) = out.pop() else {
+            panic!("the modulation");
+        };
+        assert_eq!(
+            (second.controller, second.pitch, second.value),
+            (true, 1, 90)
+        );
+        assert!(
+            out.pop().is_err(),
+            "track 1 is not external: nothing goes out"
+        );
+    }
+
+    #[test]
+    fn an_electric_piano_track_plays_its_notes_and_takes_new_dials_while_playing() {
+        let (mut e, mut tx, mut s) = rig();
+        let piano = SfPlayer::electric_piano(crate::epiano::defaults(), 48_000.0);
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(piano)),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![note(0.0, 1.0)],
+                vec![TrackMix::default()]
+            ))))
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut buf = vec![0.0f32; 48_000 * 2];
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
+        let first: f32 = buf[..48_000].iter().map(|x| x.abs()).sum();
+        assert!(first > 1.0, "the piano sounds: {first}");
+        assert!(s.read().track_peaks(0).0 > 0.01, "the track's meter moves");
+        // New dials arrive while it plays; a track with no piano ignores them.
+        let mut dials = crate::epiano::defaults();
+        dials[crate::epiano::dial::BARK] = 1.0;
+        assert!(tx
+            .push(Command::SetPianoParams {
+                track: 0,
+                params: dials
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::SetPianoParams {
+                track: 5,
+                params: dials
+            })
+            .is_ok());
+        e.process(&mut buf);
+        assert!(buf.iter().all(|x| x.is_finite()));
     }
 
     #[test]
@@ -4067,6 +4475,81 @@ mod tests {
         assert_eq!(s.read().gain_reduction(0), 0.0);
     }
 
+    /// A hosted plug-in that writes down where the song was before each of its blocks.
+    struct SongWatcher {
+        told: Arc<std::sync::Mutex<Vec<crate::plugin::HostPosition>>>,
+    }
+
+    impl crate::plugin::BlockEffect for SongWatcher {
+        fn set_param(&mut self, _index: usize, _norm: f32) {}
+        fn set_position(&mut self, pos: &crate::plugin::HostPosition) {
+            if let Ok(mut told) = self.told.lock() {
+                told.push(*pos);
+            }
+        }
+        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
+            out_l.copy_from_slice(in_l);
+            out_r.copy_from_slice(in_r);
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn a_hosted_plugin_is_told_the_tempo_map_s_tempo_bar_and_whether_it_plays() {
+        use crate::fx::{Fx, FxKind};
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let run = |play: bool| {
+            told.lock().map(|mut t| t.clear()).ok();
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx
+                .push(Command::SetSong(two_tracks_song(vec![strip_note(0, 4.0)])))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetTempoMap(Box::new(TempoMap::constant(
+                    90.0,
+                    (3, 4)
+                ))))
+                .is_ok());
+            assert!(tx.push(Command::SetPosition { beat: 4.5 }).is_ok());
+            let mut fx = Fx::new(FxKind::Plugin, FxKind::Plugin.defaults(), false, 48_000.0);
+            fx.set_plugin(Box::new(SongWatcher { told: told.clone() }));
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 0,
+                    chain: Box::new(Chain::new(vec![fx])),
+                })
+                .is_ok());
+            if play {
+                assert!(tx.push(Command::Play).is_ok());
+            }
+            render(&mut e, 0.2);
+            told.lock().map(|t| t.clone()).unwrap_or_default()
+        };
+        let playing = run(true);
+        assert!(playing.len() > 20, "{} blocks", playing.len());
+        let first = playing[0];
+        assert!(first.playing && !first.recording);
+        // 4.5 beats at 90 BPM is 3 seconds; in 3/4 beat 4.5 is in bar 1, which starts at beat 3.
+        assert_eq!((first.tempo, first.sig_num, first.sig_den), (90.0, 3, 4));
+        assert!((first.beat - 4.5).abs() < 0.02, "{}", first.beat);
+        assert!((first.seconds - 3.0).abs() < 0.02, "{}", first.seconds);
+        assert_eq!((first.bar_start, first.bar_number), (3.0, 1));
+        // The song moves on: 0.2 s at 90 BPM is 0.3 beats.
+        let last = playing[playing.len() - 1];
+        assert!(
+            last.beat > first.beat + 0.2 && last.beat < 4.5 + 0.35,
+            "{}",
+            last.beat
+        );
+        assert!(playing.windows(2).all(|w| w[1].beat >= w[0].beat));
+        // Stopped, it stays at the start and says so.
+        let stopped = run(false);
+        assert!(!stopped.is_empty());
+        assert!(stopped
+            .iter()
+            .all(|p| !p.playing && (p.beat - 4.5).abs() < 1e-9));
+    }
+
     #[test]
     fn effects_sends_and_automation_do_not_allocate_and_survive_bad_commands() {
         use crate::fx::FxKind;
@@ -4232,6 +4715,37 @@ mod tests {
         }
         assert_eq!(after, 0);
         assert_eq!(dropped.load(Ordering::Relaxed), 0, "nothing was lost");
+    }
+
+    #[test]
+    fn the_tidegauge_tap_hears_the_master_beside_a_bounce() {
+        let (mut e, mut tx, _s) = rig();
+        assert!(tx.push(Command::Play).is_ok());
+        let (frames, mut heard) = rtrb::RingBuffer::<[f32; 2]>::new(4096);
+        let sink = CaptureSink {
+            frames,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        assert!(tx.push(Command::SetTidegaugeTap(Some(sink))).is_ok());
+        let (frames, mut bounced) = rtrb::RingBuffer::<[f32; 2]>::new(4096);
+        let sink = CaptureSink {
+            frames,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        assert!(tx.push(Command::SetCapture(Some(sink))).is_ok());
+        let mut out = vec![0.0; 2 * 256];
+        e.process(&mut out);
+        let (mut a, mut b) = (0, 0);
+        while heard.pop().is_ok() {
+            a += 1;
+        }
+        while bounced.pop().is_ok() {
+            b += 1;
+        }
+        assert_eq!((a, b), (256, 256), "both hear every frame");
+        assert!(tx.push(Command::SetTidegaugeTap(None)).is_ok());
+        e.process(&mut out);
+        assert!(heard.pop().is_err(), "a stopped tap hears no more");
     }
 
     #[test]

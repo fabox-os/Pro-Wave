@@ -6,7 +6,19 @@
 //! Every effect has up to [`MAX_FX_PARAMS`] parameters in natural units (dB, Hz, ms, 0..1);
 //! [`FxKind::params`] lists their names, ranges and defaults, and anything out of range or
 //! not finite is clamped, so a damaged project cannot make the output blow up.
+use crate::breakwater::BreakwaterState;
 use crate::convolver::Convolver;
+use crate::dustbowl::DustState;
+use crate::hornet::HornetState;
+use crate::kestrel_eq::KestrelState;
+use crate::mosaic::MosaicState;
+use crate::plugin::{BlockEffect, PluginSlot, PLUGIN_BLOCK};
+use crate::plumbline::Plumbline;
+use crate::pult_eq::PultState;
+use crate::riptide::RiptideState;
+use crate::tideswing::TideswingState;
+use crate::vortex_pulse::VortexState;
+use crate::whitecap::WhitecapState;
 use std::f32::consts::{PI, TAU};
 
 /// Most parameters one effect has.
@@ -30,9 +42,32 @@ pub enum FxKind {
     Limiter,
     MultiEq,
     Amp,
-    /// A third-party plug-in (CLAP, VST3, Audio Unit): see [`ExternalFx`] and [`Fx::external`].
-    /// It is not in [`FxKind::ALL`]: the host lists those plug-ins, not the engine.
-    External,
+    /// A hosted LADSPA effect (see [`crate::plugin`]). Its parameters are positions from 0
+    /// to 1 along each control port's range; the app names and scales them from the plug-in.
+    Plugin,
+    /// Pult EQ: a Pultec-style tube equaliser (see [`crate::pult_eq`]).
+    PultEq,
+    /// Kestrel EQ: a console-style channel EQ with an input transformer (see
+    /// [`crate::kestrel_eq`]).
+    KestrelEq,
+    /// Mosaic Decimator: a bit-depth and sample-rate reducer (see [`crate::mosaic`]).
+    Decimator,
+    /// Dustbowl Lo-Fi: worn tape and dusty vinyl (see [`crate::dustbowl`]).
+    LoFi,
+    /// Hornet Compressor: Pro Wave's FET-style peak compressor (see [`crate::hornet`]).
+    FetComp,
+    /// Vortex Pulse: a compression sustainer pedal (see [`crate::vortex_pulse`]).
+    VortexPulse,
+    /// Plumbline: live pitch correction for a voice (see [`crate::plumbline`]).
+    Plumbline,
+    /// Tideswing: a stereo auto-pan (see [`crate::tideswing`]).
+    AutoPan,
+    /// Riptide: a frequency shifter (see [`crate::riptide`]).
+    FreqShift,
+    /// Breakwater: a soft clipper (see [`crate::breakwater`]).
+    SoftClip,
+    /// Whitecap: a transient shaper (see [`crate::whitecap`]).
+    Transient,
 }
 
 /// One parameter of an effect.
@@ -155,7 +190,7 @@ const REVERB_PARAMS: [ParamInfo; 30] = [
     p("Output EQ", 0.0, 1.0, 1.0, ""),
     p("Filter Env", 0.0, 1.0, 0.0, ""),
     p("Volume Env", 0.0, 1.0, 1.0, ""),
-    p("IR Type", 0.0, 1.0, 0.0, ""),
+    p("IR Type", 0.0, 2.0, 0.0, ""),
     p("IR", 0.0, 5.0, 0.0, ""),
     p("Density", 0.0, 1.0, 0.5, ""),
     p("Diffuse", 0.0, 1.0, 0.5, ""),
@@ -206,6 +241,170 @@ const LIMIT_PARAMS: [ParamInfo; 3] = [
     p("Gain", 0.0, 24.0, 0.0, "dB"),
     p("Ceiling", -12.0, 0.0, -0.3, "dB"),
     pl("Release", 10.0, 1000.0, 100.0, "ms"),
+];
+/// A hosted plug-in's parameters: 32 positions from 0 to 1. The app names them and shows
+/// their real ranges from the plug-in's own description.
+const PLUGIN_PARAMS: [ParamInfo; MAX_FX_PARAMS] = [
+    p("Parameter 1", 0.0, 1.0, 0.5, ""),
+    p("Parameter 2", 0.0, 1.0, 0.5, ""),
+    p("Parameter 3", 0.0, 1.0, 0.5, ""),
+    p("Parameter 4", 0.0, 1.0, 0.5, ""),
+    p("Parameter 5", 0.0, 1.0, 0.5, ""),
+    p("Parameter 6", 0.0, 1.0, 0.5, ""),
+    p("Parameter 7", 0.0, 1.0, 0.5, ""),
+    p("Parameter 8", 0.0, 1.0, 0.5, ""),
+    p("Parameter 9", 0.0, 1.0, 0.5, ""),
+    p("Parameter 10", 0.0, 1.0, 0.5, ""),
+    p("Parameter 11", 0.0, 1.0, 0.5, ""),
+    p("Parameter 12", 0.0, 1.0, 0.5, ""),
+    p("Parameter 13", 0.0, 1.0, 0.5, ""),
+    p("Parameter 14", 0.0, 1.0, 0.5, ""),
+    p("Parameter 15", 0.0, 1.0, 0.5, ""),
+    p("Parameter 16", 0.0, 1.0, 0.5, ""),
+    p("Parameter 17", 0.0, 1.0, 0.5, ""),
+    p("Parameter 18", 0.0, 1.0, 0.5, ""),
+    p("Parameter 19", 0.0, 1.0, 0.5, ""),
+    p("Parameter 20", 0.0, 1.0, 0.5, ""),
+    p("Parameter 21", 0.0, 1.0, 0.5, ""),
+    p("Parameter 22", 0.0, 1.0, 0.5, ""),
+    p("Parameter 23", 0.0, 1.0, 0.5, ""),
+    p("Parameter 24", 0.0, 1.0, 0.5, ""),
+    p("Parameter 25", 0.0, 1.0, 0.5, ""),
+    p("Parameter 26", 0.0, 1.0, 0.5, ""),
+    p("Parameter 27", 0.0, 1.0, 0.5, ""),
+    p("Parameter 28", 0.0, 1.0, 0.5, ""),
+    p("Parameter 29", 0.0, 1.0, 0.5, ""),
+    p("Parameter 30", 0.0, 1.0, 0.5, ""),
+    p("Parameter 31", 0.0, 1.0, 0.5, ""),
+    p("Parameter 32", 0.0, 1.0, 0.5, ""),
+];
+/// Pult EQ's dials (see `pult_eq.rs`): the selectors are whole numbers, the boosts and cuts run
+/// 0 to 10 like the hardware's dials.
+const PULT_PARAMS: [ParamInfo; crate::pult_eq::idx::COUNT] = [
+    p("Mode", 0.0, 3.0, 1.0, ""),
+    p("Input", -12.0, 12.0, 0.0, "dB"),
+    p("Low Freq", 0.0, 3.0, 2.0, ""),
+    p("Low Boost", 0.0, 10.0, 0.0, ""),
+    p("Low Atten", 0.0, 10.0, 0.0, ""),
+    p("High Boost", 0.0, 10.0, 0.0, ""),
+    p("High Freq", 0.0, 6.0, 3.0, ""),
+    p("Bandwidth", 0.0, 10.0, 5.0, ""),
+    p("High Atten", 0.0, 10.0, 0.0, ""),
+    p("Atten Freq", 0.0, 2.0, 1.0, ""),
+    p("Drive", 0.0, 10.0, 0.0, ""),
+    p("Output", -12.0, 12.0, 0.0, "dB"),
+];
+/// Kestrel EQ's dials (see `kestrel_eq.rs`): the selectors are whole numbers (0 is Off), the
+/// gains run in dB like the console's.
+const KESTREL_PARAMS: [ParamInfo; crate::kestrel_eq::idx::COUNT] = [
+    p("Mode", 0.0, 3.0, 1.0, ""),
+    p("Input", -24.0, 24.0, 0.0, "dB"),
+    p("Drive", 0.0, 100.0, 0.0, "%"),
+    p("Phase", 0.0, 1.0, 0.0, ""),
+    p("HPF", 0.0, 4.0, 0.0, ""),
+    p("Low Freq", 0.0, 4.0, 2.0, ""),
+    p("Low Gain", -16.0, 16.0, 0.0, "dB"),
+    p("Mid Freq", 0.0, 6.0, 3.0, ""),
+    p("Mid Gain", -18.0, 18.0, 0.0, "dB"),
+    p("High Gain", -16.0, 16.0, 0.0, "dB"),
+    p("Output", -24.0, 24.0, 0.0, "dB"),
+];
+/// Mosaic Decimator's dials (see `mosaic.rs`).
+const MOSAIC_PARAMS: [ParamInfo; crate::mosaic::idx::COUNT] = [
+    p("Bits", 1.0, 24.0, 24.0, "bit"),
+    pl("Rate", 500.0, 48_000.0, 48_000.0, "Hz"),
+    p("Dither", 0.0, 100.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Tideswing's dials (see `tideswing.rs`): Shape is a selector (Sine, Triangle, Soft Square).
+const TIDESWING_PARAMS: [ParamInfo; crate::tideswing::idx::COUNT] = [
+    pl("Rate", 0.05, 20.0, 1.0, "Hz"),
+    p("Depth", 0.0, 100.0, 50.0, "%"),
+    p("Shape", 0.0, 2.0, 0.0, ""),
+    p("Offset", -100.0, 100.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+];
+/// Riptide's dials (see `riptide.rs`).
+const RIPTIDE_PARAMS: [ParamInfo; crate::riptide::idx::COUNT] = [
+    p("Shift", -1_000.0, 1_000.0, 0.0, "Hz"),
+    p("Feedback", 0.0, 90.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Breakwater's dials (see `breakwater.rs`).
+const BREAKWATER_PARAMS: [ParamInfo; crate::breakwater::idx::COUNT] = [
+    p("Drive", 0.0, 24.0, 6.0, "dB"),
+    p("Ceiling", -12.0, 0.0, -1.0, "dB"),
+    p("Knee", 0.0, 100.0, 50.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Whitecap's dials (see `whitecap.rs`).
+const WHITECAP_PARAMS: [ParamInfo; crate::whitecap::idx::COUNT] = [
+    p("Attack", -100.0, 100.0, 0.0, "%"),
+    p("Sustain", -100.0, 100.0, 0.0, "%"),
+    p("Speed", 0.0, 100.0, 50.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Dustbowl Lo-Fi's dials (see `dustbowl.rs`): 20 Hz of Low Cut and 20 kHz of High Cut are off.
+const DUSTBOWL_PARAMS: [ParamInfo; crate::dustbowl::idx::COUNT] = [
+    pl("Low Cut", 20.0, 2_000.0, 90.0, "Hz"),
+    pl("High Cut", 1_000.0, 20_000.0, 7_000.0, "Hz"),
+    p("Wow", 0.0, 100.0, 25.0, "%"),
+    p("Flutter", 0.0, 100.0, 15.0, "%"),
+    p("Drive", 0.0, 100.0, 20.0, "%"),
+    p("Hiss", 0.0, 100.0, 15.0, "%"),
+    p("Crackle", 0.0, 100.0, 0.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+/// Hornet Compressor's dials (see `hornet.rs`): Attack and Release run 1 to 7 (7 the fastest),
+/// Ratio is a selector (4:1, 8:1, 12:1, 20:1, All) and Stereo Link a switch.
+const HORNET_PARAMS: [ParamInfo; crate::hornet::idx::COUNT] = [
+    p("Input", -24.0, 24.0, 0.0, "dB"),
+    p("Output", -24.0, 24.0, 0.0, "dB"),
+    p("Attack", 1.0, 7.0, 4.0, ""),
+    p("Release", 1.0, 7.0, 4.0, ""),
+    p("Ratio", 0.0, 4.0, 0.0, ""),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Stereo Link", 0.0, 1.0, 1.0, ""),
+];
+/// Vortex Pulse's dials (see `vortex_pulse.rs`): four pots from 0 to 10, noon at 5, and the
+/// VCA switch (0 is the 1986 part, 1 the later one).
+const VORTEX_PARAMS: [ParamInfo; crate::vortex_pulse::idx::COUNT] = [
+    p("Level", 0.0, 10.0, 5.0, ""),
+    p("Tone", 0.0, 10.0, 5.0, ""),
+    p("Attack", 0.0, 10.0, 5.0, ""),
+    p("Sustain", 0.0, 10.0, 5.0, ""),
+    p("VCA", 0.0, 1.0, 0.0, ""),
+];
+/// Plumbline's parameters (see `plumbline/mod.rs`; `PLUMBLINE_MAP` says which of its own they
+/// are). Key and Scale start at the first named choice: the project's own key is the app's.
+const PLUMBLINE_PARAMS: [ParamInfo; crate::plumbline::MIXER_PARAMS] = [
+    p("Key", 1.0, 12.0, 1.0, ""),
+    p("Scale", 1.0, 8.0, 1.0, ""),
+    p(
+        "Custom Notes",
+        0.0,
+        4095.0,
+        crate::plumbline::C_MAJOR as f32,
+        "",
+    ),
+    p("Retune Speed", 0.0, 400.0, 20.0, "ms"),
+    p("Humanize", 0.0, 100.0, 0.0, "%"),
+    p("Flex-Tune", 0.0, 200.0, 0.0, "cents"),
+    p("Vibrato", 0.0, 200.0, 100.0, "%"),
+    p("Add Vibrato", 0.0, 100.0, 0.0, "cents"),
+    p("Vibrato Rate", 30.0, 80.0, 55.0, "Hz"),
+    p("Formant", -1200.0, 1200.0, 0.0, "st"),
+    p("Throat", 50.0, 200.0, 100.0, "%"),
+    p("Transpose", -24.0, 24.0, 0.0, "st"),
+    p("Voice", 0.0, 3.0, 1.0, ""),
+    p("Amount", 0.0, 100.0, 100.0, "%"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+    p("Output Gain", -24.0, 12.0, 0.0, "dB"),
 ];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
@@ -417,7 +616,7 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 13] = [
+    pub const ALL: [FxKind; 24] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -431,6 +630,17 @@ impl FxKind {
         FxKind::Limiter,
         FxKind::MultiEq,
         FxKind::Amp,
+        FxKind::PultEq,
+        FxKind::KestrelEq,
+        FxKind::Decimator,
+        FxKind::LoFi,
+        FxKind::FetComp,
+        FxKind::VortexPulse,
+        FxKind::Plumbline,
+        FxKind::AutoPan,
+        FxKind::FreqShift,
+        FxKind::SoftClip,
+        FxKind::Transient,
     ];
 
     /// The name the mixer shows in the slot.
@@ -449,7 +659,18 @@ impl FxKind {
             FxKind::Limiter => "Limiter",
             FxKind::MultiEq => "Multi-Band EQ",
             FxKind::Amp => "Amp Designer",
-            FxKind::External => "Plug-in",
+            FxKind::Plugin => "Plug-in",
+            FxKind::PultEq => "Pult EQ",
+            FxKind::KestrelEq => "Kestrel EQ",
+            FxKind::Decimator => "Mosaic Decimator",
+            FxKind::LoFi => "Dustbowl Lo-Fi",
+            FxKind::FetComp => "Hornet Compressor",
+            FxKind::VortexPulse => "Vortex Pulse",
+            FxKind::Plumbline => "Plumbline",
+            FxKind::AutoPan => "Tideswing",
+            FxKind::FreqShift => "Riptide",
+            FxKind::SoftClip => "Breakwater",
+            FxKind::Transient => "Whitecap",
         }
     }
 
@@ -459,7 +680,11 @@ impl FxKind {
         match self {
             FxKind::Limiter => limiter_len(sample_rate.clamp(8_000.0, 384_000.0)) - 1,
             FxKind::Amp => AMP_LATENCY,
+            FxKind::Plugin => PLUGIN_BLOCK,
+            FxKind::Plumbline => crate::plumbline::latency_for(sample_rate),
             FxKind::Reverb => crate::convolver::BLOCK,
+            FxKind::FreqShift => crate::riptide::DELAY,
+            FxKind::SoftClip => crate::breakwater::DELAY,
             _ => 0,
         }
     }
@@ -484,6 +709,26 @@ impl FxKind {
             "limiter" | "adaptive limiter" => FxKind::Limiter,
             "multi-band eq" | "multiband eq" | "multi band eq" => FxKind::MultiEq,
             "amp designer" | "amp" | "guitar amp" => FxKind::Amp,
+            "plug-in" | "plugin" | "ladspa" => FxKind::Plugin,
+            "pult eq" | "pulteq" | "pultec eq" | "tube eq" => FxKind::PultEq,
+            "kestrel eq" | "kestreleq" | "console eq" | "vintage console eq" => FxKind::KestrelEq,
+            "mosaic decimator" | "mosaic" | "decimator" | "bitcrusher" | "bit crusher" => {
+                FxKind::Decimator
+            }
+            "dustbowl lo-fi" | "dustbowl" | "lo-fi" | "lofi" | "lo fi" => FxKind::LoFi,
+            "hornet compressor" | "hornet" | "fet compressor" | "vintage fet" => FxKind::FetComp,
+            "vortex pulse" | "vortex" | "compression sustainer" | "sustainer" => {
+                FxKind::VortexPulse
+            }
+            "plumbline" | "pitch correction" | "pitch corrector" | "tuner" => FxKind::Plumbline,
+            "tideswing" | "auto-pan" | "auto pan" | "autopan" | "panner" => FxKind::AutoPan,
+            "breakwater" | "soft clipper" | "clipper" | "clip distortion" => FxKind::SoftClip,
+            "whitecap" | "transient shaper" | "enveloper" | "transient designer" => {
+                FxKind::Transient
+            }
+            "riptide" | "frequency shifter" | "freq shifter" | "frequency shift" => {
+                FxKind::FreqShift
+            }
             _ => return None,
         })
     }
@@ -504,7 +749,18 @@ impl FxKind {
             FxKind::Limiter => &LIMIT_PARAMS,
             FxKind::MultiEq => &MULTI_PARAMS,
             FxKind::Amp => &AMP_PARAMS,
-            FxKind::External => &[],
+            FxKind::Plugin => &PLUGIN_PARAMS,
+            FxKind::PultEq => &PULT_PARAMS,
+            FxKind::KestrelEq => &KESTREL_PARAMS,
+            FxKind::Decimator => &MOSAIC_PARAMS,
+            FxKind::LoFi => &DUSTBOWL_PARAMS,
+            FxKind::FetComp => &HORNET_PARAMS,
+            FxKind::VortexPulse => &VORTEX_PARAMS,
+            FxKind::Plumbline => &PLUMBLINE_PARAMS,
+            FxKind::AutoPan => &TIDESWING_PARAMS,
+            FxKind::FreqShift => &RIPTIDE_PARAMS,
+            FxKind::SoftClip => &BREAKWATER_PARAMS,
+            FxKind::Transient => &WHITECAP_PARAMS,
         }
     }
 
@@ -534,7 +790,7 @@ impl FxKind {
 
 /// One biquad filter (RBJ cookbook), per channel state in transposed direct form II.
 #[derive(Clone, Copy, Debug, Default)]
-struct Biquad {
+pub(crate) struct Biquad {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -545,7 +801,7 @@ struct Biquad {
 }
 
 #[derive(Clone, Copy)]
-enum Shape {
+pub(crate) enum Shape {
     LowShelf,
     HighShelf,
     Peak,
@@ -555,14 +811,14 @@ enum Shape {
 }
 
 impl Biquad {
-    fn unity() -> Self {
+    pub(crate) fn unity() -> Self {
         Self {
             b0: 1.0,
             ..Self::default()
         }
     }
 
-    fn make(shape: Shape, freq: f32, q: f32, gain_db: f32, sr: f32) -> Self {
+    pub(crate) fn make(shape: Shape, freq: f32, q: f32, gain_db: f32, sr: f32) -> Self {
         let f = freq.clamp(10.0, sr * 0.45);
         let w = TAU * f / sr;
         let (sin, cos) = (w.sin(), w.cos());
@@ -629,7 +885,7 @@ impl Biquad {
     }
 
     /// The new filter with the old one's memory, so a knob that turns does not click.
-    fn retuned(self, new: Biquad) -> Biquad {
+    pub(crate) fn retuned(self, new: Biquad) -> Biquad {
         Biquad {
             z1: self.z1,
             z2: self.z2,
@@ -638,7 +894,7 @@ impl Biquad {
     }
 
     /// The same filter with its memory cleared.
-    fn cleared(self) -> Self {
+    pub(crate) fn cleared(self) -> Self {
         Self {
             z1: 0.0,
             z2: 0.0,
@@ -647,7 +903,7 @@ impl Biquad {
     }
 
     #[inline]
-    fn tick(&mut self, x: f32) -> f32 {
+    pub(crate) fn tick(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -655,7 +911,7 @@ impl Biquad {
     }
 
     /// Gain in dB at `freq`.
-    fn response_db(&self, freq: f32, sr: f32) -> f32 {
+    pub(crate) fn response_db(&self, freq: f32, sr: f32) -> f32 {
         let w = TAU * freq.clamp(1.0, sr * 0.5) / sr;
         let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
         let nr = self.b0 + self.b1 * c1 + self.b2 * c2;
@@ -696,6 +952,12 @@ pub fn response_db(kind: FxKind, params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr
     let filters: Vec<Biquad> = match kind {
         FxKind::ChannelEq => eq_filters(&params, sr).to_vec(),
         FxKind::MultiEq => multi_filters(&params, sr).to_vec(),
+        FxKind::PultEq if params[crate::pult_eq::idx::MODE].round() as i32 != 0 => {
+            crate::pult_eq::filters(&params, sr).to_vec()
+        }
+        FxKind::KestrelEq if params[crate::kestrel_eq::idx::MODE].round() as i32 != 0 => {
+            crate::kestrel_eq::filters(&params, sr).to_vec()
+        }
         _ => Vec::new(),
     };
     freqs
@@ -711,14 +973,14 @@ pub fn eq_response_db(params: [f32; MAX_FX_PARAMS], freqs: &[f32], sr: f32) -> V
 
 /// A delay line with linear interpolation. The buffer is a power of two long.
 #[derive(Clone, Debug)]
-struct Line {
-    buf: Vec<f32>,
+pub(crate) struct Line {
+    pub(crate) buf: Vec<f32>,
     pos: usize,
     mask: usize,
 }
 
 impl Line {
-    fn new(max_samples: usize) -> Self {
+    pub(crate) fn new(max_samples: usize) -> Self {
         let len = (max_samples + 2).next_power_of_two().max(4);
         Self {
             buf: vec![0.0; len],
@@ -728,14 +990,14 @@ impl Line {
     }
 
     #[inline]
-    fn push(&mut self, x: f32) {
+    pub(crate) fn push(&mut self, x: f32) {
         self.pos = (self.pos + 1) & self.mask;
         self.buf[self.pos] = x;
     }
 
     /// The sample written `delay` samples ago (a fraction is interpolated).
     #[inline]
-    fn read(&self, delay: f32) -> f32 {
+    pub(crate) fn read(&self, delay: f32) -> f32 {
         let d = delay.clamp(1.0, (self.mask - 1) as f32);
         let whole = d as usize;
         let frac = d - whole as f32;
@@ -1048,99 +1310,18 @@ enum State {
     Drive(DriveState),
     Filter([Biquad; 2]),
     Amp(Box<AmpState>),
-    External(Box<ExternalState>),
-}
-
-/// The block a third-party plug-in works on, in samples. The engine runs its effects one sample
-/// at a time, so an [`ExternalFx`] gets its sound in blocks of this size and is this late.
-pub const EXTERNAL_BLOCK: usize = 64;
-
-/// A third-party plug-in the engine can run in an effect slot (Logic: an Audio Units plug-in).
-/// `prowave-plugin-host` makes these from CLAP, VST3 and Audio Unit plug-ins; the engine only
-/// sees this trait, so it has no native code of its own and still builds for the browser.
-///
-/// Every method but [`ExternalFx::boxed_clone`] is called on the audio thread: no allocation,
-/// no lock, no system call.
-pub trait ExternalFx: Send {
-    /// One block in place: `left` and `right` have the same length, [`EXTERNAL_BLOCK`].
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]);
-    /// Automation: moves parameter `index` to position `norm` (0..=1) along its range.
-    fn set_param_norm(&mut self, index: usize, norm: f32);
-    /// The plug-in's own delay in samples (its look-ahead), without the block's.
-    fn latency_samples(&self) -> usize;
-    /// Clears the plug-in's memory (tails, filter state).
-    fn reset(&mut self);
-    /// Another handle on the same plug-in, for a rebuilt chain. Called off the audio thread;
-    /// only one handle is ever played at a time.
-    fn boxed_clone(&self) -> Box<dyn ExternalFx>;
-    /// Offline rendering (see `Engine::render_offline`) is not in real time: a plug-in that
-    /// runs in another process must answer every block instead of letting a late answer pass
-    /// dry. Plug-ins that run on the engine's own thread need nothing, so the default does
-    /// nothing.
-    fn set_offline(&mut self, _offline: bool) {}
-}
-
-/// An [`ExternalFx`] with the block it is filling: the sample at `pos` is the plug-in's output
-/// from the last block until the new input replaces it.
-struct ExternalState {
-    plug: Option<Box<dyn ExternalFx>>,
-    buf: [[f32; EXTERNAL_BLOCK]; 2],
-    pos: usize,
-}
-
-impl ExternalState {
-    fn new(plug: Option<Box<dyn ExternalFx>>) -> Self {
-        Self {
-            plug,
-            buf: [[0.0; EXTERNAL_BLOCK]; 2],
-            pos: 0,
-        }
-    }
-
-    #[inline]
-    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let Some(plug) = self.plug.as_mut() else {
-            return (l, r);
-        };
-        let pos = self.pos.min(EXTERNAL_BLOCK - 1);
-        let out = (self.buf[0][pos], self.buf[1][pos]);
-        self.buf[0][pos] = l;
-        self.buf[1][pos] = r;
-        self.pos = pos + 1;
-        if self.pos == EXTERNAL_BLOCK {
-            let [left, right] = &mut self.buf;
-            plug.process(left, right);
-            self.pos = 0;
-        }
-        out
-    }
-}
-
-impl ExternalState {
-    fn set_offline(&mut self, offline: bool) {
-        if let Some(plug) = self.plug.as_mut() {
-            plug.set_offline(offline);
-        }
-    }
-}
-
-impl Clone for ExternalState {
-    fn clone(&self) -> Self {
-        Self {
-            plug: self.plug.as_ref().map(|p| p.boxed_clone()),
-            buf: self.buf,
-            pos: self.pos,
-        }
-    }
-}
-
-impl std::fmt::Debug for ExternalState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ExternalState")
-            .field("loaded", &self.plug.is_some())
-            .field("pos", &self.pos)
-            .finish()
-    }
+    Plugin(Box<PluginSlot>),
+    PultEq(Box<PultState>),
+    KestrelEq(Box<KestrelState>),
+    Mosaic(Box<MosaicState>),
+    Dust(Box<DustState>),
+    Hornet(Box<HornetState>),
+    Vortex(Box<VortexState>),
+    Plumb(Box<Plumbline>),
+    Tide(Box<TideswingState>),
+    Rip(Box<RiptideState>),
+    Clip(Box<BreakwaterState>),
+    Cap(Box<WhitecapState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1205,7 +1386,18 @@ impl Fx {
             FxKind::Limiter => State::Limiter(Box::new(LimiterState::new(sr))),
             FxKind::MultiEq => State::MultiEq([[Biquad::unity(); 6]; 2]),
             FxKind::Amp => State::Amp(Box::new(AmpState::new())),
-            FxKind::External => State::External(Box::new(ExternalState::new(None))),
+            FxKind::Plugin => State::Plugin(Box::new(PluginSlot::empty())),
+            FxKind::PultEq => State::PultEq(Box::new(PultState::new())),
+            FxKind::KestrelEq => State::KestrelEq(Box::new(KestrelState::new())),
+            FxKind::Decimator => State::Mosaic(Box::new(MosaicState::new())),
+            FxKind::LoFi => State::Dust(Box::new(DustState::new(sr))),
+            FxKind::FetComp => State::Hornet(Box::new(HornetState::new(sr))),
+            FxKind::VortexPulse => State::Vortex(Box::new(VortexState::new(sr))),
+            FxKind::Plumbline => State::Plumb(Box::new(Plumbline::new(sr as u32, &[]))),
+            FxKind::AutoPan => State::Tide(Box::new(TideswingState::new())),
+            FxKind::FreqShift => State::Rip(Box::new(RiptideState::new())),
+            FxKind::SoftClip => State::Clip(Box::new(BreakwaterState::new())),
+            FxKind::Transient => State::Cap(Box::new(WhitecapState::new())),
         };
         let mut fx = Self {
             kind,
@@ -1219,24 +1411,8 @@ impl Fx {
         fx
     }
 
-    /// A third-party plug-in as an effect of the chain (Logic: an Audio Units plug-in in an
-    /// Audio FX slot). The plug-in works on blocks of [`EXTERNAL_BLOCK`] samples, so it adds that
-    /// much delay to its own; both are in [`Fx::latency_samples`].
-    pub fn external(plug: Box<dyn ExternalFx>, bypass: bool, sample_rate: f32) -> Self {
-        let mut fx = Self::new(FxKind::External, [0.0; MAX_FX_PARAMS], bypass, sample_rate);
-        fx.state = State::External(Box::new(ExternalState::new(Some(plug))));
-        fx
-    }
-
     pub fn kind(&self) -> FxKind {
         self.kind
-    }
-
-    /// Passes offline rendering on to a third-party plug-in (see [`ExternalFx::set_offline`]).
-    pub fn set_offline(&mut self, offline: bool) {
-        if let State::External(state) = &mut self.state {
-            state.set_offline(offline);
-        }
     }
 
     /// New parameter values (put into range here) and bypass. Cheap and allocation free, so
@@ -1286,6 +1462,36 @@ impl Fx {
         }
     }
 
+    /// A hosted-plug-in effect ([`FxKind::Plugin`]): puts the plug-in in place (made off the
+    /// audio thread) and gives it the current parameters. Any other effect drops `plugin` at
+    /// once, so call this off the audio thread.
+    pub fn set_plugin(&mut self, plugin: Box<dyn BlockEffect>) {
+        if let State::Plugin(s) = &mut self.state {
+            s.set_plugin(plugin);
+            self.apply();
+        }
+    }
+
+    /// Passes offline rendering on to a hosted plug-in (see [`BlockEffect::set_offline`]).
+    pub fn set_offline(&mut self, offline: bool) {
+        if let State::Plugin(s) = &mut self.state {
+            s.set_offline(offline);
+        }
+    }
+
+    /// Tells a hosted plug-in where the song is at the first frame of the next buffer (see
+    /// [`BlockEffect::set_position`]); any other effect ignores it.
+    pub fn set_clock(&mut self, clock: &crate::plugin::HostPosition, rate: f32) {
+        if let State::Plugin(s) = &mut self.state {
+            s.set_clock(clock, rate);
+        }
+    }
+
+    /// Whether this is a [`FxKind::Plugin`] effect with its plug-in loaded.
+    pub fn has_plugin(&self) -> bool {
+        matches!(&self.state, State::Plugin(s) if s.has_plugin())
+    }
+
     /// The parameter values being played.
     pub fn current(&self) -> [f32; MAX_FX_PARAMS] {
         self.params
@@ -1295,10 +1501,8 @@ impl Fx {
     pub fn latency_samples(&self) -> usize {
         if self.bypass {
             0
-        } else if let State::External(s) = &self.state {
-            s.plug
-                .as_ref()
-                .map_or(0, |p| EXTERNAL_BLOCK + p.latency_samples())
+        } else if let State::Plugin(s) = &self.state {
+            PLUGIN_BLOCK + s.reported_latency()
         } else {
             self.kind.latency_samples(self.sr)
         }
@@ -1384,6 +1588,18 @@ impl Fx {
                     };
                 }
             }
+            State::Plugin(s) => s.apply_settings(&pr),
+            State::PultEq(s) => s.retune(&pr, sr),
+            State::KestrelEq(s) => s.retune(&pr, sr),
+            State::Mosaic(s) => s.retune(&pr, sr),
+            State::Dust(s) => s.retune(&pr, sr),
+            State::Hornet(s) => s.retune(&pr, sr),
+            State::Vortex(s) => s.retune(&pr, sr),
+            State::Plumb(s) => s.retune_mixer(&pr),
+            State::Tide(s) => s.retune(&pr, sr),
+            State::Rip(s) => s.retune(&pr, sr),
+            State::Clip(s) => s.retune(&pr),
+            State::Cap(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1462,7 +1678,19 @@ impl Fx {
             State::MultiComp(c) if !self.bypass => c.reduction.iter().fold(0.0, |m, r| m.max(*r)),
             State::Gate(g) if !self.bypass => db(g.gain),
             State::Limiter(l) if !self.bypass => db(l.gain),
+            State::Hornet(h) if !self.bypass => h.reduction_db(),
+            State::Vortex(v) if !self.bypass => v.reduction_db(),
             _ => 0.0,
+        }
+    }
+
+    /// What a pitch corrector last heard and made, for its window: the pitch heard, the pitch
+    /// made and the note aimed at (MIDI notes with a fraction; NaN while not voiced). `None` for
+    /// any other effect, or while it is bypassed.
+    pub fn pitch_reading(&self) -> Option<[f32; 3]> {
+        match &self.state {
+            State::Plumb(p) if !self.bypass => Some(p.reading()),
+            _ => None,
         }
     }
 
@@ -1644,6 +1872,18 @@ impl Fx {
                 (out[0], out[1])
             }
             State::Filter(f) => (f[0].tick(l), f[1].tick(r)),
+            State::Plugin(s) => s.tick(l, r),
+            State::PultEq(s) => s.process(&pr, l, r),
+            State::KestrelEq(s) => s.process(&pr, l, r),
+            State::Mosaic(s) => s.process(l, r),
+            State::Dust(s) => s.process(l, r),
+            State::Hornet(s) => s.process(l, r),
+            State::Vortex(s) => s.process(l, r),
+            State::Plumb(s) => s.process_frame(l, r),
+            State::Tide(s) => s.process(l, r),
+            State::Rip(s) => s.process(l, r),
+            State::Clip(s) => s.process(l, r),
+            State::Cap(s) => s.process(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -1734,7 +1974,6 @@ impl Fx {
                     (dr * s.gain).clamp(-ceiling, ceiling),
                 )
             }
-            State::External(s) => s.tick(l, r),
         };
         // A bad sample (NaN, infinity) never travels on: it becomes silence and the
         // effect's memory is dropped by the caller's next reset.
@@ -1797,6 +2036,18 @@ impl Fx {
                 s.dc_in = [0.0; 2];
                 s.dc_out = [0.0; 2];
             }
+            State::Plugin(s) => s.reset(),
+            State::PultEq(s) => s.reset(),
+            State::KestrelEq(s) => s.reset(),
+            State::Mosaic(s) => s.reset(),
+            State::Dust(s) => s.reset(),
+            State::Hornet(s) => s.reset(),
+            State::Vortex(s) => s.reset(),
+            State::Plumb(s) => s.reset(),
+            State::Tide(s) => s.reset(),
+            State::Rip(s) => s.reset(),
+            State::Clip(s) => s.reset(),
+            State::Cap(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
@@ -1811,13 +2062,6 @@ impl Fx {
                 s.down.iter_mut().for_each(Halfband::clear);
                 s.dc_in = [0.0; 2];
                 s.dc_out = [0.0; 2];
-            }
-            State::External(s) => {
-                s.buf = [[0.0; EXTERNAL_BLOCK]; 2];
-                s.pos = 0;
-                if let Some(p) = s.plug.as_mut() {
-                    p.reset();
-                }
             }
         }
     }
@@ -1836,7 +2080,15 @@ impl Chain {
         Self { fx }
     }
 
-    /// Offline rendering on or off for every plug-in in the chain.
+    /// Tells every hosted plug-in in the chain where the song is at the first frame of the next
+    /// buffer, at sample rate `rate`.
+    pub fn set_clock(&mut self, clock: &crate::plugin::HostPosition, rate: f32) {
+        for fx in self.fx.iter_mut() {
+            fx.set_clock(clock, rate);
+        }
+    }
+
+    /// Offline rendering on or off for every hosted plug-in in the chain.
     pub fn set_offline(&mut self, offline: bool) {
         for f in self.fx.iter_mut() {
             f.set_offline(offline);
@@ -1854,6 +2106,14 @@ impl Chain {
     /// The largest gain reduction of the compressors in the chain, in dB.
     pub fn reduction_db(&self) -> f32 {
         self.fx.iter().map(Fx::reduction_db).fold(0.0, f32::max)
+    }
+
+    /// The first pitch corrector's reading (see [`Fx::pitch_reading`]), NaN when there is none.
+    pub fn pitch_reading(&self) -> [f32; 3] {
+        self.fx
+            .iter()
+            .find_map(Fx::pitch_reading)
+            .unwrap_or([f32::NAN; 3])
     }
 
     /// The loudest Space Designer input level in the chain (linear).
@@ -1877,10 +2137,9 @@ impl Chain {
     /// the parameter's range.
     pub fn set_param_norm(&mut self, slot: usize, param: usize, norm: f32) {
         if let Some(fx) = self.fx.get_mut(slot) {
-            if let State::External(s) = &mut fx.state {
-                if let Some(p) = s.plug.as_mut() {
-                    p.set_param_norm(param, norm);
-                }
+            if let State::Plugin(s) = &mut fx.state {
+                // A hosted plug-in takes any of its own parameters, not only the generic ones.
+                s.set_param(param, norm);
             } else if let Some(info) = fx.kind().params().get(param) {
                 fx.set_param(param, info.from_norm(norm));
             }
@@ -2582,102 +2841,5 @@ mod tests {
         let mut none = Pdc::new(0, 0);
         assert_eq!(none.delay_before(0.5, 0.25), (0.5, 0.25));
         assert_eq!(Pdc::new(usize::MAX, 0).lengths().0, 192_000);
-    }
-
-    use std::sync::atomic::Ordering;
-
-    /// What the stand-in plug-in saw: its blocks, and its last parameter move as
-    /// `index * 1000 + position in thousandths` (0: none).
-    #[derive(Default)]
-    struct Seen {
-        blocks: std::sync::atomic::AtomicUsize,
-        moved: std::sync::atomic::AtomicUsize,
-    }
-
-    /// A stand-in plug-in: doubles the sound and notes what it is asked.
-    struct Doubler(std::sync::Arc<Seen>);
-
-    impl ExternalFx for Doubler {
-        fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-            assert_eq!((left.len(), right.len()), (EXTERNAL_BLOCK, EXTERNAL_BLOCK));
-            left.iter_mut().chain(right).for_each(|s| *s *= 2.0);
-            self.0.blocks.fetch_add(1, Ordering::Relaxed);
-        }
-        fn set_param_norm(&mut self, index: usize, norm: f32) {
-            let coded = index * 1000 + (norm * 1000.0) as usize;
-            self.0.moved.store(coded, Ordering::Relaxed);
-        }
-        fn latency_samples(&self) -> usize {
-            10
-        }
-        fn reset(&mut self) {}
-        fn boxed_clone(&self) -> Box<dyn ExternalFx> {
-            Box::new(Doubler(self.0.clone()))
-        }
-    }
-
-    #[test]
-    fn an_external_plug_in_gets_whole_blocks_and_is_one_block_late() {
-        let seen = std::sync::Arc::new(Seen::default());
-        let plug = Box::new(Doubler(seen.clone()));
-        let mut chain = Chain::new(vec![Fx::external(plug, false, 48_000.0)]);
-        assert_eq!(chain.fx[0].kind(), FxKind::External);
-        assert_eq!(chain.latency_samples(), EXTERNAL_BLOCK + 10);
-        let out: Vec<(f32, f32)> = (0..EXTERNAL_BLOCK * 3)
-            .map(|i| chain.process(i as f32, -(i as f32)))
-            .collect();
-        assert!(out[..EXTERNAL_BLOCK].iter().all(|s| *s == (0.0, 0.0)));
-        for (i, s) in out[EXTERNAL_BLOCK..].iter().enumerate() {
-            assert_eq!(*s, (2.0 * i as f32, -2.0 * i as f32), "sample {i}");
-        }
-        let blocks = || seen.blocks.load(Ordering::Relaxed);
-        assert_eq!(blocks(), 3, "one call for each full block");
-
-        // Automation reaches the plug-in as a position, whatever its range.
-        chain.set_param_norm(0, 7, 0.25);
-        assert_eq!(seen.moved.load(Ordering::Relaxed), 7250);
-        // A rebuilt chain plays the same plug-in.
-        let mut copy = chain.clone();
-        (0..EXTERNAL_BLOCK).for_each(|_| {
-            copy.process(1.0, 1.0);
-        });
-        assert_eq!(blocks(), 4);
-
-        // Bypassed, it passes the sound at once and adds no delay.
-        chain.fx[0].set([0.0; MAX_FX_PARAMS], true);
-        assert_eq!(chain.process(0.5, 0.25), (0.5, 0.25));
-        assert_eq!(chain.latency_samples(), 0);
-    }
-
-    #[test]
-    fn an_external_slot_without_a_plug_in_passes_the_sound() {
-        let mut fx = Fx::new(FxKind::External, [0.0; MAX_FX_PARAMS], false, 48_000.0);
-        assert_eq!(fx.process(0.5, -0.5), (0.5, -0.5));
-        assert_eq!(fx.latency_samples(), 0);
-        assert!(FxKind::External.params().is_empty());
-        assert!(!FxKind::ALL.contains(&FxKind::External));
-    }
-
-    #[test]
-    fn running_an_external_plug_in_does_not_allocate() {
-        struct Quiet;
-        impl ExternalFx for Quiet {
-            fn process(&mut self, _: &mut [f32], _: &mut [f32]) {}
-            fn set_param_norm(&mut self, _: usize, _: f32) {}
-            fn latency_samples(&self) -> usize {
-                0
-            }
-            fn reset(&mut self) {}
-            fn boxed_clone(&self) -> Box<dyn ExternalFx> {
-                Box::new(Quiet)
-            }
-        }
-        let mut chain = Chain::new(vec![Fx::external(Box::new(Quiet), false, 48_000.0)]);
-        assert_no_alloc::assert_no_alloc(|| {
-            for i in 0..EXTERNAL_BLOCK * 4 {
-                chain.process(i as f32, 0.0);
-                chain.set_param_norm(0, 0, 0.5);
-            }
-        });
     }
 }

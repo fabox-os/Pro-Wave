@@ -1,14 +1,16 @@
 //! The Audio FX plug-in menu (Logic: a slot's plug-in menu): "No Plug-in", the recently picked
-//! plug-ins, the categories as submenus, and a submenu for each hosted plug-in format.
+//! plug-ins, the categories as submenus, the LADSPA plug-ins, and a submenu for each hosted
+//! plug-in format.
 //!
 //! The categories are Logic's, in its order, so the menu reads the same as a Logic channel
 //! strip's. Categories with no effect yet are shown disabled rather than hidden, which keeps
-//! the list stable as effects are added. Installed third-party plug-ins (CLAP, VST3, Audio Units)
-//! follow in a submenu for each format, from the catalog in `crate::plugins`. Every plug-in is a
-//! submenu with one entry, "Stereo", as in Logic: the entry is what picks it.
+//! the list stable as effects are added. Installed third-party plug-ins (CLAP, VST3, Audio Units,
+//! LV2) follow in a submenu for each format, from the catalog in `crate::hosted_plugins`. Every
+//! plug-in is a submenu with one entry, "Stereo", as in Logic: the entry is what picks it.
+use crate::hosted_plugins::{Format, PluginInfo, Scan};
 use crate::i18n::tr;
+use crate::model::Insert;
 use crate::native_popup::Item;
-use crate::plugins::{Format, PluginInfo, Scan};
 use prowave_engine::FxKind;
 
 /// Logic's Audio FX categories, in the order of its menu.
@@ -36,8 +38,10 @@ pub const RECENT_MAX: usize = 5;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Pick {
     Effect(FxKind),
+    /// A LADSPA plug-in found on this computer.
+    Plugin(crate::plugins::PluginId),
     /// An installed CLAP, VST3 or Audio Unit plug-in.
-    Plugin(PluginInfo),
+    Hosted(crate::hosted_plugins::PluginInfo),
 }
 
 /// What the user chose in the menu: a plug-in, or none at all ("No Plug-in").
@@ -49,21 +53,27 @@ pub enum Choice {
 
 /// The formats of hosted plug-ins, in the order of the picker's submenus (Logic has one,
 /// "Audio Units").
-const FORMATS: [Format; 3] = [Format::AudioUnit, Format::Clap, Format::Vst3];
+const FORMATS: [Format; 4] = [Format::AudioUnit, Format::Clap, Format::Vst3, Format::Lv2];
 
 /// The category Logic files `kind` under.
 pub fn category(kind: FxKind) -> &'static str {
     match kind {
         FxKind::Amp => "Amps and Pedals",
         FxKind::Delay => "Delay",
-        FxKind::Overdrive => "Distortion",
-        FxKind::Compressor | FxKind::MultiComp | FxKind::Gate | FxKind::Limiter => "Dynamics",
-        FxKind::ChannelEq | FxKind::MultiEq => "EQ",
+        FxKind::Overdrive | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => "Distortion",
+        FxKind::Compressor
+        | FxKind::MultiComp
+        | FxKind::Gate
+        | FxKind::Limiter
+        | FxKind::FetComp
+        | FxKind::Transient
+        | FxKind::VortexPulse => "Dynamics",
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => "EQ",
         FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser => "Modulation",
+        FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => "Modulation",
         FxKind::Reverb => "Reverb",
-        // A hosted plug-in is listed under its format, not in a category.
-        FxKind::External => "Specialized",
+        FxKind::Plugin => "Specialized",
+        FxKind::Plumbline | FxKind::FreqShift => "Pitch",
     }
 }
 
@@ -76,28 +86,29 @@ pub fn remember(recent: &mut Vec<Pick>, pick: Pick) {
 }
 
 /// The name a pick shows in the menu.
-fn label(pick: &Pick) -> &str {
+fn label(pick: &Pick) -> String {
     match pick {
-        Pick::Effect(kind) => kind.name(),
-        Pick::Plugin(info) => &info.name,
+        Pick::Effect(kind) => kind.name().to_string(),
+        Pick::Plugin(id) => Insert::new_plugin(*id).name().to_string(),
+        Pick::Hosted(info) => info.name.clone(),
     }
 }
 
 /// The menu's lines, top to bottom as in Logic: "No Plug-in" (checked on an empty slot; on a
 /// `filled` one it empties the slot), the `recent` picks, the categories of Pro Wave's own
-/// effects, then the installed plug-ins by format and manufacturer. Every plug-in is a submenu
-/// with the one entry "Stereo", which is what picks it.
+/// effects, then the LADSPA plug-ins and the hosted plug-ins by format and manufacturer. Every
+/// plug-in is a submenu with the one entry "Stereo", which is what picks it.
 pub fn items(recent: &[Pick], filled: bool) -> Vec<Item<Choice>> {
     // The first time a menu opens, the installed plug-ins are listed in the background.
-    crate::plugins::scan(false);
-    let catalog = crate::plugins::catalog();
+    crate::hosted_plugins::scan(false);
+    let catalog = crate::hosted_plugins::catalog();
     let mut items = vec![
         Item::checked(tr("No Plug-in"), !filled, Choice::NoPlugin),
         Item::Separator,
     ];
     if !recent.is_empty() {
         items.push(Item::Label(tr("Recent").to_string()));
-        items.extend(recent.iter().map(|pick| leaf(label(pick), pick)));
+        items.extend(recent.iter().map(|pick| leaf(&label(pick), pick)));
         items.push(Item::Separator);
     }
     for name in CATEGORIES {
@@ -112,7 +123,8 @@ pub fn items(recent: &[Pick], filled: bool) -> Vec<Item<Choice>> {
         let enabled = !effects.is_empty();
         items.push(Item::sub(tr(name), effects).enabled(enabled));
     }
-    if matches!(crate::plugins::scan_status(), Scan::Running(..)) {
+    items.push(ladspa_menu());
+    if matches!(crate::hosted_plugins::scan_status(), Scan::Running(..)) {
         items.push(Item::Separator);
         items.push(Item::Label(tr("Scanning plug-ins…").to_string()));
     }
@@ -135,7 +147,7 @@ pub fn items(recent: &[Pick], filled: bool) -> Vec<Item<Choice>> {
                 };
                 let plugins = group
                     .iter()
-                    .map(|info| leaf(&info.name, &Pick::Plugin((*info).clone())))
+                    .map(|info| leaf(&info.name, &Pick::Hosted((*info).clone())))
                     .collect();
                 Item::sub(vendor, plugins)
             })
@@ -143,6 +155,29 @@ pub fn items(recent: &[Pick], filled: bool) -> Vec<Item<Choice>> {
         items.push(Item::sub(format_menu(format), vendors));
     }
     items
+}
+
+/// The "LADSPA Plug-ins" submenu: the effects the scan found, by name. The first time it is
+/// built it starts the scan, which runs in the background.
+fn ladspa_menu() -> Item<Choice> {
+    crate::plugins::ensure_scanned();
+    let catalog = crate::plugins::catalog();
+    let mut lines: Vec<Item<Choice>> = catalog
+        .effects()
+        .map(|info| {
+            let pick = Pick::Plugin(crate::plugins::intern(&info.plugin_ref()));
+            leaf(&info.name, &pick)
+        })
+        .collect();
+    if lines.is_empty() {
+        let note = if catalog.scanning || !catalog.scanned {
+            tr("Scanning for plug-ins…")
+        } else {
+            tr("No LADSPA plug-ins found")
+        };
+        lines.push(Item::Label(note.to_string()));
+    }
+    Item::sub(tr("LADSPA Plug-ins"), lines)
 }
 
 /// A plug-in's submenu with its one entry, "Stereo"; choosing that entry picks the plug-in.

@@ -1,7 +1,8 @@
 /* A tiny CLAP audio effect for the host's tests: a stereo gain with a parameter "Gain" (0..2,
  * default 1), a latency of 7 samples (reported, not applied) and a state of one double. Its
  * second parameter, "Crash", ends the process when it is moved past half, and its third,
- * "Hang", makes the audio thread stop for good: what a broken plug-in does while playing.
+ * "Hang", makes the audio thread stop for good: what a broken plug-in does while playing. Its
+ * fourth, "Probe", makes it write the transport it was given into its output (see p_process).
  * The structures are CLAP 1.2's, written out so the test needs no SDK. */
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,6 +36,17 @@ typedef struct in_events {
     uint32_t (*size)(const struct in_events *);
     const event_header_t *(*get)(const struct in_events *, uint32_t);
 } in_events_t;
+/* clap_event_transport (clap/events.h), as CLAP 1.2 has it. */
+typedef struct {
+    event_header_t header;
+    uint32_t flags;
+    int64_t song_pos_beats, song_pos_seconds;
+    double tempo, tempo_inc;
+    int64_t loop_start_beats, loop_end_beats, loop_start_seconds, loop_end_seconds;
+    int64_t bar_start;
+    int32_t bar_number;
+    uint16_t tsig_num, tsig_denom;
+} transport_t;
 typedef struct {
     float **data32;
     double **data64;
@@ -81,7 +93,7 @@ typedef struct {
 typedef struct ostream { void *ctx; int64_t (*write)(const struct ostream *, const void *, uint64_t); } ostream_t;
 typedef struct istream { void *ctx; int64_t (*read)(const struct istream *, void *, uint64_t); } istream_t;
 
-typedef struct { plugin_t plugin; double gain; } gain_t;
+typedef struct { plugin_t plugin; double gain; double probe; } gain_t;
 
 static const char *const FEATURES[] = {"audio-effect", "stereo", NULL};
 static const descriptor_t DESC = {
@@ -117,28 +129,48 @@ static int32_t p_process(const plugin_t *p, const process_t *process) {
         if (e->param_id == 42) g->gain = e->value;
         if (e->param_id == 43 && e->value > 0.5) abort();
         if (e->param_id == 44 && e->value > 0.5) for (;;) { volatile int stuck = 1; (void)stuck; }
+        if (e->param_id == 45) g->probe = e->value;
     }
     for (uint32_t c = 0; c < 2; c++)
         for (uint32_t i = 0; i < process->frames; i++)
             process->outputs[0].data32[c][i] = (float)(process->inputs[0].data32[c][i] * g->gain);
+    /* Probe: the first frames of the left channel say what transport the host sent. */
+    if (g->probe > 0.5 && process->frames >= 14) {
+        float *out = process->outputs[0].data32[0];
+        const transport_t *t = (const transport_t *)process->transport;
+        for (int i = 0; i < 14; i++) out[i] = -1.0f;
+        if (t != NULL && t->header.type == 9 && t->header.size == sizeof(transport_t)) {
+            const double k = 2147483648.0;
+            out[0] = (float)t->tempo;
+            out[1] = (float)((double)t->song_pos_beats / k);
+            out[2] = (float)((double)t->song_pos_seconds / k);
+            out[3] = (float)t->tsig_num;
+            out[4] = (float)t->tsig_denom;
+            out[5] = (float)t->bar_number;
+            out[6] = (float)((double)t->bar_start / k);
+            out[7] = (float)(t->flags & 0xff);
+            out[8] = (float)((double)t->loop_start_beats / k);
+            out[9] = (float)((double)t->loop_end_beats / k);
+        }
+    }
     return 1;
 }
 
-static uint32_t params_count(const plugin_t *p) { (void)p; return 3; }
+static uint32_t params_count(const plugin_t *p) { (void)p; return 4; }
 static bool params_info(const plugin_t *p, uint32_t index, param_info_t *info) {
     (void)p;
-    if (index > 2) return false;
+    if (index > 3) return false;
     memset(info, 0, sizeof *info);
     info->id = 42 + index;
-    strcpy(info->name, index == 0 ? "Gain" : index == 1 ? "Crash" : "Hang");
+    strcpy(info->name, index == 0 ? "Gain" : index == 1 ? "Crash" : index == 2 ? "Hang" : "Probe");
     info->min = 0.0;
     info->max = index == 0 ? 2.0 : 1.0;
     info->def = index == 0 ? 1.0 : 0.0;
     return true;
 }
 static bool params_value(const plugin_t *p, uint32_t id, double *value) {
-    if (id < 42 || id > 44) return false;
-    *value = id == 42 ? self(p)->gain : 0.0;
+    if (id < 42 || id > 45) return false;
+    *value = id == 42 ? self(p)->gain : id == 45 ? self(p)->probe : 0.0;
     return true;
 }
 static bool params_text(const plugin_t *p, uint32_t id, double value, char *out, uint32_t size) {

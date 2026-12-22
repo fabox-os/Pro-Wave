@@ -9,6 +9,7 @@ use crate::drag_feedback::{drag_feedback, pan_text, volume_text};
 use crate::i18n::{tr, trf};
 use crate::model::HeaderPart;
 use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{
     context_click, context_menu, menu_title, popup_button, stroke, todo_item, BLUE, BTN_BG, TEXT,
@@ -97,6 +98,9 @@ impl DragMode {
     }
 }
 
+/// The shortest region the Pencil draws, in bars (a 16th note of a 4/4 bar).
+const PENCIL_MIN_BARS: f32 = 1.0 / 16.0;
+
 /// A Normalize Region Gain scan running on its own thread: reading a long recording to find
 /// its loudest sample takes seconds, which would freeze the window if done on the UI thread.
 pub struct NormalizeJob {
@@ -113,11 +117,13 @@ pub struct NormalizeJob {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrackTool {
     Pointer,
+    /// Click or drag on an empty stretch of a MIDI track to draw an empty MIDI region.
     Pencil,
     Eraser,
     Text,
     Scissors,
     Glue,
+    /// Hold the button on a region to hear it alone, from where it was pressed (Spotlight).
     Solo,
     Mute,
     Zoom,
@@ -125,6 +131,7 @@ pub enum TrackTool {
     Fade,
     AutomationSelect,
     AutomationCurve,
+    /// Drag in the lanes to select a stretch of time on some tracks (Waterline).
     Marquee,
     Flex,
     Gain,
@@ -180,7 +187,14 @@ impl TrackTool {
     /// Whether the tool does something yet. A tool that does not is greyed out in the menu and
     /// cannot be picked, so the Tracks area never has a tool it cannot use.
     pub(crate) fn implemented(self) -> bool {
-        matches!(self, TrackTool::Pointer | TrackTool::Fade)
+        matches!(
+            self,
+            TrackTool::Pointer
+                | TrackTool::Pencil
+                | TrackTool::Solo
+                | TrackTool::Fade
+                | TrackTool::Marquee
+        )
     }
 }
 
@@ -202,10 +216,25 @@ pub struct TracksView {
     pub scroll_x: f32,
     pub scroll_y: f32,
     pub snap: Snap,
+    /// Snap to Grid, the division and Relative or Absolute Value (Mooring).
+    pub mooring: crate::mooring::Mooring,
     pub drag_mode: DragMode,
     pub tool: TrackTool,
+
+    /// The Marquee tool's range of time and tracks (Waterline).
+    pub marquee: crate::waterline::State,
+
+    /// The Solo tool is held down: whether the song was playing before the press (Spotlight).
+    spotlight_was: Option<bool>,
+
     /// A Fade tool drag in progress: `true` for a fade in, `false` for a fade out.
     fade_drag: Option<bool>,
+    /// A Fade tool drag that reshapes a fade (Control-Shift): Swell.
+    swell_drag: Option<crate::swell::Drag>,
+    /// The regions a Fade tool drag sets (Ebbtide): the one dragged, or every selected one.
+    fade_targets: Vec<(usize, usize)>,
+    /// A Pencil drag in progress: the (track, region) it is drawing.
+    pencil_drag: Option<(usize, usize)>,
     /// A Flex Time marker being dragged: (track, region, marker, the result's length in
     /// seconds when it was grabbed). The length stays fixed for the whole drag: scaling by a
     /// length that the drag itself changes would make the marker run away from the pointer.
@@ -233,7 +262,6 @@ pub struct TracksView {
     /// A drag of selected regions in progress: each one's (track, region, start in beats) when it
     /// began, so they all move by the same distance.
     group_drag: Vec<(usize, usize, f64)>,
-    cycle_anchor: Option<f64>,
     /// A swipe on a take row in progress: the comp as it was and where the swipe began.
     swipe: Option<(Vec<crate::model::CompSegment>, f32)>,
     /// Normalize Region Gain scans still running.
@@ -412,9 +440,18 @@ impl Default for TracksView {
             scroll_y: 0.0,
             lanes_w: 1000.0,
             snap: Snap::Smart,
+            mooring: crate::mooring::Mooring::default(),
             drag_mode: DragMode::NoOverlap,
             tool: TrackTool::Pointer,
+
+            marquee: crate::waterline::State::default(),
+
+            spotlight_was: None,
+
             fade_drag: None,
+            swell_drag: None,
+            fade_targets: Vec::new(),
+            pencil_drag: None,
             flex_drag: None,
             catch: true,
             show_tempo: false,
@@ -425,7 +462,6 @@ impl Default for TracksView {
             track_extra: Vec::new(),
             grab_beats: 0.0,
             group_drag: Vec::new(),
-            cycle_anchor: None,
             swipe: None,
             normalize_jobs: Vec::new(),
             shot_menu: None,
@@ -510,15 +546,6 @@ fn row_at(rows: &[(f32, f32)], y: f32) -> Option<usize> {
 
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("tracks_area", key))
-}
-
-/// Whether the snap goes to bar lines (which is not a fixed step once signatures change).
-fn snaps_to_bars(snap: Snap, beat_px: f32, beat_unit: f64) -> bool {
-    match snap {
-        Snap::Bar => true,
-        Snap::Smart => beat_px * (beat_unit as f32) < 12.0,
-        _ => false,
-    }
 }
 
 /// Fade tool steps per quarter note (1/16 notes, as the Inspector's fades).
@@ -954,7 +981,6 @@ fn draw_tool_icon(g: &Painter, rect: Rect, tool: TrackTool, c: Color32) {
         }
     }
 }
-
 fn draw_crosshair(g: &Painter, at: Pos2, c: Color32) {
     g.line_segment([at + vec2(-6.0, 0.0), at + vec2(6.0, 0.0)], stroke(c));
     g.line_segment([at + vec2(0.0, -6.0), at + vec2(0.0, 6.0)], stroke(c));
@@ -1311,6 +1337,35 @@ fn snap_menu(ui: &Ui, g: &Painter, v: &mut TracksView, rx: f32, cy: f32) -> f32 
                 ui.close();
             }
         }
+        ui.separator();
+        ui.checkbox(&mut v.mooring.on, tr("Snap to Grid"));
+        ui.menu_button(tr("Division"), |ui| {
+            for n in crate::mooring::DIVISIONS {
+                let label = crate::mooring::division_label(n);
+                if ui
+                    .selectable_label(v.mooring.division == n, label)
+                    .clicked()
+                {
+                    v.mooring.division = n;
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        if ui
+            .selectable_label(v.mooring.relative, tr("Snap Regions to Relative Value"))
+            .clicked()
+        {
+            v.mooring.relative = true;
+            ui.close();
+        }
+        if ui
+            .selectable_label(!v.mooring.relative, tr("Snap Regions to Absolute Value"))
+            .clicked()
+        {
+            v.mooring.relative = false;
+            ui.close();
+        }
     });
     let label = g.text(
         pos2(snap_r.left() - 6.0, cy),
@@ -1464,6 +1519,10 @@ enum CtxAction {
     ToggleTakeFolder(usize, usize),
     FlattenTakeFolder(usize, usize),
     Normalize(usize, usize),
+    /// Lookout: the region's spectrogram in a window.
+    ShowSpectrogram(usize, usize),
+    /// Inkwave: asks for a picture and paints it into a new audio track.
+    PaintImage,
     /// Smart Tempo: say the region's tempo (false) or make it the project's (true).
     DetectTempo(usize, usize, bool),
     /// Smart Tempo of every audio region together (multitrack).
@@ -1472,6 +1531,7 @@ enum CtxAction {
     FlexMode(usize, usize, prowave_engine::FlexMode),
     Flex(usize, usize, crate::flex_edit::Command),
     FlexRemove(usize, usize),
+    FlexKeepFormants(usize, usize),
     RepeatRegion,
     LocatorsByRegion,
     DeleteRegion,
@@ -1520,6 +1580,14 @@ fn new_track_items(ui: &mut Ui, picked: &mut Option<CtxAction>) {
     ] {
         pick(ui, label, "", CtxAction::NewTrack(kind), picked);
     }
+    ui.separator();
+    pick(
+        ui,
+        tr("Paint Image to Audio…"),
+        "",
+        CtxAction::PaintImage,
+        picked,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1529,6 +1597,7 @@ fn region_items(
     muted: bool,
     folder: Option<bool>,
     generated: bool,
+    keep_formants: Option<bool>,
     ti: usize,
     ri: usize,
     picked: &mut Option<CtxAction>,
@@ -1579,6 +1648,13 @@ fn region_items(
             tr("Normalize Region Gain"),
             "",
             CtxAction::Normalize(ti, ri),
+            picked,
+        );
+        pick(
+            ui,
+            tr("Show Spectrogram"),
+            "",
+            CtxAction::ShowSpectrogram(ti, ri),
             picked,
         );
         ui.menu_button(tr("Smart Tempo"), |ui| {
@@ -1667,6 +1743,16 @@ fn region_items(
                 CtxAction::Flex(ti, ri, crate::flex_edit::Command::MidiFromPitch),
                 picked,
             );
+            // Only a region with a Flex edit has pitch moves to keep the formants of.
+            if let Some(keep) = keep_formants {
+                ui.separator();
+                let label = if keep {
+                    tr("Let Formants Follow Pitch")
+                } else {
+                    tr("Keep Formants")
+                };
+                pick(ui, label, "", CtxAction::FlexKeepFormants(ti, ri), picked);
+            }
         });
         pick(
             ui,
@@ -1814,9 +1900,13 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
         CtxAction::ToggleReverse(t, r) => {
             if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
                 region.params.reverse = !region.params.reverse;
+                // The engine plays a clip's edits only after the song is rebuilt.
+                p.song_rev += 1;
             }
         }
         CtxAction::Normalize(t, r) => start_normalize(p, s, t, r),
+        CtxAction::ShowSpectrogram(t, r) => crate::lookout_ui::open(p, s, t, r),
+        CtxAction::PaintImage => s.inkwave.pick = true,
         CtxAction::DetectTempo(t, r, adapt) => crate::smart_tempo::start(p, s, t, r, adapt),
         CtxAction::AdaptTempoToAll => crate::smart_tempo::start_all(p, s),
         CtxAction::ToggleGrooveTrack(i) => {
@@ -1836,6 +1926,10 @@ fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) 
         }
         CtxAction::Flex(t, r, command) => crate::flex_edit::start(p, s, t, r, command),
         CtxAction::FlexRemove(t, r) => s.flex.remove_later(t, r),
+        CtxAction::FlexKeepFormants(t, r) => {
+            crate::flex_edit::toggle_keep_formants(p, t, r);
+            p.song_rev += 1;
+        }
         CtxAction::RepeatRegion => repeat_selected(p, v),
         CtxAction::LocatorsByRegion => set_locators_by_region(p, v),
         CtxAction::DeleteRegion => delete_selected(p, v),
@@ -1969,6 +2063,8 @@ pub(crate) fn delete_selected(p: &mut Project, v: &mut TracksView) {
     // Highest index first on each track, so the ones still to go keep their numbers.
     sel.sort_unstable();
     sel.reverse();
+    // In a Shuffle mode the others close up over the places that are left.
+    crate::undertow::close_deleted(p, &sel, v.drag_mode);
     for (t, r) in sel {
         if let Some(track) = p.tracks.get_mut(t) {
             if r < track.regions.len() {
@@ -2147,7 +2243,7 @@ fn draw_take_folder(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        track.color
+        region.params.color.unwrap_or(track.color)
     };
     let fill = if silenced {
         Color32::from_rgb(0x2e, 0x2e, 0x30)
@@ -2349,7 +2445,7 @@ fn draw_region(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        track.color
+        region.params.color.unwrap_or(track.color)
     };
     let body = if recording {
         // The region being recorded is red until the recording stops.
@@ -2439,9 +2535,12 @@ fn draw_region(
         body.lerp_to_gamma(Color32::WHITE, if selected { 0.75 } else { 0.6 })
     };
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
+    // A sung region (Aria) shows its notes, not the waveform of the voice made from them.
+    let sung = track.kind == TrackKind::Aria;
     if let Some((a, peaks)) = region
         .audio
         .as_ref()
+        .filter(|_| !sung)
         .and_then(|a| Some((a, a.peaks.get()?)))
     {
         let gain = 10f32.powf(region.params.gain_db / 20.0);
@@ -2456,7 +2555,7 @@ fn draw_region(
             region.params.reverse,
             ink,
         );
-    } else if region.audio.is_some() {
+    } else if region.audio.is_some() && !sung {
         g.line_segment(
             [
                 pos2(inner.left(), inner.center().y),
@@ -3243,7 +3342,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     }
 
     // Click on an empty lane: select that track, deselect regions.
-    let lane_resp = ui.interact(lanes, id("lanes"), Sense::click());
+    // Drags on empty lanes are for the Pencil; regions are drawn over the lanes and take their
+    // own drags.
+    let lane_resp = ui.interact(lanes, id("lanes"), Sense::click_and_drag());
     let mut picked: Option<CtxAction> = None;
     if lane_resp.clicked() || context_click(&lane_resp) {
         if let Some(pt) = lane_resp.interact_pointer_pos() {
@@ -3305,9 +3406,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     });
 
     // ---- regions
-    let step = snap_step(v.snap, beat_px, bpb, p.beat_unit_at(beat_of(lanes.left())));
+    // Command-G (Ctrl-G on Windows and Linux): Snap to Grid on or off.
+    if !ui.ctx().egui_wants_keyboard_input()
+        && ui.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::G,
+            ))
+        })
+    {
+        v.mooring.on = !v.mooring.on;
+    }
+    let unit = p.beat_unit_at(beat_of(lanes.left()));
+    let step = v.mooring.step(v.snap, beat_px, bpb, unit);
     // Snapping to bars follows the signature, so it goes to the nearest bar line.
-    let snap_bars = snaps_to_bars(v.snap, beat_px, p.beat_unit_at(beat_of(lanes.left())));
+    let snap_bars = v.mooring.snaps_to_bars(v.snap, beat_px, unit);
     let sig_owned = p.sigs().to_owned();
     let snap_pos = move |b: f64| -> f64 {
         if snap_bars {
@@ -3316,7 +3429,114 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             snap_to(b, step)
         }
     };
+    // Waterline, the Marquee tool: a drag in the lanes selects a stretch of time on some tracks.
+    if v.tool == TrackTool::Marquee {
+        let (pressed, down, shift) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.modifiers.shift,
+            )
+        });
+        let pos = ui.input(|i| i.pointer.interact_pos());
+        let corner = |pt: egui::Pos2| {
+            row_at(&rows, pt.y - lanes.top() + scroll_y).map(|row| (snap_pos(beat_of(pt.x)), row))
+        };
+        if let (true, Some(pt)) = (pressed, pos.filter(|pt| lanes.contains(*pt))) {
+            if let Some(at) = corner(pt) {
+                v.marquee.begin(at, shift);
+            }
+        } else if let (true, Some(pt)) = (down && v.marquee.anchor.is_some(), pos) {
+            if let Some(at) = corner(pt) {
+                v.marquee.drag(at);
+            }
+        }
+        if !down && v.marquee.anchor.is_some() {
+            v.marquee.end();
+        }
+    }
+    // The marquee, drawn over the regions.
+    if let Some(r) = v.marquee.active() {
+        if let (Some(&(top, _)), Some(&(last_top, last_h))) = (
+            rows.get(r.first),
+            rows.get(r.last.min(rows.len().saturating_sub(1))),
+        ) {
+            let box_ = Rect::from_min_max(
+                pos2(x_of(r.start), lanes.top() + top - scroll_y),
+                pos2(x_of(r.end), lanes.top() + last_top + last_h - scroll_y),
+            );
+            let over = Painter::new(
+                ui.ctx().clone(),
+                egui::LayerId::new(egui::Order::Foreground, id("marquee")),
+                lanes,
+            );
+            over.rect_filled(
+                box_,
+                0.0,
+                Color32::from_rgba_unmultiplied(110, 170, 255, 40),
+            );
+            over.rect_stroke(
+                box_,
+                0.0,
+                Stroke::new(1.5, Color32::from_rgb(110, 170, 255)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     let mut moved = false;
+    // Pencil tool (Logic: draw a MIDI region): a click on an empty stretch of a MIDI track
+    // makes a region one bar long; a drag sets its length, both snapped as the grid is.
+    if v.tool == TrackTool::Pencil {
+        let pencil_row = |pt: egui::Pos2| {
+            row_at(&rows, pt.y - lanes.top() + scroll_y)
+                .filter(|row| p.tracks[*row].kind.has_regions())
+                .filter(|row| p.tracks[*row].kind != TrackKind::Audio)
+        };
+        if lane_resp.drag_started() || lane_resp.clicked() {
+            if let Some(pt) = lane_resp.interact_pointer_pos() {
+                if let Some(row) = pencil_row(pt) {
+                    let at = snap_pos(beat_of(pt.x).max(0.0));
+                    let start_bar = p.beats_to_bar(at) as f32 + 1.0;
+                    let bar_len = if lane_resp.clicked() {
+                        1.0
+                    } else {
+                        PENCIL_MIN_BARS
+                    };
+                    if let Some(ri) = p.add_midi_region(row, start_bar, bar_len) {
+                        p.selected_track = row;
+                        v.selected = Some((row, ri));
+                        if lane_resp.drag_started() {
+                            v.pencil_drag = Some((row, ri));
+                        } else {
+                            moved = true;
+                        }
+                    }
+                }
+            }
+        }
+        if let (Some((row, ri)), true, Some(pt)) = (
+            v.pencil_drag,
+            lane_resp.dragged(),
+            lane_resp.interact_pointer_pos(),
+        ) {
+            let start = p.region_start_beats(&p.tracks[row].regions[ri]);
+            let end = snap_pos(beat_of(pt.x).max(0.0));
+            let len = (p.beats_to_bar(end) - p.beats_to_bar(start)) as f32;
+            p.tracks[row].regions[ri].len_bars = len.max(PENCIL_MIN_BARS);
+            moved = true;
+        }
+        if lane_resp.drag_stopped() {
+            v.pencil_drag = None;
+            moved = true;
+        }
+    }
+    // The Solo tool lets go: the song is heard whole again.
+    if let Some(was) = v.spotlight_was {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            v.spotlight_was = None;
+            crate::spotlight::end(p, was);
+        }
+    }
     for (ti, &(top, row_h)) in rows.iter().enumerate() {
         if row_h <= 0.0 {
             continue;
@@ -3338,6 +3558,41 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 continue;
             }
             let resp = ui.interact(rr, id(("region", ti, ri)), Sense::click_and_drag());
+
+            // Eddy: the loop's repeats, and the handle that drags them out of the region's right
+            // edge (its upper half). The song changes when the drag ends.
+            crate::eddy::draw_repeats(&g, p, (ti, ri), full, &x_of);
+            if crate::eddy::handle(
+                ui,
+                p,
+                (ti, ri),
+                full,
+                lanes,
+                id(("region_loop", ti, ri)),
+                &x_of,
+                &beat_of,
+                &snap_pos,
+            ) {
+                moved = true;
+            }
+            // The Marquee tool works on time, not on regions: they are not clicked or dragged.
+            if v.tool == TrackTool::Marquee {
+                continue;
+            }
+            // The Solo tool: pressing on a region plays it alone from there until let go. It
+            // selects and moves nothing.
+            if v.tool == TrackTool::Solo {
+                let pressed = ui.input(|i| i.pointer.primary_pressed());
+                if let (true, true, Some(pt), None) = (
+                    pressed,
+                    resp.hovered(),
+                    ui.input(|i| i.pointer.hover_pos()),
+                    v.spotlight_was,
+                ) {
+                    v.spotlight_was = crate::spotlight::begin(p, (ti, ri), beat_of(pt.x));
+                }
+                continue;
+            }
             // Shift or Command click adds to the selection (or takes the region out of it). A
             // plain click or drag on a region that is selected keeps the whole selection.
             if resp.clicked() && ui.input(|i| i.modifiers.shift || i.modifiers.command) {
@@ -3384,7 +3639,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             };
             if let (Some((marker, secs)), true) = (flex_hit, resp.drag_started()) {
                 v.flex_drag = Some((ti, ri, marker, secs));
-                s.flex.dragging = true;
+                s.flex.marker_dragging = true;
             }
             let flex_own = v
                 .flex_drag
@@ -3405,30 +3660,52 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 }
                 if resp.drag_stopped() {
                     v.flex_drag = None;
-                    s.flex.dragging = false;
+                    s.flex.marker_dragging = false;
                     moved = true;
                 }
             } else if fade_tool {
                 // The Fade tool: the left half of the region gets a fade in, the right half a
                 // fade out, as long as the pointer is dragged (in 1/16 notes, as the Inspector).
+                let (alt, reshape) =
+                    ui.input(|i| (i.modifiers.alt, i.modifiers.ctrl && i.modifiers.shift));
+                // Option-click removes the fade (or the crossfade) under the pointer.
+                if resp.clicked() && alt {
+                    if let Some(pt) = resp.interact_pointer_pos() {
+                        if crate::ebbtide::remove_at(p, (ti, ri), beat_of(pt.x)) {
+                            moved = true;
+                        }
+                    }
+                }
                 if resp.drag_started() {
                     if let Some(pt) = resp.interact_pointer_pos() {
-                        v.fade_drag = Some(beat_of(pt.x) < start_beat + len_beats / 2.0);
+                        let at = beat_of(pt.x);
+                        let targets = crate::ebbtide::targets(p, &v.selection(), (ti, ri));
+                        if reshape && crate::swell::fade_at(p, (ti, ri), at).is_some() {
+                            // Control-Shift on a fade: its shape follows the pointer up and down.
+                            v.swell_drag = crate::swell::begin(p, targets, (ti, ri), pt.y);
+                        } else if !alt {
+                            v.fade_drag = Some(at < start_beat + len_beats / 2.0);
+                            v.fade_targets = targets;
+                        }
                     }
+                }
+                if let (true, Some(sw), Some(pt)) = (
+                    resp.dragged(),
+                    v.swell_drag.as_ref(),
+                    resp.interact_pointer_pos(),
+                ) {
+                    crate::swell::drag_to(p, sw, pt.y);
                 }
                 if let (true, Some(fade_in), Some(pt)) =
                     (resp.dragged(), v.fade_drag, resp.interact_pointer_pos())
                 {
                     let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                    let params = &mut p.tracks[ti].regions[ri].params;
-                    if fade_in {
-                        params.fade_in = beats;
-                    } else {
-                        params.fade_out = beats;
-                    }
+                    crate::ebbtide::set_fade(p, &v.fade_targets, fade_in, beats);
                 }
                 if resp.drag_stopped() {
                     v.fade_drag = None;
+                    v.swell_drag = None;
+                    v.fade_targets.clear();
                     moved = true;
                 }
             } else {
@@ -3453,12 +3730,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 }
                 if resp.dragged() {
                     if let Some(pt) = resp.interact_pointer_pos() {
-                        let nb = snap_pos((beat_of(pt.x) - v.grab_beats).max(0.0));
                         let grabbed = v
                             .group_drag
                             .iter()
                             .find(|g| (g.0, g.1) == (ti, ri))
                             .map_or(start_beat, |g| g.2);
+                        let nb = v.mooring.region_start(
+                            (beat_of(pt.x) - v.grab_beats).max(0.0),
+                            grabbed,
+                            &snap_pos,
+                        );
                         let delta = nb - grabbed;
                         let moves: Vec<(usize, usize, f32)> = v
                             .group_drag
@@ -3476,7 +3757,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                 }
                 if resp.drag_stopped() {
-                    v.group_drag.clear();
+                    // No Overlap and Shuffle L and R: the other regions of the track follow.
+                    let group = std::mem::take(&mut v.group_drag);
+                    crate::undertow::after_drop(p, &group, v.drag_mode);
                     moved = true;
                     // Dropped on another audio region: X-Fade crossfades them, the other
                     // modes leave them overlapping.
@@ -3491,6 +3774,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             );
             let folder_open = p.tracks[ti].regions[ri].folder.as_ref().map(|f| f.open);
             let generated = p.tracks[ti].regions[ri].generated.is_some();
+            let keep_formants = p.tracks[ti].regions[ri]
+                .audio
+                .as_ref()
+                .and_then(|a| a.flex.as_ref())
+                .map(|f| f.keep_formants);
             let shown = v.shot_menu == Some((ti, Some(ri)));
             crate::widgets::context_menu_shown(&resp, shown, |ui| {
                 region_items(
@@ -3499,6 +3787,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     muted,
                     folder_open,
                     generated,
+                    keep_formants,
                     ti,
                     ri,
                     &mut picked,
@@ -3877,14 +4166,19 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         );
         gr.rect_filled(band, 2.0, CYCLE);
     }
-    let label_every = [1i64, 2, 4, 8, 16, 32]
-        .into_iter()
-        .find(|n| *n as f32 * v.bar_w >= 34.0)
-        .unwrap_or(64);
-    for bar in &bars {
-        let b = bar.bar0 as i64;
-        let x = x_of(bar.start);
-        let beat = bar.start;
+    // Bar numbers thin out when zoomed out; beats, then divisions, get lines and numbers when
+    // zoomed in (see `ruler_marks`).
+    let measure = |text: &str, size: f32| {
+        gr.layout_no_wrap(text.to_owned(), FontId::proportional(size), TEXT)
+            .size()
+            .x
+    };
+    for mark in ruler_marks(&bars, beat_px, &measure) {
+        let x = x_of(mark.beat);
+        if x < ruler.left() - 1.0 || x > ruler.right() + 1.0 {
+            continue;
+        }
+        let beat = mark.beat;
         let in_cycle = p.cycle && beat >= p.cycle_start && beat < p.cycle_end;
         let in_selection = selection.is_some_and(|(s0, s1)| beat >= s0 && beat < s1);
         let col = if in_cycle {
@@ -3894,59 +4188,33 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         } else {
             TEXT
         };
-        if b % label_every == 0 {
-            gr.line_segment(
-                [pos2(x, ruler.top() + 4.0), pos2(x, ruler.bottom())],
-                Stroke::new(1.0, col.gamma_multiply(0.7)),
-            );
+        // (top of the line, line strength, font size, number strength)
+        let (top, line, font, text) = match (mark.level, mark.label.is_some()) {
+            (MarkLevel::Bar, true) => (ruler.top() + 4.0, 0.7, BAR_FONT, 1.0),
+            (MarkLevel::Bar, false) => (ruler.bottom() - 7.0, 0.6, BAR_FONT, 1.0),
+            (MarkLevel::Beat, true) => (ruler.bottom() - 9.0, 0.5, BEAT_FONT, 0.75),
+            (MarkLevel::Beat, false) => (ruler.bottom() - 4.0, 0.45, BEAT_FONT, 0.75),
+            (MarkLevel::Division, true) => (ruler.bottom() - 6.0, 0.4, DIVISION_FONT, 0.55),
+            (MarkLevel::Division, false) => (ruler.bottom() - 2.5, 0.35, DIVISION_FONT, 0.55),
+        };
+        gr.line_segment(
+            [pos2(x, top), pos2(x, ruler.bottom())],
+            Stroke::new(1.0, col.gamma_multiply(line)),
+        );
+        if let Some(label) = mark.label {
             gr.text(
-                pos2(x + 3.0, ruler.top() + 4.0),
+                pos2(x + 3.0, ruler.top() + 4.0 + (BAR_FONT - font) * 0.5),
                 Align2::LEFT_TOP,
-                (b + 1).to_string(),
-                FontId::proportional(11.5),
-                col,
+                label,
+                FontId::proportional(font),
+                col.gamma_multiply(text),
             );
-        } else {
-            gr.line_segment(
-                [pos2(x, ruler.bottom() - 7.0), pos2(x, ruler.bottom())],
-                Stroke::new(1.0, col.gamma_multiply(0.6)),
-            );
-        }
-        if beat_px * bar.unit as f32 >= 10.0 {
-            for k in 1..bar.num {
-                let xb = x_of(bar.start + k as f64 * bar.unit);
-                gr.line_segment(
-                    [pos2(xb, ruler.bottom() - 4.0), pos2(xb, ruler.bottom())],
-                    Stroke::new(1.0, col.gamma_multiply(0.45)),
-                );
-            }
         }
     }
-    // Upper half: click toggles cycle, drag sets it (snapped to bars). Lower half: locate.
+    // Upper half: the cycle area (Whirlpool). Lower half: locate.
     let upper = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.center().y));
     let lower = Rect::from_min_max(pos2(ruler.left(), ruler.center().y), ruler.max);
-    let up = ui.interact(upper, id("ruler_cycle"), Sense::click_and_drag());
-    if up.drag_started() {
-        v.cycle_anchor = up
-            .interact_pointer_pos()
-            .map(|pt| p.sigs().nearest_bar_line(beat_of(pt.x)));
-    }
-    if let (Some(anchor), true, Some(pt)) =
-        (v.cycle_anchor, up.dragged(), up.interact_pointer_pos())
-    {
-        let other = p.sigs().nearest_bar_line(beat_of(pt.x));
-        if (other - anchor).abs() >= p.bar_len_at(anchor.min(other)) - 1e-9 {
-            p.cycle_start = anchor.min(other);
-            p.cycle_end = anchor.max(other);
-            p.cycle = true;
-        }
-    }
-    if up.drag_stopped() {
-        v.cycle_anchor = None;
-    }
-    if up.clicked() {
-        p.cycle = !p.cycle;
-    }
+    crate::whirlpool::interact(ui, p, upper, &x_of, &beat_of, &snap_pos);
     let low = ui.interact(lower, id("ruler_locate"), Sense::click_and_drag());
     if let Some(pt) = low.interact_pointer_pos() {
         if low.clicked() || low.dragged() {
@@ -4222,6 +4490,139 @@ mod row_tests {
         assert_eq!(s.status, None);
     }
 
+    /// Runs one frame of the Tracks area with `events` and returns nothing: the project and
+    /// the UI state are changed in place, as the app does each frame.
+    fn run_tracks_frame(
+        ctx: &egui::Context,
+        p: &mut Project,
+        s: &mut UiState,
+        meters: &crate::mixer::Meters,
+        events: Vec<egui::Event>,
+    ) {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| show(ui, p, s, meters));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_pencil_draws_a_midi_region_by_click_and_drag_in_the_tracks_area() {
+        use egui::{Event, PointerButton};
+        let mut p = Project::empty();
+        p.tracks.clear();
+        let ti = p.add_track(TrackKind::Instrument);
+        let mut s = UiState::new();
+        s.tracks.tool = TrackTool::Pencil;
+        let meters = crate::mixer::Meters::default();
+        let ctx = egui::Context::default();
+        // The first track's lane: its top is the top of the lanes (56 points down), and a bar is
+        // 62 points wide from the lanes' left edge (340 points).
+        let lane_y = 76.0;
+        let bar_x = |bar: f32| 340.0 + bar * 62.0 + 4.0;
+        let press = |pos: Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![]);
+
+        // A click on empty lane space: one bar long, from where the pointer is.
+        let click = pos2(bar_x(2.0), lane_y);
+        run_tracks_frame(
+            &ctx,
+            &mut p,
+            &mut s,
+            &meters,
+            vec![Event::PointerMoved(click)],
+        );
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![press(click, true)]);
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![press(click, false)]);
+        let regions = &p.tracks[ti].regions;
+        assert_eq!(regions.len(), 1, "a click adds one region");
+        assert_eq!(regions[0].len_bars, 1.0, "a click makes a one-bar region");
+        assert!(
+            regions[0].notes.is_empty(),
+            "the region is empty, ready to draw in"
+        );
+        let clicked_start = regions[0].start_bar;
+        assert!(
+            (clicked_start - 3.0).abs() < 0.5,
+            "starts where clicked: {clicked_start}"
+        );
+
+        // A drag across empty lane space further along: the region grows with the pointer.
+        let (from, to) = (pos2(bar_x(6.0), lane_y), pos2(bar_x(9.0), lane_y));
+        run_tracks_frame(
+            &ctx,
+            &mut p,
+            &mut s,
+            &meters,
+            vec![Event::PointerMoved(from)],
+        );
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![press(from, true)]);
+        run_tracks_frame(
+            &ctx,
+            &mut p,
+            &mut s,
+            &meters,
+            vec![Event::PointerMoved(pos2(from.x + 10.0, lane_y))],
+        );
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![Event::PointerMoved(to)]);
+        run_tracks_frame(&ctx, &mut p, &mut s, &meters, vec![press(to, false)]);
+        let regions = &p.tracks[ti].regions;
+        assert_eq!(regions.len(), 2, "the drag adds a second region");
+        let dragged = &regions[1];
+        assert!(
+            dragged.len_bars > 2.0,
+            "the drag sets the length: {}",
+            dragged.len_bars
+        );
+        assert!(
+            dragged.start_bar > regions[0].start_bar,
+            "the drag starts later"
+        );
+        assert!(s.tracks.pencil_drag.is_none(), "the drag is finished");
+    }
+
+    #[test]
+    fn the_tool_menu_lists_the_tools_in_logics_order() {
+        assert_eq!(TrackTool::MENU[0].name(), "Pointer Tool");
+        assert_eq!(TrackTool::MENU[1], TrackTool::Pencil);
+        assert_eq!(TrackTool::MENU[9], TrackTool::Fade);
+        assert_eq!(TrackTool::MENU[12], TrackTool::Marquee);
+    }
+
+    #[test]
+    fn reverse_region_tells_the_engine_to_rebuild_the_song() {
+        let (mut p, _dir) = project_with_wav(0.5);
+        let mut s = UiState::new();
+        let (ti, ri) = p
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.regions
+                    .iter()
+                    .position(|r| r.audio.is_some())
+                    .map(|ri| (ti, ri))
+            })
+            .expect("the imported audio region");
+        let rev = p.song_rev;
+        apply_ctx(CtxAction::ToggleReverse(ti, ri), &mut p, &mut s, 1000.0);
+        assert!(p.tracks[ti].regions[ri].params.reverse);
+        assert_ne!(p.song_rev, rev, "the engine must hear the reversed clip");
+        apply_ctx(CtxAction::ToggleReverse(ti, ri), &mut p, &mut s, 1000.0);
+        assert!(
+            !p.tracks[ti].regions[ri].params.reverse,
+            "a second pick turns it off"
+        );
+    }
+
     #[test]
     fn the_fade_tool_measures_from_the_edge_in_sixteenths() {
         // A region from beat 8, 4 beats long.
@@ -4373,6 +4774,7 @@ mod flex_marker_tests {
             }),
             params: RegionParams::default(),
             generated: None,
+            aria: None,
         });
         p.tracks.push(track);
         p
@@ -4625,12 +5027,21 @@ mod tool_menu_tests {
     }
 
     #[test]
-    fn only_the_pointer_and_the_fade_tool_work_yet() {
+    fn the_tools_that_work_can_be_picked_and_the_rest_are_greyed_out() {
         let working: Vec<TrackTool> = TrackTool::MENU
             .into_iter()
             .filter(|t| t.implemented())
             .collect();
-        assert_eq!(working, [TrackTool::Pointer, TrackTool::Fade]);
+        assert_eq!(
+            working,
+            [
+                TrackTool::Pointer,
+                TrackTool::Pencil,
+                TrackTool::Solo,
+                TrackTool::Fade,
+                TrackTool::Marquee
+            ]
+        );
     }
 
     /// The Tracks area drawn for one frame with `events`.
@@ -4684,12 +5095,12 @@ mod tool_menu_tests {
         let (mut p, mut s) = (Project::empty(), UiState::new());
         let mut h = Harness::new(1200.0, 600.0);
         open_tool_menu(&mut h, &mut p, &mut s);
-        click_widget(&mut h, &mut p, &mut s, id(("tool_row", "Pencil Tool")));
+        click_widget(&mut h, &mut p, &mut s, id(("tool_row", "Eraser Tool")));
         run(&mut h, &mut p, &mut s, vec![]);
         assert_eq!(
             s.tracks.tool,
             TrackTool::Pointer,
-            "the Pencil does nothing yet"
+            "the Eraser does nothing yet"
         );
     }
 

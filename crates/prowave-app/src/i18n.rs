@@ -22,6 +22,7 @@ pub enum Lang {
     Fr,
     De,
     Es,
+    It,
     PtPt,
     PtBr,
     Fil,
@@ -36,13 +37,14 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub const ALL: [Lang; 17] = [
+    pub const ALL: [Lang; 18] = [
         Lang::En,
         Lang::ZhHans,
         Lang::Ja,
         Lang::Fr,
         Lang::De,
         Lang::Es,
+        Lang::It,
         Lang::PtPt,
         Lang::PtBr,
         Lang::Fil,
@@ -65,6 +67,7 @@ impl Lang {
             Lang::Fr => "fr",
             Lang::De => "de",
             Lang::Es => "es",
+            Lang::It => "it",
             Lang::PtPt => "pt-PT",
             Lang::PtBr => "pt-BR",
             Lang::Fil => "fil",
@@ -88,6 +91,7 @@ impl Lang {
             Lang::Fr => "Français",
             Lang::De => "Deutsch",
             Lang::Es => "Español",
+            Lang::It => "Italiano",
             Lang::PtPt => "Português (Portugal)",
             Lang::PtBr => "Português (Brasil)",
             Lang::Fil => "Filipino",
@@ -115,6 +119,7 @@ impl Lang {
             Lang::Fr => include_str!("../locales/fr.txt"),
             Lang::De => include_str!("../locales/de.txt"),
             Lang::Es => include_str!("../locales/es.txt"),
+            Lang::It => include_str!("../locales/it.txt"),
             Lang::PtPt => include_str!("../locales/pt-PT.txt"),
             Lang::PtBr => include_str!("../locales/pt-BR.txt"),
             Lang::Fil => include_str!("../locales/fil.txt"),
@@ -147,8 +152,8 @@ fn parse(src: &'static str) -> HashMap<&'static str, &'static str> {
 }
 
 fn table(lang: Lang) -> Option<&'static HashMap<&'static str, &'static str>> {
-    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 17] =
-        [const { OnceLock::new() }; 17];
+    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 18] =
+        [const { OnceLock::new() }; 18];
     let i = Lang::ALL.iter().position(|l| *l == lang)?;
     let src = lang.source()?;
     Some(TABLES[i].get_or_init(|| parse(src)))
@@ -331,7 +336,7 @@ pub(crate) mod tests {
     }
 
     /// Texts that are the same in every language and need no translation line.
-    const UNTRANSLATED: [&str; 3] = ["MIDI", "EQ", "Pro Wave"];
+    const UNTRANSLATED: [&str; 5] = ["MIDI", "EQ", "Pro Wave", "Lantern", "MTC"];
 
     /// The Rust string literal starting at `s` (just after its opening quote), unescaped.
     fn literal(s: &str) -> Option<String> {
@@ -408,8 +413,17 @@ pub(crate) mod tests {
         for t in crate::tracks_area::TrackTool::MENU {
             add(t.name());
         }
+        for (_, t, _, _) in crate::inspector::SAMPLER_ROWS {
+            add(t);
+        }
+        for (_, t, _, _) in crate::inspector::PIANO_ROWS {
+            add(t);
+        }
         for t in crate::tooltips::all_texts() {
             add(t);
+        }
+        for kind in prowave_engine::drum_machine::PadKind::ALL {
+            add(kind.name());
         }
         for (t, _) in crate::inspector::QUANTIZE {
             add(t);
@@ -424,6 +438,9 @@ pub(crate) mod tests {
             add(t);
         }
         for t in crate::mixer::FILTERS {
+            add(t);
+        }
+        for t in prowave_engine::tideswing::SHAPES {
             add(t);
         }
         for c in crate::library::CATEGORIES {

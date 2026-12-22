@@ -1,6 +1,6 @@
 //! The compiled C fixture: a CLAP gain with one parameter, a latency and a state.
 
-use prowave_plugin_host::{load, scan_file, Format, PluginInfo};
+use prowave_plugin_host::{load, scan_file, Format, PluginInfo, SongPosition};
 use std::path::Path;
 
 /// The fixture's entry in a scan, or `None` when the build had no C compiler (CI Windows).
@@ -21,7 +21,7 @@ fn scans_loads_and_processes() {
     assert_eq!(info.vendor, "Pro Wave");
 
     let instance = load(&info, 48_000.0, 64).expect("load");
-    assert_eq!(instance.params().len(), 3);
+    assert_eq!(instance.params().len(), 4);
     assert_eq!(instance.params()[0].name, "Gain");
     assert_eq!(instance.params()[0].default, 0.5);
     assert_eq!(instance.param(0), 0.5);
@@ -85,4 +85,113 @@ fn bad_input_is_an_error_not_a_crash() {
     info.format = Format::Vst3;
     info.id = "not hexadecimal".into();
     assert!(load(&info, 48_000.0, 64).is_err());
+}
+
+/// The numbers the fixture writes into the left channel when its "Probe" parameter is on: the
+/// transport event it was given with the block (see `fixture.c`).
+struct Probe {
+    tempo: f32,
+    beats: f32,
+    seconds: f32,
+    sig: (f32, f32),
+    bar: f32,
+    bar_start: f32,
+    flags: u32,
+    cycle: (f32, f32),
+}
+
+fn probe(left: &[f32]) -> Probe {
+    Probe {
+        tempo: left[0],
+        beats: left[1],
+        seconds: left[2],
+        sig: (left[3], left[4]),
+        bar: left[5],
+        bar_start: left[6],
+        flags: left[7] as u32,
+        cycle: (left[8], left[9]),
+    }
+}
+
+/// `CLAP_TRANSPORT_*`: tempo, beats, seconds, signature, playing, recording, loop.
+const HAS_ALL: u32 = 1 | 2 | 4 | 8;
+const PLAYING: u32 = 16;
+const RECORDING: u32 = 32;
+const LOOPING: u32 = 64;
+
+#[test]
+fn the_plug_in_is_told_where_the_song_is() {
+    let Some(info) = fixture() else {
+        return;
+    };
+    let instance = load(&info, 48_000.0, 64).expect("load");
+    assert_eq!(instance.params()[3].name, "Probe");
+    instance.set_param(3, 1.0);
+    let mut processor = instance.processor();
+    let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+
+    // Before it is told anything the song is stopped at the start, at 120 in 4/4.
+    processor.process(&mut left, &mut right);
+    let p = probe(&left);
+    assert_eq!(
+        (p.tempo, p.beats, p.seconds, p.sig),
+        (120.0, 0.0, 0.0, (4.0, 4.0))
+    );
+    assert_eq!(p.flags, HAS_ALL, "stopped");
+
+    // A song playing in a loop, in 7/8, at 90.
+    processor.set_position(&SongPosition {
+        playing: true,
+        recording: true,
+        beat: 37.25,
+        seconds: 24.833_333,
+        tempo: 90.0,
+        sig_num: 7,
+        sig_den: 8,
+        bar_start: 35.0,
+        bar_number: 10,
+        cycle: Some((32.0, 48.0)),
+    });
+    processor.process(&mut left, &mut right);
+    let p = probe(&left);
+    assert_eq!((p.tempo, p.beats, p.sig), (90.0, 37.25, (7.0, 8.0)));
+    assert!((p.seconds - 24.833_333).abs() < 1e-3, "{}", p.seconds);
+    assert_eq!((p.bar, p.bar_start, p.cycle), (10.0, 35.0, (32.0, 48.0)));
+    assert_eq!(p.flags, HAS_ALL | PLAYING | RECORDING | LOOPING);
+
+    // The next block is told again: a new position replaces the last one.
+    processor.set_position(&SongPosition {
+        playing: false,
+        beat: 2.0,
+        seconds: 1.0,
+        ..SongPosition::default()
+    });
+    processor.process(&mut left, &mut right);
+    let p = probe(&left);
+    assert_eq!((p.beats, p.flags), (2.0, HAS_ALL));
+}
+
+#[test]
+fn nonsense_positions_reach_the_plug_in_made_sensible() {
+    let Some(info) = fixture() else {
+        return;
+    };
+    let instance = load(&info, 48_000.0, 64).expect("load");
+    instance.set_param(3, 1.0);
+    let mut processor = instance.processor();
+    processor.set_position(&SongPosition {
+        beat: f64::NAN,
+        seconds: f64::INFINITY,
+        tempo: -5.0,
+        sig_num: 0,
+        sig_den: 0,
+        cycle: Some((f64::NAN, 4.0)),
+        ..SongPosition::default()
+    });
+    let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+    processor.process(&mut left, &mut right);
+    let p = probe(&left);
+    assert!(p.beats.is_finite() && p.seconds.is_finite());
+    assert_eq!((p.tempo, p.sig), (1.0, (1.0, 4.0)));
+    assert_eq!(p.flags & LOOPING, 0, "a loop that is not one is left out");
 }

@@ -121,17 +121,17 @@ where
     }
 }
 
-struct Opened {
-    client: IAudioClient3,
-    render: IAudioRenderClient,
-    event: HANDLE,
-    buffer_frames: u32,
-    period_frames: u32,
-    channels: usize,
-    sample_rate: u32,
+pub(crate) struct Opened {
+    pub(crate) client: IAudioClient3,
+    pub(crate) render: IAudioRenderClient,
+    pub(crate) event: HANDLE,
+    pub(crate) buffer_frames: u32,
+    pub(crate) period_frames: u32,
+    pub(crate) channels: usize,
+    pub(crate) sample_rate: u32,
 }
 
-fn is_float32(format: &WAVEFORMATEX) -> bool {
+pub(crate) fn is_float32(format: &WAVEFORMATEX) -> bool {
     // The struct is packed: copy the fields out before using them.
     let (tag, bits) = ({ format.wFormatTag } as u32, { format.wBitsPerSample });
     if bits != 32 {
@@ -162,7 +162,7 @@ fn pick_period(wanted: Option<u32>, step: u32, min: u32, max: u32) -> u32 {
     n.clamp(min, max.max(min))
 }
 
-fn open(buffer_frames: Option<u32>) -> Result<Opened, String> {
+pub(crate) fn open(buffer_frames: Option<u32>) -> Result<Opened, String> {
     // SAFETY: plain COM calls on interfaces created here; every pointer comes from WASAPI.
     unsafe {
         let enumerator: IMMDeviceEnumerator =

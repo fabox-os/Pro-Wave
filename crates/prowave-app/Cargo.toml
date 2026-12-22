@@ -1,6 +1,6 @@
 [package]
 name = "prowave-app"
-version = "0.2.2"
+version = "0.3.3"
 edition = "2021"
 description = "Pro Wave desktop app (egui) - clean-room DAW UI inspired by Logic Pro"
 license = "GPL-3.0-or-later"
@@ -41,12 +41,22 @@ winit = { version = "0.30.13", default-features = false, features = [
 ] }
 egui = "0.37"
 human-panic = "2.0.8"
+prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
 prowave-garageband-import = { version = "0.1.0", path = "../prowave-garageband-import" }
+prowave-guitarpro = { version = "0.1.0", path = "../prowave-guitarpro" }
+prowave-hydrogen-import = { version = "0.1.0", path = "../prowave-hydrogen-import" }
+prowave-ladspa = { version = "0.1.0", path = "../prowave-ladspa" }
 prowave-logicx-import = { version = "0.1.0", path = "../prowave-logicx-import" }
+prowave-musicxml = { version = "0.1.0", path = "../prowave-musicxml" }
+prowave-mxl = { version = "0.1.0", path = "../prowave-mxl" }
 prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
+prowave-rex = { version = "0.1.0", path = "../prowave-rex" }
 prowave-project = { version = "0.1.0", path = "../prowave-project" }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+prowave-sfz = { version = "0.1.0", path = "../prowave-sfz" }
+prowave-exs = { version = "0.1.0", path = "../prowave-exs" }
+prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.17.2"
 rtrb = "0.4.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
@@ -56,6 +66,7 @@ midir = "0.11.1"
 # Update check and install (src/updater.rs): HTTPS to GitHub, the checksum, the release zip.
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
 sha2 = "0.10"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4", default-features = false }

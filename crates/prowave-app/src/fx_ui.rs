@@ -8,6 +8,7 @@ use crate::automation;
 use crate::i18n::{tr, trf};
 use crate::mixer::Meters;
 use crate::model::{AutoTarget, Insert, Project, Track};
+use crate::plugin_ui_prefs::PluginUiMode;
 use crate::UiState;
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense,
@@ -36,6 +37,7 @@ const DYN_AMBER: Color32 = Color32::from_rgb(0xe8, 0xb4, 0x5a);
 const SPACE_VIOLET: Color32 = Color32::from_rgb(0xa9, 0x8b, 0xf5);
 const TIME_BLUE: Color32 = Color32::from_rgb(0x8f, 0x9c, 0xff);
 const DRIVE_RUST: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x5f);
+const PITCH_GREEN: Color32 = Color32::from_rgb(0x7c, 0xd9, 0x7a);
 const FILTER_TEAL: Color32 = Color32::from_rgb(0x5f, 0xd1, 0xc5);
 
 /// A slider the user moved: parameter number, new value, and whether the gesture ended.
@@ -54,26 +56,38 @@ enum Family {
     Time,
     Drive,
     Filter,
+    Pitch,
 }
 
 fn family(kind: FxKind) -> (Family, &'static str, Color32) {
     match kind {
-        FxKind::ChannelEq | FxKind::MultiEq => (Family::Eq, "EQ", EQ_BLUE),
-        FxKind::Compressor | FxKind::MultiComp | FxKind::Gate | FxKind::Limiter => {
-            (Family::Dynamics, "Dynamics", DYN_AMBER)
+        // A plug-in has its own window (a LADSPA one `plugin_rack`, a hosted one `plugin_window`).
+        FxKind::Plugin => (Family::Filter, "Plug-in", FILTER_TEAL),
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
+            (Family::Eq, "EQ", EQ_BLUE)
         }
+        FxKind::Compressor
+        | FxKind::MultiComp
+        | FxKind::Gate
+        | FxKind::Limiter
+        | FxKind::FetComp
+        | FxKind::Transient
+        | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser => (Family::Time, "Time", TIME_BLUE),
-        FxKind::Overdrive | FxKind::Amp => (Family::Drive, "Drive", DRIVE_RUST),
+        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => {
+            (Family::Time, "Time", TIME_BLUE)
+        }
+        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => {
+            (Family::Drive, "Drive", DRIVE_RUST)
+        }
         FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
-        // A hosted plug-in has its own window (`plugin_window`), not a family's.
-        FxKind::External => (Family::Filter, "Plug-in", FILTER_TEAL),
+        FxKind::Plumbline | FxKind::FreqShift => (Family::Pitch, "Pitch", PITCH_GREEN),
     }
 }
 
 fn window_width(kind: FxKind) -> f32 {
     match kind {
-        FxKind::ChannelEq | FxKind::MultiEq => 632.0,
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => 632.0,
         FxKind::Amp => AMP_W + 28.0,
         FxKind::MultiComp => 604.0,
         _ => 560.0,
@@ -99,8 +113,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     };
     // One plug-in window at a time, as in Logic with its Link button on: another slot's
     // window takes the place of the one that was open.
-    forget_editor(s, (insert.plugin != 0).then_some(insert.plugin));
-    if insert.plugin != 0 {
+    forget_editor(s, (insert.hosted != 0).then_some(insert.hosted));
+    if insert.hosted != 0 {
         plugin_window(ctx, p, s, ti, slot, insert);
         return;
     }
@@ -134,11 +148,148 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, edited, edits, open);
         return;
     }
+    if insert.kind == FxKind::FetComp {
+        // Hornet Compressor has its own faceplate.
+        let name = if master {
+            tr("Stereo Out").to_string()
+        } else {
+            p.tracks[ti].name.clone()
+        };
+        #[allow(deprecated)]
+        let id = egui::Id::new(("hornet_window", ti, slot));
+        let out = crate::hornet_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &name,
+            reduction,
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::VortexPulse {
+        // Vortex Pulse is a pedal: its window is the pedal's face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("vortex_window", ti, slot));
+        let out =
+            crate::vortex_ui::window(ctx, &insert, track, slot, p.position_beats, id, reduction);
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::Plumbline {
+        // Plumbline has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("plumbline_window", ti, slot));
+        let live = crate::plumbline_ui::Live {
+            pitch: meters
+                .pitch
+                .get(ti)
+                .copied()
+                .filter(|_| !master)
+                .unwrap_or([f32::NAN; 3]),
+        };
+        let out =
+            crate::plumbline_ui::window(ctx, &insert, track, slot, p.position_beats, id, &live);
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::Delay {
+        // The Tape Delay has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("tape_delay_window", ti, slot));
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let out = crate::tape_delay_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &title,
+            &insert.label(),
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::Compressor {
+        // The Compressor has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("compressor_window", ti, slot));
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let out = crate::compressor_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &title,
+            &insert.label(),
+            reduction,
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::Chorus {
+        // The Chorus has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("chorus_window", ti, slot));
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let out = crate::chorus_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &title,
+            &insert.label(),
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind == FxKind::ChannelEq {
+        // The Channel EQ has its own face.
+        #[allow(deprecated)]
+        let id = egui::Id::new(("channel_eq_window", ti, slot));
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let out = crate::channel_eq_ui::window(
+            ctx,
+            &insert,
+            track,
+            slot,
+            p.position_beats,
+            id,
+            &title,
+            &insert.label(),
+        );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
     let mut open = true;
     let title = if master {
-        format!("{} · {}", tr("Stereo Out"), insert.name())
+        format!("{} · {}", tr("Stereo Out"), insert.label())
     } else {
-        format!("{} · {}", p.tracks[ti].name, insert.name())
+        format!("{} · {}", p.tracks[ti].name, insert.label())
     };
     let beat = p.position_beats;
     let mut edited = insert;
@@ -164,6 +315,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                     ui.add_space(10.0);
                     if edited.kind == FxKind::Amp {
                         amp_faceplate(ui, &mut edited, track, slot, beat, &mut edits);
+                    } else if edited.kind == FxKind::Plugin {
+                        plugin_rack(ui, &edited, track, slot, beat, accent, &mut edits);
                     } else {
                         knob_rack(ui, &mut edited, track, slot, beat, accent, &mut edits);
                     }
@@ -223,11 +376,35 @@ pub struct EditorWindow {
 /// instead.
 const EDITOR_GRACE: f64 = 2.0;
 
+/// Which of Logic's two hosted plug-in views to draw: its own window or the parameter sliders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PluginView {
+    Sliders,
+    Editor,
+}
+
+/// The view for one frame: sliders when there is no usable editor, otherwise a one-off choice
+/// from the insert's menu, otherwise the saved preference (sliders by default).
+pub(crate) fn plugin_view(
+    has_editor: bool,
+    crashed: bool,
+    preferred: PluginUiMode,
+    explicit: Option<PluginUiMode>,
+) -> PluginView {
+    if crashed || !has_editor {
+        return PluginView::Sliders;
+    }
+    match explicit.unwrap_or(preferred) {
+        PluginUiMode::Sliders => PluginView::Sliders,
+        PluginUiMode::Editor => PluginView::Editor,
+    }
+}
+
 /// Closes the plug-in window that is not the one the Mixer has open any more.
 fn forget_editor(s: &mut UiState, keep: Option<u32>) {
     if let Some(editor) = s.mixer.plugin_editor {
         if keep != Some(editor.plugin) {
-            if let Some(instance) = crate::plugins::instance(editor.plugin) {
+            if let Some(instance) = crate::hosted_plugins::instance(editor.plugin) {
                 instance.close_editor();
             }
             s.mixer.plugin_editor = None;
@@ -255,17 +432,27 @@ fn plugin_window(
     } else {
         p.tracks[ti].name.clone()
     };
-    let instance = crate::plugins::instance(insert.plugin);
-    let info = crate::plugins::info(insert.plugin);
-    let crashed = crate::plugins::crashed(insert.plugin);
+    let instance = crate::hosted_plugins::instance(insert.hosted);
+    let info = crate::hosted_plugins::info(insert.hosted);
+    let crashed = crate::hosted_plugins::crashed(insert.hosted);
+    let has_editor = !crashed && instance.as_ref().is_some_and(|i| i.has_editor());
+    let view = plugin_view(
+        has_editor,
+        crashed,
+        s.mixer.preferred_plugin_ui,
+        s.mixer.plugin_view_override,
+    );
+    if view == PluginView::Sliders {
+        // Controls (or a plug-in without a usable view) must not leave its window behind.
+        forget_editor(s, None);
+    }
     let mut open = true;
     let mut bypass = insert.bypass;
     let mut reload = false;
     let now = ctx.input(|i| i.time);
 
     // The Editor view: the plug-in's own window, until it is closed there.
-    let wants_editor =
-        !s.mixer.plugin_controls && !crashed && instance.as_ref().is_some_and(|i| i.has_editor());
+    let wants_editor = view == PluginView::Editor;
     if let (true, Some(instance)) = (wants_editor, &instance) {
         if instance.take_power_click() {
             bypass = !bypass;
@@ -274,7 +461,7 @@ fn plugin_window(
         let editor = s.mixer.plugin_editor.get_or_insert_with(|| {
             instance.open_editor(&owner, bypass);
             EditorWindow {
-                plugin: insert.plugin,
+                plugin: insert.hosted,
                 asked: now,
                 seen: false,
             }
@@ -324,8 +511,6 @@ fn plugin_window(
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             // Logic's View menu: Controls is this window, Editor the plug-in's.
-                            let has_editor =
-                                !crashed && instance.as_ref().is_some_and(|i| i.has_editor());
                             if has_editor {
                                 let label = RichText::new(tr("Editor")).size(10.5);
                                 if ui.add(egui::Button::new(label)).clicked() {
@@ -354,7 +539,7 @@ fn plugin_window(
                     }
                     let Some(instance) = &instance else {
                         // Loaded by the engine's next sync, or not at all: say which.
-                        let text = crate::plugins::error(insert.plugin)
+                        let text = crate::hosted_plugins::error(insert.hosted)
                             .unwrap_or_else(|| tr("Loading…").to_string());
                         ui.label(RichText::new(text).color(DIM));
                         return;
@@ -372,7 +557,7 @@ fn plugin_window(
                 });
         });
     if to_editor {
-        s.mixer.plugin_controls = false;
+        s.mixer.plugin_view_override = Some(PluginUiMode::Editor);
         s.mixer.plugin_editor = None;
     }
     // A slider move goes through the strip's automation, as a built-in effect's knob does: it
@@ -414,8 +599,8 @@ fn apply_plugin_window(
     if let Some(found) = inserts.and_then(|list| list.get_mut(slot)) {
         found.bypass = bypass;
         if reload {
-            if let Some(fresh) = crate::plugins::again(insert.plugin) {
-                found.plugin = fresh;
+            if let Some(fresh) = crate::hosted_plugins::again(insert.hosted) {
+                found.hosted = fresh;
             }
         }
     }
@@ -432,7 +617,7 @@ fn apply_plugin_window(
 /// they cannot be automated (the Stereo Out strip, a parameter past the 256th).
 fn plugin_controls(
     ui: &mut Ui,
-    instance: &crate::plugins::Instance,
+    instance: &crate::hosted_plugins::Instance,
     search: &str,
     track: Option<&Track>,
     slot: usize,
@@ -543,7 +728,7 @@ fn header(
             ui.horizontal(|ui| {
                 ui.label(RichText::new(family_name).size(9.5).color(accent));
                 ui.label(RichText::new("·").size(10.0).color(FAINT));
-                ui.label(RichText::new(edited.kind.name()).size(13.5).color(TXT));
+                ui.label(RichText::new(edited.label()).size(13.5).color(TXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
@@ -585,8 +770,10 @@ fn header(
 fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color32) {
     let params = insert.kind.clamp_params(insert.params);
     match insert.kind {
-        FxKind::ChannelEq | FxKind::MultiEq => eq_curve(ui, insert.kind, &params, accent),
-        FxKind::Compressor | FxKind::Gate | FxKind::Limiter => {
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
+            eq_curve(ui, insert.kind, &params, accent)
+        }
+        FxKind::Compressor | FxKind::Gate | FxKind::Limiter | FxKind::FetComp => {
             transfer_curve(ui, insert.kind, &params, reduction, accent)
         }
         FxKind::MultiComp => multicomp(ui, &params, reduction, accent),
@@ -595,7 +782,18 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
         FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
-        FxKind::Amp | FxKind::Reverb | FxKind::External => {}
+        FxKind::Plumbline => plumbline_panel(ui, &params, accent),
+        // The pedal has its own window, which does not come through here.
+        FxKind::Amp
+        | FxKind::Reverb
+        | FxKind::Plugin
+        | FxKind::Decimator
+        | FxKind::LoFi
+        | FxKind::VortexPulse
+        | FxKind::AutoPan
+        | FxKind::FreqShift
+        | FxKind::SoftClip
+        | FxKind::Transient => {}
     }
 }
 
@@ -623,11 +821,105 @@ fn knob_rack(
                 .unwrap_or(insert.params[k]);
             let locked = played.is_some() || !automation::editable(track, target);
             let automated = !track.auto.lane(target).is_empty();
-            let change = param_knob(ui, info, value, locked, automated, accent, insert.kind);
+            let change = param_knob(
+                ui,
+                info,
+                value,
+                locked,
+                automated,
+                accent,
+                insert.kind,
+                None,
+            );
             if let Some((value, ended)) = change {
                 edits.push(Edit {
                     param: k,
                     value,
+                    ended,
+                });
+            }
+        }
+    });
+}
+
+/// The names of a plug-in's controls as `&'static str`, for [`ParamInfo`]: each distinct name is
+/// kept once for the life of the program (a plug-in has a few dozen at most).
+fn static_name(name: &str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut map = NAMES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = map.get(name) {
+        return known;
+    }
+    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+    map.insert(name.to_string(), leaked);
+    leaked
+}
+
+/// The knobs of a LADSPA effect: one for each control input, in the plug-in's own name and
+/// range (a toggle shows On or Off, a whole-number control steps). The settings are kept as
+/// positions from 0 to 1, so automation lanes work like those of the built-in effects.
+fn plugin_rack(
+    ui: &mut Ui,
+    insert: &Insert,
+    track: &Track,
+    slot: usize,
+    beat: f64,
+    accent: Color32,
+    edits: &mut Vec<Edit>,
+) {
+    let Some(id) = insert.plugin else {
+        return;
+    };
+    let Some(info) = crate::plugins::info(id) else {
+        ui.label(tr(
+            "This plug-in is not on this computer; the sound passes through.",
+        ));
+        return;
+    };
+    if info.controls.is_empty() {
+        ui.label(tr("This plug-in has no settings."));
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (k, c) in info.controls.iter().enumerate() {
+            let target = AutoTarget::Fx {
+                slot: slot as u8,
+                param: k as u8,
+            };
+            let played = track.auto.played(target, beat);
+            let norm = played.unwrap_or(insert.params[k]);
+            let value = c.at_norm(norm);
+            let locked = played.is_some() || !automation::editable(track, target);
+            let automated = !track.auto.lane(target).is_empty();
+            let (lo, hi) = c.range();
+            let knob = ParamInfo {
+                name: static_name(&c.name),
+                min: lo,
+                max: hi,
+                default: c.clamp(c.default),
+                unit: "",
+                log: c.log && lo > 0.0,
+            };
+            let text = |v: f32| c.text(c.clamp(v));
+            let change = param_knob(
+                ui,
+                &knob,
+                value,
+                locked,
+                automated,
+                accent,
+                FxKind::Plugin,
+                Some(&text),
+            );
+            if let Some((v, ended)) = change {
+                edits.push(Edit {
+                    param: k,
+                    value: c.to_norm(v),
                     ended,
                 });
             }
@@ -645,6 +937,7 @@ fn param_knob(
     automated: bool,
     accent: Color32,
     kind: FxKind,
+    text: Option<&dyn Fn(f32) -> String>,
 ) -> Option<(f32, bool)> {
     let mut change = None;
     ui.allocate_ui_with_layout(vec2(94.0, 74.0), Layout::top_down(Align::Center), |ui| {
@@ -688,19 +981,70 @@ fn param_knob(
         }
         let v = change.map_or(value, |(v, _)| v);
         ui.label(
-            RichText::new(param_text(kind, info, v))
-                .monospace()
-                .size(9.5)
-                .color(if locked { FAINT } else { TXT }),
+            RichText::new(match text {
+                Some(f) => f(v),
+                None => param_text(kind, info, v),
+            })
+            .monospace()
+            .size(9.5)
+            .color(if locked { FAINT } else { TXT }),
         );
     });
     change
 }
 
 /// A parameter's value with the units the effect uses (and names for mode switches).
-fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
+pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
     if kind == FxKind::Filter && info.name == "Mode" {
         return ["Low Pass", "High Pass", "Band Pass"][(v.round() as usize).min(2)].to_string();
+    }
+    if kind == FxKind::PultEq {
+        if let Some(text) = pult_text(info.name, v) {
+            return text;
+        }
+    }
+    if kind == FxKind::KestrelEq {
+        if let Some(text) = kestrel_text(info.name, v) {
+            return text;
+        }
+    }
+    if kind == FxKind::FetComp {
+        if let Some(text) = hornet_text(info.name, v) {
+            return text;
+        }
+    }
+    if kind == FxKind::VortexPulse && info.name == "VCA" {
+        return prowave_engine::vortex_pulse::VCA_NAMES[usize::from(v >= 0.5)].to_string();
+    }
+    if kind == FxKind::Plumbline {
+        if let Some(i) = FxKind::Plumbline
+            .params()
+            .iter()
+            .position(|q| q.name == info.name)
+        {
+            return prowave_engine::plumbline::mixer_value_text(i, v);
+        }
+    }
+    if kind == FxKind::AutoPan && info.name == "Shape" {
+        let i = (v.round().max(0.0) as usize).min(prowave_engine::tideswing::SHAPES.len() - 1);
+        return tr(prowave_engine::tideswing::SHAPES[i]).to_string();
+    }
+    if kind == FxKind::FreqShift && info.name == "Shift" {
+        return format!("{v:+.0} Hz");
+    }
+    if kind == FxKind::Decimator && info.name == "Bits" {
+        return if v >= 23.5 {
+            "24 bit (off)".into()
+        } else {
+            format!("{v:.1} bit")
+        };
+    }
+    if matches!(kind, FxKind::Decimator | FxKind::LoFi) && info.unit == "Hz" {
+        return if v >= 1000.0 {
+            format!("{:.1} kHz", v / 1000.0)
+        } else {
+            format!("{v:.0} Hz")
+        };
     }
     if matches!(info.name, "Amp" | "Cabinet") {
         return format!("{:.0}", v + 1.0);
@@ -709,6 +1053,73 @@ fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
         return if v >= 0.5 { "On".into() } else { "Off".into() };
     }
     knob_text(info, v)
+}
+
+/// Pult EQ's selectors by name (the knob stops at whole positions): the mode, and the frequency
+/// of each selector; its dials run 0 to 10 like the hardware's.
+fn pult_text(name: &str, v: f32) -> Option<String> {
+    use prowave_engine::pult_eq::{atten_freq_hz, high_freq_hz, low_freq_hz, mode_name};
+    let hz = |f: f32| {
+        if f >= 1000.0 {
+            format!("{} kHz", f / 1000.0)
+        } else {
+            format!("{f} Hz")
+        }
+    };
+    match name {
+        "Mode" => Some(tr(mode_name(v)).to_string()),
+        "Low Freq" => Some(hz(low_freq_hz(v))),
+        "High Freq" => Some(hz(high_freq_hz(v))),
+        "Atten Freq" => Some(hz(atten_freq_hz(v))),
+        "Input" | "Output" => None,
+        _ => Some(format!("{v:.1}")),
+    }
+}
+
+/// Hornet Compressor's dials by name: Attack and Release show the dial position (1 to 7, 7
+/// the fastest) with the time it gives, Ratio its setting and Stereo Link on or off.
+fn hornet_text(name: &str, v: f32) -> Option<String> {
+    use prowave_engine::hornet::{attack_us, ratio_name, release_ms};
+    match name {
+        "Attack" => {
+            let us = attack_us(v);
+            Some(if us >= 1000.0 {
+                format!("{v:.1} ({:.1} ms)", us / 1000.0)
+            } else {
+                format!("{v:.1} ({us:.0} µs)")
+            })
+        }
+        "Release" => {
+            let ms = release_ms(v);
+            Some(if ms >= 1000.0 {
+                format!("{v:.1} ({:.2} s)", ms / 1000.0)
+            } else {
+                format!("{v:.1} ({ms:.0} ms)")
+            })
+        }
+        "Ratio" => Some(ratio_name(v).to_string()),
+        "Stereo Link" => Some(if v >= 0.5 { "On" } else { "Off" }.to_string()),
+        _ => None,
+    }
+}
+
+/// Kestrel EQ's selectors by name (the knob stops at whole positions): the mode, the switched
+/// frequencies (position 0 is Off) and the polarity switch.
+fn kestrel_text(name: &str, v: f32) -> Option<String> {
+    use prowave_engine::kestrel_eq::{hpf_hz, low_freq_hz, mid_freq_hz, mode_name};
+    let hz = |f: Option<f32>| match f {
+        None => tr("Off").to_string(),
+        Some(f) if f >= 1000.0 => format!("{} kHz", f / 1000.0),
+        Some(f) => format!("{f} Hz"),
+    };
+    match name {
+        "Mode" => Some(tr(mode_name(v)).to_string()),
+        "HPF" => Some(hz(hpf_hz(v))),
+        "Low Freq" => Some(hz(low_freq_hz(v))),
+        "Mid Freq" => Some(hz(mid_freq_hz(v))),
+        "Phase" => Some(if v >= 0.5 { "180°" } else { "0°" }.to_string()),
+        _ => None,
+    }
 }
 
 /// Draws an arc between two angles (radians, screen space) around `c`.
@@ -778,7 +1189,16 @@ fn finish(
         }
     }
     if ti == crate::mixer::MASTER_STRIP {
-        // No automation lanes on the Stereo Out strip.
+        // No automation lanes on the Stereo Out strip: a knob moves the setting itself.
+        if let Some(ins) = p.master_inserts.get_mut(slot) {
+            for e in &edits {
+                if let Some(info) = ins.kind.params().get(e.param) {
+                    if e.value.is_finite() {
+                        ins.params[e.param] = e.value.clamp(info.min, info.max);
+                    }
+                }
+            }
+        }
         if !open {
             s.mixer.fx_window = None;
         }
@@ -1180,6 +1600,7 @@ fn transfer_curve(
                         };
                         y + makeup
                     }
+                    FxKind::FetComp => prowave_engine::hornet::static_out_db(x, params),
                     FxKind::Gate => {
                         let threshold = params[0];
                         let range = params[1];
@@ -1197,8 +1618,15 @@ fn transfer_curve(
         g.add(Shape::line(curve, Stroke::new(2.0, accent)));
         // The threshold (dynamics) or ceiling (limiter) that shapes the curve.
         match kind {
-            FxKind::Compressor | FxKind::Gate => {
-                let threshold = params[0].clamp(-span, 0.0);
+            FxKind::Compressor | FxKind::Gate | FxKind::FetComp => {
+                // Hornet's threshold is fixed; Input moves the sound towards it.
+                let threshold = if kind == FxKind::FetComp {
+                    prowave_engine::hornet::THRESHOLD_DB
+                        - params[prowave_engine::hornet::idx::INPUT]
+                } else {
+                    params[0]
+                }
+                .clamp(-span, 0.0);
                 let x = db_x(threshold);
                 g.line_segment(
                     [pos2(x, plot.top()), pos2(x, plot.bottom())],
@@ -1563,10 +1991,119 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
     });
 }
 
+/// Plumbline's panel: the twelve notes, those the key and scale allow lit.
+fn plumbline_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
+    use prowave_engine::plumbline::key_scale;
+    let mask = key_scale::mask(
+        params[0].round() as i32,
+        params[1].round() as i32,
+        params[2].round().clamp(0.0, 4095.0) as u16,
+        0,
+        false,
+    );
+    inset(ui, 110.0, |g, rect| {
+        let keys = rect.shrink2(vec2(14.0, 18.0));
+        let w = keys.width() / 12.0;
+        for pc in 0..12usize {
+            let on = mask & (1 << pc) != 0;
+            let black = matches!(pc, 1 | 3 | 6 | 8 | 10);
+            let cell = Rect::from_min_size(
+                pos2(keys.left() + w * pc as f32 + 1.0, keys.top()),
+                vec2(w - 2.0, keys.height() * if black { 0.6 } else { 1.0 }),
+            );
+            let fill = match (on, black) {
+                (true, _) => accent,
+                (false, true) => Color32::from_gray(0x22),
+                (false, false) => Color32::from_gray(0x3a),
+            };
+            g.rect_filled(cell, 3.0, fill);
+            g.text(
+                pos2(cell.center().x, cell.bottom() - 5.0),
+                Align2::CENTER_BOTTOM,
+                key_scale::NAMES[pc],
+                FontId::monospace(9.0),
+                if on { Color32::from_gray(0x10) } else { DIM },
+            );
+        }
+        g.text(
+            pos2(rect.left() + 12.0, rect.bottom() - 6.0),
+            Align2::LEFT_BOTTOM,
+            format!(
+                "{} {}",
+                key_scale::KEYS[(params[0].round() as usize).min(12)],
+                key_scale::SCALES[(params[1].round() as usize).min(8)]
+            ),
+            FontId::monospace(8.5),
+            DIM,
+        );
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Insert;
+
+    #[test]
+    fn plumbline_shows_its_notes_and_its_settings_in_words() {
+        let kind = FxKind::Plumbline;
+        let text = |name: &str, v: f32| {
+            let info = kind.params().iter().find(|q| q.name == name).unwrap();
+            param_text(kind, info, v)
+        };
+        assert_eq!(text("Key", 10.0), "A");
+        assert_eq!(text("Scale", 2.0), "Minor");
+        assert_eq!(text("Retune Speed", 35.0), "35 ms");
+        assert_eq!(text("Flex-Tune", 0.0), "Off");
+        assert_eq!(text("Formant", -300.0), "-3.0 st");
+    }
+    use crate::plugin_ui_prefs::PluginUiMode;
+
+    #[test]
+    fn plugin_view_defaults_to_the_preference() {
+        assert_eq!(
+            plugin_view(true, false, PluginUiMode::Sliders, None),
+            PluginView::Sliders
+        );
+        assert_eq!(
+            plugin_view(true, false, PluginUiMode::Editor, None),
+            PluginView::Editor
+        );
+    }
+
+    #[test]
+    fn plugin_view_honors_an_explicit_choice() {
+        assert_eq!(
+            plugin_view(
+                true,
+                false,
+                PluginUiMode::Sliders,
+                Some(PluginUiMode::Editor),
+            ),
+            PluginView::Editor
+        );
+        assert_eq!(
+            plugin_view(
+                true,
+                false,
+                PluginUiMode::Editor,
+                Some(PluginUiMode::Sliders),
+            ),
+            PluginView::Sliders
+        );
+    }
+
+    #[test]
+    fn plugin_view_falls_back_when_there_is_no_usable_editor() {
+        assert_eq!(
+            plugin_view(false, false, PluginUiMode::Editor, None),
+            PluginView::Sliders
+        );
+        assert_eq!(
+            plugin_view(true, true, PluginUiMode::Editor, Some(PluginUiMode::Editor),),
+            PluginView::Sliders
+        );
+    }
 
     #[test]
     fn every_effect_window_draws_without_changing_its_insert() {
@@ -1585,6 +2122,7 @@ mod tests {
             FxKind::Limiter,
             FxKind::Amp,
             FxKind::Reverb,
+            FxKind::Plumbline,
         ];
         let mut p = Project::empty();
         p.tracks[0].inserts = kinds.iter().copied().map(Insert::new).collect();
@@ -1648,6 +2186,239 @@ mod tests {
         }
         assert_eq!(s.mixer.fx_window, Some((0, 0)));
         assert_eq!(p.tracks[0].inserts[0], Insert::new(FxKind::Reverb));
+    }
+
+    #[test]
+    fn a_knob_of_a_stereo_out_effect_moves_its_setting() {
+        let mut p = Project::empty();
+        p.master_inserts = vec![Insert::new(FxKind::Compressor)];
+        let mut s = UiState::new();
+        let insert = p.master_inserts[0];
+        let edit = |param, value| Edit {
+            param,
+            value,
+            ended: true,
+        };
+        finish(
+            &mut p,
+            &mut s,
+            crate::mixer::MASTER_STRIP,
+            0,
+            insert,
+            insert,
+            // Out of range, not finite, or a parameter the effect does not have.
+            vec![
+                edit(0, -30.0),
+                edit(1, 1000.0),
+                edit(2, f32::NAN),
+                edit(30, 1.0),
+            ],
+            true,
+        );
+        let infos = FxKind::Compressor.params();
+        let after = p.master_inserts[0];
+        assert_eq!(after.params[0], -30.0);
+        assert_eq!(after.params[1], infos[1].max);
+        assert_eq!(after.params[2], insert.params[2]);
+    }
+
+    #[test]
+    fn a_ladspa_effect_window_draws_a_missing_plugin_and_a_real_one() {
+        let mut p = Project::empty();
+        let gone = crate::plugins::intern(&crate::plugins::PluginRef {
+            library: "/nowhere/ui.so".into(),
+            label: "gone".into(),
+            unique_id: 1,
+            name: "Gone Plugin".into(),
+        });
+        p.tracks[0].inserts = vec![Insert::new_plugin(gone)];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(s.mixer.fx_window, Some((0, 0)), "it stays open");
+        assert_eq!(p.tracks[0].inserts[0].label(), "Gone Plugin");
+        // A plug-in the catalogue knows draws its controls.
+        let known = crate::plugins::PluginInfo {
+            library: "/plugins/ui_known.so".into(),
+            index: 0,
+            unique_id: 2,
+            label: "known".into(),
+            name: "Known Plugin".into(),
+            maker: "m".into(),
+            audio_in: 1,
+            audio_out: 1,
+            controls: vec![crate::plugins::ControlInfo {
+                name: "Drive".into(),
+                port: 0,
+                min: 0.0,
+                max: 10.0,
+                default: 5.0,
+                toggled: false,
+                integer: false,
+                log: false,
+            }],
+            latency_port: None,
+        };
+        let id = crate::plugins::intern(&known.plugin_ref());
+        crate::plugins::set_catalog(crate::plugins::Catalog {
+            plugins: vec![known],
+            scanned: true,
+            ..Default::default()
+        });
+        p.tracks[0].inserts = vec![Insert::new_plugin(id)];
+        assert_eq!(
+            p.tracks[0].inserts[0].params[0], 0.5,
+            "the default is half way"
+        );
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(p.tracks[0].inserts[0].label(), "Known Plugin");
+    }
+
+    #[test]
+    fn the_pult_eq_window_draws_names_its_selectors_and_survives_a_save() {
+        let mut p = Project::empty();
+        let mut ins = Insert::new(FxKind::PultEq);
+        ins.params[prowave_engine::pult_eq::idx::LOW_BOOST] = 6.0;
+        ins.params[prowave_engine::pult_eq::idx::HIGH_FREQ] = 6.0;
+        p.tracks[0].inserts = vec![ins];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(s.mixer.fx_window, Some((0, 0)));
+        assert_eq!(pult_text("Mode", 1.0).as_deref(), Some("Stereo"));
+        assert_eq!(pult_text("Low Freq", 3.0).as_deref(), Some("100 Hz"));
+        assert_eq!(pult_text("High Freq", 6.0).as_deref(), Some("16 kHz"));
+        assert_eq!(pult_text("Low Boost", 6.0).as_deref(), Some("6.0"));
+        assert_eq!(pult_text("Output", 1.0), None);
+        // It is saved by name and opens again with the same settings.
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].fx[0].kind, "Pult EQ");
+        let (back, _) =
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+    }
+
+    #[test]
+    fn the_kestrel_eq_window_draws_names_its_selectors_and_survives_a_save() {
+        let mut p = Project::empty();
+        let mut ins = Insert::new(FxKind::KestrelEq);
+        ins.params[prowave_engine::kestrel_eq::idx::MID_GAIN] = 9.0;
+        ins.params[prowave_engine::kestrel_eq::idx::MID_FREQ] = 3.0;
+        ins.params[prowave_engine::kestrel_eq::idx::HPF] = 2.0;
+        p.tracks[0].inserts = vec![ins];
+        let mut s = UiState::new();
+        s.mixer.fx_window = Some((0, 0));
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(s.mixer.fx_window, Some((0, 0)));
+        assert_eq!(kestrel_text("Mode", 1.0).as_deref(), Some("Stereo"));
+        assert_eq!(kestrel_text("HPF", 0.0).as_deref(), Some("Off"));
+        assert_eq!(kestrel_text("HPF", 2.0).as_deref(), Some("80 Hz"));
+        assert_eq!(kestrel_text("Low Freq", 4.0).as_deref(), Some("220 Hz"));
+        assert_eq!(kestrel_text("Mid Freq", 1.0).as_deref(), Some("360 Hz"));
+        assert_eq!(kestrel_text("Mid Freq", 3.0).as_deref(), Some("1.6 kHz"));
+        assert_eq!(kestrel_text("Mid Freq", 6.0).as_deref(), Some("7.2 kHz"));
+        assert_eq!(kestrel_text("Phase", 1.0).as_deref(), Some("180°"));
+        assert_eq!(kestrel_text("Mid Gain", 9.0), None);
+        // It is saved by name and opens again with the same settings.
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].fx[0].kind, "Kestrel EQ");
+        let (back, _) =
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+    }
+
+    #[test]
+    fn the_hornet_window_draws_names_its_dials_and_survives_a_save() {
+        use prowave_engine::hornet::idx;
+        let mut p = Project::empty();
+        let mut hornet = Insert::new(FxKind::FetComp);
+        hornet.params[idx::RATIO] = 4.0;
+        hornet.params[idx::INPUT] = 12.0;
+        p.tracks[0].inserts = vec![hornet];
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        s.mixer.fx_window = Some((0, 0));
+        for _ in 0..3 {
+            h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+        }
+        assert_eq!(s.mixer.fx_window, Some((0, 0)));
+        let info = |i: usize| &FxKind::FetComp.params()[i];
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::ATTACK), 7.0),
+            "7.0 (20 µs)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::ATTACK), 1.0),
+            "1.0 (800 µs)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::RELEASE), 1.0),
+            "1.0 (1.10 s)"
+        );
+        assert_eq!(
+            param_text(FxKind::FetComp, info(idx::RELEASE), 7.0),
+            "7.0 (50 ms)"
+        );
+        assert_eq!(param_text(FxKind::FetComp, info(idx::RATIO), 2.0), "12:1");
+        assert_eq!(param_text(FxKind::FetComp, info(idx::RATIO), 4.0), "All");
+        assert_eq!(param_text(FxKind::FetComp, info(idx::LINK), 0.0), "Off");
+        assert_eq!(crate::plugin_picker::category(FxKind::FetComp), "Dynamics");
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].fx[0].kind, "Hornet Compressor");
+        let (back, _) =
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
+    }
+
+    #[test]
+    fn the_mosaic_and_dustbowl_windows_draw_show_their_values_and_survive_a_save() {
+        let mut p = Project::empty();
+        let mut mosaic = Insert::new(FxKind::Decimator);
+        mosaic.params[prowave_engine::mosaic::idx::BITS] = 8.0;
+        mosaic.params[prowave_engine::mosaic::idx::RATE] = 11_025.0;
+        let mut dust = Insert::new(FxKind::LoFi);
+        dust.params[prowave_engine::dustbowl::idx::CRACKLE] = 40.0;
+        p.tracks[0].inserts = vec![mosaic, dust];
+        let mut s = UiState::new();
+        let meters = Meters::default();
+        let mut h = crate::ui_test::Harness::new(1000.0, 800.0);
+        for slot in 0..2 {
+            s.mixer.fx_window = Some((0, slot));
+            for _ in 0..3 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            assert_eq!(s.mixer.fx_window, Some((0, slot)));
+        }
+        let bits = &FxKind::Decimator.params()[prowave_engine::mosaic::idx::BITS];
+        let rate = &FxKind::Decimator.params()[prowave_engine::mosaic::idx::RATE];
+        assert_eq!(param_text(FxKind::Decimator, bits, 24.0), "24 bit (off)");
+        assert_eq!(param_text(FxKind::Decimator, bits, 8.0), "8.0 bit");
+        assert_eq!(param_text(FxKind::Decimator, rate, 11_025.0), "11.0 kHz");
+        assert_eq!(param_text(FxKind::Decimator, rate, 800.0), "800 Hz");
+        let low = &FxKind::LoFi.params()[prowave_engine::dustbowl::idx::LOW_CUT];
+        assert_eq!(param_text(FxKind::LoFi, low, 90.0), "90 Hz");
+        // They are saved by their names and open again with the same settings.
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].fx[0].kind, "Mosaic Decimator");
+        assert_eq!(doc.tracks[0].fx[1].kind, "Dustbowl Lo-Fi");
+        let (back, _) =
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+        assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 
     #[test]

@@ -1,0 +1,17 @@
+[package]
+name = "prowave-signalman"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave: signalman, a command-line client for the Semaphore control protocol"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "signalman"
+path = "src/lib.rs"
+
+[[bin]]
+name = "signalman"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1.0.154"

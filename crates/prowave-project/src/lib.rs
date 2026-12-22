@@ -43,6 +43,8 @@ pub enum TrackKindDoc {
     Vca,
     /// External MIDI: plays its notes on a MIDI port and channel instead of in the app.
     ExternalMidi,
+    /// Aria: a sung line (notes and words, sung by the voice engine).
+    Aria,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -118,12 +120,36 @@ pub struct RegionDoc {
     /// Crossfade with the audio region it overlaps (Drag: X-Fade): this region fades in over
     /// the overlap while the earlier one fades out.
     pub crossfade: bool,
+
+    /// The region's own colour, red green blue (absent: its track's colour).
+    pub color: Option<[u8; 3]>,
+
+    /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
+    pub loop_beats: f32,
+
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
     pub drummer: Option<DrummerDoc>,
     /// Flex Time and Flex Pitch edits of an audio region (`audio` is then the recording).
     pub flex: Option<FlexDoc>,
+    /// A region of an Aria track: the words and the voice that sing its notes.
+    pub aria: Option<AriaDoc>,
+}
+
+/// The words and the voice of a region of an Aria track (the sound is made again from them
+/// when the project opens).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AriaDoc {
+    pub lyrics: String,
+    pub female: f32,
+    pub child: f32,
+    pub vibrato_depth: f32,
+    pub vibrato_rate: f32,
+    pub breathiness: f32,
+    pub brightness: f32,
+    pub ring: f32,
 }
 
 /// The Flex edit of an audio region.
@@ -136,6 +162,9 @@ pub struct FlexDoc {
     pub markers: Vec<[f64; 2]>,
     /// Flex Pitch: [start, end] (seconds from the region's start) and semitones.
     pub pitch: Vec<FlexPitchDoc>,
+    /// Flex Pitch keeps the formants of a voice in place (older files: off, the formants
+    /// move with the pitch).
+    pub keep_formants: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -233,6 +262,8 @@ pub struct TrackDoc {
     pub pan: f32,
     pub inserts: Vec<String>,
     pub instrument: Option<String>,
+    /// No Instrument was chosen: the track's synth patch is silent.
+    pub no_instrument: bool,
     /// Library category of the loaded patch.
     pub category: Option<String>,
     pub transpose: i8,
@@ -282,6 +313,14 @@ pub struct TrackDoc {
     pub soundfont: Option<String>,
     pub soundfont_bank: u16,
     pub soundfont_program: u8,
+    /// The Sampler the track plays (none: not a Sampler).
+    pub sampler: Option<SamplerDoc>,
+    /// The dials of an Electric Piano the track plays (none: not an Electric Piano).
+    pub epiano: Option<Vec<f32>>,
+    /// The Drum Machine the track plays (none: not a Drum Machine).
+    pub drums: Option<DrumsDoc>,
+    /// The Deepwater sub bass the track plays (none: not Deepwater).
+    pub deepwater: Option<DeepwaterDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
@@ -315,19 +354,23 @@ pub struct InsertDoc {
     pub kind: String,
     pub bypass: bool,
     pub params: Vec<f32>,
-    /// A hosted plug-in (CLAP, VST3, Audio Unit) instead of one of Pro Wave's effects; `kind`
-    /// is then its name and `params` is empty.
+    /// A Space Designer's impulse-response file (its path), when it plays one.
+    pub ir_file: Option<String>,
+    /// A hosted plug-in (LADSPA, CLAP, VST3, Audio Unit) instead of one of Pro Wave's effects;
+    /// `kind` is then its name. A LADSPA effect's settings are the insert's `params`; the other
+    /// formats keep theirs in `PluginDoc::state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginDoc>,
 }
 
-/// A hosted plug-in in an effect slot: which one, and its own state.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+/// A hosted plug-in in an effect slot: which one, and for most formats its own state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct PluginDoc {
-    /// "CLAP", "VST3" or "Audio Unit".
+    /// "LADSPA", "CLAP", "VST3" or "Audio Unit".
     pub format: String,
-    /// What names the plug-in in its format: a CLAP id, a VST3 class id, an Audio Unit's codes.
+    /// What names the plug-in in its format: a CLAP id, a VST3 class id, an Audio Unit's codes
+    /// (empty for LADSPA, which uses `label` and `unique_id`).
     pub id: String,
     pub name: String,
     pub vendor: String,
@@ -336,6 +379,58 @@ pub struct PluginDoc {
     pub path: String,
     /// The plug-in's state as it gave it, in hexadecimal (empty: none).
     pub state: String,
+    /// LADSPA: the library file when the project was saved (on another machine the file name
+    /// is looked for in the plug-in folders), and which plug-in in it.
+    pub library: String,
+    pub label: String,
+    pub unique_id: u64,
+}
+
+/// A track's Sampler in a project file: where its sounds come from and its dials.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SamplerDoc {
+    /// `sfz`, `exs` or `audio`.
+    pub kind: String,
+    /// The instrument or audio file.
+    pub path: String,
+    /// For `audio`: the key the sample sounds at, and whether it loops.
+    pub root_key: u8,
+    pub looped: bool,
+    /// The dials (Level, Attack, Release).
+    pub params: Vec<f32>,
+}
+
+/// A track's Deepwater in a project file: the one-shot it plays (empty: the synthesized voice)
+/// and its dials in the order of `prowave_engine::deepwater::DEEPWATER_PARAMS`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct DeepwaterDoc {
+    pub sample: String,
+    pub params: Vec<f32>,
+}
+
+/// A track's Drum Machine in a project file: its sixteen pads.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct DrumsDoc {
+    pub pads: Vec<PadDoc>,
+}
+
+/// One drum pad in a project file.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct PadDoc {
+    /// The drum: `Kick`, `Snare`, `Sample`…
+    pub kind: String,
+    pub tune: f32,
+    pub decay: f32,
+    pub tone: f32,
+    pub level_db: f32,
+    pub pan: f32,
+    pub choke: u8,
+    /// The sample file of a `Sample` pad.
+    pub sample: Option<String>,
 }
 
 /// The automation lane of one effect parameter.
@@ -423,6 +518,7 @@ impl Default for TrackDoc {
             pan: 0.0,
             inserts: Vec::new(),
             instrument: None,
+            no_instrument: false,
             category: None,
             transpose: 0,
             velocity: 0,
@@ -451,6 +547,10 @@ impl Default for TrackDoc {
             soundfont: None,
             soundfont_bank: 0,
             soundfont_program: 0,
+            sampler: None,
+            epiano: None,
+            drums: None,
+            deepwater: None,
             icon: None,
             input: 0,
             input_stereo: false,

@@ -209,6 +209,35 @@ impl AudioFile {
         Ok(out)
     }
 
+    /// [`AudioFile::read_stereo`] for a background job: `progress` hears the fraction decoded
+    /// (0 to 1) and what is decoded so far, about every second of sound, and stops the decode
+    /// by answering `false` (then `None`). Stops at `max_seconds`.
+    pub fn read_stereo_up_to(
+        &self,
+        max_seconds: f64,
+        mut progress: impl FnMut(f32, &[f32]) -> bool,
+    ) -> Result<Option<Vec<f32>>, AudioError> {
+        let mut src = Source::open(&self.path)?;
+        let limit = (max_seconds * f64::from(self.sample_rate.max(1))) as usize * 2;
+        let total = (self.frames as usize * 2).clamp(2, limit.max(2));
+        let mut out = Vec::with_capacity(total.min(limit));
+        let mut buf = Vec::new();
+        let mut told = 0usize;
+        while out.len() < limit && src.next_stereo(&mut buf)? {
+            out.extend(buf.iter().map(|s| if s.is_finite() { *s } else { 0.0 }));
+            buf.clear();
+            if out.len() >= told + 2 * 44_100 {
+                told = out.len();
+                if !progress((out.len() as f32 / total as f32).min(1.0), &out) {
+                    return Ok(None);
+                }
+            }
+        }
+        out.truncate(limit);
+        progress(1.0, &out);
+        Ok(Some(out))
+    }
+
     /// Min/max overview for waveform display. Decodes the whole file: run off the UI thread.
     /// Non-finite source samples are replaced with silence, as in streamed playback.
     pub fn peaks(&self, bins: usize) -> Result<Vec<(f32, f32)>, AudioError> {

@@ -17,6 +17,7 @@ use crate::drag_feedback::{
 use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoTarget, Insert, Project, SendSlot, TrackKind, MAX_SENDS};
 use crate::native_popup::Item;
+use crate::plugin_ui_prefs::PluginUiMode;
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
 };
@@ -106,9 +107,10 @@ pub struct MixerView {
     pub recent_picks: Vec<crate::plugin_picker::Pick>,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
-    /// A hosted plug-in is shown as its Controls (the sliders) and not in its own window:
-    /// Logic's View > Controls instead of View > Editor.
-    pub plugin_controls: bool,
+    /// The saved view for hosted plug-ins: sliders (the portable default) or their own editor.
+    pub(crate) preferred_plugin_ui: PluginUiMode,
+    /// A one-off view chosen from an insert's menu, overriding the saved preference until Open.
+    pub(crate) plugin_view_override: Option<PluginUiMode>,
     /// The hosted plug-in whose own window was asked for (see `fx_ui`).
     pub plugin_editor: Option<crate::fx_ui::EditorWindow>,
 }
@@ -122,8 +124,18 @@ pub struct CopiedStrip {
     pan: f32,
 }
 
-impl Default for MixerView {
-    fn default() -> Self {
+impl MixerView {
+    /// A mixer whose hosted plug-ins open in `mode`, with no one-off view chosen yet.
+    pub(crate) fn with_plugin_ui(mode: PluginUiMode) -> Self {
+        Self {
+            preferred_plugin_ui: mode,
+            plugin_view_override: None,
+            ..Self::unconfigured()
+        }
+    }
+
+    /// The fields that do not depend on the saved plug-in view.
+    fn unconfigured() -> Self {
         Self {
             mode: MixerMode::Tracks,
             filters: [true; 8],
@@ -138,9 +150,16 @@ impl Default for MixerView {
             inputs: crate::audio_rec::InputChoice::default(),
             recent_picks: Vec::new(),
             plugin_search: String::new(),
-            plugin_controls: false,
+            preferred_plugin_ui: PluginUiMode::default(),
+            plugin_view_override: None,
             plugin_editor: None,
         }
+    }
+}
+
+impl Default for MixerView {
+    fn default() -> Self {
+        Self::with_plugin_ui(crate::plugin_ui_prefs::load())
     }
 }
 
@@ -152,6 +171,8 @@ pub struct Meters {
     pub reduction: Vec<f32>,
     /// Level going into each track's Space Designer (linear).
     pub fx_input: Vec<f32>,
+    /// What each track's pitch corrector last heard, made and aimed at (MIDI notes; NaN: none).
+    pub pitch: Vec<[f32; 3]>,
     /// Gain reduction in dB and Space Designer input level of the Stereo Out strip's effects.
     pub master_reduction: f32,
     pub master_fx_input: f32,
@@ -427,12 +448,14 @@ fn fader_and_meter(
     let y_of = |f: f32| bottom - f * h;
     let w = area.width();
     let scale_col = Color32::from_gray(0x8e);
-    let tiny = FontId::proportional(6.5);
+    // Scale numbers were too small to read at 6.5 pt; 8 pt keeps them legible on every strip.
+    let tiny = FontId::proportional(8.0);
 
     // Columns, proportional to the strip width (Logic: fader left of centre, meter right).
     let fader_x = area.left() + (w * 0.30).max(22.0);
     let num_x = area.left() + w * 0.56;
-    let bar_w = 5.0;
+    // Wide strips get wider bars; narrow strips keep 5 px so both still fit.
+    let bar_w = if w >= 80.0 { 6.0 } else { 5.0 };
     let meter_left = (area.left() + w * 0.66).min(area.right() - 2.0 * bar_w - 6.0);
 
     // Fader scale: tick marks with small numbers, left of the slot.
@@ -549,7 +572,7 @@ fn fader_and_meter(
         }
     }
     if levels.0 > -60.0 || levels.1 > -60.0 || hold.0 > -60.0 || hold.1 > -60.0 {
-        ui.ctx().request_repaint();
+        crate::redraw::next_frame(ui.ctx());
     }
 
     // Fader cap: light grey block with a dark centre groove and fine ridges.
@@ -1061,6 +1084,33 @@ fn strip_inserts(p: &Project, i: usize) -> &[Insert] {
     }
 }
 
+/// The fill of a filled Audio FX slot. Bypass or silence wins over a missing plug-in: a slot
+/// that makes no sound is grey whether or not its plug-in is installed.
+fn insert_fill(off: bool, missing: bool) -> Color32 {
+    if off {
+        PLUGIN_OFF
+    } else if missing {
+        PLUGIN_NOT_FOUND
+    } else {
+        PLUGIN_BLUE
+    }
+}
+
+/// What the hover text of a slot whose plug-in is not installed says: that, and what the
+/// project knows of the plug-in (its manufacturer and format).
+fn missing_note(plugin: u32) -> String {
+    let mut note = tr("Plug-in not found").to_string();
+    if let Some(info) = crate::hosted_plugins::info(plugin) {
+        let known: Vec<&str> = [info.vendor.as_str(), info.format.name()]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect();
+        note.push('\n');
+        note.push_str(&known.join(" \u{b7} "));
+    }
+    note
+}
+
 /// One Audio FX slot of track `i`: the effect in it (blue, grey when bypassed or silenced),
 /// or the empty slot after the last. A filled slot has three zones, as in Logic: the left
 /// edge toggles Bypass, the right edge opens the plug-in menu, and the middle opens the
@@ -1081,7 +1131,8 @@ fn insert_slot(
     let have = strip_inserts(p, i).get(k).copied();
     let count = strip_inserts(p, i).len();
     let off = have.is_some_and(|fx| inactive || fx.bypass);
-    let missing = have.is_some_and(|fx| fx.plugin != 0 && crate::plugins::missing(fx.plugin));
+    let missing =
+        have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let ink = if off { TEXT_DIM } else { Color32::WHITE };
     match have {
         Some(fx) => slot(g, r, fx.name(), insert_fill(off, missing), ink),
@@ -1116,10 +1167,7 @@ fn insert_slot(
             let open = ui.interact(middle, uid.with("open"), Sense::click());
             let menu = ui.interact(right, uid.with("menu"), Sense::click());
             if missing {
-                let note = missing_note(fx.plugin);
-                for resp in [&power, &open, &menu] {
-                    resp.clone().on_hover_text(note.clone());
-                }
+                open.clone().on_hover_text(missing_note(fx.hosted));
             }
             let glyph = Stroke::new(1.2, ink);
             if power.hovered() {
@@ -1141,7 +1189,7 @@ fn insert_slot(
             }
             if open.clicked() {
                 v.fx_window = Some((i, k));
-                v.plugin_controls = false;
+                v.plugin_view_override = None;
             }
             let recent = v.recent_picks.clone();
             let choice =
@@ -1161,33 +1209,6 @@ fn insert_slot(
     if let Some(act) = act {
         apply_insert(p, v, i, k, act);
     }
-}
-
-/// The fill of a filled Audio FX slot. Bypass or silence wins over a missing plug-in: a slot
-/// that makes no sound is grey whether or not its plug-in is installed.
-fn insert_fill(off: bool, missing: bool) -> Color32 {
-    if off {
-        PLUGIN_OFF
-    } else if missing {
-        PLUGIN_NOT_FOUND
-    } else {
-        PLUGIN_BLUE
-    }
-}
-
-/// What the hover text of a slot whose plug-in is not installed says: that, and what the
-/// project knows of the plug-in (its manufacturer and format).
-fn missing_note(plugin: u32) -> String {
-    let mut note = tr("Plug-in not found").to_string();
-    if let Some(info) = crate::plugins::info(plugin) {
-        let known: Vec<&str> = [info.vendor.as_str(), info.format.name()]
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect();
-        note.push('\n');
-        note.push_str(&known.join(" · "));
-    }
-    note
 }
 
 /// What a choice in the plug-in menu of an Audio FX slot does: on a filled slot a plug-in
@@ -1215,7 +1236,7 @@ fn plugin_choice(
 /// for.
 fn slot_menu_items(fx: Insert, k: usize, count: usize) -> Vec<Item<InsertAct>> {
     let mut items = vec![Item::action(tr("Open"), InsertAct::Open)];
-    if fx.plugin != 0 {
+    if fx.hosted != 0 {
         items.push(Item::action(tr("Controls"), InsertAct::Controls));
     }
     items.push(Item::checked(tr("Bypass"), fx.bypass, InsertAct::Bypass));
@@ -1227,12 +1248,13 @@ fn slot_menu_items(fx: Insert, k: usize, count: usize) -> Vec<Item<InsertAct>> {
 }
 
 /// A new effect for a picker choice: one of Pro Wave's own, or a hosted plug-in, which joins
-/// the session's rack (`crate::plugins`).
+/// the session's rack (`crate::hosted_plugins`).
 fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
     match pick {
         crate::plugin_picker::Pick::Effect(kind) => Insert::new(kind),
-        crate::plugin_picker::Pick::Plugin(info) => {
-            Insert::hosted(crate::plugins::add(&info, None))
+        crate::plugin_picker::Pick::Plugin(id) => Insert::new_plugin(id),
+        crate::plugin_picker::Pick::Hosted(info) => {
+            Insert::new_hosted(crate::hosted_plugins::add(&info, None))
         }
     }
 }
@@ -1275,9 +1297,13 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             };
         }
         InsertAct::Bypass if filled => inserts[k].bypass = !inserts[k].bypass,
-        InsertAct::Open | InsertAct::Controls if filled => {
+        InsertAct::Open if filled => {
             v.fx_window = Some((i, k));
-            v.plugin_controls = matches!(act, InsertAct::Controls);
+            v.plugin_view_override = None;
+        }
+        InsertAct::Controls if filled => {
+            v.fx_window = Some((i, k));
+            v.plugin_view_override = Some(PluginUiMode::Sliders);
         }
         InsertAct::Move(d) if filled => {
             let to = k as isize + d;
@@ -2143,42 +2169,6 @@ fn input_slot(
     }
 }
 
-/// The lines of a software instrument track's Instrument menu: No Instrument, then the
-/// instruments the Library loads, with the track's own checked (and listed first when the
-/// Library has no line for it). `make` is what picking a line means.
-fn instrument_items<A: Clone>(
-    current: Option<&'static str>,
-    make: impl Fn(Option<&'static str>) -> A,
-) -> Vec<Item<A>> {
-    let mut items = vec![Item::checked(
-        tr("No Instrument"),
-        current.is_none(),
-        make(None),
-    )];
-    items.push(Item::Separator);
-    let mut names = crate::library::instrument_names();
-    if let Some(name) = current {
-        if !names.contains(&name) {
-            names.insert(0, name);
-        }
-    }
-    items.extend(
-        names
-            .into_iter()
-            .map(|name| Item::checked(name, current == Some(name), make(Some(name)))),
-    );
-    items
-}
-
-/// Makes `name` the track's instrument (None: No Instrument). A SoundFont the track played is
-/// taken away when the instrument changes: the track plays one or the other.
-fn pick_instrument(t: &mut crate::model::Track, name: Option<&'static str>) {
-    if t.instrument != name {
-        t.instrument = name;
-        t.soundfont = None;
-    }
-}
-
 /// A software instrument track's Instrument slot: the instrument's name in green (grey while
 /// the strip is silent), or an empty slot for No Instrument. Click it to choose one.
 fn instrument_slot(
@@ -2190,7 +2180,7 @@ fn instrument_slot(
     id: egui::Id,
     inactive: bool,
 ) {
-    let instrument = p.tracks[i].instrument;
+    let instrument = crate::instrument_slot::label(&p.tracks[i]);
     let (fill, color) = match (instrument, inactive) {
         (None, _) => (SLOT_EMPTY, TEXT),
         (Some(_), true) => (PLUGIN_OFF, TEXT_DIM),
@@ -2198,9 +2188,10 @@ fn instrument_slot(
     };
     slot(g, r, instrument.unwrap_or(""), fill, color);
     let resp = ui.interact(r, id, Sense::click());
-    let choice = crate::native_popup::menu(&resp, || instrument_items(instrument, |name| name));
-    if let Some(name) = choice {
-        pick_instrument(&mut p.tracks[i], name);
+    let now = crate::instrument_slot::current(&p.tracks[i]);
+    let choice = crate::native_popup::menu(&resp, || crate::instrument_slot::items(now));
+    if let Some(choice) = choice {
+        crate::instrument_slot::pick(&mut p.tracks[i], choice);
     }
 }
 
@@ -2679,7 +2670,7 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
 fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
     match kind {
         TrackKind::Audio => filters[0],
-        TrackKind::Instrument | TrackKind::Drummer => filters[1],
+        TrackKind::Instrument | TrackKind::Drummer | TrackKind::Aria => filters[1],
         TrackKind::Aux => filters[2],
         TrackKind::Bus => filters[3],
         TrackKind::Output => filters[5],
@@ -2781,8 +2772,23 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin_ui_prefs::PluginUiMode;
     use egui::PointerButton;
     use prowave_engine::FxKind;
+
+    #[test]
+    fn mixer_defaults_to_the_saved_plugin_ui_mode() {
+        // `default()` must read the persisted preference rather than hard-code sliders. The
+        // round-trip of that file is covered in `plugin_ui_prefs`; this checks the wiring.
+        assert_eq!(
+            MixerView::default().preferred_plugin_ui,
+            crate::plugin_ui_prefs::load()
+        );
+        assert_eq!(
+            MixerView::with_plugin_ui(PluginUiMode::Editor).preferred_plugin_ui,
+            PluginUiMode::Editor
+        );
+    }
 
     /// A project with an audio-style track and an Aux track, and its mixer drawn in a window
     /// 1400 by 700 points.
@@ -3178,6 +3184,7 @@ mod tests {
         let meters = Meters {
             tracks: vec![(0.5, 0.4), (0.0, 0.0)],
             reduction: vec![6.0, 0.0],
+            pitch: Vec::new(),
             fx_input: vec![],
             master_reduction: 0.0,
             master_fx_input: 0.0,
@@ -3346,45 +3353,6 @@ mod tests {
         let all = picks(&items);
         assert_eq!(all.len(), 256);
         assert!(all.contains(&("Bus 256".to_string(), 256)));
-    }
-
-    #[test]
-    fn the_instrument_menu_has_no_instrument_then_the_library_instruments() {
-        assert_eq!(checked(&instrument_items(None, |n| n)), ["No Instrument"]);
-        let sampler = instrument_items(Some("Sampler"), |n| n);
-        assert_eq!(checked(&sampler), ["Sampler"]);
-        assert_eq!(picks(&sampler)[0], ("No Instrument".to_string(), None));
-        assert!(picks(&sampler).contains(&("Drum Kit".to_string(), Some("Drum Kit"))));
-        // An instrument the Library has no line for is still listed, checked, first.
-        let odd = instrument_items(Some("Mystery Box"), |n| n);
-        assert_eq!(checked(&odd), ["Mystery Box"]);
-        assert_eq!(picks(&odd)[1].0, "Mystery Box");
-    }
-
-    #[test]
-    fn choosing_an_instrument_replaces_a_soundfont_and_no_instrument_clears_it() {
-        use crate::model::SoundFontUse;
-        let mut t = crate::model::Track::new("Keys", TrackKind::Instrument);
-        let sf = SoundFontUse {
-            path: "GM.sf2".into(),
-            bank: 0,
-            program: 0,
-        };
-        t.soundfont = Some(sf.clone());
-        pick_instrument(&mut t, Some("Sampler"));
-        assert_eq!(
-            t.soundfont,
-            Some(sf.clone()),
-            "the same instrument changes nothing"
-        );
-        pick_instrument(&mut t, Some("Drum Kit"));
-        assert_eq!(
-            (t.instrument, t.soundfont.clone()),
-            (Some("Drum Kit"), None)
-        );
-        t.soundfont = Some(sf);
-        pick_instrument(&mut t, None);
-        assert_eq!((t.instrument, t.soundfont.clone()), (None, None));
     }
 
     #[test]

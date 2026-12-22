@@ -85,13 +85,13 @@ This is exhaustive. Based on Logic Pro 10.7 / 11.
 **Must clone all, with identical controls for preset compatibility:**
 
 **Dynamics:**
-- Compressor: Models Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET, Vintage Opto. Threshold, Ratio, Knee, Attack, Release, Auto Gain, Sidechain filter, Mix
+- Compressor: Models Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET (done as **Hornet Compressor**), Vintage Opto. Threshold, Ratio, Knee, Attack, Release, Auto Gain, Sidechain filter, Mix. Pedalboard compressor pedals: done as **Vortex Pulse**
 - Limiter, Adaptive Limiter, Multipressor (4-band compressor), Enveloper (transient shaper), Noise Gate, Expander, DeEsser 2, Surround Compressor
 
 **EQ:**
 - Channel EQ: 8-band parametric, Analyzer (FFT), Analyzer Pre/Post, Q-Couple, Gain-Q-Couple, 20Hz-20kHz, 4x oversampling
 - Linear Phase EQ (same as Channel EQ but linear phase)
-- Vintage EQs: Vintage Graphic EQ (API 560 style), Vintage Tube EQ (Pultec), Vintage Console EQ (Neve)
+- Vintage EQs: Vintage Graphic EQ (API 560 style; to do), Vintage Tube EQ (Pultec; done as **Pult EQ**), Vintage Console EQ (Neve; done as **Kestrel EQ**, issue #192)
 - Single Band EQs, Match EQ (EQ matching)
 
 **Filter:**
@@ -238,7 +238,7 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
 #### Claude: everything else, in this order
 
 1. ✅ Tempo track, Marker track, Region gain / fades / reverse / normalize, compact menus,
-   17 languages (see the changelog).
+   18 languages (17 until 0.3.2 added Italian; see the changelog).
    ✅ 0.1.8: MIDI keyboard recording (with the sustain pedal), take folders from Cycle
    recording, the Event list (List Editors), updates from GitHub (check and install for each
    kind of install), Logic-accurate colours (regions, playhead, Piano Roll, sliders).
@@ -260,7 +260,8 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
    follow the project tempo), Flex Pitch (YIN, correct to key, MIDI from audio) and Groove Track
    (MIDI followers). Flex markers by mouse (dragged to stretch the sound, added with a
    double-click, removed with another) done 2026-11-11. Not done: per-note Flex Pitch editing,
-   audio followers.
+   audio followers. Polyphonic Flex Time and Flex Pitch moved to the Tideway vocoder on
+   2026-11-29, with Keep Formants.
    ✅ Hardening of that work (2026-10-24): the Flex sounds live in the user's config folder, are
    cleared after 14 days and keyed by the recording's size and date; a project file cannot ask
    for more than 4096 Flex markers or pitch moves; at most 4 Flex sounds are made at once; a file
@@ -374,20 +375,138 @@ positions (fixed, tested), prefetch size now follows the number of clips.
 The items below marked done are in 0.2.2 (see CHANGELOG.md for the full list, and its known
 limitations at the end of the section). Still open, in the order the work would take them:
 
-- Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS, and its parameters can be automated. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows and Linux.
+- Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS and (from 0.3.4) on Linux/X11 for CLAP and VST3, and its parameters can be automated. Fixed 2026-11-23 (#163): clicking the plug-in search no longer closes the menu, long lists scroll, and VST3 bundles whose library has another name are found. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows.
+- Audio output device and I/O buffer size in Project Settings > Audio (needs an engine stream restart).
 - Convert to New Sampler Track (needs a sampler instrument).
 - Show Chord Track and Show Arrangement Track (new data models).
 - Split and Join on audio, Pattern and Drummer regions (audio needs a start offset into the file).
 - Hardware tests of MIDI output, MIDI clock and SysEx; native-speaker review of the translations.
 - Release 0.2.2 was tested on Ubuntu 26.04.1 LTS only; Windows and macOS builds are not tested for it.
 
-## Since 0.2.2 (2026-11-09, heading for 0.3.0)
+## Releases after 0.3.0
 
-Done and merged into `main` (CHANGELOG.md, section Unreleased, has the details):
+- **0.3.1:** the Audio FX plug-in menu scrolls and keeps open on a click in its search field (issue #163),
+  VST3 bundles whose library has another name are found on Linux, the Library names only the
+  instruments a track plays (issue #167), Reverse Region works (issue #171).
+  Not done from #167: a Vintage B3 panel and Sampler content for the Library.
+- **0.3.2:** Italian (18 languages), recordings that came out empty because of an absurd reported
+  input delay, downloaded Hydrogen `.h2drumkit` kits can be chosen. Not tried on real input
+  hardware here: if a take is still empty, the message names the input and its frame count.
+- **0.3.3:** Hydrogen drum kits make sound (the SoundFont built from a kit had its sample reference
+  in the wrong place, so kits with one layer per instrument were silent), Musical Typing starts at C1
+  on a drum track, and a recorded take keeps every frame (the device delay is skipped by the
+  region, so a wrong delay cannot empty a take) and a silent input is noticed. Recording is not
+  tried on real Windows or macOS microphones here.
+- **Next (not released yet):** Kestrel EQ (issue #192), the console-style EQ of Logic's Vintage EQ
+  family: switched HPF, low shelf, mid bell, a 12 kHz high shelf and a transformer Drive. It has
+  not been compared by ear with a hardware console. Vintage Graphic EQ (API 560 style) is still to do.
+  Mosaic Decimator (bit and sample-rate reduction) and Dustbowl Lo-Fi (wow, flutter, drive, hiss,
+  crackle, band limit) from issue #183, written as built-in effects instead of bundling LADSPA
+  binaries; more names from that issue's list are to come.
+- **`prowave-dsp-kit` (port of the `dsp` processor, in parts):** all 11 parts done (chain with
+  latency alignment, draining and the effects' own tails, argument parsing, selectors, all
+  biquads, gain/mult/add, mid/side, crossfeed, remix, noise, dither with noise shaping,
+  decorrelate, delay with fractional all-pass and modulation, reverse IIR (`-r` of the biquads,
+  with the chain optimiser that merges them), FIR by FFT convolution and
+  partitioned (`fir`, `fir_p`), `sinc`, `hilbert`, the `resample` converter, the `matrix4` decoder, the multiband `matrix4_mb` (delay estimator,
+  all-pass filter banks, crosstalk cancellation), the `levels` and `stats` meters (readings
+  returned by `Chain::reports`), effect blocks `{ … }` with channel masks, `!` and `\word`, and the
+  catalog of Pro Wave names, and the optimiser's merges of neighbouring gain/mult, add, delay,
+  biquad and dither effects, following channels through remixes, effects files (`@file`, read
+  through a host callback, with the original's comments, quoting and `%r %k %c ~/` paths) and
+  `new_thread` (an optimiser barrier), and `watch` (a sub-chain from a file that the host
+  reloads, with the original's 100 ms crossfade); 216 cases compared with the original sample by
+  sample, the `stats` tables as text). Still to do in the app: watch the files of `watch`
+  effects and call `WatchHandle::reload` when they change, and supply the `@file` reader. Filter files are not
+  read by the port (`coefs:` lists and in-memory filters are); the file and sound-card backends,
+  zita-convolver (it falls back to `fir_p`, as the original does without it) and the LADSPA
+  frontend are not ported: Pro Wave has its own.
+- **Tracks ruler, Tideway, Hornet and Vortex Pulse (not released yet; 2026-11-28 and 29):**
+  - **Ruler (#217):** the Tracks area's ruler follows the zoom: bar numbers thin out when zoomed
+    out; zoomed in the beats get lines and numbers (short, then in full, "5.2"), then the 16th-note
+    divisions ("5.2.3"). A row of numbers shows only when its widest label fits.
+  - **Tideway (#218, #219, #221):** a second time and pitch method in `prowave-stretch`
+    next to WSOLA: **Undertow**, a phase-locked vocoder (streaming, factors changeable while it
+    runs, mid/side stereo), **Vowel Anchor** (formant keeping) and **Tideway** (the streaming
+    wrapper). Flex Time **Polyphonic** and every **Flex Pitch** move use it now (the other modes
+    keep WSOLA, whose attacks are sharper); right-click a region > Flex Pitch > **Keep Formants**
+    (saved with the project). A chord's note level wobbles under 5 % (WSOLA: up to 10 %) and a
+    voice moved up a fourth keeps its formants within 1.3 dB (16.6 dB off without). Ported to
+    Rust from a GPL-2.0-or-later library and compared with it on 14 cases. Not done: Flex Pitch
+    gain, drift and vibrato per note, and a Formant control in the Flex Pitch editor itself.
+  - **Hornet Compressor (#222, #223):** a FET-style peak compressor (Logic: Vintage FET) written
+    from scratch (a licence-free reference could not be ported): Input drives a fixed threshold,
+    Attack and Release 1 to 7, Ratio 4/8/12/20/All, Mix, Stereo Link, with its own faceplate
+    (curve, GR meter, three dial groups). Not done: Auto Gain, a sidechain filter and the other
+    Compressor models (Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage Opto).
+  - **Vortex Pulse (#224):** a compression sustainer pedal (Logic: the Pedalboard's compressor
+    pedals): Level, Tone, Attack, Sustain and a 1986 / Later VCA switch, drawn as the pedal. Ported
+    to Rust from a GPL-2.0-or-later program and compared with it on 14 cases (about -120 dB).
+    It adds about 2.6 % distortion and costs about 120 ns per stereo sample.
+  - **Song position for hosted plug-ins (not released yet; 2026-11-30):** CLAP, VST3 and Audio Unit
+    plug-ins get the tempo, beat, time signature, bar, cycle and play state with every block
+    (`prowave-plugin-host::SongPosition`; the engine works it out from the tempo map). Not done:
+    LV2, the recording state, and a try on a real Audio Unit on a Mac. Further macOS work that
+    is worth doing, not started: a resizable and full-screen plug-in window, and hosting AU and VST3 instruments (the host takes effects
+    only).
+  - **Capstone (not released yet; 2026-11-30):** Mix > Capstone…, mastering from a reference
+    track: loudness, frequency balance, peak level and stereo width follow the reference
+    (`prowave-engine::capstone`, `prowave-app::capstone_ui`), with the Ridgeline limiter, LUFS
+    and true-peak readings and the matching EQ shown. Not done: an A/B preview at equal loudness,
+    mastering the selected region or the whole project directly, Logic's own Mastering
+    Assistant analysis (no reference), and re-running the original program's comparison test.
+
+  - **Plumbline (not released yet; 2026-11-30):** live pitch correction for a voice, an Audio FX
+    in the Pitch category (`prowave-engine::plumbline`; Logic: Pitch Correction): key and scale,
+    Retune Speed, Humanize, Flex-Tune, vibrato, formant and throat, transpose. Not done: the
+    MIDI-track target, the Pitch Override lane and the meters (the engine has them; the app has
+    to feed them), and the note-by-note Pitch Editor for recorded audio (needs a vocoder that
+    separates pitch, formants and breath; the pure-Rust options are not chosen yet).
+  - **Cantor and Aria (not released yet; 2026-11-30):** a physical-modelling singing voice
+    (`prowave-cantor`, vendored under the MIT licence: notes and lyrics in, samples out; English,
+    Korean, Russian and Mandarin front ends, three bodies, beatbox and animal voices) and the
+    Aria track that sings with it (`prowave-app::aria_track`, `aria_voice`): notes plus one line of
+    words, the sound made in the background and played as audio. Not done: a lyric lane in the
+    Piano Roll, preview while drawing, a faster or lower-memory voice if many tracks prove heavy,
+    and the beatbox and animal voices (the engine has them; Aria sings people only).
+  - **Cantor (not released yet; 2026-11-30):** a physical-modelling singing voice as a library
+    (`prowave-cantor`, vendored under the MIT licence): notes and lyrics in, samples out, English,
+    Korean, Russian and Mandarin front ends, three bodies, beatbox and animal voices. Not done:
+    the Singer track and its controls in the app (the engine needs a phrase renderer on a
+    background thread, a lyric lane and a cache of sung phrases), and a faster or lower-memory
+    path if the full voice proves heavy for many tracks.
+  - **Effect faces (not released yet; 2026-11-30):** Plumbline, Channel EQ, Tape Delay, Compressor
+    and Chorus have their own windows (`plumbline_ui`, `channel_eq_ui`, `tape_delay_ui`,
+    `compressor_ui`, `chorus_ui`, each drawn on a fixed design grid scaled to the window and
+    chosen by `fx_ui` for its effect). Not done: the same for the other effects (Multi-Band EQ,
+    Linear and the vintage EQs, the other compressors, Phaser, Reverb and the rest), which keep
+    the generic window; a serif title font as in the Compressor's design (the app has one font).
+  - **Onyx Drum Vault (not released yet; 2026-11-30):** Window > Onyx Drum Vault: a folder of drum samples
+    sorted by kind from the names (`prowave-app::shelf_sort`, `shelf_kit`, `shelf_ui`) and loaded
+    onto the Drum Machine's sixteen pads in the General MIDI layout. Not done: audition from the
+    list, kits with a definition file (SFZ, Hydrogen, DrumGizmo), a remembered library of folders
+    with search and favourites, an 808 bass instrument, and a step grid with a sample per channel
+    (ratchets and rolls inside a step).
+  - **Slipstream (not released yet; 2026-11-30):** macOS, opt-in in Settings > Audio: one Core
+    Audio callback for the default output and its input, so monitoring has no clock drift
+    (`prowave-engine::slipstream`). Monitoring only (recording is unchanged), default output
+    only, first stream interleaved float only. Not tried on real hardware yet.
+  - **Lantern (not released yet; 2026-11-30):** a MIDI monitor, Window > Lantern: every MIDI port
+    with its clock or MTC badge and the tracks sending to it, the tempo and steadiness of the MIDI
+    Clock sent and received, a pausable log of the messages in words (Logic note names, C3 = 60),
+    and Send Test Note and All Notes Off (`prowave-app::lantern`). Not done: sending arbitrary
+    messages, saving the log, and a try with real hardware.
+- **0.3.4:** Hosted CLAP and VST3 plug-ins render their own designed window on Linux/X11 when
+  Editor is chosen in Plugin Manager (issue #189); Sliders stays the portable default and is still
+  used when a plug-in has no editor. Native editors on Windows are still not hosted.
+
+## Since 0.2.2 (2026-11-09; this is release 0.3.0)
+
+Done and merged into `main` (CHANGELOG.md, section 0.3.0, has the details):
 
 - **Space Designer** (convolution reverb, own window, six built-in impulse responses, Volume and
   Filter envelopes, X-Over with Spread, Output EQ, synthesized IR tab) and three mastering presets.
-  Not done: loading the user's own impulse-response files, tempo-synced Predelay.
+  Not done: tempo-synced Predelay.
 - **Effects on the Stereo Out (master) strip**, saved with the project. No automation lanes for them yet.
 - **Bounce:** Project or Section, Export Track as Audio File, Bounce in Place, Bounce and Join (WAV). Offline by default (faster than real time, on a background thread); the real-time bounce stays with `PROWAVE_BOUNCE_REALTIME=1`.
 - **Menus that were greyed out and now work:** Record Toggle, Record Enable, Record Project Settings,
@@ -402,12 +521,13 @@ Done and merged into `main` (CHANGELOG.md, section Unreleased, has the details):
 - **Logic Pro `.logicx` bundles:** the `prowave-logicx-import` crate finds the bundle in either
   save shape, follows the active alternative and reads `MetaData.plist` and
   `ProjectInformation.plist` (tempo, key, time signature, sample rate, channels, Logic version),
-  with plist and ProjectData size caps and a symlink check. The `ProjectData` chunk scan (tracks,
-  regions, plug-ins, Session Players) is the next step.
-- **Vintage B3 organ voice:** the Library's Vintage B3 Organ patches play an additive drawbar
-  voice (nine drawbars, percussion, key click and a Leslie rotor) in `prowave-engine` instead of
-  the subtractive approximation. Not done: a dedicated B3 panel, separate horn and rotor speeds,
-  distortion, and drawbar automation.
+  with plist and ProjectData size caps and a symlink check. The `ProjectData` scan is imported by
+  File > Import > Other Projects… and File > Open (tracks, MIDI and audio regions, Audio Unit plug-ins with their saved
+  state). Not decoded yet: volumes, mute, solo, stock plug-in settings and instrument files (`LOGICX-FORMAT-SPEC.md`).
+
+- **Import of more formats:** File > Import > MusicXML Score, Guitar Pro, Hydrogen Song, REX Loop and LogicX Project (Preview), with drops. Notes only; see the changelog.
+- **Vamp analysers** are listed in the Plugin Manager (catalogue only, not run in tracks yet).
+- **Piano Roll and Score follow the playhead** while playing or recording (issue #150).
 - **Mixer** keeps whole channel strips visible on short windows.
 - **Repo health:** the merges that left stray lines in `main` were redone (PR #65, #66); Windows and
   macOS tests compile again.
@@ -453,7 +573,7 @@ test of all the features above on Windows and macOS.
   - External MIDI (2026-10-21): Track > New External MIDI Track. The track's regions send Note On/Off to a MIDI output port and channel chosen in the Inspector (`midir`, own sending thread, `MidiOutEvent` queue from the audio thread); the engine makes no sound for it, stopping or seeking releases held notes, and live keyboard notes go out too. Saved in `.prowave` (`midi_port`, `midi_channel`). Notes are sent when the thread sees them (about 1 ms after the audio block), not at their exact sample. Not tried with a real synthesizer yet. Controllers from the regions (the sustain pedal included) are sent; program and bank: see the MIDI outputs entry below.
 - [x] Region system: Audio regions (backed by `symphonia` decoder wav/aiff/caf/mp3/flac), MIDI regions, Pattern regions, Drummer regions
   - Done (2026-10-21): MP3 and CAF decode like the other formats (an MP3 without a length in its header is measured by decoding it once); drag them onto the window. Tests use small files in `crates/prowave-engine/tests/fixtures`. Pattern and Drummer regions: see below.
-- [x] Non-destructive editing: clip gain, fade in/out with curves (equal-power, linear, S-curve), crossfade, Reverse, Normalize (non-destructive)
+- [x] Non-destructive editing: clip gain, fade in/out with curves (equal-power, linear, S-curve), crossfade, Reverse, Normalize (non-destructive) (2026-11-23, #171: Reverse Region in the region's menu now reaches the engine; the menu flipped the flag without rebuilding the song)
   - Done (engine, 2026-10-20): clip gain, beat-based fades, and reverse playback via `Engine::stream_clip_with`; `peak_of` for Normalize.
   - Region end timing is cached between song/map/transport changes; completed fades skip
     curve evaluation. Tests verify fade output after tempo and song changes without allocation.
@@ -503,15 +623,15 @@ test of all the features above on Windows and macOS.
 
 ### Phase 3: Flex & Smart Tempo (Weeks 19-24) — Logic's secret sauce
 - [ ] Smart Tempo Editor: detect tempo from audio (✅ one region, steady tempo), edit downbeats, multitrack analysis
-- [ ] Flex Time: Implement 5 modes - Slicing (use `aubio` onset detection), Rhythmic, Monophonic (use `rubberband` or `signalsmith`), Polyphonic (Elastique-like via `rubberband`), Tempophone, Speed
-- [ ] Flex Pitch: Pitch detection (YIN via `aubio` or `pitch-detection` crate), per-note editing, Gain, Drift, Vibrato, Formant
+- [ ] Flex Time: Implement 5 modes - Slicing (use `aubio` onset detection), Rhythmic, Monophonic (use `rubberband` or `signalsmith`), Polyphonic (done 2026-11-29 with the Tideway phase vocoder, not Elastique), Tempophone, Speed
+- [ ] Flex Pitch: Pitch detection (YIN via `aubio` or `pitch-detection` crate), per-note editing, Gain, Drift, Vibrato, Formant (Keep Formants for the whole region done 2026-11-29)
 - [ ] Groove Track: master track that other tracks follow (extract groove, apply)
 - [ ] Audio Track Editor integration
 - **DoD:** Import vocal, Flex Pitch correct to scale, Flex Time quantize to groove
 
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
 - [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
-- [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Compressor, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
+- [~] DSP (basic versions done: 3-band Channel EQ, 6-band Multi-Band EQ, Pult EQ, Kestrel EQ, Compressor, Hornet Compressor, Vortex Pulse, Noise Gate, Limiter, Overdrive): Channel EQ (8-band with FFT analyzer - use `rustfft` + `egui` plot), Compressor (6 models: Platinum, VCA, FET, Vintage VCA/FET/Opto with sidechain), Gate, Limiter, Overdrive
 - [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done): Track vs Region, Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
@@ -522,7 +642,7 @@ test of all the features above on Windows and macOS.
 - [ ] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip
 - [ ] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls)
 - [ ] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise
-- [ ] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano
+- [ ] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-11-23, #167: the Library no longer names a B3 it does not create; the panel is still to do)
 - [ ] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI
 - **DoD:** Load Sampler instrument, play with MIDI, patch saving
 
@@ -545,7 +665,7 @@ test of all the features above on Windows and macOS.
 
 ### Phase 8: UI - The Logic Look + Live Loops (Weeks 57-66)
 - [~] Main window: Tracks area (with Track Headers, Track Inspector left, Library right), Mixer (separate window or bottom), Editors (Piano Roll bottom, Score, Audio Editor)
-- [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search
+- [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-11-23, #167: the Library names only the instruments a track really plays; the Sampler, B3, Alchemy and ES2 entries play synth patches and say so)
 - [ ] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn
 - [ ] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection
 - [ ] Live Loops: Grid (Cells, Scenes, Trigger modes, Quantize Start), Record Live Loops performance to Tracks, Remix FX (X/Y pad with Gate, Filter, Repeater, Reverse)
@@ -595,7 +715,7 @@ test of all the features above on Windows and macOS.
 
 ---
 
-## 3b. Controls that do nothing yet (checked 2026-10-30)
+## 3b. Controls that do nothing yet (checked 2026-11-23)
 
 Everything here can be seen in the app but has no effect. All of it is greyed or dimmed, so a
 click never silently does nothing. The controls that looked active and did nothing were built
@@ -605,8 +725,12 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
 - File: Close, Save as Template, Alternatives, Page Setup,
   Print, Movie, Export of audio (Selection as MIDI File, Score as MusicXML and Track as Audio File
   work), Share, Open in Sound Library Manager, Project Alternatives (done since 0.2.2: Import
-  Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project)
+  Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project;
+  since 0.3.0: Import of MusicXML, Guitar Pro, Hydrogen Song, REX Loop and Logic Pro `.logicx`
+  projects, File > Open of a `.logicx`, Bounce to FLAC)
 - Track: Show Chord / Arrangement Track (both need new data: chord events and sections)
+  (done since 0.3.0: Create Track Stack and Release Track Stack, which need two or more selected
+  tracks)
 - Navigate: Go to Position
 - Record: New Take, Delete Take (done since 0.2.2: Record / Record Repeat, Record Toggle,
   Record Enable, Bounce In Place, Record Project Settings)
@@ -616,11 +740,11 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
 - View: all automation entries, Advanced Tools, Smart Controls, Score Editor, Step Sequencer,
   Session Player, Flex Editor, Performers, Movie, Customize Toolbar, Track Header, Ruler, Global
   Tracks, Colors, Markers, Grid, Smart Tempo, Enter Full Screen
-- Window: Minimize, Zoom, Score Editor, Step Sequencer, Smart Tempo, Plugin Manager, Video,
-  Bring All to Front
+- Window: Minimize, Zoom, Score Editor, Step Sequencer, Smart Tempo, Video, Bring All to Front
+  (done since 0.3.0: Plugin Manager, Show Musical Typing)
 - Help: Key Commands, About Pro Wave
 - Tracks area: Functions (Convert to New Sampler Track), View (Show Global Tracks,
-  every tool except Pointer and Fade, waveform zoom buttons
+  every tool except Pointer, Fade and Pencil (Pencil is done since 0.3.0), waveform zoom buttons
 - Piano Roll: Note Repeat, Note Colors; tabs Step Sequencer, Drummer Editor, Smart Tempo
 - Mixer: Select Audio Channel Strips, Create New Output Channel Strip, Show Signal Flow
 - Inspector: Channel, Freeze Mode, Q-Reference, Flex Mode, MIDI In Port and Channel, and the

@@ -2,7 +2,9 @@
 //! the tracks selected in the Tracks area. A Folder Stack is a folder track that holds the
 //! tracks, opened and closed with its arrow; a Summing Stack is a sub-mix: an Aux strip that the
 //! tracks send their output to. The dialog has a Details panel that describes the choice.
-use egui::{vec2, Align, Align2, Color32, Layout, Margin, RichText, Stroke};
+use egui::{
+    pos2, vec2, Align, Align2, Color32, Layout, Margin, Painter, Pos2, RichText, Sense, Stroke,
+};
 
 use crate::i18n::tr;
 use crate::model::Project;
@@ -89,7 +91,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             ui.radio_value(choice, StackChoice::Summing, tr("Summing Stack"));
 
             ui.add_space(12.0);
-            crate::new_track_dialog::details_header(ui, &mut s.stack_dialog.details_closed);
+            details_header(ui, &mut s.stack_dialog.details_closed);
             if !s.stack_dialog.details_closed {
                 egui::Frame::new()
                     .fill(PANEL_BG)
@@ -138,4 +140,38 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     } else if cancel {
         s.stack_dialog.open = false;
     }
+}
+
+/// The "Details" line that folds the panel below the cards away and back.
+fn details_header(ui: &mut egui::Ui, closed: &mut bool) {
+    ui.horizontal(|ui| {
+        let (chevron_rect, chevron) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::click());
+        draw_chevron(ui.painter(), chevron_rect.center(), *closed);
+        let label = ui.add(
+            egui::Label::new(RichText::new(tr("Details")).size(14.0).color(LIGHT_TEXT))
+                .sense(Sense::click()),
+        );
+        if chevron.clicked() || label.clicked() {
+            *closed = !*closed;
+        }
+    });
+}
+
+/// A small chevron pointing down when the panel is open and right when it is folded away.
+fn draw_chevron(painter: &Painter, c: Pos2, pointing_right: bool) {
+    let stroke = Stroke::new(1.5, LIGHT_TEXT);
+    let points = if pointing_right {
+        vec![
+            pos2(c.x - 2.0, c.y - 4.0),
+            pos2(c.x + 2.0, c.y),
+            pos2(c.x - 2.0, c.y + 4.0),
+        ]
+    } else {
+        vec![
+            pos2(c.x - 4.0, c.y - 2.0),
+            pos2(c.x, c.y + 2.0),
+            pos2(c.x + 4.0, c.y - 2.0),
+        ]
+    };
+    painter.line(points, stroke);
 }

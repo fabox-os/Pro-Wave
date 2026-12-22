@@ -10,7 +10,10 @@ use prowave_logicx_import::{read_full, FullProject, TrackKind};
 use std::fs;
 use std::path::Path;
 
-const REAL_PROJECT: &str = "/Users/maximerandazzo/Downloads/Projet.logicx";
+/// A Logic project to test against, from the environment (`PROWAVE_REAL_LOGICX`); the tests that
+/// need it skip when it is not set. Projects are never committed.
+static REAL_PROJECT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| std::env::var("PROWAVE_REAL_LOGICX").unwrap_or_default());
 
 /// The notes of the region `Inst 1`, as the file holds them: pitch, velocity, start and length in
 /// beats from the region start (bar 1 beat 1, tick 0). The user gave pitches (B2, D3, E3) and the
@@ -26,9 +29,9 @@ const EXPECTED_NOTES: [(u8, u8, f64, f64); 3] = [
 
 /// The project copied to a temporary folder: the metadata and `ProjectData` only.
 fn copy_project() -> Option<(tempfile::TempDir, std::path::PathBuf)> {
-    let real = Path::new(REAL_PROJECT);
+    let real = Path::new(REAL_PROJECT.as_str());
     if !real.join("Alternatives/000/ProjectData").exists() {
-        eprintln!("skipping: {REAL_PROJECT} is not on this machine");
+        eprintln!("skipping: set PROWAVE_REAL_LOGICX to a Logic project to run this");
         return None;
     }
     let dir = tempfile::tempdir().expect("a temporary directory");

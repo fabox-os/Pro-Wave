@@ -1,0 +1,15 @@
+# Cantor: a physical-modelling voice engine (an airway simulated from lungs to lips), vendored
+# from an MIT-licensed project (see LICENSE and NOTICE). Its source is kept as written (see
+# NOTICE for the few lines changed).
+[package]
+name = "prowave-cantor"
+description = "Cantor: physical-modelling voice engine: airway acoustics, anatomy, phonetics, creatures"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+libm = "=0.2.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

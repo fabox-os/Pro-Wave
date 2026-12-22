@@ -6,7 +6,9 @@
 //! bundle). A library is loaded once and never unloaded: unloading code that may still have
 //! threads or static data is where hosts crash.
 
-use crate::{buffer_text, c_text, Backend, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES};
+use crate::{
+    buffer_text, c_text, Backend, EditorParent, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES,
+};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -123,6 +125,80 @@ struct Process {
     output_count: u32,
     in_events: *const InputEvents,
     out_events: *const OutputEvents,
+}
+
+/// `clap_event_transport`: where the song is (clap/events.h).
+#[repr(C)]
+struct TransportEvent {
+    header: EventHeader,
+    flags: u32,
+    song_pos_beats: i64,
+    song_pos_seconds: i64,
+    tempo: f64,
+    tempo_inc: f64,
+    loop_start_beats: i64,
+    loop_end_beats: i64,
+    loop_start_seconds: i64,
+    loop_end_seconds: i64,
+    bar_start: i64,
+    bar_number: i32,
+    tsig_num: u16,
+    tsig_denom: u16,
+}
+
+/// `CLAP_EVENT_TRANSPORT`.
+const EVENT_TRANSPORT: u16 = 9;
+const TRANSPORT_HAS_TEMPO: u32 = 1;
+const TRANSPORT_HAS_BEATS_TIMELINE: u32 = 1 << 1;
+const TRANSPORT_HAS_SECONDS_TIMELINE: u32 = 1 << 2;
+const TRANSPORT_HAS_TIME_SIGNATURE: u32 = 1 << 3;
+const TRANSPORT_IS_PLAYING: u32 = 1 << 4;
+const TRANSPORT_IS_RECORDING: u32 = 1 << 5;
+const TRANSPORT_IS_LOOP_ACTIVE: u32 = 1 << 6;
+/// `CLAP_BEATTIME_FACTOR` and `CLAP_SECTIME_FACTOR`: beats and seconds are 31-bit fixed point.
+const FIXED_POINT: f64 = 2_147_483_648.0;
+
+impl TransportEvent {
+    /// The song position as a CLAP transport event for the first frame of a block.
+    fn from_position(pos: &crate::SongPosition) -> Self {
+        let fixed = |x: f64| (x * FIXED_POINT) as i64;
+        let (loop_a, loop_b) = pos.cycle.unwrap_or((0.0, 0.0));
+        let mut flags = TRANSPORT_HAS_TEMPO
+            | TRANSPORT_HAS_BEATS_TIMELINE
+            | TRANSPORT_HAS_SECONDS_TIMELINE
+            | TRANSPORT_HAS_TIME_SIGNATURE;
+        if pos.playing {
+            flags |= TRANSPORT_IS_PLAYING;
+        }
+        if pos.recording {
+            flags |= TRANSPORT_IS_RECORDING;
+        }
+        if pos.cycle.is_some() {
+            flags |= TRANSPORT_IS_LOOP_ACTIVE;
+        }
+        TransportEvent {
+            header: EventHeader {
+                size: std::mem::size_of::<TransportEvent>() as u32,
+                time: 0,
+                space: CORE_EVENT_SPACE,
+                kind: EVENT_TRANSPORT,
+                flags: 0,
+            },
+            flags,
+            song_pos_beats: fixed(pos.beat),
+            song_pos_seconds: fixed(pos.seconds),
+            tempo: pos.tempo,
+            tempo_inc: 0.0,
+            loop_start_beats: fixed(loop_a),
+            loop_end_beats: fixed(loop_b),
+            loop_start_seconds: fixed(pos.seconds_of(loop_a)),
+            loop_end_seconds: fixed(pos.seconds_of(loop_b)),
+            bar_start: fixed(pos.bar_start),
+            bar_number: pos.bar_number,
+            tsig_num: pos.sig_num as u16,
+            tsig_denom: pos.sig_den as u16,
+        }
+    }
 }
 
 #[repr(C)]
@@ -477,12 +553,30 @@ static HOST_GUI: HostGui = HostGui {
     closed: host_closed,
 };
 
-/// The window API this system's plug-in views use (none where views are not hosted yet).
-const WINDOW_API: Option<&CStr> = if cfg!(target_os = "macos") {
-    Some(c"cocoa")
-} else {
-    None
-};
+/// CLAP's X11 window API id, from `CLAP_WINDOW_API_X11` in `clap/ext/gui.h`.
+#[cfg(target_os = "linux")]
+pub(crate) const CLAP_X11_API: &CStr = c"x11";
+
+/// CLAP's `clap_xwnd`: the X11 window id, with no display pointer in the ABI handle.
+#[cfg(target_os = "linux")]
+#[repr(transparent)]
+pub(crate) struct ClapX11Window(pub(crate) std::os::raw::c_ulong);
+
+#[cfg(target_os = "linux")]
+impl ClapX11Window {
+    /// The pointer-sized value CLAP reads as its `clap_window_t.x11` union member.
+    fn handle(&self) -> *mut c_void {
+        self.0 as usize as *mut c_void
+    }
+}
+
+/// The window API this system's plug-in views use (none on other systems).
+#[cfg(target_os = "macos")]
+const WINDOW_API: Option<&CStr> = Some(c"cocoa");
+#[cfg(target_os = "linux")]
+const WINDOW_API: Option<&CStr> = Some(CLAP_X11_API);
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const WINDOW_API: Option<&CStr> = None;
 
 /// # Safety
 /// `host` is null or the `Host` this module made, whose `data` is the backend's `HostState`.
@@ -889,13 +983,29 @@ impl Backend for ClapBackend {
         }
     }
 
-    fn main_editor_open(&self, parent: *mut c_void) -> Option<(u32, u32)> {
+    // On Windows `EditorParent` has no variants, so nothing can be opened and the rest is
+    // unreachable; it is still compiled there.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "linux")),
+        allow(unreachable_code)
+    )]
+    // On macOS `EditorParent` has one variant, so the `match` below destructures it.
+    #[cfg_attr(target_os = "macos", allow(clippy::infallible_destructuring_match))]
+    fn main_editor_open(&self, parent: EditorParent) -> Option<(u32, u32)> {
+        let handle = match parent {
+            #[cfg(target_os = "macos")]
+            EditorParent::Cocoa(view) => view,
+            #[cfg(target_os = "linux")]
+            EditorParent::X11 { window, .. } => {
+                ClapX11Window(window as std::os::raw::c_ulong).handle()
+            }
+        };
         let api = WINDOW_API?;
         // SAFETY: a non-null extension is static data of the plug-in.
         let gui = unsafe { self.gui_ext.as_ref() }?;
         let window = GuiWindow {
             api: api.as_ptr(),
-            handle: parent,
+            handle,
         };
         let (mut width, mut height) = (0u32, 0u32);
         // SAFETY: the extension's functions on the main thread, in CLAP's order: create, put
@@ -945,7 +1055,13 @@ impl Backend for ClapBackend {
         Some((width, height))
     }
 
-    fn process(&self, left: &mut [f32], right: &mut [f32], changes: &[(u32, f32)]) {
+    fn process(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
         let audio = unsafe { &mut *self.audio.get() };
         let frames = left.len().min(right.len()).min(audio.block);
@@ -976,6 +1092,8 @@ impl Backend for ClapBackend {
         }
         audio.input[0][..frames].copy_from_slice(&left[..frames]);
         audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        // The song position goes to the plug-in as the block's transport (at its first frame).
+        let transport = TransportEvent::from_position(pos);
         let in_events = InputEvents {
             ctx: std::ptr::from_mut(audio).cast(),
             size: events_size,
@@ -988,7 +1106,7 @@ impl Backend for ClapBackend {
         let process = Process {
             steady_time: -1,
             frames: frames as u32,
-            transport: std::ptr::null(),
+            transport: std::ptr::from_ref(&transport).cast(),
             inputs: audio.in_buffers.as_ptr(),
             outputs: audio.out_buffers.as_mut_ptr(),
             input_count: audio.in_buffers.len() as u32,
@@ -1043,5 +1161,26 @@ impl Drop for ClapBackend {
                 destroy(self.plugin);
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{ClapX11Window, CLAP_X11_API};
+    use std::os::raw::c_ulong;
+
+    #[test]
+    fn clap_uses_the_x11_window_api() {
+        assert_eq!(CLAP_X11_API.to_bytes(), b"x11");
+    }
+
+    #[test]
+    fn clap_x11_window_handle_has_the_abi_layout() {
+        assert_eq!(
+            std::mem::size_of::<ClapX11Window>(),
+            std::mem::size_of::<c_ulong>()
+        );
+        let window = ClapX11Window(42);
+        assert_eq!(window.handle() as usize, 42);
     }
 }

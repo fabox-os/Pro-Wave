@@ -11,7 +11,10 @@ use prowave_plugin_host::{Format, PluginInfo};
 use std::fs;
 use std::path::Path;
 
-const REAL_PROJECT: &str = "/Users/maximerandazzo/Downloads/Projet.logicx";
+/// A Logic project to test against, from the environment (`PROWAVE_REAL_LOGICX`); the tests that
+/// need it skip when it is not set. Projects are never committed.
+static REAL_PROJECT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| std::env::var("PROWAVE_REAL_LOGICX").unwrap_or_default());
 
 /// The Pro-Q 4 codes as the host names them: `type:subtype:manufacturer`, each a big-endian
 /// four-character code in eight hexadecimal digits (`aumf`, `FQ4p`, `FabF`).
@@ -20,9 +23,9 @@ const PRO_Q_4_ID: &str = "61756d66:46513470:46616246";
 #[test]
 #[ignore = "needs the real project and Pro-Q 4 on this Mac"]
 fn the_project_state_loads_into_pro_q_4() {
-    let real = Path::new(REAL_PROJECT);
+    let real = Path::new(REAL_PROJECT.as_str());
     if !real.join("Alternatives/000/ProjectData").exists() {
-        eprintln!("skipping: {REAL_PROJECT} is not on this machine");
+        eprintln!("skipping: set PROWAVE_REAL_LOGICX to a Logic project to run this");
         return;
     }
     let dir = tempfile::tempdir().expect("a temporary directory");
