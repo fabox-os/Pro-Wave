@@ -15,7 +15,7 @@ const MAX_PASSES: usize = 64;
 /// A last pass shorter than this (in seconds) is the tail of stopping, not a take.
 const MIN_PASS: f64 = 0.1;
 /// Longest recording that is cut into takes, in seconds.
-const MAX_SECONDS: f64 = 3600.0;
+pub(crate) const MAX_SECONDS: f64 = 3600.0;
 /// Length of the crossfade where the comp goes from one take to another, in seconds.
 const FADE: f64 = 0.005;
 /// Buckets of a waveform overview.
@@ -120,7 +120,12 @@ pub fn split_passes(
 }
 
 /// Writes `stereo` to a new file in `dir` named after `stem`.
-fn write(dir: &Path, stem: &str, stereo: &[f32], rate: u32) -> Result<AudioFile, String> {
+pub(crate) fn write(
+    dir: &Path,
+    stem: &str,
+    stereo: &[f32],
+    rate: u32,
+) -> Result<AudioFile, String> {
     let path = free_path(dir, stem);
     prowave_engine::write_wav(&path, stereo, rate).map_err(|e| e.to_string())?;
     AudioFile::open(&path).map_err(|e| e.to_string())
