@@ -111,19 +111,23 @@ fn kept(position: [f32; 3]) -> [String; 3] {
     })
 }
 
-/// The blocks of a moving object: where it is from when, without repeats. The last move is
-/// at least 10 ms before the end, so no block is too short to be reached.
+/// The blocks of a moving object: where it is from when, without repeats. A block is at
+/// least 10 ms long, so that it is not shorter than the ramp into it: a move sooner than that
+/// after the block before, or before the end, is left out.
 fn blocks(moves: &[Move], frames: u64, rate: u32) -> Vec<(u64, [String; 3])> {
     let mut out: Vec<(u64, [String; 3])> = Vec::new();
-    let last = frames.saturating_sub(u64::from(rate / 100));
+    let least = u64::from(rate / 100);
+    let last = frames.saturating_sub(least);
+    let mut before = 0;
     for m in moves {
         let position = kept(m.position);
         match out.last() {
             None => out.push((0, position)),
-            Some((at, was)) => {
-                let t = units(m.frame, rate);
-                if m.frame <= last && t > *at && *was != position {
-                    out.push((t, position));
+            Some((_, was)) => {
+                let soon = m.frame < before + least;
+                if !soon && m.frame <= last && *was != position {
+                    out.push((units(m.frame, rate), position));
+                    before = m.frame;
                 }
             }
         }
@@ -377,6 +381,9 @@ mod tests {
         let got = blocks(&moves, 48_000, 48_000);
         let x: Vec<_> = got.iter().map(|b| (b.0, b.1[0].as_str())).collect();
         assert_eq!(x, [(0, "0.50000"), (2000, "0.00000")]);
+        // Nor one 5 ms after the last block.
+        let soon = [at(0, 0.0), at(480, 1.0), at(720, -1.0)];
+        assert_eq!(blocks(&soon, 48_000, 48_000).len(), 2);
         // A move too close to the end to be reached is left out.
         assert_eq!(
             blocks(&[at(0, 0.0), at(47_900, 1.0)], 48_000, 48_000).len(),

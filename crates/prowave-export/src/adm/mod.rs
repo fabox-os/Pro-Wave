@@ -36,8 +36,8 @@ pub struct Object {
     pub name: String,
     /// 0 (a point) to 1 (all the room).
     pub size: f32,
-    /// In the order of their frames. A moving object has one at least every 20 ms; the same
-    /// position again is left out of the file.
+    /// In the order of their frames. A moving object has one every 10 to 20 ms; the same
+    /// position again, and a move sooner than 10 ms after the last, are left out of the file.
     pub moves: Vec<Move>,
 }
 

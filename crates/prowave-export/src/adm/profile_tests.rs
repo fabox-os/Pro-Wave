@@ -261,7 +261,12 @@ fn object_blocks(check: &mut Check, blocks: &[Node], duration: u64) {
         let rtime = block.attribute("rtime").and_then(time);
         let length = block.attribute("duration").and_then(time);
         check.that(rtime == Some(at), format!("block {i} does not follow"));
-        check.that(length.is_some_and(|l| l > 0), format!("block {i} is empty"));
+        // Not shorter than the ramp into it (250 samples at 48 kHz).
+        let least = if i == 0 { 1 } else { 521 };
+        check.that(
+            length.is_some_and(|l| l >= least),
+            format!("block {i} is short"),
+        );
         at += length.unwrap_or(0);
         check.that(text(*block, "cartesian") == "1", "not cartesian");
         let p = position(check, *block);
