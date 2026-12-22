@@ -5,8 +5,9 @@
 //! - `jackd -d dummy -r 48000 -p 256`, then
 //!   `cargo test -p prowave-engine --lib -- --ignored jack_ --test-threads=1`;
 //! - a `pipewire` with a session manager, a sink and a source, then `... -- --ignored
-//!   pipewire_`, and `pw-jack cargo test ... -- --ignored pwjack_`. `pipewire_says_when_the_server_stops` also needs `PROWAVE_TEST_PIPEWIRE`, a
-//!   script that stops the server with the argument `stop` and starts it without.
+//!   pipewire_`, and `pw-jack cargo test ... -- --ignored through_pwjack`.
+//!   `pipewire_says_when_the_server_stops` also needs `PROWAVE_TEST_PIPEWIRE`, a script that
+//!   stops the server with the argument `stop` and starts it without.
 //!
 //! Signals are wired with `jack_connect` and `pw-link`.
 
@@ -198,7 +199,7 @@ fn jack_monitors_its_input_without_delay_of_its_own() {
 /// stream, as the app does, and the probe goes through PipeWire's JACK library.
 #[test]
 #[ignore = "needs a running PipeWire server; run with `pw-jack`"]
-fn pwjack_measures_the_monitoring_delay() {
+fn monitoring_through_pwjack() {
     for period in [128u32, 256, 1024] {
         let mut engine = start(PIPEWIRE_DEVICE, Some(period));
         let mut capture = open(PIPEWIRE_DEVICE);
