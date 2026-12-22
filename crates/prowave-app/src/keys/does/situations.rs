@@ -237,8 +237,13 @@ fn selected_audio(p: &mut Project, s: &mut UiState) {
         len_frames: Some(44_100),
     });
     let path = a.file.path.clone();
-    s.audio_editor.selection = Some((path, 0.6, 1.9));
+    s.audio_editor.selection = Some((path.clone(), 0.6, 1.9));
     s.audio_editor.view = View::Track;
+    // The file is selected in Project Audio, its regions on show, and played only in part.
+    s.browser.project_audio.selected = vec![path.clone()];
+    s.browser.project_audio.expanded = [path].into();
+    let a = p.tracks[t].regions[0].audio.as_mut().unwrap();
+    (a.start_frame, a.len_frames) = (4_410, Some(88_200));
 }
 
 /// The middle piece of an audio region, which can grow to the next transients.

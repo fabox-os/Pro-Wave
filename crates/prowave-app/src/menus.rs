@@ -351,6 +351,7 @@ const WINDOW: &[&str] = &[
     "Onyx Drum Vault",
     "Ripplegrid",
     "Video",
+    "Project Audio",
     "-",
     "Bring All to Front",
 ];
@@ -607,8 +608,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Musical Typing" => true,
         "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
         | "Tidegauge" | "Chartroom" | "Skimmer" => true,
-        // Opens the Space Designer on the selected track (adding one when it has none). The
-        // mastering presets go on the Stereo Out strip (the master bus).
+        // Space Designer on the selected track; mastering presets on Stereo Out (the master bus).
         "Show" => p
             .tracks
             .get(p.selected_track)
@@ -1345,7 +1345,13 @@ mod tests {
                 p.tracks.len(),
                 p.position_beats,
                 p.recording,
-                (s.show_mixer, s.show_library, s.show_inspector, s.show_lists),
+                (
+                    s.show_mixer,
+                    s.show_library,
+                    s.show_inspector,
+                    s.show_lists,
+                    s.browser.project_audio.open
+                ),
                 (
                     s.update_check,
                     s.update_auto,

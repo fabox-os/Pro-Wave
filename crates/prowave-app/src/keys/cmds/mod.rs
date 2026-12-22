@@ -16,6 +16,7 @@ mod mixer;
 pub(crate) mod naming;
 pub(crate) mod nudge;
 mod piano;
+mod project_audio;
 mod regions;
 mod score;
 mod score_notation;
@@ -168,6 +169,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     score_notation::add(out);
     audio::add(out);
     audio_file::add(out);
+    project_audio::add(out);
     step_input::add(out);
     live::add(out);
     screensets::add(out);

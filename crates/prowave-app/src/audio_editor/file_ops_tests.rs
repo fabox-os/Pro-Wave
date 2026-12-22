@@ -39,7 +39,9 @@ fn silence_and_bounds_are_found() {
 
 /// A project with one audio region: one second of a ramp at 8 kHz.
 fn project() -> (Project, UiState) {
-    let dir = std::env::temp_dir().join(format!("prowave-afe-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("prowave-afe-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ramp.wav");
     let pcm: Vec<f32> = (0..16_000).map(|i| (i / 2) as f32 / 16_000.0).collect();

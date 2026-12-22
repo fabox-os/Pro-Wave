@@ -33,6 +33,7 @@ pub struct BrowserView {
     pub follow: crate::loops::FollowState,
     /// The sound being prelistened.
     pub preview: PreviewState,
+    pub(crate) project_audio: crate::project_audio::View,
 }
 
 impl BrowserView {
