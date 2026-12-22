@@ -400,6 +400,13 @@ pub(crate) fn download(app: &mut App) -> bool {
     }
 }
 
+/// Hands the user the files of a bounce, as downloads.
+pub(crate) fn deliver(files: &[(String, Vec<u8>)]) {
+    for (name, bytes) in files {
+        host::download_file(name, bytes);
+    }
+}
+
 /// The Save As and Open windows of the browser's storage.
 fn storage_window(app: &mut App, ctx: &egui::Context) {
     let Some(mut window) = with_page(|page| page.window.take()) else {

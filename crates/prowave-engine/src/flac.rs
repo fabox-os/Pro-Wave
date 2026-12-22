@@ -247,13 +247,23 @@ pub fn write_flac_int(
     sample_rate: u32,
     depth: u32,
 ) -> std::io::Result<()> {
+    save(path, &encode_flac_int(left, right, sample_rate, depth)?)
+}
+
+/// The bytes of the file [`write_flac_int`] writes.
+pub fn encode_flac_int(
+    left: &[i32],
+    right: &[i32],
+    sample_rate: u32,
+    depth: u32,
+) -> std::io::Result<Vec<u8>> {
     if !matches!(depth, 16 | 24) || left.len() != right.len() {
         return Err(std::io::Error::other(
             "FLAC is written in 16 or 24 bits here",
         ));
     }
     check_rate(sample_rate)?;
-    save(path, &encode(left, right, sample_rate, depth))
+    Ok(encode(left, right, sample_rate, depth))
 }
 
 /// The bytes of a stereo FLAC file of `depth`-bit samples.

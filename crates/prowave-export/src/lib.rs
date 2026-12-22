@@ -39,6 +39,24 @@ pub fn write(path: &Path, audio: &Audio, format: Format) -> std::io::Result<()> 
     }
 }
 
+/// The bytes of the file [`write`] makes, for where there is no file system (a browser).
+pub fn to_bytes(audio: &Audio, format: Format) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    match format.container {
+        Container::Wave => wav::write_to(
+            &mut out,
+            audio,
+            format.resolution,
+            format.dither,
+            &[],
+            wav::RIFF_LIMIT,
+        )?,
+        Container::Aiff => aiff::write_to(&mut out, audio, format.resolution, format.dither)?,
+        Container::Caf => caf::write_to(&mut out, audio, format.resolution, format.dither)?,
+    }
+    Ok(out)
+}
+
 /// The names of the two files of a split stereo export: `Name.L.wav` and `Name.R.wav`, as Logic
 /// names them.
 pub fn split_paths(path: &Path) -> [PathBuf; 2] {

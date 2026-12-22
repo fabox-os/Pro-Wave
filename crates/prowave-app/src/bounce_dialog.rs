@@ -112,9 +112,13 @@ fn request(p: &Project, window: &Window, path: PathBuf) -> Request {
             tail: c.tail && !c.realtime,
             rate: c.rate,
             realtime: c.realtime,
+            in_frames: IN_BROWSER,
         },
     }
 }
+
+/// A browser has no file system: the bounce goes to the user's downloads.
+const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
 
 fn destination(p: &Project, window: &Window) -> Option<PathBuf> {
     let kind = window.choices.output.kind;
@@ -122,14 +126,19 @@ fn destination(p: &Project, window: &Window) -> Option<PathBuf> {
         Some(track) => &track.name,
         None => &p.name,
     };
-    let path = rfd::FileDialog::new()
-        .add_filter(kind.name(), &[kind.extension()])
-        .set_file_name(format!(
-            "{}.{}",
-            crate::render_queue::file_stem(name),
-            kind.extension()
-        ))
-        .save_file()?;
+    let name = format!(
+        "{}.{}",
+        crate::render_queue::file_stem(name),
+        kind.extension()
+    );
+    let path = if IN_BROWSER {
+        PathBuf::from(name)
+    } else {
+        rfd::FileDialog::new()
+            .add_filter(kind.name(), &[kind.extension()])
+            .set_file_name(name)
+            .save_file()?
+    };
     // The file type is the one chosen here, whatever was typed.
     Some(path.with_extension(kind.extension()))
 }
@@ -158,12 +167,15 @@ fn contents(ui: &mut egui::Ui, window: &mut Window, device_rate: u32) {
             });
             ui.end_row();
 
-            ui.label(tr("Mode"));
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut c.realtime, false, tr("Offline"));
-                ui.radio_value(&mut c.realtime, true, tr("Realtime"));
-            });
-            ui.end_row();
+            // A browser bounces offline only: a real-time one needs a thread of its own.
+            if !IN_BROWSER {
+                ui.label(tr("Mode"));
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut c.realtime, false, tr("Offline"));
+                    ui.radio_value(&mut c.realtime, true, tr("Realtime"));
+                });
+                ui.end_row();
+            }
 
             ui.label(tr("Start (bar)"));
             ui.add(

@@ -10,7 +10,7 @@ use std::path::Path;
 pub type Chunk<'a> = (&'a [u8; 4], Vec<u8>);
 
 /// The most a 32-bit RIFF size field holds before the 64-bit form is needed.
-const RIFF_LIMIT: u64 = u32::MAX as u64 - 8;
+pub(crate) const RIFF_LIMIT: u64 = u32::MAX as u64 - 8;
 
 fn chunk_len(data: u64) -> u64 {
     8 + data + (data & 1)
@@ -120,7 +120,7 @@ pub fn write(
     })
 }
 
-fn write_to(
+pub(crate) fn write_to(
     out: &mut impl Write,
     audio: &Audio,
     resolution: Resolution,
