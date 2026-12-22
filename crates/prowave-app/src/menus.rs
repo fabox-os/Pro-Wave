@@ -1448,7 +1448,8 @@ mod tests {
                             s.crest.open,
                             s.auto_lanes.shown,
                             s.pre_fader_metering,
-                            s.mastering.open
+                            s.mastering.open,
+                            s.stems.is_open()
                         )
                     )
                 ),

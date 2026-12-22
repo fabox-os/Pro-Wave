@@ -58,6 +58,7 @@ mod slipstream_alsa;
 #[cfg(windows)]
 mod slipstream_wasapi;
 mod soundfont;
+pub mod stems;
 mod synth;
 mod tempo_map;
 pub mod tidegauge;

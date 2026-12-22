@@ -113,6 +113,7 @@ mod space_designer_ui;
 mod spotlight;
 mod stack_dialog;
 mod start_screen;
+mod stem_splitter;
 mod step_editor;
 mod swell;
 mod sync_menu;
@@ -307,6 +308,8 @@ pub struct UiState {
     pub can_redo: bool,
     /// Mix > Edit Groups… window is open.
     pub show_groups: bool,
+    /// Mix > Stem Splitter….
+    pub stems: stem_splitter::StemSplitter,
     /// Mix > Mastering.
     pub mastering: mastering_assistant::Mastering,
     /// Mix > Pre-Fader Metering.
@@ -438,6 +441,7 @@ impl UiState {
             auto_lanes: Default::default(),
             pre_fader_metering: false,
             mastering: Default::default(),
+            stems: Default::default(),
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
