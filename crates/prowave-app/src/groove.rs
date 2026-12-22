@@ -1,11 +1,11 @@
 //! Groove Track (Logic: Track > Track Header > Groove Track): one track sets the feel, and the
 //! tracks that follow it play their notes with its timing. The groove is how far, on average,
-//! the groove track's hits sit from each sixteenth of the beat (ahead, behind, swung); a note
+//! the groove track's hits sit from each sixteenth of the bar (ahead, behind, swung); a note
 //! of a following track near a sixteenth is moved by that much instead of its own distance.
 //!
 //! A MIDI groove track gives its notes' starts; an audio one the hits found in its recordings,
-//! read in the background whenever its regions or the tempo change. Following tracks are MIDI
-//! (audio would need Flex Time quantize to the groove, which is not done yet).
+//! read in the background whenever its regions or the tempo change. Following MIDI tracks are
+//! moved as they play; following audio tracks get Flex markers (see `groove_follow`).
 use crate::model::{Project, TrackKind};
 use crate::UiState;
 use prowave_engine::NoteEvent;
@@ -14,9 +14,49 @@ use std::sync::Arc;
 
 /// How far from a sixteenth a hit or note may be and still belong to it, in beats.
 const NEAR: f64 = 0.1;
+/// The most sixteenths a groove has (a bar of 32 quarter notes).
+pub const MAX_SLOTS: usize = 128;
 
-/// The average distance (beats) of the groove from each of the four sixteenths of a beat.
-pub type Template = [f64; 4];
+/// A groove: how far (beats) from each sixteenth of a bar the hits sit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Template {
+    pub slots: Vec<f64>,
+}
+
+impl Template {
+    /// The distance from the grid the groove has at the sixteenth `grid` (beats).
+    fn offset(&self, grid: f64) -> f64 {
+        if self.slots.is_empty() {
+            return 0.0;
+        }
+        let slot = ((grid * 4.0).round() as i64).rem_euclid(self.slots.len() as i64) as usize;
+        self.slots[slot]
+    }
+
+    /// Where the groove puts something played at `beat`: its nearest sixteenth, moved as the
+    /// groove moves that one.
+    pub fn quantize(&self, beat: f64) -> f64 {
+        let grid = (beat * 4.0).round() / 4.0;
+        (grid + self.offset(grid)).max(0.0)
+    }
+
+    /// A number that changes with the groove.
+    pub fn fingerprint(&self) -> u64 {
+        self.slots
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, x| {
+                (h ^ x.to_bits()).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+            .max(1)
+    }
+}
+
+/// A groove saved in the project (Logic: Make Groove Template).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub name: String,
+    pub template: Template,
+}
 
 /// Makes `t` the groove track (or no track, with `None`).
 pub fn set_groove_track(p: &mut Project, t: Option<usize>) {
@@ -57,33 +97,46 @@ fn groove_hits(p: &Project) -> Vec<f64> {
 
 /// The groove of the groove track, if there is one with hits.
 pub fn template(p: &Project) -> Option<Template> {
-    template_of(&groove_hits(p))
+    template_of(&groove_hits(p), p.bar_len(0))
 }
 
-/// The average distance of `hits` (beats) from each sixteenth of the beat; a sixteenth with
-/// no hits near it keeps the grid.
-pub fn template_of(hits: &[f64]) -> Option<Template> {
-    let mut sum = [0.0f64; 4];
-    let mut count = [0usize; 4];
+/// The average distance of `hits` (beats from a bar line) from each sixteenth of a bar of
+/// `bar` quarter notes. A sixteenth with no hits near it takes the average of the same
+/// sixteenth of the other beats, else it keeps the grid.
+pub fn template_of(hits: &[f64], bar: f64) -> Option<Template> {
+    let n = if bar.is_finite() {
+        ((bar * 4.0).round() as usize).clamp(4, MAX_SLOTS)
+    } else {
+        16
+    };
+    let mut sum = vec![0.0f64; n];
+    let mut count = vec![0usize; n];
+    let (mut beat_sum, mut beat_count) = ([0.0f64; 4], [0usize; 4]);
     for x in hits.iter().filter(|x| x.is_finite()) {
         let grid = (x * 4.0).round() / 4.0;
         let d = x - grid;
         if d.abs() <= NEAR {
-            let slot = ((grid * 4.0).round() as i64).rem_euclid(4) as usize;
+            let k = (grid * 4.0).round() as i64;
+            let slot = k.rem_euclid(n as i64) as usize;
             sum[slot] += d;
             count[slot] += 1;
+            beat_sum[k.rem_euclid(4) as usize] += d;
+            beat_count[k.rem_euclid(4) as usize] += 1;
         }
     }
     if count.iter().all(|c| *c == 0) {
         return None;
     }
-    let mut t = [0.0; 4];
-    for i in 0..4 {
-        if count[i] > 0 {
-            t[i] = sum[i] / count[i] as f64;
-        }
-    }
-    Some(t)
+    let slots = (0..n)
+        .map(|i| {
+            if count[i] > 0 {
+                sum[i] / count[i] as f64
+            } else {
+                beat_sum[i % 4] / beat_count[i % 4].max(1) as f64
+            }
+        })
+        .collect();
+    Some(Template { slots })
 }
 
 /// Moves notes near a sixteenth to the groove's place for it.
@@ -94,8 +147,7 @@ pub fn apply(notes: &mut [NoteEvent], groove: &Template) {
         if d.abs() > NEAR {
             continue;
         }
-        let slot = ((grid * 4.0).round() as i64).rem_euclid(4) as usize;
-        let shift = groove[slot] - d;
+        let shift = groove.offset(grid) - d;
         // Never before the song's start, and a note keeps its length.
         let shift = shift.max(-n.start_beat);
         n.start_beat += shift;
@@ -107,6 +159,8 @@ pub fn apply(notes: &mut [NoteEvent], groove: &Template) {
 #[derive(Default)]
 pub struct GrooveState {
     job: Option<(u64, HitsJob)>,
+    /// The song the following audio tracks were last looked at (see `groove_follow`).
+    pub followed: Option<(u64, u64)>,
 }
 
 /// The hits found (beats), or why the recordings could not be read.
@@ -253,18 +307,39 @@ mod tests {
         let hits: Vec<f64> = (0..8)
             .flat_map(|b| [b as f64, b as f64 + 0.5 + 0.08])
             .collect();
-        let t = template_of(&hits).unwrap();
-        assert!(t[0].abs() < 1e-9);
-        assert!((t[2] - 0.08).abs() < 1e-9);
-        assert_eq!((t[1], t[3]), (0.0, 0.0), "no hits there: the grid");
-        assert!(template_of(&[]).is_none());
+        let t = template_of(&hits, 4.0).unwrap();
+        assert_eq!(t.slots.len(), 16);
+        assert!(t.slots[0].abs() < 1e-9);
+        assert!((t.slots[2] - 0.08).abs() < 1e-9);
+        assert_eq!(
+            (t.slots[1], t.slots[3]),
+            (0.0, 0.0),
+            "no hits there: the grid"
+        );
+        assert!(template_of(&[], 4.0).is_none());
         // Hits far from any sixteenth do not count.
-        assert!(template_of(&[0.125, 1.375]).is_none());
+        assert!(template_of(&[0.125, 1.375], 4.0).is_none());
+    }
+
+    #[test]
+    fn a_groove_keeps_each_beat_of_the_bar_apart() {
+        // A late snare on beats 2 and 4, kicks on time on 1 and 3.
+        let hits = [0.0, 1.05, 2.0, 3.05];
+        let t = template_of(&hits, 4.0).unwrap();
+        assert!(t.slots[0].abs() < 1e-9 && t.slots[8].abs() < 1e-9);
+        assert!((t.slots[4] - 0.05).abs() < 1e-9 && (t.slots[12] - 0.05).abs() < 1e-9);
+        assert!((t.quantize(4.9) - 5.05).abs() < 1e-9, "the next bar too");
+        assert!((t.quantize(6.01) - 6.0).abs() < 1e-9);
+        // Sixteenths the groove has no hit on take the average of their place in a beat.
+        assert!((t.slots[1]).abs() < 1e-9);
+        assert_ne!(t.fingerprint(), Template::default().fingerprint());
     }
 
     #[test]
     fn following_notes_take_the_groove() {
-        let t = [0.0, 0.0, 0.08, -0.02];
+        let t = Template {
+            slots: vec![0.0, 0.0, 0.08, -0.02],
+        };
         let mut notes = vec![note(1.0), note(1.5), note(1.51), note(1.75), note(1.125)];
         apply(&mut notes, &t);
         let starts: Vec<f64> = notes.iter().map(|n| n.start_beat).collect();
@@ -284,7 +359,12 @@ mod tests {
             .all(|n| (n.end_beat - n.start_beat - 0.2).abs() < 1e-9));
         // A note at the very start cannot go before it.
         let mut first = vec![note(0.0)];
-        apply(&mut first, &[-0.05, 0.0, 0.0, 0.0]);
+        apply(
+            &mut first,
+            &Template {
+                slots: vec![-0.05, 0.0, 0.0, 0.0],
+            },
+        );
         assert_eq!(first[0].start_beat, 0.0);
     }
 

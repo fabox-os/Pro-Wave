@@ -11,6 +11,9 @@
 //! the file stays human-readable and diffable. Every struct uses `#[serde(default)]`, so older
 //! files keep loading when fields are added; files from a newer format version are rejected.
 use serde::{Deserialize, Serialize};
+mod instruments;
+pub use instruments::*;
+
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -180,6 +183,87 @@ pub struct FlexDoc {
     /// Flex Pitch keeps the formants of a voice in place (older files: off, the formants
     /// move with the pitch).
     pub keep_formants: bool,
+    /// The settings of the Flex mode, when they are not the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<FlexParamsDoc>,
+    /// Flex Pitch's drift, vibrato, formant and gain of single notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<NoteShapeDoc>,
+    /// The transients of the recording (seconds into it), when edited by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transients: Option<Vec<f64>>,
+    /// How many transients are found, 0 to 1 (absent: 0.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<f32>,
+    /// The markers follow the Groove Track.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_groove: bool,
+}
+
+/// The settings of the Flex modes (see the engine's `FlexParams`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct FlexParamsDoc {
+    pub fill_gaps: bool,
+    pub decay: f32,
+    pub slice_length: f32,
+    pub loop_length: f32,
+    pub loop_offset: f32,
+    pub percussive: bool,
+    pub grain: f32,
+    pub grain_crossfade: f32,
+}
+
+impl Default for FlexParamsDoc {
+    fn default() -> Self {
+        Self {
+            fill_gaps: true,
+            decay: 0.0,
+            slice_length: 1.0,
+            loop_length: 0.08,
+            loop_offset: 0.01,
+            percussive: true,
+            grain: 0.06,
+            grain_crossfade: 0.25,
+        }
+    }
+}
+
+/// Flex Pitch's settings of the note from `start` to `end` (seconds from the region's start).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct NoteShapeDoc {
+    pub start: f64,
+    pub end: f64,
+    pub drift: f32,
+    pub drift_in: f32,
+    pub drift_out: f32,
+    pub vibrato: f32,
+    pub formant: f32,
+    pub gain_db: f32,
+}
+
+impl Default for NoteShapeDoc {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            end: 0.0,
+            drift: 1.0,
+            drift_in: 0.0,
+            drift_out: 0.0,
+            vibrato: 1.0,
+            formant: 0.0,
+            gain_db: 0.0,
+        }
+    }
+}
+
+/// A groove template: how far (beats) from each sixteenth of a bar the hits sit.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct GrooveDoc {
+    pub name: String,
+    pub slots: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -336,6 +420,13 @@ pub struct TrackDoc {
     pub drums: Option<DrumsDoc>,
     /// The Deepwater sub bass the track plays (none: not Deepwater).
     pub deepwater: Option<DeepwaterDoc>,
+    /// The software instrument of `prowave-instruments` the track plays (none: not one). Files
+    /// from before them have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synth: Option<InstrumentDoc>,
+    /// The acoustic drum kit the track plays (none: not Drum Kit Designer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acoustic: Option<KitDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
@@ -442,21 +533,6 @@ pub struct PluginDoc {
     pub unique_id: u64,
 }
 
-/// A track's Sampler in a project file: where its sounds come from and its dials.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SamplerDoc {
-    /// `sfz`, `exs` or `audio`.
-    pub kind: String,
-    /// The instrument or audio file.
-    pub path: String,
-    /// For `audio`: the key the sample sounds at, and whether it loops.
-    pub root_key: u8,
-    pub looped: bool,
-    /// The dials (Level, Attack, Release).
-    pub params: Vec<f32>,
-}
-
 /// A track's Deepwater in a project file: the one-shot it plays (empty: the synthesized voice)
 /// and its dials in the order of `prowave_engine::deepwater::DEEPWATER_PARAMS`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -466,27 +542,14 @@ pub struct DeepwaterDoc {
     pub params: Vec<f32>,
 }
 
-/// A track's Drum Machine in a project file: its sixteen pads.
+/// A track's software instrument in a project file: its short name, its settings in the order
+/// of `prowave_instruments::params` and the audio file it plays (empty: none).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
-pub struct DrumsDoc {
-    pub pads: Vec<PadDoc>,
-}
-
-/// One drum pad in a project file.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct PadDoc {
-    /// The drum: `Kick`, `Snare`, `Sample`…
+pub struct InstrumentDoc {
     pub kind: String,
-    pub tune: f32,
-    pub decay: f32,
-    pub tone: f32,
-    pub level_db: f32,
-    pub pan: f32,
-    pub choke: u8,
-    /// The sample file of a `Sample` pad.
-    pub sample: Option<String>,
+    pub params: Vec<f32>,
+    pub sample: String,
 }
 
 /// The automation lane of one effect parameter.
@@ -607,6 +670,8 @@ impl Default for TrackDoc {
             epiano: None,
             drums: None,
             deepwater: None,
+            synth: None,
+            acoustic: None,
             icon: None,
             input: 0,
             input_stereo: false,
@@ -714,6 +779,9 @@ pub struct ProjectDoc {
     pub master_smart: Option<SmartDoc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movie: Option<MovieDoc>,
+    /// Groove templates made from regions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groove_templates: Vec<GrooveDoc>,
 }
 
 /// A time-signature change: `num/den` from the start of the 1-based `bar` on.
@@ -811,6 +879,7 @@ impl Default for ProjectDoc {
             header_hidden: Vec::new(),
             master_smart: None,
             movie: None,
+            groove_templates: Vec::new(),
         }
     }
 }

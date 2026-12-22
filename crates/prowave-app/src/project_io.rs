@@ -79,41 +79,6 @@ fn intern(s: &str) -> &'static str {
     k
 }
 
-/// Most Flex markers and pitch moves a region keeps from a file.
-const MAX_FLEX_POINTS: usize = prowave_engine::MAX_FLEX_POINTS;
-
-/// A region's Flex edit from the file: only finite times inside the limits, in order; the
-/// sound is made again from it after the project opens.
-fn flex_from_doc(d: &prowave_project::FlexDoc, original: AudioFile) -> crate::flex_edit::FlexEdit {
-    use prowave_engine::{FlexMode, PitchShift};
-    let mode = FlexMode::from_name(&d.mode).unwrap_or_default();
-    let ok = |x: f64| x.is_finite() && (0.0..=2400.0).contains(&x);
-    let markers = crate::flex_edit::markers_from(
-        d.markers
-            .iter()
-            .take(MAX_FLEX_POINTS)
-            .filter(|m| ok(m[0]) && ok(m[1]))
-            .map(|m| (m[0], m[1])),
-    );
-    let pitch = d
-        .pitch
-        .iter()
-        .take(MAX_FLEX_POINTS)
-        .filter(|p| ok(p.start) && ok(p.end) && p.end > p.start && p.semitones.is_finite())
-        .map(|p| PitchShift {
-            start: p.start,
-            end: p.end,
-            semitones: p.semitones.clamp(-24.0, 24.0),
-        })
-        .collect();
-    crate::flex_edit::FlexEdit {
-        markers,
-        pitch,
-        keep_formants: d.keep_formants,
-        ..crate::flex_edit::FlexEdit::new(original, mode)
-    }
-}
-
 pub(crate) fn builtin_name(s: &str) -> Option<&'static str> {
     if let Some((k, _)) = crate::score::KEYS.iter().find(|(k, _)| *k == s) {
         return Some(k);
@@ -214,7 +179,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// One effect as a file keeps it: Pro Wave's own with its settings, a LADSPA plug-in with its
 /// library and settings, a hosted plug-in with what finds it again and its state.
-fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
+pub(crate) fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc {
     let hosted = crate::hosted_plugins::info(s.hosted).map(|info| prowave_project::PluginDoc {
         format: info.format.name().into(),
         id: info.id,
@@ -262,7 +227,7 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
 }
 
 /// The effects of a detailed list in a file (a track's or the master bus's).
-fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
+pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
     fx.iter()
         .filter_map(|d| {
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
@@ -537,13 +502,18 @@ fn doc_of(
             soundfont: t.soundfont.as_ref().map(|s| s.path.clone()),
             soundfont_bank: t.soundfont.as_ref().map_or(0, |s| s.bank),
             soundfont_program: t.soundfont.as_ref().map_or(0, |s| s.program),
-            sampler: t.sampler.as_ref().map(sampler_doc),
+            sampler: t
+                .sampler
+                .as_ref()
+                .map(crate::instruments::docs::sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
-            drums: t.drums.as_ref().map(drums_doc),
+            drums: t.drums.as_ref().map(crate::instruments::docs::drums_doc),
+            acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_doc),
             deepwater: t.deepwater.as_ref().map(|d| prowave_project::DeepwaterDoc {
                 sample: d.sample.clone().unwrap_or_default(),
                 params: d.params.to_vec(),
             }),
+            synth: t.synth.as_ref().map(crate::synth_use::SynthUse::to_doc),
             icon: t.icon.map(|k| k.name().to_string()),
             input: match t.input {
                 InputSource::Mono(c) | InputSource::Stereo(c) => c,
@@ -652,22 +622,11 @@ fn doc_of(
                             })
                             .clone()
                     }),
-                    flex: r.audio.as_ref().and_then(|a| a.flex.as_ref()).map(|f| {
-                        prowave_project::FlexDoc {
-                            mode: f.mode.name().into(),
-                            markers: f.markers.iter().map(|m| [m.src, m.dst]).collect(),
-                            pitch: f
-                                .pitch
-                                .iter()
-                                .map(|p| prowave_project::FlexPitchDoc {
-                                    start: p.start,
-                                    end: p.end,
-                                    semitones: p.semitones,
-                                })
-                                .collect(),
-                            keep_formants: f.keep_formants,
-                        }
-                    }),
+                    flex: r
+                        .audio
+                        .as_ref()
+                        .and_then(|a| a.flex.as_ref())
+                        .map(crate::flex_doc::to_doc),
                     aria: r.aria.as_ref().map(aria_to_doc),
                     automation: r.auto.to_doc(),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
@@ -751,6 +710,7 @@ fn doc_of(
         show_master_track: p.show_master_track,
         master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
         movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
+        groove_templates: crate::flex_doc::grooves_to_doc(&p.groove_templates),
         header_hidden: p
             .header_hidden
             .iter()
@@ -824,10 +784,14 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
             controls: t
                 .controls
                 .iter()
-                .map(|c| Control {
-                    start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                    num: c.num.min(127),
-                    val: c.val.min(127),
+                .filter_map(|c| {
+                    let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
+                    Control {
+                        start,
+                        num: c.num,
+                        val: c.val,
+                    }
+                    .repaired()
                 })
                 .collect(),
         })
@@ -958,7 +922,10 @@ fn project_of(
                     match file {
                         Some(f) => {
                             let mut a = audio_region(f.clone(), ctx);
-                            a.flex = r.flex.as_ref().map(|d| flex_from_doc(d, f.clone()));
+                            a.flex = r
+                                .flex
+                                .as_ref()
+                                .map(|d| crate::flex_doc::from_doc(d, f.clone()));
                             // A region cut from its file plays the part it was saved with.
                             a.start_frame = r.audio_start;
                             a.len_frames = r.audio_frames;
@@ -986,10 +953,14 @@ fn project_of(
                 controls: r
                     .controls
                     .iter()
-                    .map(|c| Control {
-                        start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                        num: c.num.min(127),
-                        val: c.val.min(127),
+                    .filter_map(|c| {
+                        let start = finite_in(c.start, 0.0, MAX_BEATS, 0.0);
+                        Control {
+                            start,
+                            num: c.num,
+                            val: c.val,
+                        }
+                        .repaired()
                     })
                     .collect(),
                 folder: None,
@@ -1058,13 +1029,21 @@ fn project_of(
             midi_program: t.midi_program.map(|p| p.min(127)),
             midi_bank: t.midi_bank.map(|b| b.min(16383)),
             soundfont: soundfont_of(t),
-            sampler: sampler_of(t),
+            sampler: t
+                .sampler
+                .as_ref()
+                .and_then(crate::instruments::docs::sampler_of),
             epiano: epiano_of(t),
-            drums: drums_of(t),
+            drums: t.drums.as_ref().map(crate::instruments::docs::drums_of),
+            acoustic: t.acoustic.as_ref().map(crate::instruments::docs::kit_of),
             deepwater: t.deepwater.as_ref().map(|d| crate::model::DeepwaterUse {
                 sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
                 params: prowave_engine::deepwater::clamp(&d.params),
             }),
+            synth: t
+                .synth
+                .as_ref()
+                .and_then(crate::synth_use::SynthUse::from_doc),
             icon: t
                 .icon
                 .as_deref()
@@ -1112,6 +1091,7 @@ fn project_of(
         .collect();
     p.tempo_ramp = doc.tempo_ramp;
     p.tidy_tempo();
+    p.groove_templates = crate::flex_doc::grooves_from_doc(&doc.groove_templates);
     p.smpte_rate = smpte_rate_from_name(&doc.smpte_rate);
     p.smpte_start = valid_smpte_start(doc.smpte_start, p.smpte_rate);
     p.mtc_out = port_name(&doc.mtc_out);
@@ -1384,102 +1364,6 @@ fn soundfont_of(t: &TrackDoc) -> Option<crate::model::SoundFontUse> {
         path: path.to_string(),
         bank: t.soundfont_bank.min(128),
         program: t.soundfont_program.min(127),
-    })
-}
-
-/// A track's Drum Machine as the project file keeps it.
-fn drums_doc(d: &crate::drum_kit::DrumsUse) -> prowave_project::DrumsDoc {
-    prowave_project::DrumsDoc {
-        pads: d
-            .pads
-            .iter()
-            .map(|p| prowave_project::PadDoc {
-                kind: p.settings.kind.name().to_string(),
-                tune: p.settings.tune,
-                decay: p.settings.decay,
-                tone: p.settings.tone,
-                level_db: p.settings.level_db,
-                pan: p.settings.pan,
-                choke: p.settings.choke,
-                sample: p.sample.as_ref().map(|s| s.to_string_lossy().into_owned()),
-            })
-            .collect(),
-    }
-}
-
-/// The Drum Machine a saved track plays: pads that are missing from the file start as the
-/// starting kit's, an unknown drum is the starting kit's pad too, and every setting is put into
-/// range.
-fn drums_of(t: &TrackDoc) -> Option<crate::drum_kit::DrumsUse> {
-    use prowave_engine::drum_machine::{PadKind, PadSettings};
-    let d = t.drums.as_ref()?;
-    let mut kit = crate::drum_kit::DrumsUse::new();
-    for (pad, saved) in kit.pads.iter_mut().zip(&d.pads) {
-        let Some(kind) = PadKind::from_name(&saved.kind) else {
-            continue;
-        };
-        pad.settings = PadSettings {
-            kind,
-            tune: saved.tune,
-            decay: saved.decay,
-            tone: saved.tone,
-            level_db: saved.level_db,
-            pan: saved.pan,
-            choke: saved.choke,
-        }
-        .clamped();
-        pad.sample = saved
-            .sample
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && kind == PadKind::Sample)
-            .map(std::path::PathBuf::from);
-    }
-    Some(kit)
-}
-
-/// A track's Sampler as the project file keeps it.
-fn sampler_doc(s: &crate::model::SamplerUse) -> prowave_project::SamplerDoc {
-    use crate::sampler_load::SamplerSource;
-    let (root_key, looped) = match &s.source {
-        SamplerSource::Audio { root, looped, .. } => (*root, *looped),
-        _ => (60, false),
-    };
-    prowave_project::SamplerDoc {
-        kind: s.source.kind().to_string(),
-        path: s.source.path().to_string_lossy().into_owned(),
-        root_key,
-        looped,
-        params: s.params.to_vec(),
-    }
-}
-
-/// The Sampler a saved track plays: nothing for an unknown kind or an empty path; the dials are
-/// put into range (missing ones start at their defaults).
-fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
-    use crate::sampler_load::SamplerSource;
-    let d = t.sampler.as_ref()?;
-    let path = std::path::PathBuf::from(d.path.trim());
-    if d.path.trim().is_empty() {
-        return None;
-    }
-    let source = match d.kind.as_str() {
-        "sfz" => SamplerSource::Sfz(path),
-        "exs" => SamplerSource::Exs(path),
-        "audio" => SamplerSource::Audio {
-            path,
-            root: d.root_key.min(127),
-            looped: d.looped,
-        },
-        _ => return None,
-    };
-    let mut params = prowave_engine::sampler::defaults();
-    for (slot, v) in params.iter_mut().zip(&d.params) {
-        *slot = *v;
-    }
-    Some(crate::model::SamplerUse {
-        source,
-        params: prowave_engine::sampler::clamp(params),
     })
 }
 
@@ -2647,8 +2531,9 @@ pub(crate) mod tests {
                 },
             ],
             keep_formants: false,
+            ..Default::default()
         };
-        let f = flex_from_doc(&doc, original);
+        let f = crate::flex_doc::from_doc(&doc, original);
         assert_eq!(f.mode, prowave_engine::FlexMode::default());
         assert_eq!(f.markers.len(), 1);
         assert_eq!(f.pitch.len(), 1);
@@ -2926,12 +2811,12 @@ pub(crate) mod tests {
         let mut dials = prowave_engine::sampler::defaults();
         dials[prowave_engine::sampler::dial::ATTACK] = 250.0;
         p.tracks[0].sampler = Some(SamplerUse {
-            source: SamplerSource::Audio {
+            params: dials,
+            ..SamplerUse::new(SamplerSource::Audio {
                 path: "/s/pad.wav".into(),
                 root: 48,
                 looped: true,
-            },
-            params: dials,
+            })
         });
         let (mut doc, _) = to_doc(&p);
         let saved = doc.tracks[0].sampler.clone().expect("saved");
@@ -3001,7 +2886,7 @@ pub(crate) mod tests {
         p.tracks[0].drums = Some(kit.clone());
         let (mut doc, _) = to_doc(&p);
         let saved = doc.tracks[0].drums.clone().expect("saved");
-        assert_eq!(saved.pads.len(), 16);
+        assert_eq!(saved.pads.len(), 48);
         assert_eq!(
             (saved.pads[1].kind.as_str(), saved.pads[1].sample.as_deref()),
             ("Sample", Some("/kits/snap.wav"))
@@ -3026,6 +2911,7 @@ pub(crate) mod tests {
                     pan: 5.0,
                     choke: 200,
                     sample: Some("/x.wav".into()),
+                    ..Default::default()
                 },
                 prowave_project::PadDoc {
                     kind: "Tuba".into(),
@@ -3266,6 +3152,74 @@ mod stack_io_tests {
                 ("E".to_string(), 0, false, 0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn every_kind_of_region_event_comes_back_from_the_project_file() {
+        use crate::model::{Control, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE};
+        let mut p = Project::demo();
+        let events: Vec<Control> = [
+            (1u8, 127u16),
+            (PITCH_BEND, 16_000),
+            (CHANNEL_PRESSURE, 90),
+            (SYSEX_BYTE, 0xf7),
+            (NOTE_CHANNEL, 15),
+        ]
+        .into_iter()
+        .map(|(num, val)| Control {
+            start: 0.5,
+            num,
+            val,
+        })
+        .collect();
+        p.tracks[0].regions[0].controls = events.clone();
+        let (mut doc, _) = to_doc(&p);
+        // A kind from the future and a wild value are dropped and repaired.
+        for (num, val) in [(250u8, 1u16), (7, 9_999)] {
+            doc.tracks[0].regions[0]
+                .controls
+                .push(prowave_project::ControlDoc {
+                    start: 0.5,
+                    num,
+                    val,
+                });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let got = &q.tracks[0].regions[0].controls;
+        assert_eq!(got[..events.len()], events[..]);
+        assert_eq!(got.len(), events.len() + 1);
+        assert_eq!(got.last().map(|c| (c.num, c.val)), Some((7, 127)));
+    }
+
+    #[test]
+    fn a_software_instrument_is_saved_in_the_project_file_and_old_files_have_none() {
+        use crate::synth_use::SynthUse;
+        use prowave_instruments::{ultrabeat, Kind};
+        let mut p = Project::demo();
+        let mut beat = SynthUse::new(Kind::Ultrabeat);
+        beat.set(ultrabeat::SEQ_ON, 1.0);
+        beat.set(ultrabeat::step_param(3, 7), 99.0);
+        p.tracks[0].synth = Some(beat.clone());
+        let mut alchemy = SynthUse::new(Kind::Alchemy);
+        alchemy.sample = Some("choir.wav".into());
+        p.tracks[1].synth = Some(alchemy.clone());
+        let (doc, _) = to_doc(&p);
+        let dir = tempfile::tempdir().unwrap();
+        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        assert_eq!(q.tracks[0].synth, Some(beat));
+        assert_eq!(q.tracks[1].synth, Some(alchemy));
+
+        // Through the JSON of the file, and a file written before there were instruments.
+        let json = serde_json::to_string(&doc).unwrap();
+        let back: prowave_project::ProjectDoc = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tracks[0].synth, doc.tracks[0].synth);
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for t in old["tracks"].as_array_mut().unwrap() {
+            t.as_object_mut().unwrap().remove("synth");
+        }
+        let old: prowave_project::ProjectDoc = serde_json::from_value(old).unwrap();
+        assert!(old.tracks.iter().all(|t| t.synth.is_none()));
     }
 
     #[test]

@@ -83,7 +83,7 @@ pub const MAX_POINTS: usize = 4096;
 
 /// The time map: the points in order of `src`, both times rising, starting at (0, 0). After
 /// the last point the recording goes on at its own speed.
-fn clean_points(points: &[WarpPoint], src_len: f64) -> Vec<WarpPoint> {
+pub(crate) fn clean_points(points: &[WarpPoint], src_len: f64) -> Vec<WarpPoint> {
     let mut v: Vec<WarpPoint> = points
         .iter()
         .copied()
@@ -110,7 +110,7 @@ fn clean_points(points: &[WarpPoint], src_len: f64) -> Vec<WarpPoint> {
 }
 
 /// Where `src` lands.
-fn forward(points: &[WarpPoint], src: f64) -> f64 {
+pub(crate) fn forward(points: &[WarpPoint], src: f64) -> f64 {
     let i = points.partition_point(|p| p.src <= src).max(1) - 1;
     let a = points[i];
     match points.get(i + 1) {
@@ -120,7 +120,7 @@ fn forward(points: &[WarpPoint], src: f64) -> f64 {
 }
 
 /// Which moment of the recording is heard at `dst`.
-fn backward(points: &[WarpPoint], dst: f64) -> f64 {
+pub(crate) fn backward(points: &[WarpPoint], dst: f64) -> f64 {
     let i = points.partition_point(|p| p.dst <= dst).max(1) - 1;
     let a = points[i];
     match points.get(i + 1) {
@@ -147,7 +147,7 @@ pub fn warp(input: &[f32], sample_rate: u32, points: &[WarpPoint], mode: FlexMod
     }
 }
 
-fn frame_at(input: &[f32], i: usize) -> (f32, f32) {
+pub(crate) fn frame_at(input: &[f32], i: usize) -> (f32, f32) {
     match (input.get(2 * i), input.get(2 * i + 1)) {
         (Some(l), Some(r)) => (*l, *r),
         _ => (0.0, 0.0),
@@ -155,7 +155,7 @@ fn frame_at(input: &[f32], i: usize) -> (f32, f32) {
 }
 
 /// Linear interpolation between frames at a fractional position.
-fn frame_lerp(input: &[f32], pos: f64) -> (f32, f32) {
+pub(crate) fn frame_lerp(input: &[f32], pos: f64) -> (f32, f32) {
     if pos < 0.0 {
         return (0.0, 0.0);
     }
@@ -196,7 +196,7 @@ fn slices(input: &[f32], sr: f64, map: &[WarpPoint], out_frames: usize) -> Vec<f
 }
 
 /// Faster or slower, with the pitch, like tape.
-fn varispeed(input: &[f32], sr: f64, map: &[WarpPoint], out_frames: usize) -> Vec<f32> {
+pub(crate) fn varispeed(input: &[f32], sr: f64, map: &[WarpPoint], out_frames: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(out_frames * 2);
     for j in 0..out_frames {
         let src = backward(map, j as f64 / sr) * sr;
@@ -210,7 +210,7 @@ fn varispeed(input: &[f32], sr: f64, map: &[WarpPoint], out_frames: usize) -> Ve
 /// Each piece between two points stretched on its own with WSOLA, starting exactly at its
 /// point: the points are usually on the hits, and a hit then lands where it was asked to go
 /// instead of being lost between two windows.
-fn stretch_pieces(
+pub(crate) fn stretch_pieces(
     input: &[f32],
     sr: f64,
     map: &[WarpPoint],
@@ -279,7 +279,7 @@ fn tideway_piece(
 
 /// The pitch kept, the time moved: WSOLA. `src_at(dst seconds)` is the moment of the
 /// recording wanted at each moment of the result.
-fn wsola(
+pub(crate) fn wsola(
     input: &[f32],
     sr: f64,
     out_frames: usize,

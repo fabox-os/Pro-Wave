@@ -1,0 +1,11 @@
+[package]
+name = "prowave-instruments"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave software instruments: synths, organ, clavinet, drum synth, orchestra (pure DSP)"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+
+[dev-dependencies]
+assert_no_alloc = "1.1.2"

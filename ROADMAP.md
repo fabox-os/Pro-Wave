@@ -254,14 +254,15 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
    there with a name-resolution error).
    ⚠️ CI: `xtask check` fails on Ubuntu and macOS since the 0.1.9 commit (Windows passes); cause
    not found yet, the job logs need a GitHub login to read.
-4. Flex / Smart Tempo (Phases 2-3), real effects, buses and automation (Phase 4), all started or done; next: per-note Flex Pitch editing, the Sampler (Phase 5).
+4. Flex / Smart Tempo (Phases 2-3), real effects, buses and automation (Phase 4), all started or done; next: the Sampler (Phase 5).
    ✅ 2026-10-24 (second part): Smart Tempo Editor, tempo changes inside a recording (beat tracking
    by dynamic programming), multitrack analysis, Flex Time (6 modes, WSOLA, quantize audio,
    follow the project tempo), Flex Pitch (YIN, correct to key, MIDI from audio) and Groove Track
    (MIDI followers). Flex markers by mouse (dragged to stretch the sound, added with a
    double-click, removed with another) done 2026-11-11. Not done: per-note Flex Pitch editing,
    audio followers. Polyphonic Flex Time and Flex Pitch moved to the Tideway vocoder on
-   2026-11-29, with Keep Formants.
+   2026-11-29, with Keep Formants. Per-note Flex Pitch editing and audio followers done
+   2026-12-22 (Phase 3 below).
    ✅ Hardening of that work (2026-10-24): the Flex sounds live in the user's config folder, are
    cleared after 14 days and keyed by the recording's size and date; a project file cannot ask
    for more than 4096 Flex markers or pitch moves; at most 4 Flex sounds are made at once; a file
@@ -295,8 +296,8 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
    (`analysis.rs`: log energy of the first difference in 2.5 ms blocks, peaks over a moving
    threshold; tempo from the onset strength's autocorrelation, 60-200 BPM, with a check for
    the double tempo), and Detect Tempo / Adapt Project Tempo to Region on audio regions.
-   Done since: Smart Tempo Editor, tempo maps from audio, Flex markers by mouse. Next:
-   per-note Flex Pitch editing.
+   Done since: Smart Tempo Editor, tempo maps from audio, Flex markers by mouse, and per-note
+   Flex Pitch editing (2026-12-22).
 
 Engine items already done by ChatGPT 6 and reviewed on 2026-10-20: region gain, fades and
 reverse (`ClipEdit`), `peak_of`, tempo ramps, SMPTE, optional `asio` feature, the 24-track
@@ -391,7 +392,7 @@ limitations at the end of the section). Still open, in the order the work would 
 - **0.3.1:** the Audio FX plug-in menu scrolls and keeps open on a click in its search field (issue #163),
   VST3 bundles whose library has another name are found on Linux, the Library names only the
   instruments a track plays (issue #167), Reverse Region works (issue #171).
-  Not done from #167: a Vintage B3 panel and Sampler content for the Library.
+  Not done from #167: Sampler content for the Library (the Vintage B3 and its panel came on 2026-12-22).
 - **0.3.2:** Italian (18 languages), recordings that came out empty because of an absurd reported
   input delay, downloaded Hydrogen `.h2drumkit` kits can be chosen. Not tried on real input
   hardware here: if a take is still empty, the message names the input and its frame count.
@@ -436,7 +437,8 @@ limitations at the end of the section). Still open, in the order the work would 
     (saved with the project). A chord's note level wobbles under 5 % (WSOLA: up to 10 %) and a
     voice moved up a fourth keeps its formants within 1.3 dB (16.6 dB off without). Ported to
     Rust from a GPL-2.0-or-later library and compared with it on 14 cases. Not done: Flex Pitch
-    gain, drift and vibrato per note, and a Formant control in the Flex Pitch editor itself.
+    gain, drift and vibrato per note, and a Formant control in the Flex Pitch editor itself
+    (all done 2026-12-22 in the Audio Track Editor).
   - **Hornet Compressor (#222, #223):** a FET-style peak compressor (Logic: Vintage FET) written
     from scratch (a licence-free reference could not be ported): Input drives a fixed threshold,
     Attack and Release 1 to 7, Ratio 4/8/12/20/All, Mix, Stereo Link, with its own faceplate
@@ -625,12 +627,28 @@ test of all the features above on Windows and macOS.
 - **DoD:** Create Drummer + Bass (MIDI) + Keys, quantize, bounce
 
 ### Phase 3: Flex & Smart Tempo (Weeks 19-24) — Logic's secret sauce
-- [ ] Smart Tempo Editor: detect tempo from audio (✅ one region, steady tempo), edit downbeats, multitrack analysis
-- [ ] Flex Time: Implement 5 modes - Slicing (use `aubio` onset detection), Rhythmic, Monophonic (use `rubberband` or `signalsmith`), Polyphonic (done 2026-11-29 with the Tideway phase vocoder, not Elastique), Tempophone, Speed
-- [ ] Flex Pitch: Pitch detection (YIN via `aubio` or `pitch-detection` crate), per-note editing, Gain, Drift, Vibrato, Formant (Keep Formants for the whole region done 2026-11-29)
-- [ ] Groove Track: master track that other tracks follow (extract groove, apply)
-- [ ] Audio Track Editor integration
+- [x] Smart Tempo Editor: detect tempo from audio, edit downbeats, multitrack analysis
+  - Done (2026-12-22): steady and drifting tempo; beats added, moved and deleted by hand, the
+    downbeat, double and half; the tracks you tick analysed together. Trimmed and split regions
+    are not analysed. Tested on synthetic drum loops, not on real multitrack recordings.
+- [x] Flex Time: the modes Slicing, Rhythmic, Monophonic, Polyphonic, Tempophone and Speed, with editable Flex markers
+  - Done (2026-12-22): each mode with its settings, transient detection with a sensitivity,
+    markers dragged and added, quantize to note values, the groove or a template. Pro Wave's own
+    DSP (onset detection, WSOLA, the Tideway vocoder for Polyphonic) stands where the plan named
+    `aubio` and `rubberband`/`signalsmith`. The sound has not been compared with Logic by ear.
+- [x] Flex Pitch: pitch detection, per-note editing, Gain, Drift, Vibrato, Formant
+  - Done (2026-12-22): YIN note detection; per note pitch, fine pitch, drift in and out, pitch
+    drift, vibrato, formant and gain (TD-PSOLA, for one voice at a time); scale quantize. The
+    editor does not draw the pitch curve inside a note as Logic does.
+- [x] Groove Track: master track that other tracks follow (extract groove, apply)
+  - Done (2026-12-22): MIDI and audio tracks follow the Groove Track; groove templates taken
+    from a region and applied to Flex Time.
+- [x] Audio Track Editor integration
+  - Done (2026-12-22): View > Show Audio Editor: waveform, trim, region gain, reverse,
+    transient markers, Flex Time and Flex Pitch.
 - **DoD:** Import vocal, Flex Pitch correct to scale, Flex Time quantize to groove
+  - Met (2026-12-22) on a synthetic sung line, by the test
+    `a_vocal_is_put_on_a_scale_and_on_a_groove`; not yet tried on a recorded voice.
 
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
 - [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
@@ -640,20 +658,20 @@ test of all the features above on Windows and macOS.
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
 
 ### Phase 5: Instruments - Part 1 (Weeks 31-40)
-- [ ] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS
-- [ ] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim
-- [ ] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip
-- [ ] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls)
-- [ ] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise
-- [ ] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-11-23, #167: the Library no longer names a B3 it does not create; the panel is still to do)
-- [ ] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI
-- **DoD:** Load Sampler instrument, play with MIDI, patch saving
+- [~] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS (2026-12-22: done and tested: the Sampler window with a key/velocity map (drag zones and their edges), groups, velocity layers, round robin, choke groups, a 12/24 dB low/high/band-pass filter, two LFOs, a second envelope, the ten-slot matrix, `.pwsampler` patches; SFZ import with its groups and its filter. Not done: EXS was only read from files built from the published reverse-engineered layout, not from one saved by Logic; its groups' volume and pan, filter, envelopes and matrix are not imported; SFZ LFO, pitch and filter envelope opcodes are not read)
+- [~] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim (2026-12-22: all of these are in the Quick Sampler window and tested, except that Record has not been tried with a real input device, and dropping was tested inside the app, not from a file manager)
+- [~] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip (2026-12-22: 48 pads in three banks; a pad has a sample with start/end, reverse, one-shot or gate, attack, release, filter, tune, level, pan, choke, mute, solo, up to four built-in effects and two bus sends. Not done: a pad has no Quick Sampler window of its own (no loop or slices), no plug-ins, and no channel strip in the Mixer)
+- [x] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls) (2026-12-22: eight pieces with two or three models each, level, pan, tune, damping and mute, four kits, four microphone levels, room size and overhead height. The sounds are synthesised by Pro Wave; they were not compared by ear with Logic's recorded kits)
+- [~] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise (2026-12-22: the synth is done, with its window and saved with the project. The preset requirement cannot be met: Apple's presets are not available to this project and must not be copied, and the parameters are Pro Wave's own, so no Logic preset loads or matches)
+- [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. The Library patches of these names still play synth sounds instead of loading them)
+- [x] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI (2026-12-22)
+- **DoD:** Load Sampler instrument, play with MIDI, patch saving (2026-12-22: met in tests: a saved patch loads again, and a MIDI region plays the loaded Sampler through the engine's offline render at the expected pitch. Not tried with a hardware MIDI keyboard or sound card)
 
 ### Phase 6: Instruments - Part 2 & FX Suite (Weeks 41-50)
-- [ ] Sculpture: physical modeling (string model with Object, Material, Pick, etc.)
-- [ ] Alchemy-Lite: 2 sources (VA + Sampler), Morph pad, MSEG, Arp, Granular basic (for v1.0)
-- [ ] Ultrabeat: 25 voices drum synth, built-in step sequencer
-- [ ] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity)
+- [x] Sculpture: physical modeling (string model with Object, Material, Pick, etc.) (2026-12-22)
+- [x] Alchemy-Lite: 2 sources (VA + Sampler), Morph pad, MSEG, Arp, Granular basic (for v1.0) (2026-12-22: the sampler source plays one sample, loaded from a file or built in)
+- [x] Ultrabeat: 25 voices drum synth, built-in step sequencer (2026-12-22: one pattern of up to 32 steps per track, synthesized voices only)
+- [x] Studio Strings/Horns: Articulation ID system (key switch, channel, velocity) (2026-12-22: the ensembles are synthesized, not sampled; the articulation of a note cannot yet be edited in the Piano Roll)
 - [x] Guitar and bass amp emulation (tester request, 2026-10-30; done 2026-11-03): *Amp Designer* in the Audio FX slots. Five amplifier models (Clean Combo, Tweed, British Crunch, Plexi Lead, Bass Amp), four valve stages with asymmetric soft clipping at twice the sample rate, a tone stack (Gain, Bass, Mid, Treble, Presence, Master), three speaker cabinets (1x12 Combo, 4x12 British, 4x10 Bass) or none, and a microphone position from the edge of the cone to its centre. Every setting is automatable; a *Guitar Amp* set of Library patches loads it. Pending: a pedal board, impulse-response cabinets, and listening on real guitar recordings.
 - [~] FX full suite: Space Designer (convolution reverb: window, six built-in IRs, envelopes, filter, length and master-bus use done 2026-11-09; loading the user's own IR files not done), Multi-Band Compressor (done 2026-11-09), ChromaVerb (14 models), Delay Designer (visual tap editor, 26 taps, pitch/filter per tap), Tape Delay, Echo, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Overdrive, Pedalboard (35 pedals), Amp Designer (amps + cabs + mics), Match EQ, Multipressor, Exciter, SubBass, Voice Transformer, etc.
 - [x] Mastering Assistant: rule-based chain (EQ -> Comp -> Limiter) + LUFS targeting -14 LUFS (done: Mix > Mastering, measured with Pro Wave's own BS.1770 meter instead of the `ebur128` crate)
@@ -667,7 +685,10 @@ test of all the features above on Windows and macOS.
 - **DoD:** Load Vital, Serum, Kontakt without crashing main DAW if plugin crashes
 
 ### Phase 8: UI - The Logic Look + Live Loops (Weeks 57-66)
-- [~] Main window: Tracks area (with Track Headers, Track Inspector left, Library right), Mixer (separate window or bottom), Editors (Piano Roll bottom, Score, Audio Editor)
+- [x] Main window: Tracks area (with Track Headers, Track Inspector left, Library right), Mixer (separate window or bottom), Editors (Piano Roll bottom, Score, Audio Editor)
+  - Done (2026-12-22): the Audio Track Editor and the Mixer in its own window (Window > Mixer,
+    ⌘2) were the parts missing. The Library sits left of the Inspector, as in Logic. The separate
+    window was tried on X11 without a window manager, not on macOS or Windows.
 - [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-11-23, #167: the Library names only the instruments a track really plays; the Sampler, B3, Alchemy and ES2 entries play synth patches and say so)
 - [x] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn (2026-12-22: View > Show Smart Controls; an automatic mapping of the instrument's dials, the effects and the channel strip, or your own, saved with the project for each track and the Stereo Out)
 - [ ] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection

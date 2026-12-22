@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use crate::deepwater::Deepwater;
 use crate::drum_machine::DrumMachine;
+use crate::drumkit::{AcousticKit, MicSettings, PieceSettings};
 use crate::epiano::EPiano;
 use crate::sampler::Sampler;
+use prowave_instruments::{Clock, Instrument};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
 /// The `number` of a live pitch bend in [`SfPlayer::control`] and `Command::LiveControl`.
@@ -98,8 +100,14 @@ pub struct SfPlayer {
     piano: Option<Box<EPiano>>,
     /// The Drum Machine, when this player is one (`SfPlayer::drum_machine`).
     drums: Option<Box<DrumMachine>>,
+    /// The acoustic drum kit, when this player is one (`SfPlayer::acoustic_kit`).
+    kit: Option<Box<AcousticKit>>,
     /// Deepwater, when this player is one (`SfPlayer::deepwater`).
     deep: Option<Box<Deepwater>>,
+    /// One of `prowave_instruments`, when this player is one (`SfPlayer::instrument`).
+    other: Option<Box<dyn Instrument>>,
+    /// The sustain pedal is down because a region's controller put it down.
+    song_pedal: bool,
     channel: i32,
     sample_rate: i32,
 }
@@ -127,7 +135,10 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            kit: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel,
             sample_rate: rate,
         })
@@ -141,7 +152,10 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: Some(Box::new(drums)),
+            kit: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -155,6 +169,57 @@ impl SfPlayer {
         }
     }
 
+    /// A player that plays an [`AcousticKit`] (synthesized off the audio thread) in place of a
+    /// SoundFont.
+    pub fn acoustic_kit(kit: AcousticKit) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            kit: Some(Box::new(kit)),
+            deep: None,
+            other: None,
+            song_pedal: false,
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    /// New settings for one piece of the acoustic kit (nothing for any other player).
+    /// Allocation free.
+    pub fn set_kit_piece(&mut self, piece: usize, settings: PieceSettings) {
+        if let Some(k) = self.kit.as_mut() {
+            k.set_piece(piece, settings);
+        }
+    }
+
+    /// New microphone settings for the acoustic kit. Allocation free.
+    pub fn set_kit_mics(&mut self, mics: MicSettings) {
+        if let Some(k) = self.kit.as_mut() {
+            k.set_mics(mics);
+        }
+    }
+
+    /// New settings for one insert effect of a pad of the Drum Machine (nothing for any other
+    /// player). Allocation free.
+    pub fn set_pad_fx(
+        &mut self,
+        pad: usize,
+        slot: usize,
+        params: [f32; crate::fx::MAX_FX_PARAMS],
+        bypass: bool,
+    ) {
+        if let Some(d) = self.drums.as_mut() {
+            d.set_pad_fx(pad, slot, params, bypass);
+        }
+    }
+
+    /// What a Drum Machine's pads sent to the buses in the last frame: `(bus, left, right)`.
+    pub fn pad_sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
+        self.drums.iter().flat_map(|d| d.sends())
+    }
+
     /// A player that plays a [`Sampler`] (zones built off the audio thread from SFZ, EXS or an
     /// audio file) in place of a SoundFont.
     pub fn sampler(sampler: Sampler) -> Self {
@@ -163,7 +228,10 @@ impl SfPlayer {
             sampler: Some(Box::new(sampler)),
             piano: None,
             drums: None,
+            kit: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -177,6 +245,14 @@ impl SfPlayer {
         }
     }
 
+    /// Changes the Sampler's filter, envelope, LFOs and matrix while it plays (nothing for any
+    /// other player). Allocation free.
+    pub fn set_sampler_settings(&mut self, settings: crate::sampler::SamplerSettings) {
+        if let Some(s) = self.sampler.as_mut() {
+            s.set_settings(settings);
+        }
+    }
+
     /// A player that plays the physically modelled Electric Piano (`crate::epiano`) with the
     /// dials at `params`. Allocates; call off the audio thread.
     pub fn electric_piano(params: [f32; crate::epiano::PARAMS], sample_rate: f32) -> Self {
@@ -186,7 +262,10 @@ impl SfPlayer {
             sampler: None,
             piano: Some(Box::new(EPiano::new(rate as f32, params))),
             drums: None,
+            kit: None,
             deep: None,
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: rate,
         }
@@ -200,6 +279,62 @@ impl SfPlayer {
         }
     }
 
+    /// A player that plays one of `prowave_instruments` (built off the audio thread).
+    pub fn instrument(instrument: Box<dyn Instrument>) -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            kit: None,
+            deep: None,
+            other: Some(instrument),
+            song_pedal: false,
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    /// Sets setting `index` of the instrument while it plays (nothing for any other player).
+    /// Allocation free.
+    pub fn set_instrument_param(&mut self, index: usize, value: f32) {
+        if let Some(i) = self.other.as_mut() {
+            i.set_param(index, value);
+        }
+    }
+
+    /// Tells the instrument where the song is, before each frame.
+    pub(crate) fn clock(&mut self, clock: &Clock) {
+        if let Some(i) = self.other.as_mut() {
+            i.clock(clock);
+        }
+    }
+
+    /// A controller from a region: it reaches the instruments of `prowave_instruments`.
+    pub(crate) fn song_control(&mut self, number: u8, value: u16) {
+        if number == 64 {
+            self.song_pedal = value >= 64;
+        }
+        if let Some(s) = self.sampler.as_mut() {
+            s.controller(number, value);
+        }
+        if let Some(i) = self.other.as_mut() {
+            i.control(number, value);
+        }
+    }
+
+    /// Lets up a sustain pedal a region put down (the playhead jumped or stopped).
+    pub(crate) fn release_song_pedal(&mut self) {
+        if std::mem::take(&mut self.song_pedal) {
+            if let Some(s) = self.sampler.as_mut() {
+                s.controller(64, 0);
+            }
+            if let Some(i) = self.other.as_mut() {
+                i.control(64, 0);
+            }
+        }
+    }
+
     /// A player that plays [`Deepwater`], the sub bass (built off the audio thread).
     pub fn deepwater(deep: Deepwater) -> Self {
         Self {
@@ -207,7 +342,10 @@ impl SfPlayer {
             sampler: None,
             piano: None,
             drums: None,
+            kit: None,
             deep: Some(Box::new(deep)),
+            other: None,
+            song_pedal: false,
             channel: 0,
             sample_rate: 0,
         }
@@ -235,6 +373,9 @@ impl SfPlayer {
         if let Some(p) = self.piano.as_mut() {
             p.note_on(pitch, vel);
         }
+        if let Some(k) = self.kit.as_mut() {
+            k.note_on(pitch, vel);
+        }
         if let Some(d) = self.drums.as_mut() {
             d.note_on(pitch, vel);
         }
@@ -243,6 +384,9 @@ impl SfPlayer {
         }
         if let Some(s) = self.synth.as_mut() {
             s.note_on(self.channel, i32::from(pitch.min(127)), velocity);
+        }
+        if let Some(i) = self.other.as_mut() {
+            i.note_on(pitch.min(127), vel.clamp(1, 127));
         }
     }
 
@@ -263,14 +407,23 @@ impl SfPlayer {
         if let Some(s) = self.synth.as_mut() {
             s.note_off(self.channel, i32::from(pitch.min(127)));
         }
+        if let Some(i) = self.other.as_mut() {
+            i.note_off(pitch.min(127));
+        }
     }
 
     /// A live controller change: `number` 0-127 is a MIDI controller with a 7-bit `value`
     /// (1 is the modulation wheel, 64 the sustain pedal), [`PITCH_BEND_CONTROL`] is the pitch
     /// bend with a 14-bit `value` (8192 is the centre). Allocation free.
     pub fn control(&mut self, number: u8, value: u16) {
-        // Deepwater takes the pitch bend; the Sampler, Electric Piano and Drum Machine ignore
-        // controllers, and only a SoundFont player takes the rest.
+        if let Some(s) = self.sampler.as_mut() {
+            s.controller(number, value);
+        }
+        if let Some(i) = self.other.as_mut() {
+            i.control(number, value);
+        }
+        // The Sampler takes the wheel, the pedal and the bend; Deepwater the bend; the Electric
+        // Piano and Drum Machine ignore controllers, and only a SoundFont player takes the rest.
         if number == PITCH_BEND_CONTROL {
             if let Some(d) = self.deep.as_mut() {
                 d.bend(value);
@@ -303,16 +456,25 @@ impl SfPlayer {
         if let Some(d) = self.drums.as_mut() {
             d.all_notes_off();
         }
+        if let Some(k) = self.kit.as_mut() {
+            k.all_notes_off();
+        }
         if let Some(d) = self.deep.as_mut() {
             d.all_notes_off();
         }
         if let Some(s) = self.synth.as_mut() {
             s.note_off_all(false);
         }
+        if let Some(i) = self.other.as_mut() {
+            i.all_notes_off();
+        }
     }
 
     /// One frame of the instrument's output, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
+        if let Some(i) = self.other.as_mut() {
+            return i.render();
+        }
         if let Some(s) = self.sampler.as_mut() {
             return s.render();
         }
@@ -321,6 +483,9 @@ impl SfPlayer {
         }
         if let Some(d) = self.drums.as_mut() {
             return d.render();
+        }
+        if let Some(k) = self.kit.as_mut() {
+            return k.render();
         }
         if let Some(d) = self.deep.as_mut() {
             return d.render();

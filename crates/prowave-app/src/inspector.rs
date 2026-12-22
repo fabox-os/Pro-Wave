@@ -83,15 +83,12 @@ fn use_soundfont_file(p: &mut Project, ti: usize, path: String) {
             (0, 0)
         }
     };
+    crate::instruments::clear(&mut p.tracks[ti]);
     p.tracks[ti].soundfont = Some(SoundFontUse {
         path,
         bank: first.0,
         program: first.1,
     });
-    p.tracks[ti].epiano = None;
-    p.tracks[ti].sampler = None;
-    p.tracks[ti].drums = None;
-    p.tracks[ti].deepwater = None;
 }
 
 /// The Sampler's dials as inspector rows: dial, name, drag steps per unit and range in steps.
@@ -140,11 +137,8 @@ fn key_name(key: u8) -> String {
 
 /// Makes the track play the Sampler with `source`, and not a SoundFont or the Electric Piano.
 fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerSource) {
-    p.tracks[ti].sampler = Some(crate::model::SamplerUse::new(source));
-    p.tracks[ti].soundfont = None;
-    p.tracks[ti].epiano = None;
-    p.tracks[ti].drums = None;
-    p.tracks[ti].deepwater = None;
+    let sampler = crate::instruments::sfz::new_sampler(source);
+    crate::instruments::set_sampler(p, ti, sampler);
 }
 
 /// The Sampler's rows under the instrument row: its three dials, and for a single audio file its
@@ -264,7 +258,7 @@ pub(crate) const PIANO_ROWS: [PianoRow; prowave_engine::epiano::PARAMS] = [
 ];
 
 /// The text of an Electric Piano dial at `steps` (see [`PIANO_ROWS`]).
-fn piano_text(dial: usize, steps: i32) -> String {
+pub(crate) fn piano_text(dial: usize, steps: i32) -> String {
     use prowave_engine::epiano::dial as d;
     match dial {
         d::TREMOLO_RATE => format!("{:.1} Hz", steps as f32 / 10.0),
@@ -1009,7 +1003,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 let sampler = p.tracks[ti].sampler.clone();
                 let has_drums = p.tracks[ti].drums.is_some();
                 let has_deepwater = p.tracks[ti].deepwater.is_some();
+                let has_kit = p.tracks[ti].acoustic.is_some();
                 let shown = match (&current, piano) {
+                    _ if has_kit => tr("Drum Kit Designer").to_string(),
                     _ if has_drums => tr("Drum Machine").to_string(),
                     _ if has_deepwater => "Deepwater".to_string(),
                     _ if sampler.is_some() => {
@@ -1017,10 +1013,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                             .as_ref()
                             .map(|s| s.source.name())
                             .unwrap_or_default();
-                        format!("{} · {}", tr("Sampler"), name)
+                        let quick = sampler.as_ref().is_some_and(|s| s.source.kind() == "quick");
+                        let kind = if quick {
+                            tr("Quick Sampler")
+                        } else {
+                            tr("Sampler")
+                        };
+                        format!("{kind} · {name}")
                     }
                     (_, Some(_)) => tr("Electric Piano").to_string(),
-                    (None, None) => tr("None").to_string(),
+                    (None, None) => crate::synth_window::shown(&p.tracks[ti]),
                     (Some(sf), None) => soundfont_label(sf),
                 };
                 let rect = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
@@ -1053,19 +1055,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                             ui.close();
                         }
                         if ui.button(tr("Electric Piano")).clicked() {
+                            crate::instruments::clear(&mut p.tracks[ti]);
                             p.tracks[ti].epiano = Some(crate::model::EPianoUse::default());
-                            p.tracks[ti].soundfont = None;
-                            p.tracks[ti].sampler = None;
-                            p.tracks[ti].drums = None;
-                            p.tracks[ti].deepwater = None;
                             ui.close();
                         }
                         if ui.button("Deepwater").clicked() {
+                            crate::instruments::clear(&mut p.tracks[ti]);
                             p.tracks[ti].deepwater = Some(crate::model::DeepwaterUse::default());
-                            p.tracks[ti].epiano = None;
-                            p.tracks[ti].soundfont = None;
-                            p.tracks[ti].sampler = None;
-                            p.tracks[ti].drums = None;
                             s.show_deepwater = Some(ti);
                             ui.close();
                         }
@@ -1076,16 +1072,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                             }
                             if ui.button(tr("Remove Deepwater")).clicked() {
                                 p.tracks[ti].deepwater = None;
+                                p.tracks[ti].synth = None;
                                 ui.close();
                             }
                         }
                         ui.separator();
                         if ui.button(tr("Drum Machine")).clicked() {
+                            crate::instruments::clear(&mut p.tracks[ti]);
                             p.tracks[ti].drums = Some(crate::drum_kit::DrumsUse::new());
-                            p.tracks[ti].deepwater = None;
-                            p.tracks[ti].sampler = None;
-                            p.tracks[ti].epiano = None;
-                            p.tracks[ti].soundfont = None;
                             s.show_drum_machine = Some(ti);
                             ui.close();
                         }
@@ -1099,9 +1093,28 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                                 ui.close();
                             }
                         }
+                        if ui.button(tr("Drum Kit Designer")).clicked() {
+                            crate::instruments::open_kit(p, s, ti);
+                            ui.close();
+                        }
+                        if has_kit && ui.button(tr("Remove Drum Kit")).clicked() {
+                            p.tracks[ti].acoustic = None;
+                            ui.close();
+                        }
+                        ui.separator();
+                        crate::synth_window::inspector_menu(ui, &mut p.tracks[ti], ti);
                         ui.separator();
                         ui.menu_button(tr("Sampler"), |ui| {
                             use crate::sampler_load::SamplerSource;
+                            if ui.button(tr("Open Sampler…")).clicked() {
+                                crate::instruments::open_sampler(p, s, ti);
+                                ui.close();
+                            }
+                            if ui.button(tr("Open Quick Sampler…")).clicked() {
+                                crate::instruments::open_quick(p, s, ti);
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.button(tr("Load SFZ Instrument…")).clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter("SFZ", &["sfz", "SFZ"])
@@ -1121,22 +1134,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                                 ui.close();
                             }
                             if ui.button(tr("Load Audio File (Quick Sampler)…")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter(
-                                        "Audio",
-                                        &["wav", "aif", "aiff", "flac", "ogg", "mp3", "caf", "m4a"],
-                                    )
-                                    .pick_file()
-                                {
-                                    use_sampler(
-                                        p,
-                                        ti,
-                                        SamplerSource::Audio {
-                                            path,
-                                            root: 60,
-                                            looped: false,
-                                        },
-                                    );
+                                if let Some(path) = crate::instruments::common::pick_audio() {
+                                    crate::instruments::open_quick(p, s, ti);
+                                    crate::instruments::load_quick(p, s, ti, &path);
                                 }
                                 ui.close();
                             }

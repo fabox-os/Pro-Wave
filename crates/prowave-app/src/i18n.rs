@@ -366,12 +366,21 @@ pub(crate) mod tests {
             }
         };
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files: Vec<_> = std::fs::read_dir(&src)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-            .filter(|p| !p.ends_with("i18n.rs"))
-            .collect();
+        let mut files = Vec::new();
+        let mut folders = vec![src];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("i18n.rs")
+                    && !path.ends_with("tests.rs")
+                {
+                    files.push(path);
+                }
+            }
+        }
         files.sort();
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
@@ -425,6 +434,33 @@ pub(crate) mod tests {
         for kind in prowave_engine::drum_machine::PadKind::ALL {
             add(kind.name());
         }
+        {
+            use prowave_engine::drumkit::{model_names, KitPreset, Piece};
+            use prowave_engine::sampler::{FilterMode, LfoShape, ModDest, ModSource};
+            for v in FilterMode::ALL {
+                add(v.name());
+            }
+            for v in LfoShape::ALL {
+                add(v.name());
+            }
+            for v in ModSource::ALL {
+                add(v.name());
+            }
+            for v in ModDest::ALL {
+                add(v.name());
+            }
+            for piece in Piece::ALL {
+                add(piece.name());
+                model_names(piece).into_iter().for_each(&mut add);
+            }
+            KitPreset::ALL.into_iter().for_each(|k| add(k.name()));
+            crate::instruments::quick::QuickMode::ALL
+                .into_iter()
+                .for_each(|m| add(m.name()));
+            crate::instruments::LOOP_NAMES
+                .into_iter()
+                .for_each(&mut add);
+        }
         for (t, _) in crate::inspector::QUANTIZE {
             add(t);
         }
@@ -439,6 +475,9 @@ pub(crate) mod tests {
         }
         for t in crate::mixer::FILTERS {
             add(t);
+        }
+        for t in prowave_instruments::all_texts() {
+            add(t)
         }
         for t in prowave_engine::tideswing::SHAPES {
             add(t);

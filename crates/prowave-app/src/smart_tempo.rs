@@ -9,8 +9,9 @@
 //! the bars that now fall under them, as in Logic, so the recordings still play together.
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TempoPoint, MAX_BPM, MIN_BPM};
+use crate::smart_tempo_beats::Beats;
+pub use crate::smart_tempo_editor::{contents, show, Editor};
 use crate::UiState;
-use egui::{pos2, vec2, Align2, Color32, FontId, Sense, Stroke};
 use prowave_engine::{Analysis, AudioFile, STRENGTH_RATE};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -40,61 +41,6 @@ pub struct AllJob {
     result: Receiver<Result<Analysis, String>>,
 }
 
-/// The Smart Tempo Editor.
-#[derive(Default)]
-pub struct Editor {
-    /// The region shown, and the file it was analysed from.
-    target: Option<(usize, usize, PathBuf)>,
-    /// The beats found, in seconds into the file.
-    beats: Vec<f64>,
-    confidence: f64,
-    /// 1: the beats as found; 2: twice as many (the tempo was read as half); -2: every other.
-    scale: i8,
-    /// Which beat is the first downbeat (the beats before it are a pickup).
-    downbeat: usize,
-    /// Whether the analysis is still running.
-    waiting: bool,
-    /// Shown in its own window (Window > Smart Tempo, or a region's menu).
-    window: bool,
-}
-
-impl Editor {
-    /// Whether the editor shows region `region` of track `track`, playing the file at `path`.
-    pub fn shows(&self, track: usize, region: usize, path: &std::path::Path) -> bool {
-        self.target
-            .as_ref()
-            .is_some_and(|(t, r, f)| (*t, *r) == (track, region) && f == path)
-    }
-
-    /// The beats as edited: doubled or halved, from the downbeat on.
-    pub fn edited_beats(&self) -> Vec<f64> {
-        let base: Vec<f64> = match self.scale {
-            2 => {
-                let mut v = Vec::with_capacity(self.beats.len() * 2);
-                for w in self.beats.windows(2) {
-                    v.push(w[0]);
-                    v.push((w[0] + w[1]) / 2.0);
-                }
-                v.extend(self.beats.last());
-                v
-            }
-            -2 => self.beats.iter().step_by(2).copied().collect(),
-            _ => self.beats.clone(),
-        };
-        base.into_iter().skip(self.downbeat).collect()
-    }
-
-    /// The tempo of the edited beats (from their median spacing).
-    pub fn tempo(&self) -> Option<f64> {
-        let beats = self.edited_beats();
-        let mut gaps: Vec<f64> = beats.windows(2).map(|w| w[1] - w[0]).collect();
-        gaps.sort_by(f64::total_cmp);
-        gaps.get(gaps.len() / 2)
-            .filter(|g| **g > 0.0)
-            .map(|g| 60.0 / g)
-    }
-}
-
 /// Starts reading the audio of region `region` of track `track` for its tempo. `adapt` also
 /// makes the project follow it when it is found.
 pub fn start(p: &Project, s: &mut UiState, track: usize, region: usize, adapt: bool) {
@@ -118,17 +64,20 @@ pub fn load(p: &Project, s: &mut UiState, track: usize, region: usize) {
     let Some(a) = audio_of(p, track, region) else {
         return;
     };
+    let old = std::mem::take(&mut s.tracks.tempo_editor);
     s.tracks.tempo_editor = Editor {
         target: Some((track, region, a.file.path.clone())),
-        scale: 1,
+        found: Beats::new(Vec::new()),
         waiting: true,
-        window: s.tracks.tempo_editor.window,
+        window: old.window,
+        multitrack: old.multitrack,
+        multi: old.multi,
         ..Editor::default()
     };
     start_with(p, s, track, region, Use::Editor);
 }
 
-fn audio_of(p: &Project, t: usize, r: usize) -> Option<&crate::model::AudioRegion> {
+pub(crate) fn audio_of(p: &Project, t: usize, r: usize) -> Option<&crate::model::AudioRegion> {
     p.tracks.get(t)?.regions.get(r)?.audio.as_ref()
 }
 
@@ -175,17 +124,19 @@ fn start_with(p: &Project, s: &mut UiState, track: usize, region: usize, used: U
 /// The longest stretch of the song analysed together, in seconds.
 const MAX_SONG_SECONDS: f64 = 1800.0;
 
-/// Starts the multitrack analysis: every audio region of the project, heard together.
-pub fn start_all(p: &Project, s: &mut UiState) {
-    if s.tracks.tempo_all.is_some() {
-        return;
-    }
+/// Reads the audio regions of the tracks `wanted` keeps, heard together, on a thread.
+/// `None` when there is no audio to read.
+pub(crate) fn spawn_together(
+    p: &Project,
+    wanted: impl Fn(usize) -> bool,
+) -> Option<Receiver<Result<Analysis, String>>> {
     let map = p.tempo_map();
     let files: Vec<(AudioFile, f64)> = p
         .tracks
         .iter()
-        .filter(|t| !t.mute)
-        .flat_map(|t| t.regions.iter())
+        .enumerate()
+        .filter(|(i, t)| !t.mute && wanted(*i))
+        .flat_map(|(_, t)| t.regions.iter())
         .filter(|r| !r.params.mute)
         // A piece of a split is left out: its file is read from the start, not from the piece.
         .filter_map(|r| {
@@ -194,18 +145,29 @@ pub fn start_all(p: &Project, s: &mut UiState) {
         })
         .collect();
     if files.is_empty() {
-        s.status = Some(tr("Smart Tempo: the project has no audio regions").into());
-        return;
+        return None;
     }
     let (tx, result) = channel();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("prowave-smart-tempo-all".into())
         .spawn(move || {
             let _ = tx.send(analyze_together(&files));
-        });
-    if spawned.is_ok() {
-        s.tracks.tempo_all = Some(AllJob { result });
-        s.status = Some(tr("Smart Tempo: analysing all audio…").into());
+        })
+        .ok()?;
+    Some(result)
+}
+
+/// Starts the multitrack analysis: every audio region of the project, heard together.
+pub fn start_all(p: &Project, s: &mut UiState) {
+    if s.tracks.tempo_all.is_some() {
+        return;
+    }
+    match spawn_together(p, |_| true) {
+        Some(result) => {
+            s.tracks.tempo_all = Some(AllJob { result });
+            s.status = Some(tr("Smart Tempo: analysing all audio…").into());
+        }
+        None => s.status = Some(tr("Smart Tempo: the project has no audio regions").into()),
     }
 }
 
@@ -413,7 +375,7 @@ pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             if e.target.as_ref() == Some(&(track, region, path.clone())) {
                 e.waiting = false;
                 if let Ok(found) = &result {
-                    e.beats = found.beats.clone();
+                    e.found = Beats::new(found.beats.clone());
                     e.confidence = found.tempo.map_or(0.0, |t| t.confidence);
                 }
             }
@@ -474,199 +436,6 @@ fn poll_all(p: &mut Project, s: &mut UiState) {
             },
         },
     });
-}
-
-/// What a button of the editor asks for.
-enum Action {
-    AdaptProject,
-    FollowProject,
-    AnalyseAll,
-}
-
-/// The Smart Tempo Editor window, when it is open.
-pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    let Some((t, r, path)) = s.tracks.tempo_editor.target.clone() else {
-        return;
-    };
-    if !s.tracks.tempo_editor.window {
-        return;
-    }
-    // The region went away: the editor closes. It plays another file now (a Flex edit was
-    // made): the editor reads that one.
-    let Some(a) = audio_of(p, t, r) else {
-        s.tracks.tempo_editor = Editor::default();
-        return;
-    };
-    if a.file.path != path {
-        load(p, s, t, r);
-        return;
-    }
-    let mut open = true;
-    egui::Window::new(tr("Smart Tempo Editor"))
-        .id(egui::Id::unique("smart_tempo_editor"))
-        .open(&mut open)
-        .default_size(vec2(680.0, 300.0))
-        .collapsible(false)
-        .show(ctx, |ui| contents(ui, p, s, t, r));
-    if !open {
-        s.tracks.tempo_editor.window = false;
-        // The docked editor keeps what was read.
-        if !crate::editor_pane::docked(s, crate::editor_pane::Pane::SmartTempo) {
-            s.tracks.tempo_editor = Editor::default();
-        }
-    }
-}
-
-/// The editor of region `r` of track `t`, which must be the one loaded, in the window or the
-/// docked pane.
-pub fn contents(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
-    let Some(a) = audio_of(p, t, r) else {
-        return;
-    };
-    let secs = a.file.duration_secs().max(1e-3);
-    let peaks = a.peaks.get().cloned();
-    let name = p.tracks[t].regions[r].name.clone();
-    let num = usize::from(p.sig.0.max(1));
-    let mut action = None;
-    let e = &mut s.tracks.tempo_editor;
-    ui.horizontal(|ui| {
-        ui.strong(&name);
-        ui.separator();
-        if e.waiting {
-            ui.spinner();
-            ui.label(tr("Analysing…"));
-        } else if let Some(bpm) = e.tempo() {
-            ui.label(trf("Tempo: {} BPM", &[&format!("{bpm:.2}")]));
-            ui.label(trf(
-                "(sure: {}%)",
-                &[&((e.confidence * 100.0).round() as i64)],
-            ));
-        } else {
-            ui.label(tr("No beats found"));
-        }
-    });
-    let ready = !e.waiting && e.beats.len() >= 2;
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(ready, |ui| {
-            if ui
-                .button("×2")
-                .on_hover_text(tr("Twice the tempo"))
-                .clicked()
-            {
-                e.scale = if e.scale == -2 { 1 } else { 2 };
-                e.downbeat = 0;
-            }
-            if ui
-                .button("÷2")
-                .on_hover_text(tr("Half the tempo"))
-                .clicked()
-            {
-                e.scale = if e.scale == 2 { 1 } else { -2 };
-                e.downbeat = 0;
-            }
-            ui.separator();
-            ui.label(tr("Downbeat:"));
-            if ui.button("◀").clicked() {
-                e.downbeat = e.downbeat.saturating_sub(1);
-            }
-            if ui.button("▶").clicked() && e.edited_beats().len() > 2 {
-                e.downbeat += 1;
-            }
-        });
-    });
-    // The waveform with the beats over it; every bar's first beat is lit.
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
-    let g = ui.painter_at(rect);
-    g.rect_filled(rect, 4.0, Color32::from_rgb(0x22, 0x22, 0x26));
-    if let Some(peaks) = &peaks {
-        let mid = rect.center().y;
-        let h = rect.height() * 0.45;
-        let w = rect.width().max(1.0) as usize;
-        for x in 0..w {
-            if let Some((lo, hi)) = peaks.get(x * peaks.len() / w) {
-                let xx = rect.left() + x as f32;
-                g.line_segment(
-                    [pos2(xx, mid - hi * h), pos2(xx, mid - lo * h)],
-                    Stroke::new(1.0, Color32::from_rgb(0x6a, 0x9c, 0xe8)),
-                );
-            }
-        }
-    }
-    for (k, b) in e.edited_beats().iter().enumerate() {
-        let x = rect.left() + (*b / secs) as f32 * rect.width();
-        let bar = k % num == 0;
-        let colour = if bar {
-            Color32::from_rgb(0xff, 0xd0, 0x40)
-        } else {
-            Color32::from_white_alpha(70)
-        };
-        g.line_segment(
-            [pos2(x, rect.top()), pos2(x, rect.bottom())],
-            Stroke::new(if bar { 1.5 } else { 1.0 }, colour),
-        );
-        if bar {
-            g.text(
-                pos2(x + 3.0, rect.top() + 2.0),
-                Align2::LEFT_TOP,
-                format!("{}", k / num + 1),
-                FontId::proportional(10.0),
-                colour,
-            );
-        }
-    }
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        let ready = ready && e.edited_beats().len() >= 2;
-        ui.add_enabled_ui(ready, |ui| {
-            if ui
-                .button(tr("Adapt Project Tempo"))
-                .on_hover_text(tr("The project follows the beats of this region"))
-                .clicked()
-            {
-                action = Some(Action::AdaptProject);
-            }
-            if ui
-                .button(tr("Region Follows Project Tempo"))
-                .on_hover_text(tr(
-                    "Flex Time moves the beats of this region onto the project's",
-                ))
-                .clicked()
-            {
-                action = Some(Action::FollowProject);
-            }
-        });
-        if ui
-            .button(tr("Analyse All Audio Regions"))
-            .on_hover_text(tr("Multitrack: the tempo of all the audio heard together"))
-            .clicked()
-        {
-            action = Some(Action::AnalyseAll);
-        }
-    });
-    let beats = s.tracks.tempo_editor.edited_beats();
-    match action {
-        Some(Action::AdaptProject) => {
-            let s0 = p
-                .tempo_map()
-                .seconds_at(p.region_start_beats(&p.tracks[t].regions[r]));
-            let abs: Vec<f64> = beats.iter().map(|b| s0 + b).collect();
-            s.status = Some(match fit_tempo(p, &abs) {
-                Some(bpm) => trf("Smart Tempo: the project tempo is now {} BPM", &[&bpm]),
-                None => tr("Smart Tempo: no steady tempo found").to_string(),
-            });
-            // The region moved in bars; it is the same region.
-            if let Some(a) = audio_of(p, t, r) {
-                s.tracks.tempo_editor.target = Some((t, r, a.file.path.clone()));
-            }
-        }
-        Some(Action::FollowProject) => {
-            crate::flex_edit::follow_beats(p, t, r, &beats);
-            s.status = Some(tr("Flex: markers set").into());
-            s.tracks.tempo_editor = Editor::default();
-        }
-        Some(Action::AnalyseAll) => start_all(p, s),
-        None => {}
-    }
 }
 
 #[cfg(test)]
@@ -874,21 +643,17 @@ mod tests {
 
     #[test]
     fn the_editor_doubles_halves_and_moves_the_downbeat() {
-        let mut e = Editor {
-            beats: vec![0.0, 0.5, 1.0, 1.5, 2.0],
-            scale: 1,
-            ..Editor::default()
-        };
+        let mut e = Beats::new(vec![0.0, 0.5, 1.0, 1.5, 2.0]);
         assert_eq!(e.tempo().map(|t| t.round()), Some(120.0));
         e.scale = 2;
-        assert_eq!(e.edited_beats().len(), 9);
+        assert_eq!(e.edited().len(), 9);
         assert_eq!(e.tempo().map(|t| t.round()), Some(240.0));
         e.scale = -2;
-        assert_eq!(e.edited_beats(), [0.0, 1.0, 2.0]);
+        assert_eq!(e.edited(), [0.0, 1.0, 2.0]);
         e.scale = 1;
         e.downbeat = 2;
-        assert_eq!(e.edited_beats(), [1.0, 1.5, 2.0]);
-        assert_eq!(Editor::default().tempo(), None);
+        assert_eq!(e.edited(), [1.0, 1.5, 2.0]);
+        assert_eq!(Beats::default().tempo(), None);
     }
 
     #[test]
@@ -899,7 +664,11 @@ mod tests {
         assert!(s.tracks.tempo_editor.waiting);
         wait(&mut p, &mut s);
         let e = &s.tracks.tempo_editor;
-        assert!(!e.waiting && e.beats.len() > 10, "{}", e.beats.len());
+        assert!(
+            !e.waiting && e.edited_beats().len() > 10,
+            "{}",
+            e.edited_beats().len()
+        );
         let mut h = crate::ui_test::Harness::new(1000.0, 700.0);
         for _ in 0..3 {
             h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s));

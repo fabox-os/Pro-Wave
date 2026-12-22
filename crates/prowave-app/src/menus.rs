@@ -279,6 +279,7 @@ const VIEW: &[&str] = &[
     "Show Smart Controls",
     "-",
     "Show Piano Roll",
+    "Show Audio Editor",
     "Show Score Editor",
     "Show Step Sequencer",
     "Show Session Player",
@@ -320,6 +321,7 @@ const WINDOW: &[&str] = &[
     "Step Sequencer",
     "Smart Tempo",
     "Piano Roll",
+    "Audio Editor",
     "Mixer",
     "Show Musical Typing",
     "Plugin Manager",
@@ -715,7 +717,6 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "MIDI FX…"
         | "Selection as MIDI File…"
         | "Create Marker"
-        | "Mixer"
         | "Piano Roll"
         | "Bigger Interface"
         | "Smaller Interface"
@@ -817,7 +818,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show Colors" => s.show_colors = !s.show_colors,
         "Color Regions by Track Color" => crate::tinge::color_by_track(p, s),
         "Join" => crate::region_edit::join_selected(p, &mut s.tracks),
-        "Show Mixer" | "Mixer" => {
+        "Show Mixer" => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
             s.bottom = Bottom::Mixer;
         }
@@ -1490,6 +1491,8 @@ mod tests {
                     s.movie.window,
                     s.editors.score,
                     s.editors.steps,
+                    s.editors.audio,
+                    s.mixer_window.open,
                     s.aria.open,
                 ),
             )

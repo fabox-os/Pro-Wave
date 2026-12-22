@@ -5,8 +5,8 @@
 //! the new notes play back.
 
 use crate::model::{
-    Control, Note, Project, Region, RegionParams, Take, TakeFolder, TrackKind, CHANNEL_PRESSURE,
-    PITCH_BEND,
+    Control, Note, Project, Region, RegionParams, Take, TakeFolder, Track, TrackKind,
+    CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND,
 };
 use std::collections::HashMap;
 
@@ -27,6 +27,10 @@ pub enum LiveNote {
     /// Pitch bend, 0-16383 (centre 8192).
     Bend {
         val: u16,
+    },
+    /// The MIDI channel (0-15) of the notes that follow.
+    Channel {
+        val: u8,
     },
     /// Channel pressure, 0-127.
     Pressure {
@@ -250,6 +254,11 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
                     close(&mut notes[i], now);
                 }
             }
+            LiveNote::Channel { val } => {
+                if chooses_by_channel(&p.tracks[t]) {
+                    note_channel(&mut controls, now as f32, val);
+                }
+            }
             LiveNote::Sustain { val } => controls.push(Control {
                 start: now as f32,
                 num: SUSTAIN,
@@ -372,6 +381,25 @@ fn bars_between(p: &Project, start: f64, len: f64) -> f32 {
     (p.beats_to_bar(start + len) - p.beats_to_bar(start)) as f32
 }
 
+fn chooses_by_channel(t: &Track) -> bool {
+    use prowave_instruments::Kind;
+    t.synth
+        .as_ref()
+        .is_some_and(|s| matches!(s.kind, Kind::Strings | Kind::Horns))
+}
+
+/// Writes down the channel when it is not the one of the notes before (the first is channel 1).
+fn note_channel(controls: &mut Vec<Control>, start: f32, val: u8) {
+    let last = controls.iter().rev().find(|c| c.num == NOTE_CHANNEL);
+    if last.map_or(0, |c| c.val) != u16::from(val) {
+        controls.push(Control {
+            start,
+            num: NOTE_CHANNEL,
+            val: u16::from(val),
+        });
+    }
+}
+
 fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[LiveNote]) {
     let raw = p.position_beats;
     // The cycle jumped back: the pass is over and the next one is a new take.
@@ -380,6 +408,7 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
             end_pass(rec, p, t, r, len);
         }
     }
+    let channels = chooses_by_channel(&p.tracks[t]);
     let region = &mut p.tracks[t].regions[r];
     rec.last_pos = raw;
     // The playhead can be before the start (the cycle), or past the end of the cycle.
@@ -404,6 +433,11 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
             LiveNote::Off { pitch } => {
                 if let Some(i) = rec.open.remove(&pitch) {
                     close(&mut region.notes[i], now);
+                }
+            }
+            LiveNote::Channel { val } => {
+                if channels {
+                    note_channel(&mut region.controls, now as f32, val);
                 }
             }
             LiveNote::Sustain { val } => region.controls.push(Control {
@@ -619,6 +653,43 @@ mod tests {
 
     fn off(pitch: u8) -> LiveNote {
         LiveNote::Off { pitch }
+    }
+
+    #[test]
+    fn the_channel_is_written_when_it_changes_on_an_orchestra_track() {
+        use crate::model::NOTE_CHANNEL;
+        use crate::synth_use::SynthUse;
+        use prowave_instruments::Kind;
+        let played = [
+            LiveNote::Channel { val: 0 },
+            on(60),
+            LiveNote::Channel { val: 2 },
+            on(62),
+            LiveNote::Channel { val: 2 },
+            on(64),
+            LiveNote::Channel { val: 0 },
+            on(65),
+        ];
+        for (kind, expected) in [
+            (Some(Kind::Strings), &[2, 0][..]),
+            (Some(Kind::Organ), &[][..]),
+            (None, &[][..]),
+        ] {
+            let mut p = project();
+            p.tracks[0].synth = kind.map(SynthUse::new);
+            let mut rec = Recorder::default();
+            p.recording = true;
+            p.playing = true;
+            update(&mut rec, &mut p, &[]);
+            update(&mut rec, &mut p, &played);
+            let channels: Vec<u16> = p.tracks[0].regions[0]
+                .controls
+                .iter()
+                .filter(|c| c.num == NOTE_CHANNEL)
+                .map(|c| c.val)
+                .collect();
+            assert_eq!(channels, expected, "{kind:?}");
+        }
     }
 
     #[test]

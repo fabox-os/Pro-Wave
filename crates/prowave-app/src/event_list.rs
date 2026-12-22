@@ -5,7 +5,7 @@
 //! slowly) and the list pages along with it.
 
 use crate::i18n::tr;
-use crate::model::{Project, TrackKind, CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE};
+use crate::model::{Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE};
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
@@ -209,6 +209,7 @@ fn control_type(num: u8) -> String {
     match num {
         PITCH_BEND => tr("Pitch Bend").to_string(),
         CHANNEL_PRESSURE => tr("Aftertouch").to_string(),
+        NOTE_CHANNEL => tr("MIDI Channel").to_string(),
         SYSEX_BYTE => tr("Syst. Exclusive").to_string(),
         _ => tr("Control").to_string(),
     }
@@ -558,7 +559,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         at(80.0, Align2::RIGHT_CENTER, format!("{bar} {beat} {div}"));
         at(103.0, Align2::RIGHT_CENTER, format!("{tick}"));
         at(173.0, Align2::RIGHT_CENTER, "1".to_string());
-        let value = if e.control { e.value } else { u16::from(e.vel) };
+        let value = match e.pitch {
+            // Channels are counted from 1 on screen.
+            NOTE_CHANNEL if e.control => e.value + 1,
+            _ if e.control => e.value,
+            _ => u16::from(e.vel),
+        };
         at(241.0, Align2::RIGHT_CENTER, format!("{value}"));
         if e.control {
             at(115.0, Align2::LEFT_CENTER, control_type(e.pitch));
@@ -568,7 +574,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     let shown: String = e.text.chars().take(40).collect();
                     at(250.0, Align2::LEFT_CENTER, shown);
                 }
-                PITCH_BEND | CHANNEL_PRESSURE => {}
+                PITCH_BEND | CHANNEL_PRESSURE | NOTE_CHANNEL => {}
                 num => {
                     at(200.0, Align2::CENTER_CENTER, format!("{num}"));
                     at(250.0, Align2::LEFT_CENTER, controller_name(num));

@@ -21,10 +21,14 @@ mod core;
 pub mod deepwater;
 mod disk;
 pub mod drum_machine;
+/// The synthesized acoustic drum kits of Drum Kit Designer.
+pub use prowave_drumkit as drumkit;
 pub mod dustbowl;
 pub mod epiano;
 mod flac;
 mod flex;
+mod flex_modes;
+mod flex_shape;
 mod fx;
 mod gain_smoothing;
 pub mod hornet;
@@ -69,7 +73,9 @@ pub mod vortex_pulse;
 mod wasapi;
 pub mod whitecap;
 
-pub use crate::analysis::{tempo_curve, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE};
+pub use crate::analysis::{
+    tempo_curve, transients, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::capture::{
     input_devices, Capture, CaptureError, InputInfo, InputSource, Recorded, MAX_INPUT_CHANNELS,
@@ -92,6 +98,8 @@ pub use crate::flex::{
     detect_notes, hz_to_midi, pitch_track, shift_pitch, shift_pitch_keeping, warp, write_wav,
     DetectedNote, FlexMode, PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
 };
+pub use crate::flex_modes::{uses_transients, warp_with, FlexParams};
+pub use crate::flex_shape::{render_pitch, NoteShape};
 pub use crate::fx::{
     eq_response_db, response_db, Chain, Fx, FxKind, ParamInfo, Pdc, AMP_CABS, AMP_MODELS,
     MAX_FX_PARAMS, MAX_INSERTS,

@@ -23,6 +23,7 @@ pub enum Pane {
     Performers,
     SmartTempo,
     Movie,
+    AudioEditor,
 }
 
 impl Pane {
@@ -35,6 +36,7 @@ impl Pane {
             Pane::Performers => tr("Performers"),
             Pane::SmartTempo => tr("Smart Tempo Editor"),
             Pane::Movie => tr("Movie"),
+            Pane::AudioEditor => tr("Audio Track Editor"),
         }
     }
 }
@@ -59,6 +61,7 @@ pub fn toggle(s: &mut UiState, pane: Pane) {
 pub struct Windows {
     pub score: bool,
     pub steps: bool,
+    pub audio: bool,
     score_view: crate::score::ScoreView,
     step_view: crate::step_editor::StepView,
     raise: Option<Pane>,
@@ -69,6 +72,7 @@ pub fn open_window(s: &mut UiState, pane: Pane) {
     match pane {
         Pane::Score => s.editors.score = true,
         Pane::Steps => s.editors.steps = true,
+        Pane::AudioEditor => s.editors.audio = true,
         _ => return,
     }
     s.editors.raise = Some(pane);
@@ -79,6 +83,7 @@ pub fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState, pane: Pane)
     let mut open = match pane {
         Pane::Score => s.editors.score,
         Pane::Steps => s.editors.steps,
+        Pane::AudioEditor => s.editors.audio,
         _ => false,
     };
     if !open {
@@ -108,6 +113,7 @@ pub fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState, pane: Pane)
     swap_views(s);
     match pane {
         Pane::Score => s.editors.score = open,
+        Pane::AudioEditor => s.editors.audio = open,
         _ => s.editors.steps = open,
     }
 }
@@ -166,6 +172,7 @@ fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState, pane: Pane) {
         Pane::Performers => crate::performers::draw(ui, p, s),
         Pane::SmartTempo => crate::smart_tempo_pane::draw(ui, p, s),
         Pane::Movie => crate::movie_view::pane(ui, p, s),
+        Pane::AudioEditor => crate::audio_editor::draw(ui, p, s),
     }
 }
 

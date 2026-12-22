@@ -498,6 +498,40 @@ pub enum Command {
         track: u16,
         params: [f32; crate::sampler::PARAMS],
     },
+    /// Sets setting `index` of the software instrument of `prowave_instruments` on `track`
+    /// while it plays (no allocation). Ignored when the track plays something else.
+    SetInstrumentParam {
+        track: u16,
+        index: u16,
+        value: f32,
+    },
+    /// Changes one piece of the acoustic drum kit on `track` while it plays (no allocation; a new
+    /// model is heard after the kit is rebuilt). Ignored when the track has no kit.
+    SetKitPiece {
+        track: u16,
+        piece: u8,
+        settings: crate::drumkit::PieceSettings,
+    },
+    /// Changes the microphones of the acoustic drum kit on `track` (no allocation).
+    SetKitMics {
+        track: u16,
+        mics: crate::drumkit::MicSettings,
+    },
+    /// Changes one insert effect of a pad's channel strip in the Drum Machine on `track` while
+    /// it plays (no allocation). Ignored when the track has no such pad or effect.
+    SetPadFx {
+        track: u16,
+        pad: u8,
+        slot: u8,
+        params: [f32; crate::fx::MAX_FX_PARAMS],
+        bypass: bool,
+    },
+    /// Changes the filter, envelope, LFOs and modulation matrix of the Sampler on `track` while
+    /// it plays (no allocation). Ignored when the track's instrument is not a Sampler.
+    SetSamplerSettings {
+        track: u16,
+        settings: crate::sampler::SamplerSettings,
+    },
     /// Moves the dials of the Electric Piano on `track` while it plays (no allocation). Ignored
     /// when the track's instrument is not an Electric Piano.
     SetPianoParams {
@@ -852,6 +886,8 @@ pub struct EngineCore {
     click_accent: bool,
     /// Frequency of A4 in Hz.
     tuning_hz: f32,
+    /// The tempo at the start of the block being processed, for the instruments.
+    host_bpm: f32,
     /// A count-in is running: the clicks left, the frames to the next one, the frames
     /// between clicks and how many clicks it has.
     counting: bool,
@@ -1019,6 +1055,7 @@ impl EngineCore {
             click_gain: DEFAULT_CLICK_GAIN,
             click_accent: true,
             tuning_hz: 440.0,
+            host_bpm: 120.0,
             counting: false,
             count_left: 0,
             count_wait: 0,
@@ -1265,6 +1302,14 @@ impl EngineCore {
             .copied()
             .unwrap_or(false)
         {
+            // The Sampler and Pro Wave's instruments take the timeline's controllers.
+            if let Some(Some(player)) = self.sf.get_mut(c.track as usize) {
+                player.song_control(c.number, c.value);
+            }
+            return;
+        }
+        // A note's MIDI channel is for Pro Wave's own instruments, not a controller.
+        if c.number == prowave_instruments::CHANNEL_CONTROL {
             return;
         }
         if c.number == 64 {
@@ -1301,6 +1346,11 @@ impl EngineCore {
     /// Silences timeline voices (seek, pause). Live notes keep playing until `NoteOff`.
     fn kill_voices(&mut self) {
         self.release_ext_sustain();
+        for &t in &self.sf_tracks {
+            if let Some(Some(player)) = self.sf.get_mut(t as usize) {
+                player.release_song_pedal();
+            }
+        }
         for v in self.voices.iter_mut().filter(|v| !v.live) {
             v.active = false;
         }
@@ -1864,6 +1914,45 @@ impl EngineCore {
                         player.set_sampler_params(params);
                     }
                 }
+                Command::SetInstrumentParam {
+                    track,
+                    index,
+                    value,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_instrument_param(usize::from(index), value);
+                    }
+                }
+                Command::SetKitPiece {
+                    track,
+                    piece,
+                    settings,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_kit_piece(usize::from(piece), settings);
+                    }
+                }
+                Command::SetKitMics { track, mics } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_kit_mics(mics);
+                    }
+                }
+                Command::SetPadFx {
+                    track,
+                    pad,
+                    slot,
+                    params,
+                    bypass,
+                } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_pad_fx(usize::from(pad), usize::from(slot), params, bypass);
+                    }
+                }
+                Command::SetSamplerSettings { track, settings } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_sampler_settings(settings);
+                    }
+                }
                 Command::SetPianoParams { track, params } => {
                     if let Some(Some(player)) = self.sf.get_mut(track as usize) {
                         player.set_piano_params(params);
@@ -2196,11 +2285,18 @@ impl EngineCore {
 
     /// Adds one frame of every SoundFont instrument to its track's strip.
     fn sf_render(&mut self) {
+        let clock = prowave_instruments::Clock {
+            playing: self.playing,
+            beat: self.beat,
+            bpm: self.host_bpm,
+            tuning_hz: self.tuning_hz,
+        };
         for k in 0..self.sf_tracks.len() {
             let t = self.sf_tracks[k] as usize;
             let Some(Some(player)) = self.sf.get_mut(t) else {
                 continue;
             };
+            player.clock(&clock);
             let (x, y) = player.render();
             if self.track_audible[t] {
                 self.in_l[t] += finite_or_zero(x) as f64;
@@ -2208,6 +2304,15 @@ impl EngineCore {
                 if !self.touched[t] {
                     self.touched[t] = true;
                     self.dirty.push(t as u16);
+                }
+                // A Drum Machine's pads send to the buses from their own strips. Buses above
+                // the highest one a strip uses are never read (or cleared).
+                for (bus, l, r) in player.pad_sends() {
+                    let bus = usize::from(bus);
+                    if bus > 0 && bus <= self.bus_top {
+                        self.bus_l[bus - 1] += finite_or_zero(l) as f64;
+                        self.bus_r[bus - 1] += finite_or_zero(r) as f64;
+                    }
                 }
             }
         }
@@ -2218,6 +2323,7 @@ impl EngineCore {
         flush_denormals();
         self.drain_commands();
         self.tell_plugins_the_song_position();
+        self.host_bpm = self.tempo_map.tempo_at(self.beat);
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -2261,6 +2367,13 @@ impl EngineCore {
             }
             let (mut l, mut r) = (0f64, 0f64);
             if self.playing {
+                while let Some(c) = self.song.controls.get(self.next_control).copied() {
+                    if c.beat > self.beat {
+                        break;
+                    }
+                    self.next_control += 1;
+                    self.send_control(c);
+                }
                 while let Some(n) = self.song.notes.get(self.next_note).copied() {
                     if n.start_beat > self.beat {
                         break;
@@ -2269,13 +2382,6 @@ impl EngineCore {
                     if n.end_beat > self.beat {
                         self.trigger(n);
                     }
-                }
-                while let Some(c) = self.song.controls.get(self.next_control).copied() {
-                    if c.beat > self.beat {
-                        break;
-                    }
-                    self.next_control += 1;
-                    self.send_control(c);
                 }
                 for c in self.song.clips.iter_mut() {
                     if let Some((cl, cr)) = c.tick(self.offline) {
@@ -3040,6 +3146,105 @@ mod tests {
         assert!(quiet < loud * 0.1, "quieter: {quiet} vs {loud}");
     }
 
+    /// A player for one of `prowave_instruments`, with its starting settings.
+    fn instrument_player(kind: prowave_instruments::Kind) -> Box<SfPlayer> {
+        let settings = prowave_instruments::defaults(kind);
+        let instrument = prowave_instruments::create(kind, &settings, None, 48_000.0);
+        Box::new(SfPlayer::instrument(instrument))
+    }
+
+    #[test]
+    fn every_software_instrument_plays_on_its_track_without_allocating() {
+        for kind in prowave_instruments::Kind::ALL {
+            let (mut e, mut tx, mut s) = rig();
+            assert!(tx
+                .push(Command::SetTrackSoundFont {
+                    track: 0,
+                    player: Some(instrument_player(kind)),
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    vec![note(0.0, 2.0), note(0.5, 1.0)],
+                    vec![TrackMix::default()]
+                ))))
+                .is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            assert!(tx
+                .push(Command::NoteOn {
+                    pitch: 48,
+                    vel: 100,
+                    track: 0
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::SetInstrumentParam {
+                    track: 0,
+                    index: 1,
+                    value: 1.0,
+                })
+                .is_ok());
+            // A track with another instrument ignores it.
+            assert!(tx
+                .push(Command::SetInstrumentParam {
+                    track: 7,
+                    index: 1,
+                    value: 1.0,
+                })
+                .is_ok());
+            let mut buf = vec![0.0f32; 24_000 * 2];
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            assert!(buf.iter().all(|x| x.is_finite()), "{}", kind.name());
+            assert!(
+                s.read().track_peaks(0).0 > 0.005,
+                "{} is heard",
+                kind.name()
+            );
+        }
+    }
+
+    #[test]
+    fn region_controllers_reach_a_software_instrument_before_the_note_they_start_with() {
+        use prowave_instruments::{Kind, CHANNEL_CONTROL};
+        // Studio Strings in channel mode: channel 5 is pizzicato, which dies away.
+        let tail = |channel: Option<u16>| {
+            let (mut e, mut tx, _s) = rig();
+            let mut player = instrument_player(Kind::Strings);
+            let mode = prowave_instruments::params(Kind::Strings)
+                .iter()
+                .position(|p| p.name == "Switching");
+            player.set_instrument_param(mode.unwrap_or_default(), 1.0);
+            assert!(tx
+                .push(Command::SetTrackSoundFont {
+                    track: 0,
+                    player: Some(player),
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    vec![note(0.0, 8.0)],
+                    vec![TrackMix::default()]
+                ))))
+                .is_ok());
+            let controls = channel.map(|value| ControlEvent {
+                beat: 0.0,
+                track: 0,
+                number: CHANNEL_CONTROL,
+                value,
+            });
+            assert!(tx
+                .push(Command::set_controls(controls.into_iter().collect()))
+                .is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            let mut buf = vec![0.0f32; 48_000 * 2 * 2];
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            buf[48_000 * 2..].iter().map(|x| x.abs()).sum::<f32>()
+        };
+        let sustained = tail(None);
+        let plucked = tail(Some(4));
+        assert!(plucked < sustained * 0.2, "{plucked} vs {sustained}");
+    }
+
     #[test]
     fn a_drum_machine_track_plays_its_pads_and_takes_new_pad_settings_while_playing() {
         use crate::drum_machine::{default_kit, DrumMachine, PadKind};
@@ -3091,6 +3296,118 @@ mod tests {
             .is_ok());
         e.process(&mut buf);
         assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn an_acoustic_kit_track_plays_and_its_microphones_move_while_it_plays() {
+        use crate::drumkit::{AcousticKit, KitPreset, KitSettings};
+        let (mut e, mut tx, mut s) = rig();
+        let kit = AcousticKit::new(&KitSettings::default(), 48_000.0);
+        assert!(tx
+            .push(Command::SetTrackSoundFont {
+                track: 0,
+                player: Some(Box::new(SfPlayer::acoustic_kit(kit))),
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 38,
+                vel: 110,
+                track: 0
+            })
+            .is_ok());
+        let mut buf = vec![0.0f32; 4_800 * 2];
+        assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+        assert!(s.read().track_peaks(0).0 > 0.02);
+        let rock = KitPreset::Rock.settings();
+        let mut mics = rock.mics;
+        mics.close_db = -60.0;
+        mics.overhead_db = -60.0;
+        mics.room_db = -60.0;
+        mics.bleed_db = -60.0;
+        assert!(tx.push(Command::SetKitMics { track: 0, mics }).is_ok());
+        assert!(tx
+            .push(Command::SetKitPiece {
+                track: 0,
+                piece: 1,
+                settings: rock.pieces[1],
+            })
+            .is_ok());
+        assert_no_alloc::assert_no_alloc(|| {
+            e.process(&mut buf);
+            e.process(&mut buf);
+        });
+        assert!(
+            buf.iter().all(|x| x.abs() < 1e-4),
+            "every mic down is silence"
+        );
+    }
+
+    #[test]
+    fn a_drum_pad_sends_from_its_own_strip_to_an_aux_and_its_inserts_take_new_settings() {
+        use crate::drum_machine::{default_kit, DrumMachine, PadSend};
+        use crate::fx::{Chain, Fx, FxKind};
+        let play = |send: f32, track_muted: bool| {
+            let (mut e, mut tx, mut s) = rig();
+            let mut kit = default_kit();
+            kit[0].sends[0] = PadSend {
+                bus: 2,
+                level: send,
+            };
+            let mut machine = DrumMachine::new(kit, std::array::from_fn(|_| None), 48_000.0);
+            machine.set_chain(
+                0,
+                Some(Box::new(Chain::new(vec![Fx::new(
+                    FxKind::ChannelEq,
+                    FxKind::ChannelEq.defaults(),
+                    false,
+                    48_000.0,
+                )]))),
+            );
+            let mut mixes = vec![TrackMix::default(), TrackMix::default()];
+            mixes[0].mute = track_muted;
+            let song = Song::new(vec![], mixes);
+            assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+            assert!(tx
+                .push(Command::SetTrackSoundFont {
+                    track: 0,
+                    player: Some(Box::new(SfPlayer::drum_machine(machine))),
+                })
+                .is_ok());
+            let aux = Route {
+                bus_in: 2,
+                ..Route::default()
+            };
+            assert!(tx
+                .push(Command::SetRoute {
+                    track: 1,
+                    route: aux
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::SetPadFx {
+                    track: 0,
+                    pad: 0,
+                    slot: 0,
+                    params: FxKind::ChannelEq.defaults(),
+                    bypass: true,
+                })
+                .is_ok());
+            assert!(tx
+                .push(Command::NoteOn {
+                    pitch: 36,
+                    vel: 127,
+                    track: 0
+                })
+                .is_ok());
+            let mut buf = vec![0.0f32; 4_800 * 2];
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            let (l, r) = s.read().track_peaks(1);
+            l.max(r)
+        };
+        assert!(play(0.7, false) > 0.05, "the aux hears the pad");
+        assert!(play(0.0, false) < 1e-6, "nothing without the send");
+        assert!(play(0.7, true) < 1e-6, "a muted track sends nothing");
     }
 
     #[test]

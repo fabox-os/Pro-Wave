@@ -11,10 +11,12 @@
 //! The commands that need to know the recording (where the hits are, which notes are sung)
 //! read it on a thread too and apply their result when it comes back, if the region is still
 //! there.
+use crate::groove::Template;
 use crate::i18n::{tr, trf};
 use crate::model::{AudioRegion, Note, Project, Region, Track, TrackKind};
+use crate::scales::Scale;
 use crate::UiState;
-use prowave_engine::{AudioFile, FlexMode, PitchShift, TempoMap, WarpPoint};
+use prowave_engine::{AudioFile, FlexMode, FlexParams, NoteShape, PitchShift, TempoMap, WarpPoint};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
@@ -30,6 +32,19 @@ pub struct FlexEdit {
     /// Flex Pitch keeps the formants of a voice where they were, so a voice moved up does not
     /// sound smaller (for voices: on a plain tone a big move down sounds worse with it).
     pub keep_formants: bool,
+    /// The settings of the Flex mode.
+    pub params: FlexParams,
+    /// Flex Pitch's drift, vibrato, formant and gain of single notes (result time).
+    pub shapes: Vec<NoteShape>,
+    /// The transients of the recording (seconds into it) as edited by hand; none: found by
+    /// their `sensitivity`.
+    pub transients: Option<Vec<f64>>,
+    /// How many transients are found, 0 to 1.
+    pub sensitivity: f32,
+    /// The markers were made by following the Groove Track, for this (see `groove_follow`).
+    pub groove: Option<u64>,
+    /// The markers the times of `pitch` and `shapes` were last placed with.
+    pub placed_with: Vec<WarpPoint>,
     /// The recording the edit starts from (the region's `file` is the result).
     pub original: AudioFile,
     /// The [`FlexEdit::fingerprint`] the region's `file` was made for (0: not made yet).
@@ -43,6 +58,12 @@ impl FlexEdit {
             markers: Vec::new(),
             pitch: Vec::new(),
             keep_formants: false,
+            params: FlexParams::default(),
+            shapes: Vec::new(),
+            transients: None,
+            sensitivity: 0.5,
+            groove: None,
+            placed_with: Vec::new(),
             original,
             rendered: 0,
         }
@@ -78,6 +99,42 @@ impl FlexEdit {
             mix(u64::from(p.semitones.to_bits()));
         }
         mix(u64::from(self.keep_formants));
+        if !self.shapes.iter().all(NoteShape::is_plain) {
+            for n in &self.shapes {
+                mix(n.start.to_bits());
+                mix(n.end.to_bits());
+                for x in [
+                    n.drift,
+                    n.drift_in,
+                    n.drift_out,
+                    n.vibrato,
+                    n.formant,
+                    n.gain_db,
+                ] {
+                    mix(u64::from(x.to_bits()));
+                }
+            }
+        }
+        if self.params != FlexParams::default() {
+            let p = self.params;
+            for x in [
+                p.decay,
+                p.slice_length,
+                p.loop_length,
+                p.loop_offset,
+                p.grain,
+                p.grain_crossfade,
+            ] {
+                mix(u64::from(x.to_bits()));
+            }
+            mix(u64::from(p.fill_gaps) * 2 + u64::from(p.percussive));
+        }
+        if prowave_engine::uses_transients(self.mode, self.params) {
+            mix(u64::from(self.sensitivity.to_bits()));
+            for t in self.transients.iter().flatten() {
+                mix(t.to_bits());
+            }
+        }
         h.max(1)
     }
 
@@ -93,7 +150,26 @@ impl FlexEdit {
 
     /// Nothing is moved: the region plays the recording itself.
     pub fn is_neutral(&self) -> bool {
-        self.markers.is_empty() && self.pitch.is_empty()
+        self.markers.is_empty()
+            && self.pitch.is_empty()
+            && self.shapes.iter().all(NoteShape::is_plain)
+            && !self.params.changes_sound(self.mode)
+    }
+
+    /// Keeps the pitch moves and note shapes on their notes after the markers changed.
+    pub fn follow_markers(&mut self) {
+        if self.placed_with == self.markers {
+            return;
+        }
+        let before = std::mem::replace(&mut self.placed_with, self.markers.clone());
+        let moved = self.clone();
+        let place = |t: f64| moved.place_of(source_at(&before, t));
+        for p in &mut self.pitch {
+            (p.start, p.end) = (place(p.start), place(p.end));
+        }
+        for n in &mut self.shapes {
+            (n.start, n.end) = (place(n.start), place(n.end));
+        }
     }
 
     /// Where moment `src` of the recording plays, in seconds from the region's start.
@@ -128,6 +204,15 @@ pub enum Command {
     MidiFromPitch,
     /// The notes Flex Pitch hears, kept for the note editor (Crest) to show.
     FindNotes,
+    /// Every note moved towards the nearest note of a scale, by `amount` percent.
+    ScalePitch { root: u8, scale: Scale, amount: u8 },
+    /// Flex markers on the hits, moved where a groove puts them: the Groove Track's (`None`)
+    /// or a saved one of the project.
+    QuantizeGroove(Option<usize>),
+    /// The same for a track that follows the Groove Track, marked with what it was made for.
+    FollowGroove(u64),
+    /// The hits of the region, saved as a groove of the project.
+    MakeGroove,
 }
 
 /// What the background work found.
@@ -141,6 +226,8 @@ enum Outcome {
     Notes(Vec<prowave_engine::DetectedNote>),
     /// The notes of the recording as the note editor shows them.
     Heard(Vec<prowave_engine::DetectedNote>),
+    /// Where the region plays its hits, in beats of the song.
+    Hits(Vec<f64>),
 }
 
 struct Task {
@@ -167,6 +254,8 @@ pub struct FlexState {
     /// A Flex marker is being dragged with the pointer: the sound is made once it is let go,
     /// not for every position on the way there.
     pub marker_dragging: bool,
+    /// The same for a marker or a slider of the Audio Track Editor.
+    pub editor_dragging: bool,
 }
 
 impl FlexState {
@@ -207,6 +296,36 @@ pub fn mode_label(mode: FlexMode) -> &'static str {
     }
 }
 
+/// The stretch of its (made) file that a region with a Flex edit shows: where it starts and
+/// how long it is, in seconds.
+pub fn shown_span(a: &AudioRegion) -> (f64, f64) {
+    let sr = f64::from(a.file.sample_rate.max(1));
+    if a.plays_part() {
+        let (start, len) = a.part();
+        (start as f64 / sr, (len as f64 / sr).max(1e-3))
+    } else {
+        let length = a
+            .flex
+            .as_ref()
+            .map_or(a.file.duration_secs(), FlexEdit::length);
+        (0.0, length.max(1e-3))
+    }
+}
+
+/// Where the first frame of region `(t, r)`'s file is in the song, in beats: the region's
+/// start, or before it for a region that starts further into its file.
+pub fn file_origin(p: &Project, t: usize, r: usize) -> f64 {
+    let start = p.region_start_beats(&p.tracks[t].regions[r]);
+    match audio_of(p, t, r) {
+        Some(a) if a.start_frame > 0 => {
+            let into = a.start_frame as f64 / f64::from(a.file.sample_rate.max(1));
+            let map = p.tempo_map();
+            map.beat_at(map.seconds_at(start) - into)
+        }
+        _ => start,
+    }
+}
+
 /// Sets the Flex mode of an audio region (turning Flex on for it).
 pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
     let Some(a) = p
@@ -217,10 +336,8 @@ pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
     else {
         return;
     };
-    // A piece of a split cannot take Flex: its edit would be made from the whole recording.
-    if a.plays_part() {
-        return;
-    }
+    // The edit is made from the whole recording; a region that was trimmed or split plays
+    // its own part of the result.
     match &mut a.flex {
         Some(f) => f.mode = mode,
         None => a.flex = Some(FlexEdit::new(a.file.clone(), mode)),
@@ -262,11 +379,6 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
         s.status = Some(tr("Flex: this region has no recorded audio").into());
         return;
     };
-    // Flex reads the whole recording, which a piece of a split does not play.
-    if a.plays_part() {
-        s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
-        return;
-    }
     if s.flex.tasks.iter().any(|j| {
         (j.track, j.region, j.command) == (t, r, command)
             && (command != Command::FindNotes || j.path == recording_path(a))
@@ -281,13 +393,27 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
     };
     let path = file.path.clone();
     let map = p.tempo_map();
-    let origin = p.region_start_beats(&p.tracks[t].regions[r]);
+    let origin = file_origin(p, t, r);
     let fifths = crate::score::fifths(p.key);
+    let groove = match command {
+        Command::QuantizeGroove(Some(i)) => p.groove_templates.get(i).map(|g| g.template.clone()),
+        Command::QuantizeGroove(None) | Command::FollowGroove(_) => crate::groove::template(p),
+        _ => None,
+    };
+    if matches!(
+        command,
+        Command::QuantizeGroove(_) | Command::FollowGroove(_)
+    ) && groove.is_none()
+    {
+        s.status = Some(tr("Flex: there is no groove to quantize to").into());
+        return;
+    }
     let (tx, result) = channel();
     let spawned = std::thread::Builder::new()
         .name("prowave-flex".into())
         .spawn(move || {
-            let _ = tx.send(work(&file, edit.as_ref(), &map, origin, fifths, command));
+            let found = work(&file, edit.as_ref(), &map, origin, fifths, groove, command);
+            let _ = tx.send(found);
         });
     match spawned {
         Ok(_) => {
@@ -451,7 +577,7 @@ pub fn follow_tempo(
 pub fn follow_beats(p: &mut Project, t: usize, r: usize, beats: &[f64]) {
     let Some(a) = audio_of(p, t, r) else { return };
     let duration = recording_of(a).duration_secs();
-    let origin = p.region_start_beats(&p.tracks[t].regions[r]);
+    let origin = file_origin(p, t, r);
     let map = p.tempo_map();
     // The editor's beats are of the file the region plays; with an edit already there they are
     // taken back to the recording.
@@ -465,13 +591,14 @@ pub fn follow_beats(p: &mut Project, t: usize, r: usize, beats: &[f64]) {
     let (markers, length) = follow_tempo(&src, duration, &map, origin);
     let mode = flex_mode_of(p, t, r);
     set_mode(p, t, r, mode);
-    let end = map.beat_at(map.seconds_at(origin) + length);
-    let bar_end = p.beats_to_bar(end);
-    let region = &mut p.tracks[t].regions[r];
-    if let Some(f) = region.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+    if let Some(f) = p.tracks[t].regions[r]
+        .audio
+        .as_mut()
+        .and_then(|a| a.flex.as_mut())
+    {
         f.markers = markers;
     }
-    region.len_bars = (bar_end as f32 - (region.start_bar - 1.0)).max(1.0 / 64.0);
+    cover(p, t, r, length);
     p.song_rev += 1;
 }
 
@@ -500,11 +627,40 @@ fn work(
     map: &TempoMap,
     origin: f64,
     fifths: i8,
+    groove: Option<Template>,
     command: Command,
 ) -> Result<Outcome, String> {
     let found = file.analyze().map_err(|e| e.to_string())?;
     let place = |src: f64| edit.map_or(src, |e| e.place_of(src));
+    let hits = match edit {
+        Some(e) => e
+            .transients
+            .clone()
+            .unwrap_or_else(|| prowave_engine::transients(&found.strength, e.sensitivity)),
+        None => found.onsets.clone(),
+    };
     match command {
+        Command::QuantizeGroove(_) | Command::FollowGroove(_) => {
+            let Some(groove) = groove else {
+                return Err(tr("Flex: there is no groove to quantize to").into());
+            };
+            let s0 = map.seconds_at(origin);
+            let markers = markers_from(hits.iter().map(|t| {
+                let beat = groove.quantize(map.beat_at(s0 + t));
+                (*t, map.seconds_at(beat.max(origin)) - s0)
+            }));
+            if markers.is_empty() && matches!(command, Command::QuantizeGroove(_)) {
+                return Err(tr("no hits found to quantize").into());
+            }
+            let length = length_of(&markers, file.duration_secs());
+            Ok(Outcome::Markers { markers, length })
+        }
+        Command::MakeGroove => {
+            let s0 = map.seconds_at(origin);
+            Ok(Outcome::Hits(
+                hits.iter().map(|t| map.beat_at(s0 + place(*t))).collect(),
+            ))
+        }
         Command::Quantize { grid } => {
             let grid = if grid.is_finite() && grid > 0.0 {
                 grid
@@ -512,15 +668,12 @@ fn work(
                 0.25
             };
             let s0 = map.seconds_at(origin);
-            let markers = markers_from(found.onsets.iter().map(|t| {
+            let markers = markers_from(hits.iter().map(|t| {
                 let beat = map.beat_at(s0 + t) - origin;
                 let q = (beat / grid).round() * grid;
                 (*t, map.seconds_at(origin + q.max(0.0)) - s0)
             }));
-            let length = match markers.last() {
-                Some(m) => m.dst + (file.duration_secs() - m.src).max(0.0),
-                None => file.duration_secs(),
-            };
+            let length = length_of(&markers, file.duration_secs());
             if markers.is_empty() {
                 return Err(tr("no hits found to quantize").into());
             }
@@ -533,7 +686,10 @@ fn work(
             let (markers, length) = follow_tempo(&found.beats, file.duration_secs(), map, origin);
             Ok(Outcome::Markers { markers, length })
         }
-        Command::CorrectPitch | Command::MidiFromPitch | Command::FindNotes => {
+        Command::CorrectPitch
+        | Command::ScalePitch { .. }
+        | Command::MidiFromPitch
+        | Command::FindNotes => {
             let stereo = file.read_stereo().map_err(|e| e.to_string())?;
             let mono: Vec<f32> = stereo.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect();
             let notes = prowave_engine::detect_notes(&mono, file.sample_rate, &found.onsets);
@@ -559,7 +715,18 @@ fn work(
                 notes
                     .iter()
                     .filter_map(|n| {
-                        let semitones = nearest_in_key(n.pitch, fifths) - n.pitch;
+                        let semitones = match command {
+                            Command::ScalePitch {
+                                root,
+                                scale,
+                                amount,
+                            } => {
+                                (scale.nearest(root, n.pitch) - n.pitch)
+                                    * f32::from(amount.min(100))
+                                    / 100.0
+                            }
+                            _ => nearest_in_key(n.pitch, fifths) - n.pitch,
+                        };
                         (semitones.abs() > 0.05).then_some(PitchShift {
                             start: n.start,
                             end: n.end,
@@ -569,6 +736,27 @@ fn work(
                     .collect(),
             ))
         }
+    }
+}
+
+/// Makes region `r` of track `t` cover the whole result of its Flex edit, `length` seconds
+/// long. A region that was trimmed keeps its borders.
+fn cover(p: &mut Project, t: usize, r: usize, length: f64) {
+    if audio_of(p, t, r).is_none_or(AudioRegion::plays_part) {
+        return;
+    }
+    let origin = p.region_start_beats(&p.tracks[t].regions[r]);
+    let map = p.tempo_map();
+    let end = p.beats_to_bar(map.beat_at(map.seconds_at(origin) + length));
+    let region = &mut p.tracks[t].regions[r];
+    region.len_bars = (end as f32 - (region.start_bar - 1.0)).max(1.0 / 64.0);
+}
+
+/// The length of the sound `markers` make from a recording of `duration` seconds.
+fn length_of(markers: &[WarpPoint], duration: f64) -> f64 {
+    match markers.last() {
+        Some(m) => m.dst + (duration - m.src).max(0.0),
+        None => duration,
     }
 }
 
@@ -609,9 +797,7 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
         false
     });
     for (t, r, path, command, result) in finished {
-        let same = audio_of(p, t, r).is_some_and(|a| {
-            recording_path(a) == path && (command != Command::FindNotes || !a.plays_part())
-        });
+        let same = audio_of(p, t, r).is_some_and(|a| recording_path(a) == path);
         if !same {
             continue;
         }
@@ -632,22 +818,28 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
                 continue;
             }
         };
-        s.status = None;
+        if !matches!(command, Command::FollowGroove(_)) {
+            s.status = None;
+        }
         match outcome {
             Outcome::Markers { markers, length } => {
                 let mode = flex_mode_of(p, t, r);
                 set_mode(p, t, r, mode);
-                let origin = p.region_start_beats(&p.tracks[t].regions[r]);
-                let map = p.tempo_map();
-                let end = map.beat_at(map.seconds_at(origin) + length);
-                let bar_end = p.beats_to_bar(end);
-                let region = &mut p.tracks[t].regions[r];
-                if let Some(f) = region.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+                if let Some(f) = p.tracks[t].regions[r]
+                    .audio
+                    .as_mut()
+                    .and_then(|a| a.flex.as_mut())
+                {
                     f.markers = markers;
+                    f.groove = match command {
+                        Command::FollowGroove(key) => Some(key),
+                        _ => None,
+                    };
                 }
-                // The region covers the whole result.
-                region.len_bars = (bar_end as f32 - (region.start_bar - 1.0)).max(1.0 / 64.0);
-                s.status = Some(tr("Flex: markers set").into());
+                cover(p, t, r, length);
+                if !matches!(command, Command::FollowGroove(_)) {
+                    s.status = Some(tr("Flex: markers set").into());
+                }
             }
             Outcome::Pitch(shifts) => {
                 let mode = flex_mode_of(p, t, r);
@@ -667,6 +859,17 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
                 s.status = Some(trf("Flex Pitch: {} notes on a new track", &[&made]));
             }
             Outcome::Heard(_) => continue,
+            Outcome::Hits(hits) => {
+                let name = p.tracks[t].regions[r].name.clone();
+                match crate::groove::template_of(&hits, p.bar_len(0)) {
+                    Some(template) => {
+                        s.status = Some(trf("Groove template saved: {}", &[&name]));
+                        p.groove_templates
+                            .push(crate::groove::Saved { name, template });
+                    }
+                    None => s.status = Some(tr("no hits found to quantize").into()),
+                }
+            }
         }
         p.song_rev += 1;
     }
@@ -769,7 +972,7 @@ pub(crate) fn clean_cache(dir: &std::path::Path, days: u64) {
 
 fn start_renders(p: &mut Project, s: &mut UiState) {
     // Wait for marker or note edits to settle before rendering the sound.
-    if s.flex.marker_dragging || s.crest.dragging() {
+    if s.flex.marker_dragging || s.flex.editor_dragging || s.crest.dragging() {
         return;
     }
     static CLEANED: std::sync::Once = std::sync::Once::new();
@@ -779,6 +982,7 @@ fn start_renders(p: &mut Project, s: &mut UiState) {
                 continue;
             };
             let Some(f) = a.flex.as_mut() else { continue };
+            f.follow_markers();
             let fp = f.fingerprint();
             if f.rendered == fp || s.flex.renders.iter().any(|r| r.fingerprint == fp) {
                 continue;
@@ -826,16 +1030,24 @@ fn render(edit: &FlexEdit, fingerprint: u64) -> Result<AudioFile, String> {
     }
     let sr = edit.original.sample_rate;
     let input = edit.original.read_stereo().map_err(|e| e.to_string())?;
-    let timed = if edit.markers.is_empty() {
+    let timed = if edit.markers.is_empty() && !edit.params.changes_sound(edit.mode) {
         input
     } else {
-        prowave_engine::warp(&input, sr, &edit.markers, edit.mode)
+        let hits = match &edit.transients {
+            _ if !prowave_engine::uses_transients(edit.mode, edit.params) => Vec::new(),
+            Some(hits) => hits.clone(),
+            None => {
+                let found = edit.original.analyze().map_err(|e| e.to_string())?;
+                prowave_engine::transients(&found.strength, edit.sensitivity)
+            }
+        };
+        prowave_engine::warp_with(&input, sr, &edit.markers, &hits, edit.mode, edit.params)
     };
-    let pitched = if edit.pitch.is_empty() {
+    let pitched = if edit.pitch.is_empty() && edit.shapes.is_empty() {
         timed
     } else {
-        // Pitch moves keep the time; every mode moves pitch with Tideway.
-        prowave_engine::shift_pitch_keeping(&timed, sr, &edit.pitch, edit.keep_formants)
+        // Pitch moves keep the time; every mode moves pitch the same way.
+        prowave_engine::render_pitch(&timed, sr, &edit.pitch, &edit.shapes, edit.keep_formants)
     };
     prowave_engine::write_wav(&path, &pitched, sr).map_err(|e| e.to_string())?;
     AudioFile::open(&path).map_err(|e| e.to_string())
@@ -873,7 +1085,11 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     continue;
                 };
                 f.rendered = fp;
+                // A trimmed region keeps playing the same part of the new sound.
+                let (start_frame, len_frames) = (a.start_frame, a.len_frames);
                 *a = crate::import::audio_region(file.clone(), ctx);
+                a.start_frame = start_frame;
+                a.len_frames = len_frames;
                 a.flex = Some(f);
                 p.song_rev += 1;
             }
@@ -882,7 +1098,7 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A stereo 16-bit WAV with a click at each of `times` (seconds).

@@ -3557,6 +3557,7 @@ dependencies = [
  "prowave-garageband-import",
  "prowave-guitarpro",
  "prowave-hydrogen-import",
+ "prowave-instruments",
  "prowave-ladspa",
  "prowave-logicx-import",
  "prowave-musicxml",
@@ -3593,6 +3594,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "prowave-drumkit"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+]
+
+[[package]]
 name = "prowave-dsp-kit"
 version = "0.1.0"
 dependencies = [
@@ -3616,6 +3624,8 @@ dependencies = [
  "audio_thread_priority",
  "cpal",
  "memmap2",
+ "prowave-drumkit",
+ "prowave-instruments",
  "prowave-stretch",
  "rtrb",
  "rustysynth",
@@ -3654,6 +3664,13 @@ name = "prowave-hydrogen-import"
 version = "0.1.0"
 dependencies = [
  "quick-xml 0.42.0",
+]
+
+[[package]]
+name = "prowave-instruments"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
 ]
 
 [[package]]

@@ -8,12 +8,20 @@
 //! instrument that names more audio than [`MAX_TOTAL_FRAMES`] stops there, so a wrong file
 //! cannot use unbounded memory. SFZ and EXS parsing is done by `prowave-sfz` and `prowave-exs`,
 //! which refuse sample paths that leave the instrument's folder.
+//!
+//! Every source is first read into a [`Mapping`] (what the zone editor changes), and the zones
+//! are built from that. A sample already in use is not decoded again, so editing an instrument
+//! rebuilds it quickly.
 
 use prowave_engine::sample_file::{read_sample, SampleData};
 use prowave_engine::sampler::{LoopMode, Zone};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+
+use crate::instruments::mapping::{Group, Mapping, ZoneDef};
+use crate::instruments::quick::QuickDef;
+use crate::instruments::sfz;
 
 /// The most sample frames one instrument may load in all (8 bytes each: 256 MB).
 pub const MAX_TOTAL_FRAMES: usize = 32 * 1024 * 1024;
@@ -33,6 +41,10 @@ pub enum SamplerSource {
         root: u8,
         looped: bool,
     },
+    /// The Quick Sampler: one sound with its mode, trim, loop and slices.
+    Quick(Box<QuickDef>),
+    /// An instrument made in the zone editor, by its name (its zones are the track's edit).
+    Custom(String),
 }
 
 impl SamplerSource {
@@ -41,11 +53,16 @@ impl SamplerSource {
         match self {
             Self::Sfz(p) | Self::Exs(p) => p,
             Self::Audio { path, .. } => path,
+            Self::Quick(q) => &q.path,
+            Self::Custom(_) => Path::new(""),
         }
     }
 
-    /// A name for the Inspector: the file's name.
+    /// A name for the Inspector: the file's name, or the instrument's.
     pub fn name(&self) -> String {
+        if let Self::Custom(name) = self {
+            return name.clone();
+        }
         self.path()
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -57,13 +74,64 @@ impl SamplerSource {
             Self::Sfz(_) => "sfz",
             Self::Exs(_) => "exs",
             Self::Audio { .. } => "audio",
+            Self::Quick(_) => "quick",
+            Self::Custom(_) => "custom",
         }
     }
 }
 
-/// Reads decoded samples once each, within the memory limit.
+/// The samples now in use, so that an edited instrument does not decode them again.
+type Shared = HashMap<(PathBuf, bool), (u64, Weak<SampleData>)>;
+
+fn shared() -> MutexGuard<'static, Shared> {
+    static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// What tells two versions of a file apart: its length and time of change.
+fn version(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    let time = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as u64);
+    time ^ meta.len().rotate_left(32)
+}
+
+/// The sample at `path` (played backwards when `reverse`), decoded or shared with whoever
+/// already plays it.
+pub fn load_sample(path: &Path, reverse: bool) -> Result<Arc<SampleData>, String> {
+    let key = (path.to_path_buf(), reverse);
+    let now = version(path);
+    if let Some((then, sample)) = shared().get(&key) {
+        if let Some(sample) = sample.upgrade().filter(|_| *then == now) {
+            return Ok(sample);
+        }
+    }
+    let data = if reverse {
+        let forward = load_sample(path, false)?;
+        let mut frames = forward.frames.clone();
+        frames.reverse();
+        SampleData::new(frames, forward.sample_rate)
+    } else {
+        read_sample(path)?
+    };
+    let data = Arc::new(data);
+    let mut cache = shared();
+    cache.retain(|_, (_, s)| s.strong_count() > 0);
+    cache.insert(key, (now, Arc::downgrade(&data)));
+    Ok(data)
+}
+
+/// Loads each sample once, within the memory limit.
 struct Loader {
-    cache: HashMap<PathBuf, Option<Arc<SampleData>>>,
+    cache: HashMap<(PathBuf, bool), Option<Arc<SampleData>>>,
     frames: usize,
     missing: usize,
 }
@@ -79,14 +147,16 @@ impl Loader {
 
     /// The sample at `path`, or `None` (counted as missing) when it cannot be read or the
     /// memory limit is reached.
-    fn get(&mut self, path: &Path) -> Option<Arc<SampleData>> {
-        if let Some(known) = self.cache.get(path) {
+    fn get(&mut self, path: &Path, reverse: bool) -> Option<Arc<SampleData>> {
+        let key = (path.to_path_buf(), reverse);
+        if let Some(known) = self.cache.get(&key) {
             return known.clone();
         }
-        let loaded = match read_sample(path) {
+        let loaded = match load_sample(path, reverse) {
             Ok(s) if self.frames + s.frames.len() <= MAX_TOTAL_FRAMES => {
                 self.frames += s.frames.len();
-                Some(Arc::new(s))
+                set_error(path, None);
+                Some(s)
             }
             Ok(_) => {
                 tracing::warn!("sampler: {} would pass the memory limit", path.display());
@@ -94,13 +164,14 @@ impl Loader {
             }
             Err(e) => {
                 tracing::warn!("sampler: {e}");
+                set_error(path, Some(e));
                 None
             }
         };
         if loaded.is_none() {
             self.missing += 1;
         }
-        self.cache.insert(path.to_path_buf(), loaded.clone());
+        self.cache.insert(key, loaded.clone());
         loaded
     }
 }
@@ -108,80 +179,181 @@ impl Loader {
 /// The zones for `source`. An error (the instrument cannot be read, or none of its samples
 /// could be loaded) is returned as text; it is also remembered for [`error`].
 pub fn build_zones(source: &SamplerSource) -> Result<Vec<Zone>, String> {
-    let result = match source {
-        SamplerSource::Sfz(path) => zones_from_sfz(path),
-        SamplerSource::Exs(path) => zones_from_exs(path),
-        SamplerSource::Audio { path, root, looped } => zone_from_audio(path, *root, *looped),
-    };
-    set_error(source.path(), result.as_ref().err().cloned());
+    let result = mapping_of(source).and_then(|m| zones_of(&m, source));
+    if !matches!(source, SamplerSource::Custom(_)) {
+        set_error(source.path(), result.as_ref().err().cloned());
+    }
     result
 }
 
-fn zone_from_audio(path: &Path, root: u8, looped: bool) -> Result<Vec<Zone>, String> {
-    let sample = Arc::new(read_sample(path)?);
-    let mut zone = Zone::new(sample);
-    zone.root_key = root.min(127);
-    if looped {
-        zone.loop_mode = LoopMode::Continuous;
-    }
-    // A short fade-out when the key is let go; the Release dial adds to it.
-    zone.release = 0.02;
-    Ok(vec![zone])
+/// The zones of an instrument: `edit` when it has been edited, else what `source` describes.
+pub fn build_edited(source: &SamplerSource, edit: Option<&Mapping>) -> Result<Vec<Zone>, String> {
+    let Some(mapping) = edit else {
+        return build_zones(source);
+    };
+    let mut loader = Loader::new();
+    // An instrument being made may have no zone that plays yet.
+    Ok(zones_from(mapping, &mut loader))
 }
 
-fn zones_from_sfz(path: &Path) -> Result<Vec<Zone>, String> {
+/// The groups and zones `source` describes, without loading a sample.
+pub fn mapping_of(source: &SamplerSource) -> Result<Mapping, String> {
+    let mut mapping = match source {
+        SamplerSource::Sfz(path) => mapping_from_sfz(path)?,
+        SamplerSource::Exs(path) => mapping_from_exs(path)?,
+        SamplerSource::Audio { path, root, looped } => {
+            let mut zone = ZoneDef::new(path.clone());
+            zone.root_key = (*root).min(127);
+            if *looped {
+                zone.loop_mode = LoopMode::Continuous;
+            }
+            Mapping {
+                zones: vec![zone],
+                ..Mapping::default()
+            }
+        }
+        SamplerSource::Quick(q) => q.mapping(),
+        SamplerSource::Custom(_) => Mapping::default(),
+    };
+    mapping.sanitize();
+    Ok(mapping)
+}
+
+fn zones_of(mapping: &Mapping, source: &SamplerSource) -> Result<Vec<Zone>, String> {
+    let mut loader = Loader::new();
+    let zones = zones_from(mapping, &mut loader);
+    // An instrument still being made (no file chosen yet) may be silent.
+    if matches!(source, SamplerSource::Custom(_))
+        || mapping.zones.is_empty() && source.path().as_os_str().is_empty()
+    {
+        return Ok(zones);
+    }
+    finish(zones, &loader, source.path())
+}
+
+fn zones_from(mapping: &Mapping, loader: &mut Loader) -> Vec<Zone> {
+    let plain = Group::new("");
+    mapping
+        .zones
+        .iter()
+        .filter_map(|def| {
+            let group = mapping.groups.get(def.group).unwrap_or(&plain);
+            if group.mute || def.path.as_os_str().is_empty() {
+                return None;
+            }
+            let sample = loader.get(&def.path, def.reverse)?;
+            Some(zone_of(def, group, sample))
+        })
+        .collect()
+}
+
+/// One zone definition with its group's offsets, playing `sample` (already backwards when the
+/// zone is reversed).
+fn zone_of(def: &ZoneDef, group: &Group, sample: Arc<SampleData>) -> Zone {
+    let len = sample.frames.len();
+    let at = |v: u32| (v as usize).min(len);
+    let mut z = Zone::new(sample);
+    z.key_low = def.key_low;
+    z.key_high = def.key_high;
+    z.vel_low = def.vel_low;
+    z.vel_high = def.vel_high;
+    z.root_key = def.root_key;
+    z.tune_cents = def.tune_cents + group.tune_cents;
+    z.pitch_track = def.pitch_track;
+    z.volume_db = def.volume_db + group.volume_db;
+    z.pan = (def.pan + group.pan).clamp(-1.0, 1.0);
+    z.cutoff_oct = group.cutoff_oct;
+    z.loop_mode = def.loop_mode;
+    let (mut start, mut end) = (at(def.start), if def.end == 0 { len } else { at(def.end) });
+    if end <= start {
+        (start, end) = (0, len);
+    }
+    let loop_start = at(def.loop_start);
+    let loop_end = if def.loop_end == 0 {
+        end
+    } else {
+        at(def.loop_end)
+    };
+    // Positions are of the file as recorded; a reversed sample is mirrored.
+    (z.start, z.end, z.loop_start, z.loop_end) = if def.reverse {
+        (
+            len - end,
+            len - start,
+            len - loop_end.max(loop_start),
+            len - loop_start.min(loop_end),
+        )
+    } else {
+        (start, end, loop_start, loop_end)
+    };
+    z.attack = def.attack;
+    z.hold = def.hold;
+    z.decay = def.decay;
+    z.sustain = def.sustain;
+    z.release = def.release;
+    z.seq_length = def.seq_length;
+    z.seq_position = def.seq_position;
+    z.group = def.choke;
+    z.off_by = def.off_by;
+    z
+}
+
+fn mapping_from_sfz(path: &Path) -> Result<Mapping, String> {
     let instrument = prowave_sfz::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let mut loader = Loader::new();
-    let mut zones = Vec::new();
-    for r in &instrument.regions {
-        // SFZ's built-in generators (`*sine`) name no file.
-        if r.sample.starts_with('*') {
-            continue;
-        }
-        let Some(sample) = loader.get(&dir.join(&r.sample)) else {
-            continue;
-        };
-        let len = sample.frames.len();
-        let mut z = Zone::new(sample);
-        z.key_low = r.key_low;
-        z.key_high = r.key_high;
-        z.vel_low = r.vel_low;
-        z.vel_high = r.vel_high;
-        z.root_key = r.root_key;
-        z.tune_cents = f32::from(r.transpose) * 100.0 + r.tune_cents;
-        z.volume_db = r.volume_db;
-        z.pan = r.pan_percent / 100.0;
-        z.loop_mode = match r.loop_mode {
-            prowave_sfz::LoopMode::NoLoop => LoopMode::NoLoop,
-            prowave_sfz::LoopMode::OneShot => LoopMode::OneShot,
-            prowave_sfz::LoopMode::Continuous => LoopMode::Continuous,
-            prowave_sfz::LoopMode::Sustain => LoopMode::Sustain,
-        };
-        z.loop_start = r.loop_start.map_or(0, |v| v as usize).min(len);
-        z.loop_end = r
-            .loop_end
-            .map_or(len, |v| (v as usize).saturating_add(1))
-            .min(len);
-        z.attack = r.amp.attack;
-        z.hold = r.amp.hold;
-        z.decay = r.amp.decay;
-        z.sustain = r.amp.sustain;
-        z.release = r.amp.release;
-        z.seq_length = r.seq_length;
-        z.seq_position = r.seq_position;
-        z.group = r.group;
-        z.off_by = r.off_by;
-        zones.push(z);
-    }
-    finish(zones, &loader, path)
+    // SFZ's built-in generators (`*sine`) name no file.
+    let regions: Vec<_> = instrument
+        .regions
+        .iter()
+        .filter(|r| !r.sample.starts_with('*'))
+        .collect();
+    let (groups, group_of) = sfz::groups(&regions);
+    let zones = regions
+        .iter()
+        .zip(group_of)
+        .map(|(r, group)| {
+            let mut z = ZoneDef::new(dir.join(&r.sample));
+            z.group = group;
+            z.key_low = r.key_low;
+            z.key_high = r.key_high;
+            z.vel_low = r.vel_low;
+            z.vel_high = r.vel_high;
+            z.root_key = r.root_key;
+            z.tune_cents = f32::from(r.transpose) * 100.0 + r.tune_cents;
+            z.volume_db = r.volume_db;
+            z.pan = r.pan_percent / 100.0;
+            z.loop_mode = match r.loop_mode {
+                prowave_sfz::LoopMode::NoLoop => LoopMode::NoLoop,
+                prowave_sfz::LoopMode::OneShot => LoopMode::OneShot,
+                prowave_sfz::LoopMode::Continuous => LoopMode::Continuous,
+                prowave_sfz::LoopMode::Sustain => LoopMode::Sustain,
+            };
+            z.loop_start = r.loop_start.unwrap_or(0);
+            z.loop_end = r.loop_end.map_or(0, |v| v.saturating_add(1));
+            z.attack = r.amp.attack;
+            z.hold = r.amp.hold;
+            z.decay = r.amp.decay;
+            z.sustain = r.amp.sustain;
+            z.release = r.amp.release;
+            z.seq_length = r.seq_length;
+            z.seq_position = r.seq_position;
+            z.choke = r.group;
+            z.off_by = r.off_by;
+            z
+        })
+        .collect();
+    Ok(Mapping { groups, zones })
 }
 
-fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
+fn mapping_from_exs(path: &Path) -> Result<Mapping, String> {
     let instrument = prowave_exs::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let mut loader = Loader::new();
-    let mut zones = Vec::new();
+    let mut mapping = Mapping::default();
+    // The groups' own volume and pan are not decoded (how EXS encodes them is not verified).
+    if !instrument.groups.is_empty() {
+        mapping.groups = (1..=instrument.groups.len())
+            .map(|n| Group::new(format!("Group {n}")))
+            .collect();
+    }
     for z in &instrument.zones {
         let Some(sample) = z.sample.and_then(|i| instrument.samples.get(i)) else {
             continue;
@@ -191,30 +363,22 @@ fn zones_from_exs(path: &Path) -> Result<Vec<Zone>, String> {
         }
         // EXS stores an absolute path of the machine it was made on: the file is looked for by
         // its name next to the instrument, then in a `Samples` folder there.
-        let found = [
-            dir.join(&sample.file_name),
-            dir.join("Samples").join(&sample.file_name),
-        ]
-        .into_iter()
-        .find(|p| p.is_file());
-        let Some(data) = found.and_then(|p| loader.get(&p)) else {
-            loader.missing += 1;
-            continue;
-        };
+        let next_to = dir.join(&sample.file_name);
+        let found = [next_to.clone(), dir.join("Samples").join(&sample.file_name)]
+            .into_iter()
+            .find(|p| p.is_file())
+            .unwrap_or(next_to);
         let group = z.group.and_then(|g| instrument.groups.get(g));
-        zones.push(exs_zone(z, group, data));
+        let mut def = exs_zone(z, group, found);
+        def.group = z.group.filter(|&g| g < mapping.groups.len()).unwrap_or(0);
+        mapping.zones.push(def);
     }
-    finish(zones, &loader, path)
+    Ok(mapping)
 }
 
-/// One EXS zone as a Sampler zone (the sample is already loaded).
-fn exs_zone(
-    z: &prowave_exs::Zone,
-    group: Option<&prowave_exs::Group>,
-    sample: Arc<SampleData>,
-) -> Zone {
-    let len = sample.frames.len();
-    let mut out = Zone::new(sample);
+/// One EXS zone as a zone of the instrument.
+fn exs_zone(z: &prowave_exs::Zone, group: Option<&prowave_exs::Group>, sample: PathBuf) -> ZoneDef {
+    let mut out = ZoneDef::new(sample);
     out.key_low = z.key_low;
     out.key_high = z.key_high;
     out.vel_low = z.vel_low;
@@ -225,16 +389,9 @@ fn exs_zone(
     out.pan = f32::from(z.pan) / 64.0;
     // Zones that do not follow the keyboard's pitch play every key at the root's pitch.
     out.pitch_track = z.pitch_tracking;
-    out.start = (z.sample_start as usize).min(len);
-    out.end = if z.sample_end == 0 {
-        len
-    } else {
-        (z.sample_end as usize).min(len)
-    };
-    if out.end <= out.start {
-        out.end = len;
-        out.start = 0;
-    }
+    out.reverse = z.reverse;
+    out.start = z.sample_start;
+    out.end = z.sample_end;
     out.loop_mode = if z.one_shot {
         LoopMode::OneShot
     } else if z.loop_enabled {
@@ -246,20 +403,19 @@ fn exs_zone(
     } else {
         LoopMode::NoLoop
     };
-    out.loop_start = (z.loop_start as usize).min(len);
+    out.loop_start = z.loop_start;
     out.loop_end = if z.loop_end == 0 {
-        out.end
+        0
     } else {
-        (z.loop_end as usize).saturating_add(1).min(len)
+        z.loop_end.saturating_add(1)
     };
     // An exclusive group is a choke group: a new note cuts the others of its group.
     if let Some(g) = group {
         if g.exclusive > 0 {
-            out.group = u32::from(g.exclusive);
+            out.choke = u32::from(g.exclusive);
             out.off_by = u32::from(g.exclusive);
         }
     }
-    out.release = 0.02;
     out
 }
 
@@ -472,7 +628,14 @@ mod tests {
             start_note: 0,
             end_note: 127,
         };
-        let z = exs_zone(&exs_zone_literal(), Some(&group), sample.clone());
+        let built = |z: &prowave_exs::Zone, g| {
+            zone_of(
+                &exs_zone(z, g, "a.wav".into()),
+                &Group::new(""),
+                sample.clone(),
+            )
+        };
+        let z = built(&exs_zone_literal(), Some(&group));
         assert_eq!((z.key_low, z.key_high, z.root_key), (36, 72, 48));
         assert_eq!(z.tune_cents, -188.0, "-2 semitones and +12 cents");
         assert_eq!((z.volume_db, z.pan), (-6.0, 0.5));
@@ -490,13 +653,13 @@ mod tests {
         odd.one_shot = true;
         odd.sample_start = 900;
         odd.sample_end = 20;
-        let o = exs_zone(&odd, None, sample.clone());
+        let o = built(&odd, None);
         assert_eq!(o.loop_mode, LoopMode::OneShot);
         assert_eq!((o.start, o.end), (0, 1000));
         assert_eq!((o.group, o.off_by), (0, 0));
         let mut tail = exs_zone_literal();
         tail.loop_play_to_end_on_release = true;
-        assert_eq!(exs_zone(&tail, None, sample).loop_mode, LoopMode::Sustain);
+        assert_eq!(built(&tail, None).loop_mode, LoopMode::Sustain);
     }
 
     #[test]

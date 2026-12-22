@@ -39,6 +39,9 @@ pub const MAX_OPCODES: usize = 1_000_000;
 /// The longest sample path (relative to the instrument) a region may name.
 pub const MAX_SAMPLE_PATH: usize = 1024;
 
+/// The most characters kept of a `group_label`.
+const MAX_LABEL: usize = 64;
+
 /// How a region's sample loops, from SFZ's `loop_mode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoopMode {
@@ -79,6 +82,26 @@ impl Default for AmpEnvelope {
     }
 }
 
+/// What a region's filter keeps (SFZ `fil_type`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilterKind {
+    #[default]
+    LowPass,
+    HighPass,
+    BandPass,
+}
+
+/// A region's filter (SFZ `cutoff`, `resonance`, `fil_type`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Filter {
+    pub kind: FilterKind,
+    /// 1, 2, 4 or 6 poles of 6 dB per octave each.
+    pub poles: u8,
+    pub cutoff_hz: f32,
+    /// The peak at the cutoff, 0 to 40 dB.
+    pub resonance_db: f32,
+}
+
 /// One playable zone of an instrument: a sample and the keys, velocities and playback settings
 /// that select it.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +139,12 @@ pub struct Region {
     /// ones that are `off_by` N. 0 means none.
     pub group: u32,
     pub off_by: u32,
+    /// Which `<group>` header the region is under, counting from 1; 0 when under none.
+    pub header: u32,
+    /// That header's name (SFZ `group_label`).
+    pub label: Option<String>,
+    /// `None` when the region names no `cutoff`: it then plays unfiltered.
+    pub filter: Option<Filter>,
 }
 
 impl Region {
@@ -255,6 +284,12 @@ struct Settings {
     seq_position: u8,
     group: u32,
     off_by: u32,
+    header: u32,
+    label: Option<String>,
+    cutoff_hz: Option<f32>,
+    resonance_db: f32,
+    filter_kind: FilterKind,
+    poles: u8,
 }
 
 impl Default for Settings {
@@ -279,6 +314,13 @@ impl Default for Settings {
             seq_position: 1,
             group: 0,
             off_by: 0,
+            header: 0,
+            label: None,
+            cutoff_hz: None,
+            resonance_db: 0.0,
+            // SFZ's default filter is a two-pole low pass.
+            filter_kind: FilterKind::LowPass,
+            poles: 2,
         }
     }
 }
@@ -306,6 +348,8 @@ struct Parser {
     sample: Option<String>,
     regions: Vec<Region>,
     opcodes: usize,
+    /// `<group>` headers seen so far.
+    headers: u32,
 }
 
 impl Parser {
@@ -330,7 +374,14 @@ impl Parser {
                 Settings::default()
             }
             Section::Master => self.global.clone(),
-            Section::Group => self.master.clone(),
+            Section::Group => {
+                self.headers = self.headers.saturating_add(1);
+                Settings {
+                    header: self.headers,
+                    label: None,
+                    ..self.master.clone()
+                }
+            }
             Section::Region => {
                 self.sample = None;
                 self.group.clone()
@@ -381,6 +432,14 @@ impl Parser {
                     seq_position: settings.seq_position,
                     group: settings.group,
                     off_by: settings.off_by,
+                    header: settings.header,
+                    label: settings.label,
+                    filter: settings.cutoff_hz.map(|cutoff_hz| Filter {
+                        kind: settings.filter_kind,
+                        poles: settings.poles,
+                        cutoff_hz,
+                        resonance_db: settings.resonance_db,
+                    }),
                 });
                 if self.regions.len() > MAX_REGIONS {
                     return Err(Error::TooManyRegions { limit: MAX_REGIONS });
@@ -499,6 +558,24 @@ impl Parser {
                     s.off_by = v.round().clamp(0.0, 1_000_000.0) as u32;
                 }
             }
+            "group_label" => {
+                s.label = Some(value.trim().chars().take(MAX_LABEL).collect());
+            }
+            "cutoff" => {
+                if let Some(v) = parse_number(value) {
+                    s.cutoff_hz = Some(v.clamp(10.0, 24_000.0));
+                }
+            }
+            "resonance" => {
+                if let Some(v) = parse_number(value) {
+                    s.resonance_db = v.clamp(0.0, 40.0);
+                }
+            }
+            "fil_type" => {
+                if let Some((kind, poles)) = parse_filter_type(value) {
+                    (s.filter_kind, s.poles) = (kind, poles);
+                }
+            }
             "loop_start" => {
                 if let Some(v) = parse_frame(value) {
                     s.loop_start = Some(v);
@@ -559,6 +636,19 @@ impl Parser {
         check_sample_path(&resolved)?;
         Ok(resolved)
     }
+}
+
+/// `lpf_2p`, `hpf_4p`, `bpf_2p` and the like.
+fn parse_filter_type(value: &str) -> Option<(FilterKind, u8)> {
+    let (kind, poles) = value.trim().split_once('_')?;
+    let kind = match kind.to_ascii_lowercase().as_str() {
+        "lpf" => FilterKind::LowPass,
+        "hpf" => FilterKind::HighPass,
+        "bpf" => FilterKind::BandPass,
+        _ => return None,
+    };
+    let poles = poles.to_ascii_lowercase().strip_suffix('p')?.parse().ok()?;
+    matches!(poles, 1 | 2 | 4 | 6).then_some((kind, poles))
 }
 
 /// The sample path is relative to the instrument and may not leave it.
@@ -729,6 +819,38 @@ mod tests {
     fn a_huge_octave_does_not_overflow() {
         assert_eq!(note_name("C2147483647"), Some(127));
         assert_eq!(note_name("C-2147483648"), Some(0));
+    }
+
+    #[test]
+    fn groups_keep_their_label_and_filter() {
+        let text = "<group> group_label=Soft cutoff=800 resonance=6\n\
+                    <region> sample=a.wav\n\
+                    <region> sample=b.wav cutoff=1600 fil_type=hpf_4p\n\
+                    <group>\n<region> sample=c.wav";
+        let Ok(i) = parse(text) else {
+            panic!("parses");
+        };
+        let [a, b, c] = &i.regions[..] else {
+            panic!("three regions");
+        };
+        assert_eq!((a.header, b.header, c.header), (1, 1, 2));
+        assert_eq!(a.label.as_deref(), Some("Soft"));
+        assert_eq!(c.label, None);
+        let Some(fa) = a.filter else {
+            panic!("a filter");
+        };
+        assert_eq!(
+            (fa.kind, fa.poles, fa.cutoff_hz, fa.resonance_db),
+            (FilterKind::LowPass, 2, 800.0, 6.0)
+        );
+        let Some(fb) = b.filter else {
+            panic!("a filter");
+        };
+        assert_eq!(
+            (fb.kind, fb.poles, fb.cutoff_hz),
+            (FilterKind::HighPass, 4, 1600.0)
+        );
+        assert_eq!(c.filter, None);
     }
 
     #[test]

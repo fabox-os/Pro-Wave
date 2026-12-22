@@ -59,6 +59,8 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::session_player::FEATURE,
     &crate::performers::FEATURE,
     &crate::smart_tempo_pane::FEATURE,
+    &crate::audio_editor::FEATURE,
+    &crate::mixer_window::FEATURE,
     &crate::movie::FEATURE,
     &crate::aria_window::FEATURE,
     &crate::close_window::FEATURE,
@@ -72,7 +74,9 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::bounce_tracks::FEATURE,
     &crate::share_song::FEATURE,
     &crate::page_setup::FEATURE,
+    &crate::instruments::FEATURE,
     &crate::print_project::FEATURE,
+    &crate::synth_window::FEATURE,
 ];
 
 /// The module that runs `label`.

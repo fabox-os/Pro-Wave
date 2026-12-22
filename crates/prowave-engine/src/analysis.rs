@@ -15,6 +15,9 @@ pub const STRENGTH_RATE: f64 = RATE;
 /// The slowest and fastest tempo looked for.
 pub const MIN_BPM: f64 = 60.0;
 pub const MAX_BPM: f64 = 200.0;
+/// Blocks the energy is taken over (20 ms): longer than a period of a low voice, so that the
+/// swing of a held note's energy within one period is not heard as hits.
+const WINDOW: usize = 8;
 /// The smallest rise of the log energy that is an onset.
 const MIN_RISE: f32 = 0.3;
 /// No onset closer than this to the one before it, in seconds.
@@ -150,6 +153,8 @@ pub struct Analyzer {
     filled: usize,
     energy: f64,
     last: f32,
+    /// Energy and samples of the last [`WINDOW`] blocks.
+    window: [(f64, usize); WINDOW],
     envelope: Vec<f32>,
 }
 
@@ -162,6 +167,7 @@ impl Analyzer {
             filled: 0,
             energy: 0.0,
             last: 0.0,
+            window: [(0.0, 0); WINDOW],
             envelope: Vec::new(),
         }
     }
@@ -181,7 +187,12 @@ impl Analyzer {
         self.samples += 1;
         let edge = ((self.envelope.len() + 1) as f64 * self.block).round() as u64;
         if self.samples >= edge {
-            let rms = (self.energy / self.filled as f64).sqrt();
+            self.window[self.envelope.len() % WINDOW] = (self.energy, self.filled);
+            let (energy, count) = self
+                .window
+                .iter()
+                .fold((0.0, 0), |(e, n), w| (e + w.0, n + w.1));
+            let rms = (energy / count.max(1) as f64).sqrt();
             self.envelope.push((1.0 + 1000.0 * rms).ln() as f32);
             self.filled = 0;
             self.energy = 0.0;
@@ -195,16 +206,33 @@ impl Analyzer {
 
 /// The result for an onset-strength curve of [`RATE`] blocks per second.
 fn analyze_envelope(envelope: &[f32]) -> Analysis {
-    // Block 0 has no rise; the others are the rise into them.
-    let flux: Vec<f32> = std::iter::once(0.0)
+    // The rise into each block; the recording starts from silence, so a file that begins on a
+    // hit has that beat too.
+    let flux: Vec<f32> = std::iter::once(envelope.first().copied().unwrap_or(0.0))
         .chain(envelope.windows(2).map(|w| (w[1] - w[0]).max(0.0)))
         .take(envelope.len())
         .collect();
     Analysis::from_strength(flux)
 }
 
+/// The transients of an onset strength ([`Analysis::strength`]) with a `sensitivity` from 0
+/// (only the strongest hits) to 1 (every small one); 0.5 finds [`Analysis::onsets`].
+pub fn transients(strength: &[f32], sensitivity: f32) -> Vec<f64> {
+    let s = if sensitivity.is_finite() {
+        sensitivity.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    pick(strength, 2f32.powf((0.5 - s) * 6.0))
+}
+
 /// Peaks of the onset strength over a threshold that follows its surroundings.
 fn pick_onsets(flux: &[f32]) -> Vec<f64> {
+    pick(flux, 1.0)
+}
+
+/// [`pick_onsets`] with the thresholds scaled by `strictness`.
+fn pick(flux: &[f32], strictness: f32) -> Vec<f64> {
     let half = (0.15 * RATE) as usize;
     let gap = (MIN_GAP * RATE) as usize;
     let max = flux.iter().copied().fold(0.0f32, f32::max);
@@ -228,7 +256,8 @@ fn pick_onsets(flux: &[f32]) -> Vec<f64> {
         let mean = (sums[hi] - sums[lo]) / (hi - lo) as f64;
         // Above the surroundings, and above a floor so that hiss does not count.
         // (a rise of the log energy of 0.3 is about a third more sound.)
-        if f64::from(f) < mean * 1.6 + f64::from(max) * 0.08 || f < MIN_RISE {
+        let threshold = (mean * 1.6 + f64::from(max) * 0.08) * f64::from(strictness);
+        if f64::from(f) < threshold || f < MIN_RISE * strictness {
             continue;
         }
         if last.is_some_and(|l| i - l < gap) {
@@ -241,13 +270,49 @@ fn pick_onsets(flux: &[f32]) -> Vec<f64> {
     out
 }
 
-/// The tempo at which the onset strength repeats.
+/// The length of the pieces a drifting tempo is read from, in seconds.
+const PIECE_SECONDS: f64 = 6.0;
+
+/// The tempo of the recording: of the whole of it when it repeats well. A tempo that drifts
+/// hardly repeats over the whole recording but does over a few seconds, so then it is the
+/// middle of the tempos of its pieces.
 fn estimate_tempo(flux: &[f32]) -> Option<TempoEstimate> {
+    let heard = |e: &TempoEstimate| e.confidence > 0.05;
+    let whole = repeating_tempo(flux);
+    if whole.is_some_and(|e| e.confidence >= 0.3) {
+        return whole;
+    }
+    let piece = (PIECE_SECONDS * RATE) as usize;
+    let count = (flux.len().saturating_sub(piece) / (piece / 2)) + 1;
+    let mut pieces: Vec<TempoEstimate> = (0..count)
+        .filter_map(|k| flux.get(k * piece / 2..k * piece / 2 + piece))
+        .filter_map(repeating_tempo)
+        .filter(|e| e.confidence >= 0.3)
+        .collect();
+    if pieces.len() < 2 || pieces.len() * 2 < count {
+        return whole.filter(heard);
+    }
+    pieces.sort_by(|a, b| a.bpm.total_cmp(&b.bpm));
+    Some(pieces[pieces.len() / 2])
+}
+
+/// The tempo at which the onset strength repeats.
+fn repeating_tempo(flux: &[f32]) -> Option<TempoEstimate> {
     if (flux.len() as f64) < MIN_SECONDS * RATE {
         return None;
     }
-    let mean = flux.iter().map(|f| f64::from(*f)).sum::<f64>() / flux.len() as f64;
-    let x: Vec<f64> = flux.iter().map(|f| f64::from(*f) - mean).collect();
+    // Each hit is spread over 25 ms, so that hits a little early or late still repeat.
+    let spread = 4;
+    let smooth: Vec<f64> = (0..flux.len())
+        .map(|i| {
+            (i.saturating_sub(spread)..(i + spread + 1).min(flux.len()))
+                .map(|j| f64::from(flux[j]) * (spread + 1 - i.abs_diff(j)) as f64)
+                .sum::<f64>()
+                / (spread + 1) as f64
+        })
+        .collect();
+    let mean = smooth.iter().sum::<f64>() / smooth.len() as f64;
+    let x: Vec<f64> = smooth.iter().map(|f| f - mean).collect();
     let zero: f64 = x.iter().map(|v| v * v).sum();
     if zero <= 1e-9 {
         return None;
@@ -312,7 +377,7 @@ fn estimate_tempo(flux: &[f32]) -> Option<TempoEstimate> {
     }
     let bpm = 60.0 * RATE / lag;
     let confidence = (acf(at).clamp(0.0, 1.0)).sqrt();
-    (bpm.is_finite() && confidence > 0.05).then_some(TempoEstimate { bpm, confidence })
+    bpm.is_finite().then_some(TempoEstimate { bpm, confidence })
 }
 
 #[cfg(test)]
@@ -423,6 +488,86 @@ mod tests {
             let expected = 0.25 + i as f64 * 0.5;
             assert!((t - expected).abs() < 0.03, "{i}: {t} vs {expected}");
         }
+    }
+
+    #[test]
+    fn a_recording_that_starts_on_a_hit_has_a_beat_there() {
+        let sr = 44_100u32;
+        let mut a = Analyzer::new(sr);
+        for i in 0..sr * 4 {
+            let since = f64::from(i % (sr / 2)) / f64::from(sr);
+            let hit = (std::f64::consts::TAU * 200.0 * since).sin() * (-since * 40.0).exp();
+            a.push(hit as f32);
+        }
+        let beats = a.finish().beats;
+        assert!(beats[0] < 0.02, "{beats:?}");
+    }
+
+    #[test]
+    fn a_tempo_that_speeds_up_is_followed() {
+        let sr = 44_100u32;
+        // Hits speeding up from 90 to 120 BPM.
+        let mut at = vec![0.0f64];
+        for k in 0..23 {
+            at.push(at[k] + 60.0 / (90.0 + 30.0 * k as f64 / 23.0));
+        }
+        let mut a = Analyzer::new(sr);
+        for i in 0..(f64::from(sr) * (at[23] + 1.0)) as u64 {
+            let t = i as f64 / f64::from(sr);
+            let since = at.iter().rev().map(|x| t - x).find(|d| *d >= 0.0);
+            let since = since.unwrap_or(1.0);
+            a.push(((std::f64::consts::TAU * 200.0 * since).sin() * (-since * 40.0).exp()) as f32);
+        }
+        let found = a.finish();
+        let tempo = found.tempo.unwrap();
+        assert!(tempo.confidence > 0.3, "{tempo:?}");
+        for hit in &at {
+            let off = found.beats.iter().map(|b| (b - hit).abs());
+            assert!(
+                off.fold(f64::MAX, f64::min) < 0.03,
+                "{hit}: {:?}",
+                found.beats
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_note_with_vibrato_is_one_onset() {
+        let sr = 44_100u32;
+        let mut a = Analyzer::new(sr);
+        let mut phase = 0.0f64;
+        for i in 0..sr * 2 {
+            let t = f64::from(i) / f64::from(sr);
+            let midi = 60.0 + 0.3 * (std::f64::consts::TAU * 5.5 * t).sin();
+            let hz = 440.0 * 2f64.powf((midi - 69.0) / 12.0);
+            phase += std::f64::consts::TAU * hz / f64::from(sr);
+            let env = ((t - 0.5) / 0.008).clamp(0.0, 1.0);
+            a.push(((phase.sin() + 0.5 * (2.0 * phase).sin()) * 0.3 * env) as f32);
+        }
+        let found = a.finish().onsets;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!((found[0] - 0.5).abs() < 0.008, "{found:?}");
+    }
+
+    #[test]
+    fn a_higher_sensitivity_finds_more_transients() {
+        // Loud clicks on the beats, soft ones between.
+        let loud = clicks(120.0, 10.0, 0.25);
+        let soft = clicks(120.0, 10.0, 0.5);
+        let mix: Vec<f32> = loud.iter().zip(&soft).map(|(a, b)| a + b * 0.008).collect();
+        let found = analyze(&mix, SR);
+        let few = transients(&found.strength, 0.1).len();
+        let usual = transients(&found.strength, 0.5);
+        let many = transients(&found.strength, 0.9).len();
+        assert_eq!(usual, found.onsets);
+        assert!(
+            few <= usual.len() && usual.len() < many,
+            "{few} {} {many}",
+            usual.len()
+        );
+        assert!((19..=21).contains(&few), "the loud ones stay: {few}");
+        assert!(many >= 36, "the soft ones appear: {many}");
+        assert!(transients(&[], f32::NAN).is_empty());
     }
 
     #[test]

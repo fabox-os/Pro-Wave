@@ -93,6 +93,27 @@ pub struct Control {
 pub const PITCH_BEND: u8 = 128;
 pub const CHANNEL_PRESSURE: u8 = 129;
 pub const SYSEX_BYTE: u8 = 130;
+/// The MIDI channel (0-15) of the notes that follow, recorded for instruments that choose an
+/// articulation by channel. It is not a MIDI message of its own.
+pub const NOTE_CHANNEL: u8 = prowave_instruments::CHANNEL_CONTROL;
+
+impl Control {
+    /// The event with its value brought into the range of its kind, for data read from a file.
+    /// `None` for a kind this app does not know.
+    pub fn repaired(self) -> Option<Self> {
+        let most = match self.num {
+            0..=127 | CHANNEL_PRESSURE => 127,
+            PITCH_BEND => 16383,
+            SYSEX_BYTE => 255,
+            NOTE_CHANNEL => 15,
+            _ => return None,
+        };
+        Some(Self {
+            val: self.val.min(most),
+            ..self
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct Region {
@@ -813,9 +834,14 @@ pub struct Track {
     /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
     /// SoundFont).
     pub deepwater: Option<DeepwaterUse>,
+    /// A software instrument of `prowave-instruments` (ES2, Vintage B3, Alchemy…); every other
+    /// instrument above and below wins over it.
+    pub synth: Option<crate::synth_use::SynthUse>,
     /// The Drum Machine the track plays: sixteen pads on the keys 36 to 51 (it wins over the
     /// Sampler and a SoundFont).
     pub drums: Option<crate::drum_kit::DrumsUse>,
+    /// The Drum Kit Designer's acoustic kit, when the track plays one.
+    pub acoustic: Option<prowave_engine::drumkit::KitSettings>,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -826,12 +852,16 @@ pub struct Track {
     pub smart: Option<Box<crate::smart_layout::Layout>>,
 }
 
-/// The Sampler on a track: where its sounds come from, and its dials (see
-/// `prowave_engine::sampler::dial`).
+/// The Sampler on a track: where its sounds come from, its dials (see
+/// `prowave_engine::sampler::dial`), its filter and modulation, and the edited zones if the
+/// zone editor changed them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SamplerUse {
     pub source: crate::sampler_load::SamplerSource,
     pub params: [f32; prowave_engine::sampler::PARAMS],
+    pub settings: prowave_engine::sampler::SamplerSettings,
+    /// Groups and zones as edited; `None` plays what `source` describes.
+    pub edit: Option<std::sync::Arc<crate::instruments::mapping::Mapping>>,
 }
 
 impl SamplerUse {
@@ -840,6 +870,8 @@ impl SamplerUse {
         Self {
             source,
             params: prowave_engine::sampler::defaults(),
+            settings: Default::default(),
+            edit: None,
         }
     }
 }
@@ -938,7 +970,9 @@ impl Track {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             midi_channel: 1,
             midi_program: None,
@@ -1050,6 +1084,8 @@ pub struct Project {
     pub groove_onsets: std::sync::Arc<Vec<f64>>,
     /// What `groove_onsets` were found for (see `groove::poll`).
     pub groove_key: u64,
+    /// The groove templates made from regions.
+    pub groove_templates: Vec<crate::groove::Saved>,
     /// Later tempo changes, sorted by beat, all after the start (see [`Project::tidy_tempo`]).
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
@@ -1183,7 +1219,9 @@ impl Project {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1256,7 +1294,9 @@ impl Project {
             sampler: None,
             epiano: None,
             deepwater: None,
+            synth: None,
             drums: None,
+            acoustic: None,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1362,6 +1402,7 @@ impl Project {
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,
+            groove_templates: Vec::new(),
             tempo_changes: Vec::new(),
             markers: Vec::new(),
             chords: Vec::new(),
@@ -1942,6 +1983,7 @@ impl Project {
         // A drum track: a Drummer track, a Drum Machine, or a Library drum kit.
         let drums = track.kind == TrackKind::Drummer
             || track.drums.is_some()
+            || track.acoustic.is_some()
             || track.category.is_some_and(|c| c.contains("Drum"));
         let (name, source) = if drummer {
             (

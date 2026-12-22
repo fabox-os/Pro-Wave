@@ -2192,6 +2192,10 @@ fn instrument_slot(
     let choice = crate::native_popup::menu(&resp, || crate::instrument_slot::items(now));
     if let Some(choice) = choice {
         crate::instrument_slot::pick(&mut p.tracks[i], choice);
+        // As in Logic, choosing an instrument opens its window.
+        if crate::instrument_slot::has_window(crate::instrument_slot::current(&p.tracks[i])) {
+            crate::synth_window::open(ui.ctx(), i);
+        }
     }
 }
 
