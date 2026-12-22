@@ -59,6 +59,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::session_player::FEATURE,
     &crate::performers::FEATURE,
     &crate::smart_tempo_pane::FEATURE,
+    &crate::audio_editor::FEATURE,
     &crate::movie::FEATURE,
     &crate::aria_window::FEATURE,
     &crate::close_window::FEATURE,

@@ -15,6 +15,9 @@ mod aria_window;
 mod arrangement;
 mod arrangement_ripple;
 mod arrangement_track;
+mod audio_editor;
+mod audio_editor_pitch;
+mod audio_editor_wave;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
@@ -51,6 +54,7 @@ mod export_tracks;
 mod file_browser;
 mod file_commands;
 mod file_menu;
+mod flex_doc;
 mod flex_edit;
 mod fx_ui;
 mod garageband;
@@ -58,6 +62,7 @@ mod global_tracks;
 mod goto_position;
 mod graphics;
 mod groove;
+mod groove_follow;
 mod group_editor;
 mod groups;
 mod helm;
@@ -128,6 +133,7 @@ mod rex_import;
 mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
+mod scales;
 mod score;
 mod score_export;
 mod score_import;
@@ -235,6 +241,7 @@ pub struct UiState {
 
     /// The note editor for audio (Crest).
     pub crest: crest::CrestState,
+    pub audio_editor: audio_editor::AudioEditorState,
     pub show_toolbar: bool,
     /// The Note Pad.
     pub show_notes: bool,
@@ -439,6 +446,7 @@ impl UiState {
 
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
+            audio_editor: Default::default(),
 
             show_toolbar: false,
             show_notes: false,
@@ -1520,6 +1528,7 @@ impl eframe::App for App {
         flex_edit::poll(&ctx, &mut self.project, &mut self.ui);
         aria_track::poll(&ctx, &mut self.project, &mut self.ui);
         groove::poll(&ctx, &mut self.project, &mut self.ui);
+        groove_follow::poll(&mut self.project, &mut self.ui);
         if let Some(probe) = self.bench.as_mut() {
             if probe.frame(&ctx) {
                 self.bench = None;

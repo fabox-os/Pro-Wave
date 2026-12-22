@@ -573,12 +573,12 @@ fn flex_marker_under(p: &Project, t: usize, r: usize, full: Rect, x: f32) -> Opt
     let f = a.flex.as_ref()?;
     // The scale is the length of the Flex result, not of the file it replaces: after a drag
     // the sound is longer (or shorter) than the original.
-    let secs = f.length().max(1e-3);
+    let (from, secs) = crate::flex_edit::shown_span(a);
     let per_sec = f64::from(full.width()) / secs;
     if per_sec <= 0.0 {
         return None;
     }
-    let dst = f64::from(x - full.left()) / per_sec;
+    let dst = from + f64::from(x - full.left()) / per_sec;
     crate::flex_edit::marker_near(&f.markers, dst, f64::from(FLEX_GRAB_W) / per_sec)
         .map(|i| (i, secs))
 }
@@ -594,13 +594,13 @@ fn flex_double_click(
     x: f32,
 ) -> Option<&'static str> {
     let a = p.tracks.get_mut(t)?.regions.get_mut(r)?.audio.as_mut()?;
+    let (from, secs) = crate::flex_edit::shown_span(a);
     let f = a.flex.as_mut()?;
-    let secs = f.length().max(1e-3);
     let per_sec = f64::from(full.width()) / secs;
     if per_sec <= 0.0 {
         return None;
     }
-    let dst = (f64::from(x - full.left()) / per_sec).clamp(0.0, secs);
+    let dst = from + (f64::from(x - full.left()) / per_sec).clamp(0.0, secs);
     if let Some(i) =
         crate::flex_edit::marker_near(&f.markers, dst, f64::from(FLEX_GRAB_W) / per_sec)
     {
@@ -1746,6 +1746,20 @@ fn region_items(
             );
             pick(
                 ui,
+                tr("Quantize Audio to Groove Track"),
+                "",
+                CtxAction::Flex(ti, ri, crate::flex_edit::Command::QuantizeGroove(None)),
+                picked,
+            );
+            pick(
+                ui,
+                tr("Make Groove Template"),
+                "",
+                CtxAction::Flex(ti, ri, crate::flex_edit::Command::MakeGroove),
+                picked,
+            );
+            pick(
+                ui,
                 tr("Remove Flex Edits"),
                 "",
                 CtxAction::FlexRemove(ti, ri),
@@ -2539,9 +2553,12 @@ fn draw_region(
             );
         }
         // Markers are placed on the result's length, as the pointer is mapped to it.
-        let secs = f.length().max(1e-3);
+        let (from, secs) = region
+            .audio
+            .as_ref()
+            .map_or((0.0, 1.0), crate::flex_edit::shown_span);
         for m in &f.markers {
-            let x = full.left() + (m.dst / secs) as f32 * full.width();
+            let x = full.left() + ((m.dst - from) / secs) as f32 * full.width();
             if x > inner.left() && x < inner.right() {
                 g.line_segment(
                     [pos2(x, inner.top()), pos2(x, inner.bottom())],
@@ -3622,7 +3639,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 if p.tracks[ti].kind != TrackKind::Audio {
                     s.bottom = Bottom::PianoRoll;
                 } else if v.tool != TrackTool::Fade {
-                    if let Some(pt) = resp.interact_pointer_pos() {
+                    if p.tracks[ti].regions[ri]
+                        .audio
+                        .as_ref()
+                        .is_some_and(|a| a.flex.is_none())
+                    {
+                        s.bottom = crate::Bottom::Pane(crate::editor_pane::Pane::AudioEditor);
+                    } else if let Some(pt) = resp.interact_pointer_pos() {
                         if let Some(message) = flex_double_click(p, ti, ri, full, pt.x) {
                             s.status = Some(tr(message).into());
                             moved = true;
@@ -3661,13 +3684,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 if let (true, Some((_, _, marker, secs)), Some(pt)) =
                     (resp.dragged(), v.flex_drag, resp.interact_pointer_pos())
                 {
-                    if let Some(f) = p.tracks[ti].regions[ri]
-                        .audio
-                        .as_mut()
-                        .and_then(|a| a.flex.as_mut())
-                    {
-                        let dst = f64::from((pt.x - full.left()) / full.width()) * secs;
-                        crate::flex_edit::move_marker(&mut f.markers, marker, dst);
+                    if let Some(a) = p.tracks[ti].regions[ri].audio.as_mut() {
+                        let (from, _) = crate::flex_edit::shown_span(a);
+                        let dst = from + f64::from((pt.x - full.left()) / full.width()) * secs;
+                        if let Some(f) = a.flex.as_mut() {
+                            crate::flex_edit::move_marker(&mut f.markers, marker, dst);
+                        }
                     }
                 }
                 if resp.drag_stopped() {

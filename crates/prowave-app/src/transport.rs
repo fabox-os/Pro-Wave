@@ -891,7 +891,15 @@ pub fn control_bar(
         _ => {}
     }
     // Smart Controls / Mixer / Editors.
-    let editors_on = s.bottom == Bottom::PianoRoll;
+    // For an audio region the editor is the Audio Track Editor, for the others the Piano Roll.
+    let audio_editor = crate::editor_pane::Pane::AudioEditor;
+    let audio = s.tracks.selected.is_some_and(|(t, r)| {
+        p.tracks
+            .get(t)
+            .and_then(|t| t.regions.get(r))
+            .is_some_and(|r| r.audio.is_some())
+    });
+    let editors_on = s.bottom == Bottom::PianoRoll || crate::editor_pane::docked(s, audio_editor);
     let mid = [
         (
             icon_smart_controls as IconFn,
@@ -916,6 +924,8 @@ pub fn control_bar(
         Some(2) => {
             s.bottom = if editors_on {
                 Bottom::Mixer
+            } else if audio {
+                Bottom::Pane(audio_editor)
             } else {
                 Bottom::PianoRoll
             };

@@ -180,6 +180,87 @@ pub struct FlexDoc {
     /// Flex Pitch keeps the formants of a voice in place (older files: off, the formants
     /// move with the pitch).
     pub keep_formants: bool,
+    /// The settings of the Flex mode, when they are not the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<FlexParamsDoc>,
+    /// Flex Pitch's drift, vibrato, formant and gain of single notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<NoteShapeDoc>,
+    /// The transients of the recording (seconds into it), when edited by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transients: Option<Vec<f64>>,
+    /// How many transients are found, 0 to 1 (absent: 0.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<f32>,
+    /// The markers follow the Groove Track.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_groove: bool,
+}
+
+/// The settings of the Flex modes (see the engine's `FlexParams`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct FlexParamsDoc {
+    pub fill_gaps: bool,
+    pub decay: f32,
+    pub slice_length: f32,
+    pub loop_length: f32,
+    pub loop_offset: f32,
+    pub percussive: bool,
+    pub grain: f32,
+    pub grain_crossfade: f32,
+}
+
+impl Default for FlexParamsDoc {
+    fn default() -> Self {
+        Self {
+            fill_gaps: true,
+            decay: 0.0,
+            slice_length: 1.0,
+            loop_length: 0.08,
+            loop_offset: 0.01,
+            percussive: true,
+            grain: 0.06,
+            grain_crossfade: 0.25,
+        }
+    }
+}
+
+/// Flex Pitch's settings of the note from `start` to `end` (seconds from the region's start).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct NoteShapeDoc {
+    pub start: f64,
+    pub end: f64,
+    pub drift: f32,
+    pub drift_in: f32,
+    pub drift_out: f32,
+    pub vibrato: f32,
+    pub formant: f32,
+    pub gain_db: f32,
+}
+
+impl Default for NoteShapeDoc {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            end: 0.0,
+            drift: 1.0,
+            drift_in: 0.0,
+            drift_out: 0.0,
+            vibrato: 1.0,
+            formant: 0.0,
+            gain_db: 0.0,
+        }
+    }
+}
+
+/// A groove template: how far (beats) from each sixteenth of a bar the hits sit.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct GrooveDoc {
+    pub name: String,
+    pub slots: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -729,6 +810,9 @@ pub struct ProjectDoc {
     pub master_smart: Option<SmartDoc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movie: Option<MovieDoc>,
+    /// Groove templates made from regions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groove_templates: Vec<GrooveDoc>,
 }
 
 /// A time-signature change: `num/den` from the start of the 1-based `bar` on.
@@ -826,6 +910,7 @@ impl Default for ProjectDoc {
             header_hidden: Vec::new(),
             master_smart: None,
             movie: None,
+            groove_templates: Vec::new(),
         }
     }
 }

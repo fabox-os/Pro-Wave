@@ -79,41 +79,6 @@ fn intern(s: &str) -> &'static str {
     k
 }
 
-/// Most Flex markers and pitch moves a region keeps from a file.
-const MAX_FLEX_POINTS: usize = prowave_engine::MAX_FLEX_POINTS;
-
-/// A region's Flex edit from the file: only finite times inside the limits, in order; the
-/// sound is made again from it after the project opens.
-fn flex_from_doc(d: &prowave_project::FlexDoc, original: AudioFile) -> crate::flex_edit::FlexEdit {
-    use prowave_engine::{FlexMode, PitchShift};
-    let mode = FlexMode::from_name(&d.mode).unwrap_or_default();
-    let ok = |x: f64| x.is_finite() && (0.0..=2400.0).contains(&x);
-    let markers = crate::flex_edit::markers_from(
-        d.markers
-            .iter()
-            .take(MAX_FLEX_POINTS)
-            .filter(|m| ok(m[0]) && ok(m[1]))
-            .map(|m| (m[0], m[1])),
-    );
-    let pitch = d
-        .pitch
-        .iter()
-        .take(MAX_FLEX_POINTS)
-        .filter(|p| ok(p.start) && ok(p.end) && p.end > p.start && p.semitones.is_finite())
-        .map(|p| PitchShift {
-            start: p.start,
-            end: p.end,
-            semitones: p.semitones.clamp(-24.0, 24.0),
-        })
-        .collect();
-    crate::flex_edit::FlexEdit {
-        markers,
-        pitch,
-        keep_formants: d.keep_formants,
-        ..crate::flex_edit::FlexEdit::new(original, mode)
-    }
-}
-
 pub(crate) fn builtin_name(s: &str) -> Option<&'static str> {
     if let Some((k, _)) = crate::score::KEYS.iter().find(|(k, _)| *k == s) {
         return Some(k);
@@ -653,22 +618,11 @@ fn doc_of(
                             })
                             .clone()
                     }),
-                    flex: r.audio.as_ref().and_then(|a| a.flex.as_ref()).map(|f| {
-                        prowave_project::FlexDoc {
-                            mode: f.mode.name().into(),
-                            markers: f.markers.iter().map(|m| [m.src, m.dst]).collect(),
-                            pitch: f
-                                .pitch
-                                .iter()
-                                .map(|p| prowave_project::FlexPitchDoc {
-                                    start: p.start,
-                                    end: p.end,
-                                    semitones: p.semitones,
-                                })
-                                .collect(),
-                            keep_formants: f.keep_formants,
-                        }
-                    }),
+                    flex: r
+                        .audio
+                        .as_ref()
+                        .and_then(|a| a.flex.as_ref())
+                        .map(crate::flex_doc::to_doc),
                     aria: r.aria.as_ref().map(aria_to_doc),
                     automation: r.auto.to_doc(),
                     audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
@@ -752,6 +706,7 @@ fn doc_of(
         show_master_track: p.show_master_track,
         master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
         movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
+        groove_templates: crate::flex_doc::grooves_to_doc(&p.groove_templates),
         header_hidden: p
             .header_hidden
             .iter()
@@ -963,7 +918,10 @@ fn project_of(
                     match file {
                         Some(f) => {
                             let mut a = audio_region(f.clone(), ctx);
-                            a.flex = r.flex.as_ref().map(|d| flex_from_doc(d, f.clone()));
+                            a.flex = r
+                                .flex
+                                .as_ref()
+                                .map(|d| crate::flex_doc::from_doc(d, f.clone()));
                             // A region cut from its file plays the part it was saved with.
                             a.start_frame = r.audio_start;
                             a.len_frames = r.audio_frames;
@@ -1125,6 +1083,7 @@ fn project_of(
         .collect();
     p.tempo_ramp = doc.tempo_ramp;
     p.tidy_tempo();
+    p.groove_templates = crate::flex_doc::grooves_from_doc(&doc.groove_templates);
     p.smpte_rate = smpte_rate_from_name(&doc.smpte_rate);
     p.smpte_start = valid_smpte_start(doc.smpte_start, p.smpte_rate);
     p.mtc_out = port_name(&doc.mtc_out);
@@ -2660,8 +2619,9 @@ pub(crate) mod tests {
                 },
             ],
             keep_formants: false,
+            ..Default::default()
         };
-        let f = flex_from_doc(&doc, original);
+        let f = crate::flex_doc::from_doc(&doc, original);
         assert_eq!(f.mode, prowave_engine::FlexMode::default());
         assert_eq!(f.markers.len(), 1);
         assert_eq!(f.pitch.len(), 1);

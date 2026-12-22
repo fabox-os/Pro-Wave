@@ -1075,6 +1075,8 @@ pub struct Project {
     pub groove_onsets: std::sync::Arc<Vec<f64>>,
     /// What `groove_onsets` were found for (see `groove::poll`).
     pub groove_key: u64,
+    /// The groove templates made from regions.
+    pub groove_templates: Vec<crate::groove::Saved>,
     /// Later tempo changes, sorted by beat, all after the start (see [`Project::tidy_tempo`]).
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
@@ -1389,6 +1391,7 @@ impl Project {
             tempo_ramp: false,
             groove_onsets: Default::default(),
             groove_key: 0,
+            groove_templates: Vec::new(),
             tempo_changes: Vec::new(),
             markers: Vec::new(),
             chords: Vec::new(),

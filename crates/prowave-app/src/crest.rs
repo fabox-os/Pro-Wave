@@ -35,7 +35,7 @@ struct Heard {
 }
 
 #[derive(Clone, Copy)]
-struct NoteDrag {
+pub(crate) struct NoteDrag {
     id: egui::Id,
     y: f32,
     pitch: f32,
@@ -78,6 +78,24 @@ impl CrestState {
         self.drag.is_some()
     }
 
+    /// Lends the drag in progress to the Audio Track Editor's grid and takes it back.
+    pub(crate) fn take_drag(&mut self) -> Option<NoteDrag> {
+        self.drag.take()
+    }
+
+    pub(crate) fn put_drag(&mut self, drag: Option<NoteDrag>) {
+        self.drag = drag;
+    }
+
+    /// The analysis of region `(t, r)` of the recording at `path`, when it is done.
+    pub(crate) fn notes_of(
+        &self,
+        at: (usize, usize),
+        path: &std::path::Path,
+    ) -> Option<&Result<Vec<DetectedNote>, String>> {
+        self.heard_for(at, path).map(|h| &h.result)
+    }
+
     fn heard_for(&self, (t, r): (usize, usize), path: &std::path::Path) -> Option<&Heard> {
         self.heard
             .as_ref()
@@ -85,12 +103,11 @@ impl CrestState {
     }
 }
 
-fn request_notes(p: &Project, s: &mut UiState, (t, r): (usize, usize)) {
+pub(crate) fn request_notes(p: &Project, s: &mut UiState, (t, r): (usize, usize)) {
     if let Some(a) = flex_edit::audio_of(p, t, r) {
-        if !a.plays_part()
-            && s.crest
-                .heard_for((t, r), flex_edit::recording_path(a))
-                .is_none()
+        if s.crest
+            .heard_for((t, r), flex_edit::recording_path(a))
+            .is_none()
         {
             flex_edit::start(p, s, t, r, flex_edit::Command::FindNotes);
         }
@@ -98,7 +115,7 @@ fn request_notes(p: &Project, s: &mut UiState, (t, r): (usize, usize)) {
 }
 
 /// Maps cached source boundaries into the result time used by Flex Pitch edits.
-fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> Vec<DetectedNote> {
+pub(crate) fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> Vec<DetectedNote> {
     let place = |src| edit.map_or(src, |f| f.place_of(src));
     notes
         .iter()
@@ -137,7 +154,7 @@ pub fn can_open(p: &Project, s: &UiState) -> bool {
 }
 
 /// The semitones the changes in `pitch` move `note` by (none: 0).
-fn shift_of(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
+pub(crate) fn shift_of(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
     pitch
         .iter()
         .find(|x| (x.start - note.start).abs() < SAME && (x.end - note.end).abs() < SAME)
@@ -158,13 +175,18 @@ fn set_shift(pitch: &mut Vec<PitchShift>, note: &DetectedNote, semitones: f32) {
 }
 
 /// The pitch of `note` with the change in `pitch`.
-fn pitch_now(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
+pub(crate) fn pitch_now(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
     note.pitch + shift_of(pitch, note)
 }
 
 /// Puts the change of `note` of region `(t, r)` at `semitones`, making the region's Flex edit
 /// first when it has none. Returns whether anything changed.
-fn apply(p: &mut Project, (t, r): (usize, usize), note: &DetectedNote, semitones: f32) -> bool {
+pub(crate) fn apply(
+    p: &mut Project,
+    (t, r): (usize, usize),
+    note: &DetectedNote,
+    semitones: f32,
+) -> bool {
     let mode = p
         .tracks
         .get(t)
@@ -191,7 +213,7 @@ fn apply(p: &mut Project, (t, r): (usize, usize), note: &DetectedNote, semitones
 }
 
 /// The name of MIDI note `m` (60 is C3, as in the Piano Roll).
-fn note_name(m: i32) -> String {
+pub(crate) fn note_name(m: i32) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
@@ -226,10 +248,6 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             let Some(a) = flex_edit::audio_of(p, t, r) else {
                 return;
             };
-            if a.plays_part() {
-                ui.label(tr("This region plays only part of its recording, which this command cannot handle yet"));
-                return;
-            }
             let path = flex_edit::recording_path(a);
             let notes = match s.crest.heard_for((t, r), path).map(|h| &h.result) {
                 Some(Ok(notes)) => placed_notes(notes, a.flex.as_ref()),
@@ -246,7 +264,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             let pitch = a.flex.as_ref().map(|f| f.pitch.clone()).unwrap_or_default();
             let scope = ui.make_persistent_id(((t, r), path));
             let changed = ui
-                .push_id(scope, |ui| canvas(ui, p, &mut drag, (t, r), &notes, &pitch))
+                .push_id(scope, |ui| {
+                    canvas(ui, p, &mut drag, (t, r), &notes, &pitch, WIDTH, &mut None)
+                })
                 .inner;
             s.crest.drag = drag.take();
             if changed {
@@ -262,14 +282,18 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-/// The grid and the notes. Returns whether a change was made.
-fn canvas(
+/// The grid and the notes, `width` wide; a note clicked or dragged becomes `selected`.
+/// Returns whether a change was made.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn canvas(
     ui: &mut egui::Ui,
     p: &mut Project,
     drag: &mut Option<NoteDrag>,
     tgt: (usize, usize),
     notes: &[DetectedNote],
     pitch: &[PitchShift],
+    width: f32,
+    selected: &mut Option<usize>,
 ) -> bool {
     let previous_drag = drag.take();
     if notes.is_empty() {
@@ -284,7 +308,7 @@ fn canvas(
     });
     let (low, high) = (lo.floor() as i32 - MARGIN, hi.ceil() as i32 + MARGIN);
     let rows = (high - low + 1) as f32;
-    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, rows * ROW_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, rows * ROW_H), Sense::hover());
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 2.0, Color32::from_gray(0x22));
     let y_of = |m: f32| rect.bottom() - (m - low as f32 + 0.5) * ROW_H;
@@ -357,6 +381,17 @@ fn canvas(
                 colour
             },
         );
+        if resp.clicked() || resp.drag_started() {
+            *selected = Some(i);
+        }
+        if *selected == Some(i) {
+            g.rect_stroke(
+                r,
+                2.0,
+                Stroke::new(1.5, Color32::WHITE),
+                StrokeKind::Outside,
+            );
+        }
         if resp.dragged() {
             let baseline = if resp.drag_started() {
                 ui.input(|input| input.pointer.press_origin())
@@ -525,14 +560,23 @@ mod tests {
         let mut start = egui::Pos2::ZERO;
         harness.settle(|ui| {
             start = ui.cursor().min + vec2(WIDTH * 0.5, ROW_H * (MARGIN as f32 + 0.5));
-            canvas(ui, &mut p, &mut drag, (0, 0), &[n], &[]);
+            canvas(ui, &mut p, &mut drag, (0, 0), &[n], &[], WIDTH, &mut None);
         });
         let mut frame = |ui: &mut egui::Ui| {
             let pitch = flex_edit::audio_of(&p, 0, 0)
                 .and_then(|a| a.flex.as_ref())
                 .map(|f| f.pitch.clone())
                 .unwrap_or_default();
-            canvas(ui, &mut p, &mut drag, (0, 0), &[n], &pitch);
+            canvas(
+                ui,
+                &mut p,
+                &mut drag,
+                (0, 0),
+                &[n],
+                &pitch,
+                WIDTH,
+                &mut None,
+            );
         };
         let moved = start - vec2(0.0, ROW_H * 5.0);
         harness.drag(
