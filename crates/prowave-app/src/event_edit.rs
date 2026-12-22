@@ -14,6 +14,9 @@ pub enum Source {
     Control(usize, usize),
 }
 
+/// A row of the list: (track, region) and which event of it.
+pub type At = ((usize, usize), Source);
+
 /// The columns that can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
@@ -129,19 +132,72 @@ pub fn nudge(r: &mut Region, source: Source, column: Column, steps: i32) -> bool
     }
 }
 
-/// Removes the event. Returns true if there was one.
-pub fn delete(r: &mut Region, source: Source) -> bool {
+/// The number a column of the event holds: position and length in beats, the channel 0-15,
+/// the others as MIDI has them. `None` where the event has no such value.
+pub fn value(r: &Region, source: Source, column: Column) -> Option<f64> {
     match source {
-        Source::Note(i) if i < r.notes.len() => {
-            r.notes.remove(i);
-            true
+        Source::Note(i) => r.notes.get(i).map(|n| match column {
+            Column::Position => f64::from(n.start),
+            Column::Channel => f64::from(n.chan),
+            Column::Num => f64::from(n.pitch),
+            Column::Val => f64::from(n.vel),
+            Column::Length => f64::from(n.len),
+        }),
+        Source::Control(first, _) => {
+            let c = r.controls.get(first)?;
+            let key = c.num == POLY_PRESSURE;
+            match column {
+                Column::Position => Some(f64::from(c.start)),
+                Column::Channel => Some(f64::from(c.chan)),
+                Column::Num if key => Some(f64::from(c.val >> 8)),
+                Column::Num => (c.num < 120).then_some(f64::from(c.num)),
+                Column::Val if key => Some(f64::from(c.val & 0xff)),
+                Column::Val => (c.num != SYSEX_BYTE).then_some(f64::from(c.val)),
+                Column::Length => None,
+            }
         }
-        Source::Control(first, count) if first < r.controls.len() => {
+    }
+}
+
+/// Sets a column of the event to `to` (as [`value`] reads it), kept within what MIDI allows.
+/// Returns true if it changed.
+pub fn set(r: &mut Region, source: Source, column: Column, to: f64) -> bool {
+    if !to.is_finite() {
+        return false;
+    }
+    match (source, column) {
+        (Source::Note(i), Column::Position | Column::Length) => {
+            let Some(n) = r.notes.get_mut(i) else {
+                return false;
+            };
+            let before = *n;
+            if column == Column::Position {
+                n.start = (to as f32).max(0.0);
+            } else {
+                n.len = (to as f32).max(1.0 / 960.0);
+            }
+            *n != before
+        }
+        (Source::Control(first, count), Column::Position) => {
             let end = first.saturating_add(count).min(r.controls.len());
-            r.controls.drain(first..end);
-            true
+            let start = (to as f32).max(0.0);
+            let mut changed = false;
+            for c in r.controls.get_mut(first..end).into_iter().flatten() {
+                changed |= c.start != start;
+                c.start = start;
+            }
+            changed
         }
-        _ => false,
+        // Whole numbers are the steps of the other columns.
+        _ => match value(r, source, column) {
+            Some(now) => nudge(
+                r,
+                source,
+                column,
+                (to - now).round().clamp(-20000.0, 20000.0) as i32,
+            ),
+            None => false,
+        },
     }
 }
 
@@ -212,12 +268,9 @@ mod tests {
     }
 
     #[test]
-    fn events_are_deleted_and_added() {
+    fn a_note_is_added_on_the_grid() {
         let mut r = region();
-        assert!(delete(&mut r, Source::Control(2, 2)));
-        assert_eq!(r.controls.len(), 2);
-        assert!(delete(&mut r, Source::Note(0)) && r.notes.is_empty());
-        assert!(!delete(&mut r, Source::Note(0)));
+        r.notes.clear();
         assert_eq!(add_note(&mut r, 1.3), Source::Note(0));
         assert_eq!((r.notes[0].start, r.notes[0].len), (1.25, 0.25));
     }

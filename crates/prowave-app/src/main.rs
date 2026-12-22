@@ -63,6 +63,9 @@ mod editor_pane;
 mod engine_sync;
 mod event_edit;
 mod event_list;
+mod event_menus;
+mod event_ops;
+mod event_type;
 mod export_job;
 #[cfg(test)]
 mod export_samples_tests;
@@ -240,6 +243,7 @@ mod take_menu;
 mod takes;
 mod tape_delay_ui;
 mod templates;
+mod tempo_list;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
