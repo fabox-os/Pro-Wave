@@ -197,8 +197,24 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
         )
     );
     format!(
-        "{doc}\n{transport}\n{tracks}\n{windows}\n{lists}\n{editors}\n{strips}\n{mixer}\n{}",
-        memory(s)
+        "{doc}\n{transport}\n{tracks}\n{windows}\n{lists}\n{editors}\n{strips}\n{mixer}\n{}\n{}",
+        memory(s),
+        instruments(s)
+    )
+}
+
+/// What the instrument windows show.
+fn instruments(s: &UiState) -> String {
+    let i = &s.instruments;
+    let editor = &i.editor;
+    format!(
+        "{:?}",
+        (
+            (i.sampler, i.quick, i.kit),
+            (editor.tab, editor.group, editor.zone),
+            &i.zone_clip,
+            &i.error,
+        )
     )
 }
 

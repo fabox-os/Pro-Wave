@@ -22,6 +22,7 @@ mod piano;
 mod project_audio;
 mod region_edits;
 mod regions;
+mod sampler;
 mod score;
 mod score_notation;
 pub(crate) mod screensets;
@@ -180,6 +181,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     project_audio::add(out);
     transform::add(out);
     drum_pads::add(out);
+    sampler::add(out);
     smart_tempo::add(out);
     navigate::add(out);
     region_edits::add(out);
