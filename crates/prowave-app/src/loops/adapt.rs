@@ -295,8 +295,7 @@ fn write_copy(
     let out = make(&input, file.sample_rate)?;
     // A browser has no files: the copy is held in memory.
     if cfg!(target_arch = "wasm32") {
-        let bytes =
-            prowave_engine::wav_bytes(&out, file.sample_rate).map_err(|e| e.to_string())?;
+        let bytes = prowave_engine::wav_bytes(&out, file.sample_rate).map_err(|e| e.to_string())?;
         prowave_engine::memfs::insert(&target, bytes);
         return Ok(target);
     }
