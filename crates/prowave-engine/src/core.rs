@@ -505,6 +505,12 @@ pub enum Command {
         index: u16,
         value: f32,
     },
+    /// Changes the filter, envelope, LFOs and modulation matrix of the Sampler on `track` while
+    /// it plays (no allocation). Ignored when the track's instrument is not a Sampler.
+    SetSamplerSettings {
+        track: u16,
+        settings: crate::sampler::SamplerSettings,
+    },
     /// Moves the dials of the Electric Piano on `track` while it plays (no allocation). Ignored
     /// when the track's instrument is not an Electric Piano.
     SetPianoParams {
@@ -1275,10 +1281,9 @@ impl EngineCore {
             .copied()
             .unwrap_or(false)
         {
+            // The Sampler and Pro Wave's instruments take the timeline's controllers.
             if let Some(Some(player)) = self.sf.get_mut(c.track as usize) {
-                if player.is_instrument() {
-                    player.song_control(c.number, c.value);
-                }
+                player.song_control(c.number, c.value);
             }
             return;
         }
@@ -1895,6 +1900,11 @@ impl EngineCore {
                 } => {
                     if let Some(Some(player)) = self.sf.get_mut(track as usize) {
                         player.set_instrument_param(usize::from(index), value);
+                    }
+                }
+                Command::SetSamplerSettings { track, settings } => {
+                    if let Some(Some(player)) = self.sf.get_mut(track as usize) {
+                        player.set_sampler_settings(settings);
                     }
                 }
                 Command::SetPianoParams { track, params } => {

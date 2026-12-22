@@ -188,6 +188,14 @@ impl SfPlayer {
         }
     }
 
+    /// Changes the Sampler's filter, envelope, LFOs and matrix while it plays (nothing for any
+    /// other player). Allocation free.
+    pub fn set_sampler_settings(&mut self, settings: crate::sampler::SamplerSettings) {
+        if let Some(s) = self.sampler.as_mut() {
+            s.set_settings(settings);
+        }
+    }
+
     /// A player that plays the physically modelled Electric Piano (`crate::epiano`) with the
     /// dials at `params`. Allocates; call off the audio thread.
     pub fn electric_piano(params: [f32; crate::epiano::PARAMS], sample_rate: f32) -> Self {
@@ -228,10 +236,6 @@ impl SfPlayer {
         }
     }
 
-    pub(crate) fn is_instrument(&self) -> bool {
-        self.other.is_some()
-    }
-
     /// Sets setting `index` of the instrument while it plays (nothing for any other player).
     /// Allocation free.
     pub fn set_instrument_param(&mut self, index: usize, value: f32) {
@@ -252,6 +256,9 @@ impl SfPlayer {
         if number == 64 {
             self.song_pedal = value >= 64;
         }
+        if let Some(s) = self.sampler.as_mut() {
+            s.controller(number, value);
+        }
         if let Some(i) = self.other.as_mut() {
             i.control(number, value);
         }
@@ -260,6 +267,9 @@ impl SfPlayer {
     /// Lets up a sustain pedal a region put down (the playhead jumped or stopped).
     pub(crate) fn release_song_pedal(&mut self) {
         if std::mem::take(&mut self.song_pedal) {
+            if let Some(s) = self.sampler.as_mut() {
+                s.controller(64, 0);
+            }
             if let Some(i) = self.other.as_mut() {
                 i.control(64, 0);
             }
@@ -343,11 +353,14 @@ impl SfPlayer {
     /// (1 is the modulation wheel, 64 the sustain pedal), [`PITCH_BEND_CONTROL`] is the pitch
     /// bend with a 14-bit `value` (8192 is the centre). Allocation free.
     pub fn control(&mut self, number: u8, value: u16) {
+        if let Some(s) = self.sampler.as_mut() {
+            s.controller(number, value);
+        }
         if let Some(i) = self.other.as_mut() {
             i.control(number, value);
         }
-        // Deepwater takes the pitch bend; the Sampler, Electric Piano and Drum Machine ignore
-        // controllers, and only a SoundFont player takes the rest.
+        // The Sampler takes the wheel, the pedal and the bend; Deepwater the bend; the Electric
+        // Piano and Drum Machine ignore controllers, and only a SoundFont player takes the rest.
         if number == PITCH_BEND_CONTROL {
             if let Some(d) = self.deep.as_mut() {
                 d.bend(value);
