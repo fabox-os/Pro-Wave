@@ -27,6 +27,7 @@ mod bench;
 mod bounce;
 mod bounce_tracks;
 mod capstone_ui;
+mod channel_eq_graph;
 mod channel_eq_ui;
 mod chartroom;
 mod chord_track;
