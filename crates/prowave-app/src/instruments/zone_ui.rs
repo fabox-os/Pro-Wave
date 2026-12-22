@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState, track: usize) {
             ui.set_width(170.0);
             groups(ui, mapping, &mut s.instruments.editor.group);
         });
-        ui.separator();
+        ui.add_space(8.0);
         ui.vertical(|ui| {
             let editor = &mut s.instruments.editor;
             map_view::show(
@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState, track: usize) {
             ui.set_width(300.0);
             list(ui, mapping, editor.group, &mut editor.zone);
         });
-        ui.separator();
+        ui.add_space(8.0);
         ui.vertical(|ui| detail(ui, mapping, &mut editor.zone));
     });
 }

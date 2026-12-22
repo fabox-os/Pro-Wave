@@ -205,7 +205,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             ui.separator();
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| piece_settings(ui, &mut kit, s.instruments.kit_view.piece));
-                ui.separator();
+                ui.add_space(12.0);
                 ui.vertical(|ui| mics(ui, &mut kit));
             });
         });

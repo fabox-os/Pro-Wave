@@ -51,12 +51,15 @@ pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState)
         .show(ctx, |ui| {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
+                    // As wide as the four pads, so the line under them does not push the
+                    // second column away.
+                    ui.set_width(4.0 * PAD_W + 3.0 * ui.spacing().item_spacing.x);
                     banks(ui, s);
                     pads(ui, &edited, s, ti);
                     ui.separator();
                     editor(ui, &mut edited, s);
                 });
-                ui.separator();
+                ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.set_width(300.0);
                     let pad = &mut edited.pads[s.drum_pad.min(PADS - 1)];
