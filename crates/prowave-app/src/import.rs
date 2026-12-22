@@ -43,15 +43,37 @@ pub fn audio_region(file: AudioFile, ctx: &egui::Context) -> AudioRegion {
     AudioRegion::whole(file, peaks)
 }
 
+/// A region that plays all of `file` from `start_bar`; its length follows the Tempo track.
+pub fn region_at(
+    p: &Project,
+    file: AudioFile,
+    start_bar: f32,
+    name: String,
+    ctx: &egui::Context,
+) -> Region {
+    let from = f64::from(start_bar - 1.0);
+    let end = p
+        .tempo_map()
+        .advance(p.bar_to_beats(from), file.duration_secs());
+    Region {
+        name,
+        start_bar,
+        len_bars: (p.beats_to_bar(end) - from) as f32,
+        notes: vec![],
+        controls: Vec::new(),
+        folder: None,
+        generated: None,
+        aria: None,
+        auto: Default::default(),
+        audio: Some(audio_region(file, ctx)),
+        params: RegionParams::default(),
+    }
+}
+
 /// Adds a new audio track with one region starting at the bar under the playhead.
 pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<(), AudioError> {
     let file = AudioFile::open(path)?;
-    let start_bar = p.beats_to_bar(p.position_beats).floor() + 1.0;
-    // The region's length follows the Tempo track from where it starts.
-    let map = p.tempo_map();
-    let start = p.bar_to_beats(start_bar - 1.0);
-    let end = map.advance(start, file.duration_secs());
-    let len_bars = p.beats_to_bar(end) - (start_bar - 1.0);
+    let start_bar = p.beats_to_bar(p.position_beats).floor() as f32 + 1.0;
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -74,19 +96,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         inserts: vec![],
         instrument: None,
         no_instrument: false,
-        regions: vec![Region {
-            name,
-            start_bar: start_bar as f32,
-            len_bars: len_bars as f32,
-            notes: vec![],
-            controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: Some(audio_region(file, ctx)),
-            params: RegionParams::default(),
-        }],
+        regions: vec![region_at(p, file, start_bar, name, ctx)],
         params: TrackParams::default(),
         category: None,
         sends: Vec::new(),

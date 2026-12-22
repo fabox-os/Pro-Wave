@@ -98,6 +98,7 @@ mod logicx;
 mod logicx_import;
 mod lookalike;
 mod lookout_ui;
+mod loops;
 mod low_latency;
 mod marker_track;
 mod mastering_assistant;
@@ -301,6 +302,8 @@ pub struct UiState {
     pub browser: file_browser::BrowserView,
     /// Files to add to the project, from the browsers.
     pub open_paths: Vec<std::path::PathBuf>,
+    /// A loop double-clicked in the Loop Browser, to be added at the playhead.
+    pub loop_pick: Option<std::path::PathBuf>,
     /// Help > Check for Updates… was chosen.
     pub update_check: bool,
     /// Help > Check for Updates Automatically.
@@ -513,6 +516,7 @@ impl UiState {
             show_notes: false,
             browser: file_browser::BrowserView::default(),
             open_paths: Vec::new(),
+            loop_pick: None,
             update_check: false,
             update_auto: true,
             bottom: Bottom::Mixer,
@@ -803,6 +807,10 @@ impl App {
             // about unsaved changes. Open Recent takes the path from `recent_pick`.
             self.ui.recent_pick = Some(path.to_path_buf());
             self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
+            return;
+        }
+        if file_browser::open_other(&mut self.project, &mut self.ui, path, ctx) {
+            self.history.record(&self.project);
             return;
         }
         if midi_file::is_midi_path(path) {
@@ -1862,6 +1870,18 @@ impl eframe::App for App {
         side_panes::quick_help(&ctx, &mut self.ui);
         for path in std::mem::take(&mut self.ui.open_paths) {
             self.import(&path, &ctx);
+        }
+        if let Some(path) = self.ui.loop_pick.take() {
+            let bar = self
+                .project
+                .beats_to_bar(self.project.position_beats)
+                .floor() as f32
+                + 1.0;
+            let target = loops::Target { track: None, bar };
+            loops::add(&self.project, &mut self.ui, &path, target);
+        }
+        if loops::poll(&mut self.project, &mut self.ui, &ctx) {
+            self.history.record(&self.project);
         }
         self.record_audio(&ctx);
         self.run_bounce(&ctx);

@@ -3568,6 +3568,7 @@ dependencies = [
  "prowave-project",
  "prowave-rex",
  "prowave-sfz",
+ "prowave-stretch",
  "prowave-vamp",
  "rfd",
  "rhai",

@@ -88,6 +88,9 @@ pub fn seek(p: &mut Project, seconds: f64) {
     p.position_beats = p.tempo_map().beat_at(song).max(0.0);
 }
 
+/// The file name endings a movie is offered with.
+pub const EXTENSIONS: [&str; 8] = ["mov", "mp4", "m4v", "avi", "mkv", "webm", "mpg", "mpeg"];
+
 /// Makes `path` the movie of the project (there is one at most). Returns the message to show.
 pub fn open(p: &mut Project, path: &Path) -> String {
     let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());

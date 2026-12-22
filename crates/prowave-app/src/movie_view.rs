@@ -389,10 +389,7 @@ pub(crate) fn pane(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     if std::mem::take(&mut s.movie.pick) {
         let picked = rfd::FileDialog::new()
-            .add_filter(
-                tr("Movie"),
-                &["mov", "mp4", "m4v", "avi", "mkv", "webm", "mpg", "mpeg"],
-            )
+            .add_filter(tr("Movie"), &movie::EXTENSIONS)
             .pick_file();
         if let Some(path) = picked {
             s.status = Some(movie::open(p, &path));

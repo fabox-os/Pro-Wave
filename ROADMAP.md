@@ -725,6 +725,14 @@ test of all the features above on Windows and macOS.
   - Done (2026-10-31): ALAC and AAC decoding are enabled (with Ogg Vorbis, M4A/MP4 and ADPCM),
     so the audio inside Apple Loops should open. Tried only with test files, not with real
     Apple Loops.
+  - Done (2026-12-22): AIFF-based Apple Loops are read too (`basc` chunk; the texts of `cate` are
+    recognised by name). Dragging a file from the browser onto the Tracks area, or
+    double-clicking a loop, puts it on the bar, stretched to the project tempo and moved to the
+    project key (drums are not transposed). All Files also opens MIDI files, movies, patches and
+    projects. Pro Wave writes six loops of its own, which the Loop Browser shows until you choose
+    a folder. Not ticked: no real Apple Loop was available to check against; a software
+    instrument (green) Apple Loop is added as its audio, not as a MIDI region; a loop does not
+    follow later tempo or key changes; no preview by clicking in the browser.
 - [~] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie (2026-12-22: File > Movie, a movie that follows the playhead in the Video window and the Movie pane, with a filmstrip and the movie's timecode, through the `ffmpeg` and `ffprobe` programs. Not done: a track among the global tracks, the movie's sound, Detect Cuts, Export Audio to Movie)
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 

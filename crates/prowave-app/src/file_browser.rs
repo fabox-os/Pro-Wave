@@ -2,9 +2,10 @@
 //! a folder list; double-click a file to add it to the project.
 //!
 //! The Loop Browser shows the audio files of a folder of your choice, which it remembers. For
-//! Apple Loops (`.caf`) it also reads the tags (tempo, key, category) on a background thread,
-//! shows them under the file name and lets the search find them. It does not yet stretch a
-//! loop to the project's tempo and key.
+//! Apple Loops it also reads the tags (tempo, key, category) on a background thread, shows them
+//! under the file name and lets the search find them. A file dragged onto the Tracks area, or
+//! double-clicked in the Loop Browser, is matched to the project's tempo and key (`loops/`).
+//! Without a folder of your own the Loop Browser shows Pro Wave's loops.
 use crate::apple_loops::{self, LoopTags};
 use crate::i18n::tr;
 use std::collections::HashMap;
@@ -80,6 +81,8 @@ pub struct BrowserView {
     /// The Apple Loops tags read so far (`None`: the file has none), and the read still running.
     tags: HashMap<PathBuf, Option<LoopTags>>,
     scan: Option<TagScan>,
+    /// Loops being matched to the project.
+    pub jobs: Vec<crate::loops::Job>,
 }
 
 impl BrowserView {
@@ -100,7 +103,8 @@ fn loop_folder_file() -> Option<PathBuf> {
     crate::recent_files::config_dir().map(|d| d.join("loop-folder"))
 }
 
-/// Where a pane opens: the remembered loop folder, else the Music folder or the home folder.
+/// Where a pane opens: the Loop Browser in the remembered folder, else with Pro Wave's loops;
+/// All Files in the home folder.
 fn start_dir(tab: Tab) -> PathBuf {
     let saved = (tab == Tab::Loops)
         .then(loop_folder_file)
@@ -108,19 +112,60 @@ fn start_dir(tab: Tab) -> PathBuf {
         .and_then(|f| std::fs::read_to_string(f).ok())
         .map(|text| PathBuf::from(text.trim()))
         .filter(|d| d.is_dir());
-    saved.unwrap_or_else(|| {
-        let home = home().unwrap_or_else(|| PathBuf::from("."));
-        let music = home.join("Music");
-        if tab == Tab::Loops && music.is_dir() {
-            music
-        } else {
-            home
-        }
-    })
+    saved
+        .or_else(|| {
+            (tab == Tab::Loops)
+                .then(crate::loops::factory_folder)
+                .flatten()
+        })
+        .or_else(home)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// What a pane lists: loops are audio; All Files also has MIDI files, movies, patches and
+/// projects.
 fn wanted(tab: Tab, path: &Path) -> bool {
-    crate::import::is_audio_path(path) || tab == Tab::Files && crate::midi_file::is_midi_path(path)
+    crate::import::is_audio_path(path)
+        || tab == Tab::Files && (crate::midi_file::is_midi_path(path) || other_kind(path).is_some())
+}
+
+/// The files of All Files that are not imported as tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Other {
+    Movie,
+    Patch,
+    Project,
+}
+
+fn other_kind(path: &Path) -> Option<Other> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == prowave_project::PATCH_EXTENSION {
+        Some(Other::Patch)
+    } else if ext == prowave_project::EXTENSION {
+        Some(Other::Project)
+    } else {
+        // An .mp4 is listed as audio and imported as such; the other containers are movies.
+        (ext != "mp4" && crate::movie::EXTENSIONS.contains(&ext.as_str())).then_some(Other::Movie)
+    }
+}
+
+/// Opens a movie, patch or project file; `false` for any other, which is imported as usual.
+pub fn open_other(
+    p: &mut crate::model::Project,
+    s: &mut crate::UiState,
+    path: &Path,
+    ctx: &egui::Context,
+) -> bool {
+    match other_kind(path) {
+        Some(Other::Movie) => s.status = Some(crate::movie::open(p, path)),
+        Some(Other::Patch) => crate::library::load_patch_file(p, s, path, ctx),
+        Some(Other::Project) => {
+            s.recent_pick = Some(path.to_path_buf());
+            s.file_cmd = Some(crate::file_commands::FileCmd::OpenRecent);
+        }
+        None => return false,
+    }
+    true
 }
 
 /// The folders and the files `tab` can add, folders first, each sorted by name. Hidden entries
@@ -170,7 +215,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             .iter()
             .filter(|e| !e.folder && tab == Tab::Loops)
             .map(|e| e.path.clone())
-            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("caf")))
+            .filter(|p| apple_loops::may_be_loop(p))
             .collect::<Vec<_>>();
         v.scan = if loops.is_empty() {
             None
@@ -236,11 +281,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     });
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.small(dir.display().to_string());
+        // A long path must not widen the pane.
+        let path = dir.display().to_string();
+        ui.add(egui::Label::new(egui::RichText::new(path.as_str()).small()).truncate())
+            .on_hover_text(path);
     });
     ui.separator();
     let mut enter = None;
     let mut add = None;
+    let mut add_loop = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         for e in v.entries.iter().filter(|e| {
             let tags = v.tags.get(&e.path).and_then(Option::as_ref);
@@ -251,11 +300,19 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
             } else {
                 e.name.clone()
             };
-            let row = ui.selectable_label(false, text);
+            let mut row = ui.add(egui::Button::selectable(false, text).truncate());
+            if !e.folder {
+                row = crate::loops::drag_source(ui, &row, &e.path);
+            }
             if e.folder && row.clicked() {
                 enter = Some(e.path.clone());
             } else if !e.folder && row.double_clicked() {
-                add = Some(e.path.clone());
+                // In the Loop Browser a loop is matched to the project.
+                if tab == Tab::Loops {
+                    add_loop = Some(e.path.clone());
+                } else {
+                    add = Some(e.path.clone());
+                }
             }
             if let Some(line) = v
                 .tags
@@ -276,6 +333,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
         v.search.clear();
     }
     s.open_paths.extend(add);
+    s.loop_pick = add_loop.or(s.loop_pick.take());
 }
 
 #[cfg(test)]

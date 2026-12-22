@@ -4047,6 +4047,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     }
     s.tracks.tool = picked_tool;
 
+    // Drawn after the lanes, so the drop outline shows over the regions.
+    crate::loops::drop_zone(ui, p, s, lanes, &rows, scroll_y, beat_of);
+
     crate::global_tracks::show(
         ui,
         p,
