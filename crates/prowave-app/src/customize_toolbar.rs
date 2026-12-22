@@ -107,13 +107,13 @@ impl Toolbar {
 }
 
 fn file() -> Option<std::path::PathBuf> {
-    crate::recent_files::config_dir().map(|d| d.join("toolbar.txt"))
+    crate::settings_store::file("toolbar.txt")
 }
 
 /// The Toolbar as it was left.
 pub(crate) fn load() -> Toolbar {
     file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|f| crate::settings_store::read(&f, 64 << 10).ok())
         .map_or_else(Toolbar::default, |t| Toolbar::from_text(&t))
 }
 
@@ -123,11 +123,7 @@ fn save(bar: &Toolbar) {
         return;
     }
     let Some(f) = file() else { return };
-    let written = f
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| std::fs::write(&f, bar.to_text()));
-    if let Err(e) = written {
+    if let Err(e) = crate::settings_store::write(&f, &bar.to_text()) {
         tracing::warn!("cannot save the toolbar to {}: {e}", f.display());
     }
 }

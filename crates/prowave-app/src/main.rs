@@ -21,6 +21,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 extern crate prowave_wasm as rfd;
 
 mod aaf_export;
+mod aaf_mix;
 mod about;
 mod adm_export;
 mod alternatives;
@@ -46,7 +47,9 @@ mod automation_select;
 mod bench;
 mod bounce;
 mod bounce_dialog;
+mod bounce_encode;
 mod bounce_output;
+mod bounce_regions;
 mod bounce_tail;
 mod bounce_tracks;
 mod capstone_ui;
@@ -223,6 +226,7 @@ mod scripter;
 mod semaphore;
 mod send_menu;
 mod session_player;
+mod settings_store;
 mod share_song;
 mod shelf_kit;
 mod shelf_sort;
@@ -314,7 +318,7 @@ mod window_commands;
 
 use model::Project;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bottom {
     Mixer,
     PianoRoll,
@@ -429,10 +433,6 @@ pub struct UiState {
     pub show_undo_history: bool,
     /// File > Import > Audio File… picked this frame.
     pub import_audio_cmd: bool,
-    /// File > Bounce > Regions in Place… (and Record > Bounce In Place) picked this frame.
-    pub bounce_region_cmd: bool,
-    /// Edit > Bounce and Join picked this frame.
-    pub bounce_join_cmd: bool,
     /// The Bounce window left a request this frame; run by `App` (which owns the engine).
     pub bounce_cmd: bool,
     /// A bounce is running (greys the Bounce entry).
@@ -619,8 +619,6 @@ impl UiState {
             import_cmd: None,
             show_undo_history: false,
             import_audio_cmd: false,
-            bounce_region_cmd: false,
-            bounce_join_cmd: false,
             bounce_cmd: false,
             bouncing: false,
             open_band_cmd: false,
@@ -718,7 +716,6 @@ struct App {
     /// File > Bounce in progress.
     bounce: Option<bounce::Bounce>,
     /// The regions a region bounce will replace when it ends: (track, regions).
-    region_bounce: Option<(usize, Vec<usize>)>,
     /// The `.prowave` file the project was opened from or last saved to.
     path: Option<std::path::PathBuf>,
     /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
@@ -765,11 +762,7 @@ impl App {
         if prefs == self.ui.audio_prefs {
             return;
         }
-        if self.bounce.is_some()
-            || self.region_bounce.is_some()
-            || self.ui.rec.active()
-            || self.ui.audio_rec.active()
-        {
+        if self.bounce.is_some() || self.ui.rec.active() || self.ui.audio_rec.active() {
             self.ui.status = Some(
                 i18n::tr("Stop the recording or the bounce before changing the audio output.")
                     .to_string(),
@@ -1038,7 +1031,7 @@ impl App {
             request.path,
             request.settings,
         ) {
-            Ok(running) => self.begun_bounce(running, None),
+            Ok(running) => self.begun_bounce(running),
             Err(e) => self.ui.status = Some(e),
         }
     }
@@ -1046,10 +1039,9 @@ impl App {
     /// Keeps a bounce that has just started. A real-time bounce sends its seek and Play in this
     /// same frame, so the engine starts capturing exactly when playback starts (no silent lead-in
     /// in the file). An offline bounce has nothing to send: it works on a copy of the project.
-    fn begun_bounce(&mut self, running: bounce::Bounce, placed: Option<(usize, Vec<usize>)>) {
+    fn begun_bounce(&mut self, running: bounce::Bounce) {
         let realtime = running.is_realtime();
         self.bounce = Some(running);
-        self.region_bounce = placed;
         if realtime {
             low_latency::apply(&mut self.project, self.ui.low_latency, true);
             if let Some(sync) = self.sync.as_mut() {
@@ -1096,117 +1088,6 @@ impl App {
         }
     }
 
-    /// File > Bounce > Regions in Place… and Record > Bounce In Place: plays the selected MIDI
-    /// region's track alone over the region's span, then replaces the region with the audio.
-    fn bounce_region_in_place(&mut self) {
-        let Some((track, region)) = self.ui.tracks.selected else {
-            return;
-        };
-        self.start_region_bounce(track, vec![region]);
-    }
-
-    /// Edit > Bounce and Join: bounces the selected regions of one track into one audio region,
-    /// covering the span from the earliest to the latest (the gaps included).
-    fn bounce_and_join(&mut self) {
-        let Some((track, first)) = self.ui.tracks.selected else {
-            return;
-        };
-        let mut regions: Vec<usize> = std::iter::once(first)
-            .chain(
-                self.ui
-                    .tracks
-                    .extra
-                    .iter()
-                    .filter(|(t, _)| *t == track)
-                    .map(|(_, r)| *r),
-            )
-            .collect();
-        regions.sort_unstable();
-        regions.dedup();
-        self.start_region_bounce(track, regions);
-    }
-
-    /// Bounces `regions` of `track` over their span and remembers to put the audio there.
-    fn start_region_bounce(&mut self, track: usize, regions: Vec<usize>) {
-        if self.bounce.is_some() {
-            return;
-        }
-        let Some((start, end, name)) = join_span(&self.project, track, &regions) else {
-            return;
-        };
-        let dir = project_io::bounces_dir();
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.ui.status = Some(format!("{}: {e}", dir.display()));
-            return;
-        }
-        let path = bounce::free_path(&dir, &format!("{} {start:.3}", file_name(&name)));
-        let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        match bounce::Bounce::start_regions(
-            engine,
-            &mut self.project,
-            track,
-            &regions,
-            start,
-            end,
-            path,
-        ) {
-            Ok(running) => self.begun_bounce(running, Some((track, regions))),
-            Err(e) => self.ui.status = Some(e),
-        }
-    }
-
-    /// Puts a finished region bounce where the MIDI regions were: they become one audio region.
-    fn place_bounce(
-        &mut self,
-        track: usize,
-        regions: Vec<usize>,
-        path: &std::path::Path,
-        ctx: &egui::Context,
-    ) {
-        let Ok(file) = prowave_engine::AudioFile::open(path) else {
-            self.ui.status = Some(format!("{}: cannot open the bounced audio", path.display()));
-            return;
-        };
-        let audio = crate::import::audio_region(file, ctx);
-        let Some((start_beat, end_beat, name)) = join_span(&self.project, track, &regions) else {
-            return;
-        };
-        let start_bar = self.project.beats_to_bar(start_beat) + 1.0;
-        let len_bars =
-            (self.project.beats_to_bar(end_beat) - self.project.beats_to_bar(start_beat)).max(1e-9);
-        let Some(t) = self.project.tracks.get_mut(track) else {
-            return;
-        };
-        let mut removed: Vec<usize> = regions
-            .into_iter()
-            .filter(|r| *r < t.regions.len())
-            .collect();
-        removed.sort_unstable();
-        removed.dedup();
-        for r in removed.into_iter().rev() {
-            t.regions.remove(r);
-        }
-        t.regions.push(crate::model::Region {
-            name: name.clone(),
-            start_bar: start_bar as f32,
-            len_bars: len_bars as f32,
-            notes: Vec::new(),
-            controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: Some(audio),
-            params: crate::model::RegionParams::default(),
-        });
-        t.regions
-            .sort_by(|a, b| a.start_bar.total_cmp(&b.start_bar));
-        // The engine streams the new audio: rebuild its song.
-        self.project.song_rev += 1;
-        self.history.record(&self.project);
-        self.ui.status = Some(i18n::trf("Bounced {} in place", &[&name]));
-    }
-
     /// Runs a bounce once a frame: gathers the engine's frames and stops at the end beat (or
     /// when the transport stops, which cancels it).
     fn run_bounce(&mut self, ctx: &egui::Context) {
@@ -1232,123 +1113,14 @@ impl App {
         self.ui.bouncing = false;
         let engine = self.sync.as_mut().map(|s| &mut s.engine);
         let result = running.finish(engine, &mut self.project, reached_end);
-        let placed = self.region_bounce.take();
         match result {
             Ok(Some(done)) => {
                 self.ui.status = Some(i18n::trf("Bounced to {}", &[&done.path.display()]));
-                if let Some((track, regions)) = placed {
-                    if done.placeable {
-                        self.place_bounce(track, regions, &done.path, ctx);
-                    } else {
-                        // The file is kept, but the regions are not what it was bounced from.
-                        self.ui.status = Some(i18n::trf(
-                            "Bounced {} but the region changed during the bounce, so it was not replaced",
-                            &[&done.path.display()],
-                        ));
-                    }
-                }
             }
             Ok(None) => self.ui.status = Some(i18n::tr("Bounce cancelled").to_string()),
             Err(e) => self.ui.status = Some(e),
         }
     }
-}
-
-/// A region name made safe for a file name (the bounce's media).
-fn file_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(48)
-        .collect();
-    let cleaned = cleaned.trim();
-    if cleaned.is_empty() {
-        "Bounce".to_string()
-    } else {
-        cleaned.to_string()
-    }
-}
-
-#[cfg(test)]
-mod file_name_tests {
-    use super::*;
-
-    #[test]
-    fn bounce_file_names_are_safe() {
-        assert_eq!(file_name("Drums: verse"), "Drums_ verse");
-        assert_eq!(file_name("Kick & Snare"), "Kick _ Snare");
-        assert_eq!(file_name("   "), "Bounce");
-        assert_eq!(file_name(&"x".repeat(100)).chars().count(), 48);
-    }
-
-    #[test]
-    fn joining_regions_covers_them_all() {
-        use crate::model::{Note, Region, RegionParams, TrackKind};
-        let mut project = Project::empty();
-        project.tracks[0].kind = TrackKind::Instrument;
-        for (bar, len, name) in [(1.0, 2.0, "One"), (4.0, 2.0, "Two")] {
-            project.tracks[0].regions.push(Region {
-                name: name.to_string(),
-                start_bar: bar,
-                len_bars: len,
-                notes: vec![Note {
-                    start: 0.0,
-                    len: 1.0,
-                    pitch: 60,
-                    vel: 100,
-                    art: 0,
-                    chan: 0,
-                }],
-                controls: Vec::new(),
-                folder: None,
-                generated: None,
-                aria: None,
-                auto: Default::default(),
-                audio: None,
-                params: RegionParams::default(),
-            });
-        }
-        let (start, end, name) = join_span(&project, 0, &[0, 1]).unwrap_or_else(|| panic!("span"));
-        assert_eq!((start, end, name.as_str()), (0.0, 20.0, "One"));
-
-        // A region without notes is not bounced, so the span shrinks to the other one.
-        project.tracks[0].regions[1].notes.clear();
-        let (start, end, _) = join_span(&project, 0, &[0, 1]).unwrap_or_else(|| panic!("span"));
-        assert_eq!((start, end), (0.0, 8.0));
-        assert!(join_span(&project, 0, &[1]).is_none());
-    }
-}
-
-/// The span a region bounce covers: the earliest and latest of `regions` on `track`, in beats,
-/// and the name the audio region takes (the earliest region's). Only MIDI regions with notes
-/// count; `None` when there is nothing to bounce.
-fn join_span(p: &Project, track: usize, regions: &[usize]) -> Option<(f64, f64, String)> {
-    let t = p.tracks.get(track)?;
-    let mut spans: Vec<(f64, f64, String)> = regions
-        .iter()
-        .filter_map(|r| t.regions.get(*r))
-        .filter(|r| r.audio.is_none() && !r.notes.is_empty())
-        .map(|r| {
-            (
-                p.region_start_beats(r),
-                p.region_end_beats(r),
-                r.name.clone(),
-            )
-        })
-        .collect();
-    if spans.is_empty() {
-        return None;
-    }
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let start = spans[0].0;
-    let end = spans.iter().map(|s| s.1).fold(start, f64::max);
-    (end > start).then(|| (start, end, spans[0].2.clone()))
 }
 
 impl App {
@@ -1828,6 +1600,8 @@ impl eframe::App for App {
         automation::show(&ctx, p, s);
         menu_features::show_all(&ctx, p, s);
         keys::show(&ctx, s);
+        keys::naming::show(&ctx, p, s);
+        keys::step_input::show(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);
@@ -1934,12 +1708,6 @@ impl eframe::App for App {
         let matched = !self.ui.browser.follow.busy();
         if matched && std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
-        }
-        if matched && std::mem::take(&mut self.ui.bounce_region_cmd) {
-            self.bounce_region_in_place();
-        }
-        if matched && std::mem::take(&mut self.ui.bounce_join_cmd) {
-            self.bounce_and_join();
         }
         if std::mem::take(&mut self.ui.open_band_cmd) {
             self.import_band(&ctx);
@@ -2593,7 +2361,6 @@ fn main() -> eframe::Result {
                 },
                 sync,
                 bounce: None,
-                region_bounce: None,
                 path: None,
                 native_menu: None,
                 bench: bench_out.clone().map(bench::Probe::new),

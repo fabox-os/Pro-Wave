@@ -13,5 +13,6 @@ pub fn pressed_in(ui: &Ui, area: egui::Rect) -> bool {
 pub fn tracks(ui: &Ui, s: &mut UiState) {
     if pressed_in(ui, ui.max_rect()) {
         s.piano.key_focus = false;
+        s.key_commands.memory.focus = None;
     }
 }

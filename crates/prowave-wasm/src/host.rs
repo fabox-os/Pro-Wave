@@ -42,6 +42,12 @@ extern "C" {
     /// The stored files' names, one per line.
     #[wasm_bindgen(js_name = storageList, catch)]
     pub async fn storage_list() -> Result<JsValue, JsValue>;
+    /// A setting from the page's local storage.
+    #[wasm_bindgen(js_name = settingRead)]
+    pub fn setting_read(key: &str) -> Option<String>;
+    /// Keeps a setting in the page's local storage.
+    #[wasm_bindgen(js_name = settingWrite, catch)]
+    pub fn setting_write(key: &str, value: &str) -> Result<(), JsValue>;
     /// Hands the user a file to keep.
     #[wasm_bindgen(js_name = downloadFile)]
     pub fn download_file(name: &str, bytes: &[u8]);

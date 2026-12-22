@@ -93,10 +93,9 @@ pub(crate) fn start() {
                     crate::theme::apply(&cc.egui_ctx);
                     cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
                     host::audio_start(state::LEN as u32);
-                    Ok(
-                        Box::new(crate::web_app::app(crate::model::Project::empty()))
-                            as Box<dyn eframe::App>,
-                    )
+                    let mut app = crate::web_app::app(crate::model::Project::empty());
+                    crate::web_app::restore(&mut app);
+                    Ok(Box::new(app) as Box<dyn eframe::App>)
                 }),
             )
             .await;

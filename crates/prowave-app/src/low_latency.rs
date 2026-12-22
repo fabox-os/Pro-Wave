@@ -53,7 +53,7 @@ impl LowLatency {
     /// The saved setting, or the default.
     pub fn load() -> Self {
         file()
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|f| crate::settings_store::read(&f, 1024).ok())
             .map_or_else(Self::default, |text| Self::parse(&text))
     }
 
@@ -63,18 +63,14 @@ impl LowLatency {
             return;
         }
         let Some(file) = file() else { return };
-        let result = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&file, self.to_text()));
-        if let Err(e) = result {
+        if let Err(e) = crate::settings_store::write(&file, &self.to_text()) {
             tracing::warn!("could not save the low latency setting: {e}");
         }
     }
 }
 
 fn file() -> Option<PathBuf> {
-    Some(crate::recent_files::config_dir()?.join("low_latency.txt"))
+    crate::settings_store::file("low_latency.txt")
 }
 
 /// What the mode changes: which tracks are live, and which plug-ins are bypassed.

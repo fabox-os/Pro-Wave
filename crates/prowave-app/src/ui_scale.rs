@@ -78,13 +78,13 @@ pub fn step(size: f32, dir: i32) -> f32 {
 }
 
 fn file() -> Option<PathBuf> {
-    Some(crate::recent_files::config_dir()?.join("ui-scale.txt"))
+    crate::settings_store::file("ui-scale.txt")
 }
 
 /// The interface size saved by [`save`], or 100 %.
 pub fn load() -> f32 {
     file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|f| crate::settings_store::read(&f, 64).ok())
         .and_then(|t| t.trim().parse::<f32>().ok())
         .filter(|s| s.is_finite())
         .map_or(1.0, |s| s.clamp(MIN, MAX))
@@ -96,11 +96,7 @@ pub fn save(size: f32) {
         return;
     }
     let Some(f) = file() else { return };
-    let written = f
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|_| std::fs::write(&f, format!("{size:.2}\n")));
-    if let Err(e) = written {
+    if let Err(e) = crate::settings_store::write(&f, &format!("{size:.2}\n")) {
         tracing::warn!("cannot save the interface size to {}: {e}", f.display());
     }
 }

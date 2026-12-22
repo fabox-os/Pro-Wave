@@ -2,11 +2,21 @@
 //! entries and the transport, track, region, tool and editor commands, the keys that run them,
 //! presets, and the window that changes them. A key and its menu entry do the same thing, and
 //! the menus print the key in use.
-mod actions;
-mod command;
+pub(crate) mod actions;
+mod cmds;
+#[cfg(test)]
+pub(crate) use cmds::{memory, screensets};
+pub(crate) use cmds::{naming, step_input};
+#[cfg(test)]
+mod behaves;
+pub(crate) mod command;
 mod defaults;
 mod dispatch;
+#[cfg(test)]
+mod does;
+pub(crate) mod focus;
 mod keymap;
+mod layouts;
 mod window;
 
 #[cfg(test)]

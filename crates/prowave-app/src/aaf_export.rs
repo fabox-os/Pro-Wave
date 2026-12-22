@@ -1,7 +1,9 @@
 //! File > Export > Project as AAF File…: the audio tracks as clips on a timeline, with the audio
 //! inside the file, for another program to open as a session (Logic exports audio tracks only,
 //! too). Each region becomes a clip with what the region itself does to its sound (gain, fades,
-//! loops) printed into it; volume, pan, sends and plug-ins are left to the other program.
+//! loops) printed into it. Volume and pan go into the file as settings of its tracks; sends and
+//! plug-ins are left to the other program.
+use crate::aaf_mix::{track_mix, Side};
 use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
 use crate::export_tracks;
@@ -37,6 +39,8 @@ impl State {
 pub(crate) struct Options {
     rate: u32,
     resolution: Resolution,
+    /// State the tracks' volume and pan in the file.
+    mix: bool,
 }
 
 impl Default for Options {
@@ -44,6 +48,7 @@ impl Default for Options {
         Self {
             rate: 48_000,
             resolution: Resolution::Int24,
+            mix: true,
         }
     }
 }
@@ -105,10 +110,16 @@ fn clips(p: &Project, rate: u32) -> Vec<Clip> {
 }
 
 /// A project that plays `region` of `track` and nothing else does anything to its sound.
-fn alone(p: &Project, track: usize, region: &Region) -> Project {
+/// With `mix` in the file, the region's own volume and pan automation is left out too.
+fn alone(p: &Project, track: usize, region: &Region, mix: bool) -> Project {
     let mut copy = p.clone();
     let mut t = p.tracks[track].clone();
     t.regions = vec![region.clone()];
+    if mix {
+        t.regions
+            .iter_mut()
+            .for_each(|r| r.auto = Default::default());
+    }
     t.inserts.clear();
     t.sends.clear();
     t.auto = Default::default();
@@ -164,13 +175,25 @@ fn export(
             .iter()
             .map(|side| writer.add_track(&format!("{name}{side}")).map_err(fail))
             .collect::<Result<Vec<_>, _>>()?;
+        if options.mix {
+            let total = clips.iter().map(|c| c.end).max().unwrap_or(0);
+            let sides: &[Side] = if ids.len() == 2 {
+                &[Side::Left, Side::Right]
+            } else {
+                &[Side::Mono]
+            };
+            for (&id, &side) in ids.iter().zip(sides) {
+                let mix = track_mix(p, clip.track, side, options.rate, total);
+                writer.set_mix(id, mix).map_err(fail)?;
+            }
+        }
         rows.push((clip.track, clip.lane, ids));
     }
 
     let mut before = 0;
     for clip in &clips {
         let region = &p.tracks[clip.track].regions[clip.region];
-        let copy = alone(p, clip.track, region);
+        let copy = alone(p, clip.track, region, options.mix);
         let (start, end) = (
             p.region_start_beats(region),
             p.region_loop_end_beats(region),
@@ -270,10 +293,11 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             ui.radio_value(&mut o.resolution, Resolution::Int16, tr("16-bit"));
             ui.radio_value(&mut o.resolution, Resolution::Int24, tr("24-bit"));
         });
+        ui.checkbox(&mut o.mix, tr("Include volume and pan"));
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(tr(
-                "Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; volume, pan and plug-ins are not included. A stereo track becomes two mono tracks, .L and .R.",
+                "Audio tracks only. Each region becomes a clip with its own gain, fades and loops printed into it; plug-ins and sends are not included. A stereo track becomes two mono tracks, .L and .R.",
             ))
             .weak(),
         );

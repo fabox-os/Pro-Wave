@@ -2,11 +2,11 @@
 //! file they are kept in (`<config folder>/key-commands.json`, presets in `key-presets/`).
 use super::command::{commands, find, Command};
 use super::defaults;
+use super::layouts;
 use egui::{Key, KeyboardShortcut, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// A key commands file larger than this is not read.
@@ -29,15 +29,22 @@ pub struct Keymap {
     pub changes: BTreeMap<String, Vec<String>>,
 }
 
-/// The command and Control modifiers as they are pressed: Control is Command outside macOS.
+/// The modifiers of a shortcut in one form: a Mac's Command key is `command`.
 pub fn normal(m: Modifiers) -> Modifiers {
-    let command = m.command || m.mac_cmd;
     Modifiers {
         alt: m.alt,
-        ctrl: m.ctrl && !command,
+        ctrl: m.ctrl,
         shift: m.shift,
         mac_cmd: false,
-        command,
+        command: m.command || m.mac_cmd,
+    }
+}
+
+/// The modifiers of a key press. Outside macOS the Control key also says Command, and is that.
+pub fn pressed(m: Modifiers) -> Modifiers {
+    Modifiers {
+        ctrl: m.ctrl && (m.mac_cmd || !m.command),
+        ..normal(m)
     }
 }
 
@@ -79,7 +86,7 @@ pub fn from_text(text: &str) -> Option<KeyboardShortcut> {
 /// Whether pressing `key` with `modifiers` is `s`. Every modifier must match, except Shift on
 /// the characters some keyboards only type with it.
 pub fn matches(s: &KeyboardShortcut, key: Key, modifiers: Modifiers) -> bool {
-    let (want, got) = (normal(s.modifiers), normal(modifiers));
+    let (want, got) = (normal(s.modifiers), pressed(modifiers));
     let shifted_character = matches!(
         key,
         Key::Plus | Key::Questionmark | Key::Colon | Key::Pipe | Key::Exclamationmark
@@ -207,38 +214,34 @@ impl Keymap {
                 }
                 Some(map)
             }
+            layouts::AZERTY => {
+                layouts::azerty(&mut map);
+                Some(map)
+            }
+            layouts::QWERTZ => {
+                layouts::qwertz(&mut map);
+                Some(map)
+            }
             _ => None,
         }
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("file too large".into());
-        }
-        let mut map: Keymap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let text = crate::settings_store::read(path, MAX_BYTES).map_err(|e| e.to_string())?;
+        let mut map: Keymap = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         map.sanitize();
         Ok(map)
     }
 
     pub fn write(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        crate::settings_store::write(path, &json).map_err(|e| e.to_string())
     }
 }
 
 /// Where the settings and presets go, if there is a config folder.
 pub fn default_dir() -> Option<PathBuf> {
-    crate::recent_files::config_dir()
+    crate::settings_store::dir()
 }
 
 pub fn settings_file(dir: &Path) -> PathBuf {
@@ -285,6 +288,7 @@ pub fn load_saved() {
     if let Some(dir) = default_dir() {
         match Keymap::read(&settings_file(&dir)) {
             Ok(map) => set_current(map),
+            // No file yet is not a fault.
             Err(e) if settings_file(&dir).exists() => {
                 tracing::warn!(error = %e, "key commands not read");
             }
@@ -312,7 +316,12 @@ mod tests {
 
     #[test]
     fn the_default_and_built_in_presets_have_no_conflicts() {
-        for name in [DEFAULT_PRESET, NO_SINGLE_KEYS] {
+        for name in [
+            DEFAULT_PRESET,
+            NO_SINGLE_KEYS,
+            layouts::AZERTY,
+            layouts::QWERTZ,
+        ] {
             let map = Keymap::builtin(name).expect(name);
             let conflicts: Vec<String> = map
                 .conflicts()

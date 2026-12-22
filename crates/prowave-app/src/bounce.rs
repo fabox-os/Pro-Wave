@@ -1,5 +1,5 @@
-//! File > Bounce > Project or Section…, Export > Track as Audio File…, Bounce In Place (Regions in
-//! Place…) and Bounce and Join: writes what the engine plays into a WAV file.
+//! File > Bounce > Project or Section… and Export > Track as Audio File…: writes what the engine
+//! plays into an audio file. Its offline renders also make the files of the bounces in place.
 //!
 //! By default a bounce is **offline**, like Logic's Offline bounce: a copy of the project is played
 //! through an engine that has no sound card (`prowave_engine::Engine::offline`), as fast as the
@@ -11,10 +11,9 @@
 //! playing speed and hands its finished master frames over (`Command::SetCapture`) to a collector
 //! thread, which writes them. It is the only path that needs the sound card.
 //!
-//! A bounce of a track or a region is only worth placing if that track or region is still the one
-//! that was bounced when it ends. The bounce keeps a copy of what it read, and checks it against
-//! the project at the end: a region or track that was edited, moved, deleted or reordered meanwhile
-//! is not replaced (or exported) with audio it does not match.
+//! A bounce of one track keeps a copy of what it read and checks it against the project at the
+//! end: a track that was edited, moved, deleted or reordered meanwhile is not exported under a
+//! name that no longer matches it.
 
 use prowave_engine::Engine;
 use std::path::{Path, PathBuf};
@@ -93,12 +92,6 @@ pub enum Target {
         name: String,
         regions: Vec<RegionContent>,
     },
-    /// Some regions of one track, each with its index and what it held.
-    Regions {
-        track: usize,
-        track_name: String,
-        regions: Vec<(usize, RegionContent)>,
-    },
 }
 
 impl Target {
@@ -108,24 +101,6 @@ impl Target {
             index,
             name: t.name.clone(),
             regions: t.regions.iter().map(RegionContent::of).collect(),
-        })
-    }
-
-    fn regions(project: &Project, track: usize, regions: &[usize]) -> Result<Self, String> {
-        let t = project.tracks.get(track).ok_or("no such track")?;
-        let held = regions
-            .iter()
-            .map(|&r| {
-                t.regions
-                    .get(r)
-                    .map(|reg| (r, RegionContent::of(reg)))
-                    .ok_or("no such region")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self::Regions {
-            track,
-            track_name: t.name.clone(),
-            regions: held,
         })
     }
 
@@ -141,16 +116,6 @@ impl Target {
                 t.name == *name
                     && t.regions.len() == regions.len()
                     && t.regions.iter().zip(regions).all(|(r, c)| c.matches(r))
-            }),
-            Self::Regions {
-                track,
-                track_name,
-                regions,
-            } => project.tracks.get(*track).is_some_and(|t| {
-                t.name == *track_name
-                    && regions
-                        .iter()
-                        .all(|(i, content)| t.regions.get(*i).is_some_and(|r| content.matches(r)))
             }),
         }
     }
@@ -179,11 +144,9 @@ impl Settings {
     }
 }
 
-/// A finished bounce: the file, and whether its region can take its place (`placeable` is
-/// false when the region changed during the bounce; the file is kept either way).
+/// A finished bounce: the file.
 pub struct Finished {
     pub path: PathBuf,
-    pub placeable: bool,
 }
 
 /// A bounce in progress: offline (the default) or real-time (`PROWAVE_BOUNCE_REALTIME=1`).
@@ -267,29 +230,6 @@ impl Bounce {
         )
     }
 
-    /// Bounces `regions` of `track` over their span, soloing the track. The regions are only
-    /// replaced when they are still the ones bounced (see [`Finished::placeable`]).
-    pub fn start_regions(
-        engine: Option<&mut Engine>,
-        project: &mut Project,
-        track: usize,
-        regions: &[usize],
-        start_beat: f64,
-        end_beat: f64,
-        path: PathBuf,
-    ) -> Result<Self, String> {
-        let target = Target::regions(project, track, regions)?;
-        Self::begin(
-            engine,
-            project,
-            (start_beat, end_beat),
-            path.clone(),
-            target,
-            Some(track),
-            Settings::plain(&path),
-        )
-    }
-
     /// An offline bounce of the whole mix of `project` (a copy prepared for it, e.g. with one
     /// track soloed), whatever `PROWAVE_BOUNCE_REALTIME` says: for renders to several files.
     pub(crate) fn start_offline(
@@ -299,9 +239,11 @@ impl Bounce {
         end_beat: f64,
         path: PathBuf,
         output: Output,
+        tail: bool,
     ) -> Result<Self, String> {
         let settings = Settings {
             output,
+            tail,
             ..Settings::plain(&path)
         };
         Offline::begin(
@@ -423,7 +365,6 @@ pub struct Offline {
     path: PathBuf,
     sample_rate: u32,
     output: Output,
-    placeable: bool,
     stage: Stage,
 }
 
@@ -473,7 +414,6 @@ impl Offline {
             path,
             sample_rate,
             output: settings.output,
-            placeable: false,
             stage: Stage::Rendering(thread),
         })
     }
@@ -486,8 +426,7 @@ impl Offline {
             Stage::Rendering(thread) if !thread.is_finished() => Stage::Rendering(thread),
             Stage::Rendering(thread) => match thread.join() {
                 Ok(Ok(Some(samples))) => {
-                    self.placeable = self.target.still_there(project);
-                    if matches!(self.target, Target::Track { .. }) && !self.placeable {
+                    if !self.target.still_there(project) {
                         Stage::Done(Err(
                             "the track changed during the bounce, so no file was written; bounce again"
                                 .to_string(),
@@ -514,7 +453,6 @@ impl Offline {
                 Ok(Ok(())) => Ok(Some(Finished {
                     // Of a split pair, the left file.
                     path: self.output.paths(&self.path).swap_remove(0),
-                    placeable: self.placeable,
                 })),
                 Ok(Err(e)) => Err(format!("{}: {e}", self.path.display())),
                 Err(_) => Err("the bounce stopped unexpectedly".to_string()),
@@ -1002,7 +940,7 @@ mod tests {
     #[test]
     fn a_region_that_was_not_changed_is_still_there() {
         let project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
-        let target = Target::regions(&project, 0, &[0]).unwrap();
+        let target = Target::track(&project, 0).unwrap();
         assert!(target.still_there(&project));
     }
 
@@ -1012,7 +950,7 @@ mod tests {
             region("Lead", 1.0, vec![note(60)]),
             region("Bass", 3.0, vec![note(36)]),
         ]);
-        let target = Target::regions(&project, 0, &[0]).unwrap();
+        let target = Target::track(&project, 0).unwrap();
 
         // An edited note.
         project.tracks[0].regions[0].notes[0].pitch = 61;
@@ -1037,7 +975,7 @@ mod tests {
     fn a_track_renamed_or_reordered_is_not_still_there() {
         let mut project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
         project.add_track(TrackKind::Instrument);
-        let target = Target::regions(&project, 0, &[0]).unwrap();
+        let target = Target::track(&project, 0).unwrap();
         project.tracks.swap(0, 1);
         assert!(!target.still_there(&project), "the track moved");
         project.tracks.swap(0, 1);
@@ -1193,7 +1131,6 @@ mod tests {
             .expect("it finishes")
             .expect("it was not cancelled");
         assert_eq!(done.path, path);
-        assert!(done.placeable, "the whole project is what was bounced");
         let frames = frames_between(&p, 0.0, 2.0, OFFLINE_RATE);
         let len = std::fs::metadata(&path).expect("the file exists").len();
         assert_eq!(

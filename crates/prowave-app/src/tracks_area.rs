@@ -41,7 +41,7 @@ const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
 const REC_ON: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x30);
 const MON_ON: Color32 = Color32::from_rgb(0xe8, 0x8a, 0x2c);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Snap {
     Smart,
     Bar,
@@ -69,7 +69,7 @@ impl Snap {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DragMode {
     Overlap,
     NoOverlap,
@@ -79,14 +79,14 @@ pub enum DragMode {
 }
 
 impl DragMode {
-    const ALL: [DragMode; 5] = [
+    pub(crate) const ALL: [DragMode; 5] = [
         DragMode::Overlap,
         DragMode::NoOverlap,
         DragMode::XFade,
         DragMode::ShuffleR,
         DragMode::ShuffleL,
     ];
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             DragMode::Overlap => tr("Overlap"),
             DragMode::NoOverlap => tr("No Overlap"),
@@ -1148,17 +1148,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
             crate::region_edit::quantize_selected(p, v);
             ui.close();
         }
-        // Bounce in Place renders a MIDI region, as under the Record menu.
-        let bounce = !s.bouncing
-            && v.selected.is_some_and(|(t, r)| {
-                let region = p.tracks.get(t).and_then(|t| t.regions.get(r));
-                region.is_some_and(|r| r.audio.is_none() && !r.notes.is_empty())
-            });
+        // Opens the window File > Bounce > Regions in Place… does.
+        let bounce = !s.bouncing && !crate::bounce_regions::targets(p, v).is_empty();
         if ui
             .add_enabled(bounce, egui::Button::new(tr("Bounce in Place…")))
             .clicked()
         {
-            s.bounce_region_cmd = true;
+            s.file_menu.in_regions.asked = true;
             ui.close();
         }
         let convert = egui::Button::new(tr("Convert to New Sampler Track…"));

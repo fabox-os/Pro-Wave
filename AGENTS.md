@@ -44,6 +44,8 @@ cargo xtask check # runs:
 # - cargo deny check advisories bans licenses sources
 # - cargo test -p prowave-dsp --test preset_compat -- --nocapture (compare vs Logic presets)
 # - wasm-check: the engine and the app build for wasm32 (`cargo xtask web` makes the browser build)
+# - line budget (a test of xtask): a source file stays under 550 lines, tests apart. Older files are
+#   listed in xtask/line-budget.txt: they may shrink (`cargo xtask lines --update`), never grow
 ```
 
 ### Coding Standards for Agents

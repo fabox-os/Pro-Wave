@@ -1,17 +1,19 @@
 //! Help > Web Remote…: the transport and mixer in the browser of a phone or tablet on the
 //! local network. Off until the user turns it on in its window, and off again at the next
-//! start. The server and its safeguards are `prowave-remote`; here its requests are carried
-//! out and the project's state is sent to the paired devices.
+//! start. The server and its safeguards are `prowave-remote`; here it is started and stopped and
+//! fed; `state` says what a device is sent and may change.
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::mixer::Meters;
 use crate::model::Project;
-use crate::semaphore;
-use prowave_remote::{lan_address, Request, Server};
-use serde_json::{json, Value};
+use prowave_remote::{lan_address, Server};
+use serde_json::json;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
+
+mod state;
+use state::{meters_message, perform, state_message};
 
 const LABELS: &[&str] = &["Web Remote…"];
 
@@ -26,8 +28,6 @@ pub(crate) const FEATURE: Feature = Feature {
 const PORT: u16 = 47_800;
 /// The most often the state and meters are sent, in seconds.
 const PUSH_EVERY: f64 = 0.05;
-/// The most tracks shown on a device.
-const MAX_TRACKS: usize = 256;
 
 #[derive(Default)]
 pub struct Remote {
@@ -59,7 +59,7 @@ fn strings() -> String {
         "play": tr("Play"),
         "forward": tr("Forward"),
         "cycle": tr("Cycle"),
-        "master": tr("Master"),
+        "master": tr("Stereo Out"),
         "wrong_code": tr("That is not the code shown on the computer."),
         "locked": tr("Too many wrong codes. Wait, then use the new code."),
         "full": tr("Too many devices are connected."),
@@ -68,50 +68,13 @@ fn strings() -> String {
         "solo": tr("Solo"),
         "pan": tr("Pan"),
         "volume": tr("Volume"),
+        "record": tr("Record"),
+        "record_enable": tr("Record Enable"),
+        "sends": tr("Sends"),
+        "bus": tr("Bus {}"),
+        "pre": tr("Pre Fader"),
     })
     .to_string()
-}
-
-/// What a device shows of the project.
-fn state_message(p: &Project) -> Value {
-    let (bar, beat, _) = p.bar_beat_tick();
-    let mut tracks = semaphore::tracks_json(p);
-    if let Value::Array(tracks) = &mut tracks {
-        tracks.truncate(MAX_TRACKS);
-    }
-    json!({
-        "type": "state",
-        "name": p.name,
-        "tempo": p.tempo_at(p.position_beats),
-        "playing": p.playing,
-        "cycle": p.cycle,
-        "position": {"bar": bar, "beat": beat},
-        "tracks": tracks,
-    })
-}
-
-fn meters_message(m: &Meters) -> Value {
-    // Rounded so that silence and a held level are not sent again and again.
-    let pair =
-        |(l, r): (f32, f32)| json!([(l * 500.0).round() / 500.0, (r * 500.0).round() / 500.0]);
-    json!({
-        "type": "meters",
-        "master": pair(m.master),
-        "tracks": m.tracks.iter().take(MAX_TRACKS).map(|&t| pair(t)).collect::<Vec<_>>(),
-    })
-}
-
-/// Carries out a device's request. The parameters come from the network: they are checked.
-fn perform(request: &Request, p: &mut Project) -> Result<Value, String> {
-    match request.method {
-        "state.get" => Ok(state_message(p)),
-        "transport.cycle" => {
-            let on = request.params.get("on").and_then(Value::as_bool);
-            p.cycle = on.ok_or("on is true or false")?;
-            Ok(state_message(p))
-        }
-        method => semaphore::control(method, &request.params, p).map_err(|(_, message)| message),
-    }
 }
 
 impl Remote {
@@ -244,15 +207,6 @@ fn window(ctx: &egui::Context, remote: &mut Remote) {
 mod tests {
     use super::*;
 
-    fn request(method: &'static str, params: Value) -> Request {
-        Request {
-            client: 1,
-            id: json!(1),
-            method,
-            params,
-        }
-    }
-
     #[test]
     fn the_remote_is_off_until_turned_on_and_off_again_stops_it() {
         let ctx = egui::Context::default();
@@ -274,51 +228,5 @@ mod tests {
         assert!(remote.server.is_none());
         std::thread::sleep(Duration::from_millis(100));
         assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err());
-    }
-
-    #[test]
-    fn requests_drive_the_transport_and_the_mixer_within_their_ranges() {
-        let mut p = Project::demo();
-        perform(&request("transport.play", Value::Null), &mut p).unwrap();
-        assert!(p.playing);
-        perform(&request("transport.stop", Value::Null), &mut p).unwrap();
-        assert!(!p.playing);
-        perform(&request("transport.locate", json!({"bar": 3})), &mut p).unwrap();
-        assert_eq!(p.position_beats, 8.0);
-        perform(&request("transport.cycle", json!({"on": true})), &mut p).unwrap();
-        assert!(p.cycle);
-        let set = json!({"track": 2, "volume_db": -12.5, "pan": 0.5, "mute": true});
-        perform(&request("track.set", set), &mut p).unwrap();
-        let t = &p.tracks[1];
-        assert_eq!((t.volume_db, t.pan, t.mute), (-12.5, 0.5, true));
-        // Out of range or of the wrong kind: refused, and nothing changes.
-        for bad in [
-            json!({"track": 2, "volume_db": 100}),
-            json!({"track": 2, "pan": "left"}),
-            json!({"track": 0, "mute": false}),
-            json!({"track": 999, "mute": false}),
-            json!(null),
-        ] {
-            assert!(perform(&request("track.set", bad), &mut p).is_err());
-        }
-        assert!(perform(&request("transport.cycle", json!({"on": 1})), &mut p).is_err());
-        assert!(perform(&request("transport.locate", json!({})), &mut p).is_err());
-        assert_eq!(p.tracks[1].volume_db, -12.5);
-    }
-
-    #[test]
-    fn a_device_is_sent_the_transport_and_every_strip() {
-        let mut p = Project::demo();
-        p.position_beats = 9.0;
-        let state = state_message(&p);
-        assert_eq!(state["position"], json!({"bar": 3, "beat": 2}));
-        assert_eq!(state["tracks"].as_array().unwrap().len(), p.tracks.len());
-        assert_eq!(state["tracks"][0]["name"], json!(p.tracks[0].name));
-        let meters = Meters {
-            master: (0.25, 0.50001),
-            tracks: vec![(0.1, 0.1)],
-            ..Meters::default()
-        };
-        assert_eq!(meters_message(&meters)["master"], json!([0.25, 0.5]));
     }
 }

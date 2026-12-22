@@ -12,6 +12,7 @@
 //!   use SIMD; compare two builds on the same idle machine
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
+mod lines;
 mod status;
 mod web;
 
@@ -285,6 +286,10 @@ fn main() -> ExitCode {
         "bench" => bench::bench(&root()),
         "dsp-bench" => dsp_bench_steps().iter().all(run),
         "web" => web::web(&rest),
+        "lines" => lines::run(&root(), &rest).unwrap_or_else(|e| {
+            eprintln!("xtask lines: {e}");
+            false
+        }),
         "status" => match status::run(&root()) {
             Ok(()) => true,
             Err(e) => {
@@ -293,7 +298,9 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|status|web>");
+            eprintln!(
+                "usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|lines|status|web>"
+            );
             false
         }
     };

@@ -76,7 +76,7 @@ pub(crate) const FILTERS: [&str; 8] = [
     "MIDI",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MixerMode {
     Single,
     Tracks,
@@ -129,6 +129,26 @@ pub struct CopiedStrip {
     sends: Vec<SendSlot>,
     volume_db: f32,
     pan: f32,
+}
+
+impl CopiedStrip {
+    /// The settings of `t`'s strip.
+    pub(crate) fn of(t: &crate::model::Track) -> Self {
+        Self {
+            inserts: t.inserts.clone(),
+            sends: t.sends.clone(),
+            volume_db: t.volume_db,
+            pan: t.pan,
+        }
+    }
+
+    /// Gives these settings to `t`'s strip.
+    pub(crate) fn paste(&self, t: &mut crate::model::Track) {
+        t.inserts.clone_from(&self.inserts);
+        t.sends.clone_from(&self.sends);
+        t.volume_db = self.volume_db;
+        t.pan = self.pan;
+    }
 }
 
 impl MixerView {
@@ -1948,13 +1968,9 @@ fn select_audio_strips(p: &mut Project, extra: &mut Vec<usize>) {
 /// Every selected strip takes the copied settings, as in Logic.
 fn paste_strips(p: &mut Project, c: &CopiedStrip, onto: &[usize]) {
     for &i in onto {
-        let Some(t) = p.tracks.get_mut(i) else {
-            continue;
-        };
-        t.inserts.clone_from(&c.inserts);
-        t.sends.clone_from(&c.sends);
-        t.volume_db = c.volume_db;
-        t.pan = c.pan;
+        if let Some(t) = p.tracks.get_mut(i) {
+            c.paste(t);
+        }
     }
 }
 
@@ -2659,7 +2675,7 @@ fn draw_sends_on_faders(ui: &Ui, g: &egui::Painter, x: f32, cy: f32, bus: &mut O
 
 /// Whether a strip of `kind` is shown with the toolbar's filter buttons set as `filters`
 /// (Audio, Inst, Aux, Bus, Input, Output, Master/VCA, MIDI).
-fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
+pub(crate) fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
     match kind {
         TrackKind::Audio => filters[0],
         TrackKind::Instrument | TrackKind::Drummer | TrackKind::Aria => filters[1],
@@ -2676,6 +2692,7 @@ fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, Sense::hover());
+    crate::keys::focus::clicked(ui, s, crate::keys::command::Scope::Mixer);
     let bar = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
     toolbar(ui, p, s, bar);
     let before = p.selected_track;

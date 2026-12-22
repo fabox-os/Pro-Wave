@@ -127,7 +127,18 @@ fn put_point(points: &mut Vec<AutoPoint>, beat: f64, value: f32) {
 /// value the control has there now: one at each border, or a pair (one outside, one inside)
 /// so the region's level can be dragged as a step.
 fn create_points(p: &mut Project, s: &mut UiState, pairs: bool) {
-    for (ti, ri) in s.tracks.selection() {
+    let regions = s.tracks.selection();
+    create_points_at(p, s, &regions, pairs);
+}
+
+/// Create Automation Points at the borders of `regions`.
+pub(crate) fn create_points_at(
+    p: &mut Project,
+    s: &mut UiState,
+    regions: &[(usize, usize)],
+    pairs: bool,
+) {
+    for &(ti, ri) in regions {
         let Some(r) = p.tracks.get(ti).and_then(|t| t.regions.get(ri)) else {
             continue;
         };

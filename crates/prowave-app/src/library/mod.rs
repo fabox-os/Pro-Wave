@@ -161,6 +161,30 @@ fn load(p: &mut Project, s: &mut UiState, hit: &Hit, ctx: &egui::Context) {
     }
 }
 
+/// Logic's Next Patch and Previous Patch: loads the factory patch after (or before) the one the
+/// selected track has, within its category.
+pub(crate) fn step_patch(p: &mut Project, s: &mut UiState, forward: bool) {
+    let v = &mut s.library;
+    let name = p.tracks.get(p.selected_track).map(|t| t.name.as_str());
+    let found = CATEGORIES.iter().enumerate().find_map(|(c, category)| {
+        let i = category.patches.iter().position(|x| Some(*x) == name)?;
+        Some((c, i))
+    });
+    let Some((cat, at)) = found.or(v.loaded) else {
+        s.status = Some(tr("Load a patch from the Library first").into());
+        return;
+    };
+    let count = CATEGORIES.get(cat).map_or(0, |c| c.patches.len());
+    if count == 0 {
+        return;
+    }
+    let next = (at + if forward { 1 } else { count - 1 }) % count;
+    let dir = v.sound_dir();
+    if let Err(e) = load::factory_patch(p, v, cat, next, &dir) {
+        s.status = Some(trf("Cannot load the patch: {}", &[&e]));
+    }
+}
+
 /// Loads a patch file picked outside the Library (All Files) onto the selected track.
 pub fn load_patch_file(p: &mut Project, s: &mut UiState, path: &Path, ctx: &egui::Context) {
     match user::load(path, ctx) {

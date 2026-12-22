@@ -20,7 +20,7 @@ pub struct OwnPresets {
 }
 
 fn file() -> Option<std::path::PathBuf> {
-    crate::recent_files::config_dir().map(|d| d.join("transform_presets.json"))
+    crate::settings_store::file("transform_presets.json")
 }
 
 fn from_text(text: &str) -> Vec<OwnPreset> {
@@ -33,14 +33,7 @@ fn from_text(text: &str) -> Vec<OwnPreset> {
 }
 
 fn read() -> Option<String> {
-    use std::io::Read;
-    let mut text = String::new();
-    std::fs::File::open(file()?)
-        .ok()?
-        .take(MOST_BYTES)
-        .read_to_string(&mut text)
-        .ok()?;
-    Some(text)
+    crate::settings_store::read(&file()?, MOST_BYTES).ok()
 }
 
 impl OwnPresets {
@@ -82,10 +75,7 @@ impl OwnPresets {
         let Some(f) = file() else { return };
         let written = serde_json::to_string_pretty(&self.list)
             .map_err(std::io::Error::other)
-            .and_then(|text| {
-                f.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-                std::fs::write(&f, text)
-            });
+            .and_then(|text| crate::settings_store::write(&f, &text));
         if let Err(e) = written {
             tracing::warn!("cannot save the presets to {}: {e}", f.display());
         }

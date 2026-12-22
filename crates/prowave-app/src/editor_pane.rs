@@ -4,6 +4,7 @@
 //! its own module; this one holds what they share: the dock, the windows and which region an
 //! editor shows.
 use crate::i18n::tr;
+use crate::keys::command::Scope;
 use crate::model::{Project, Region};
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::{Bottom, UiState};
@@ -164,6 +165,15 @@ pub fn dock(ui: &mut Ui, p: &mut Project, s: &mut UiState, pane: Pane) {
 }
 
 fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState, pane: Pane) {
+    let scope = match pane {
+        Pane::Score => Some(Scope::Score),
+        Pane::Steps => Some(Scope::Steps),
+        Pane::AudioEditor => Some(Scope::AudioEditor),
+        _ => None,
+    };
+    if let Some(scope) = scope {
+        crate::keys::focus::clicked(ui, s, scope);
+    }
     match pane {
         Pane::SmartControls => crate::smart_controls::panel(ui, p, s),
         Pane::Score => crate::score_pane::draw(ui, p, s),

@@ -12,6 +12,8 @@ pub(crate) struct Job {
     pub project: Project,
     pub start_beat: f64,
     pub end_beat: f64,
+    /// Render on past `end_beat` until what still sounds has died away.
+    pub tail: bool,
     pub path: PathBuf,
     /// How the file is written.
     pub output: crate::bounce_output::Output,
@@ -68,6 +70,7 @@ impl RenderQueue {
             job.end_beat,
             job.path,
             job.output,
+            job.tail,
         ) {
             Ok(bounce) => self.running = Some((bounce, job.project)),
             Err(e) => return Some(End::Failed(e)),

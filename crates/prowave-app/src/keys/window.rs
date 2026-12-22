@@ -1,16 +1,16 @@
 //! The Key Commands window: search the commands, give them keys (press to learn), clear and
 //! reset them, resolve conflicts, and save, load, import and export presets.
+use super::cmds::memory::Memory;
 use super::command::{commands, find, Command};
 use super::dispatch::key_of;
 use super::keymap::{self, Keymap, DEFAULT_PRESET, NO_SINGLE_KEYS};
+use super::layouts::{AZERTY, QWERTZ};
 use crate::i18n::{tr, trf};
 use crate::UiState;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 use std::path::PathBuf;
 
-/// The order the sections are listed in after the menus.
-const EXTRA_GROUPS: &[&str] = &["Transport", "Tracks", "Regions", "Tools", "Piano Roll"];
-const BUILTINS: [&str; 2] = [DEFAULT_PRESET, NO_SINGLE_KEYS];
+const BUILTINS: [&str; 4] = [DEFAULT_PRESET, NO_SINGLE_KEYS, AZERTY, QWERTZ];
 
 #[derive(Default)]
 pub struct WindowState {
@@ -24,6 +24,7 @@ pub struct WindowState {
     message: Option<String>,
     /// Where settings and presets are kept, instead of the config folder (tests).
     pub dir: Option<PathBuf>,
+    pub(crate) memory: Memory,
 }
 
 impl WindowState {
@@ -79,20 +80,22 @@ pub fn capture(ctx: &Context, s: &mut UiState) {
         return;
     }
     let pressed = ctx.input_mut(|i| {
+        let held = i.modifiers;
         let pressed = i
             .events
             .iter()
-            .filter_map(key_of)
+            .filter_map(|e| key_of(e, held))
             .find(|(_, _, repeat)| !repeat);
-        i.events
-            .retain(|e| !matches!(e, Event::Text(_) | Event::Key { .. }) && key_of(e).is_none());
+        i.events.retain(|e| {
+            !matches!(e, Event::Text(_) | Event::Key { .. }) && key_of(e, held).is_none()
+        });
         pressed
     });
     let Some((key, modifiers, _)) = pressed else {
         return;
     };
     s.key_commands.learning = None;
-    let modifiers = keymap::normal(modifiers);
+    let modifiers = keymap::pressed(modifiers);
     if key == Key::Escape && modifiers == Modifiers::NONE {
         return;
     }
@@ -103,8 +106,8 @@ pub fn capture(ctx: &Context, s: &mut UiState) {
 /// The name a command is listed under, with the submenu a menu entry is in.
 fn name_of(c: &Command) -> String {
     match c.submenu {
-        Some(parent) => format!("{} › {}", tr(parent), tr(c.title)),
-        None => tr(c.title).to_string(),
+        Some(parent) => format!("{} › {}", tr(parent), c.name()),
+        None => c.name(),
     }
 }
 
@@ -118,10 +121,11 @@ fn keys_text(ctx: &Context, map: &Keymap, c: &Command) -> String {
 
 /// The sections and, in each, the commands whose name, section or key holds `needle`.
 fn listed(ctx: &Context, map: &Keymap, needle: &str) -> Vec<(&'static str, Vec<&'static Command>)> {
+    // The menus, then the other sections in the order their commands are made.
     let groups = crate::menus::MENUS
         .iter()
         .map(|(title, _)| *title)
-        .chain(EXTRA_GROUPS.iter().copied());
+        .chain(commands().iter().map(|c| c.group));
     let needle = needle.trim().to_lowercase();
     let mut out: Vec<(&'static str, Vec<&'static Command>)> = Vec::new();
     for group in groups {
@@ -151,11 +155,12 @@ fn listed(ctx: &Context, map: &Keymap, needle: &str) -> Vec<(&'static str, Vec<&
 
 fn preset_label(name: &str) -> String {
     if BUILTINS.contains(&name) {
-        tr(if name == DEFAULT_PRESET {
-            "Default"
-        } else {
-            "No Single-Letter Keys"
-        })
+        match name {
+            DEFAULT_PRESET => tr("Default"),
+            NO_SINGLE_KEYS => tr("No Single-Letter Keys"),
+            AZERTY => tr("French (AZERTY)"),
+            _ => tr("German (QWERTZ)"),
+        }
         .to_string()
     } else if name.is_empty() {
         tr("Default").to_string()

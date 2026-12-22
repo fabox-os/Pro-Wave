@@ -4,6 +4,16 @@
 use crate::model::Project;
 use crate::{file_commands, undo, App, UiState};
 
+/// The settings this browser kept from before the page was loaded.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn restore(app: &mut App) {
+    app.ui.ui_scale = crate::ui_scale::load();
+    app.ui.toolbar = crate::customize_toolbar::load();
+    app.ui.low_latency = crate::low_latency::LowLatency::load();
+    app.ui.quick_access = crate::quick_access::QuickAccess::load();
+    crate::keys::load_saved();
+}
+
 pub(crate) fn app(project: Project) -> App {
     App {
         saved: file_commands::content(&project),
@@ -14,7 +24,6 @@ pub(crate) fn app(project: Project) -> App {
         ui: UiState::new(),
         sync: None,
         bounce: None,
-        region_bounce: None,
         path: None,
         native_menu: None,
         bench: None,

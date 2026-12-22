@@ -29,16 +29,7 @@ pub(crate) fn content(
     let (t, r) = c.at;
     if c.resp.drag_started() {
         let region = &p.tracks[t].regions[r];
-        let refused = if region.folder.is_some() {
-            Some(tr("Flatten the take folder first"))
-        } else if region.generated.is_some() {
-            Some(tr("Convert the region to MIDI first"))
-        } else if region.audio.as_ref().is_some_and(|a| a.flex.is_some()) {
-            Some(tr("Remove the region's Flex edits first"))
-        } else {
-            None
-        };
-        if let Some(message) = refused {
+        if let Some(message) = refusal(region) {
             *status = Some(message.into());
             return;
         }
@@ -101,6 +92,57 @@ pub(crate) fn content(
         *changed = true;
     } else {
         v.tools.content = Some(drag);
+    }
+}
+
+/// Slides (or, with `rotate`, turns round) what is in region `(t, r)` by `by` quarter notes, as
+/// the Slide and Rotate tools do. The edges of the region stay where they are.
+pub(crate) fn shift(
+    p: &mut Project,
+    (t, r): (usize, usize),
+    by: f64,
+    rotate: bool,
+) -> Result<(), String> {
+    let was = p.tracks[t].regions[r].clone();
+    if let Some(why) = refusal(&was) {
+        return Err(why.into());
+    }
+    let len = p.region_len_beats(&was);
+    if let Some(a) = &was.audio {
+        let map = p.tempo_map();
+        let start = p.region_start_beats(&was);
+        let secs = map.seconds_at(start + by) - map.seconds_at(start);
+        let frames = (secs * f64::from(a.file.sample_rate)).round() as i64;
+        let frames = if was.params.reverse { -frames } else { frames };
+        p.tracks[t].regions[r].audio = Some(if rotate {
+            rotated_audio(a, frames, &was.name, &crate::project_io::recordings_dir())?
+        } else {
+            slid_audio(a, frames)
+        });
+    } else {
+        let (notes, controls) = if rotate {
+            rotated(&was, by as f32, len as f32)
+        } else {
+            slid(&was, by as f32, len as f32)
+        };
+        let region = &mut p.tracks[t].regions[r];
+        region.notes = notes;
+        region.controls = controls;
+    }
+    p.song_rev += 1;
+    Ok(())
+}
+
+/// Why what is in `region` cannot be moved.
+fn refusal(region: &Region) -> Option<&'static str> {
+    if region.folder.is_some() {
+        Some(tr("Flatten the take folder first"))
+    } else if region.generated.is_some() {
+        Some(tr("Convert the region to MIDI first"))
+    } else if region.audio.as_ref().is_some_and(|a| a.flex.is_some()) {
+        Some(tr("Remove the region's Flex edits first"))
+    } else {
+        None
     }
 }
 

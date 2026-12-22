@@ -114,4 +114,46 @@ mod tests {
         p.counting_in = false;
         assert!(wants_recording(&p, &mut state, false));
     }
+
+    #[test]
+    fn a_midi_take_goes_on_when_record_is_pressed_while_playing() {
+        use crate::recorder::{update, Outcome, Recorder};
+        let mut p = project();
+        let mut rec = Recorder::default();
+        p.playing = true;
+        assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
+        p.recording = true;
+        assert!(matches!(
+            update(&mut rec, &mut p, &[]),
+            Outcome::Started(..)
+        ));
+        for beat in [0.5, 1.0] {
+            p.position_beats = beat;
+            assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
+            assert!(p.recording && rec.active(), "at beat {beat}");
+        }
+    }
+
+    #[test]
+    fn a_midi_take_goes_on_after_its_count_in() {
+        use crate::recorder::{update, Outcome, Recorder};
+        let mut p = project();
+        let mut rec = Recorder::default();
+        // Record and Play from stop: the engine counts in, then the song runs.
+        p.recording = true;
+        p.playing = true;
+        assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
+        p.counting_in = true;
+        assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
+        p.counting_in = false;
+        assert!(matches!(
+            update(&mut rec, &mut p, &[]),
+            Outcome::Started(..)
+        ));
+        for beat in [0.5, 1.0, 1.5] {
+            p.position_beats = beat;
+            assert!(matches!(update(&mut rec, &mut p, &[]), Outcome::Nothing));
+            assert!(p.recording && rec.active(), "at beat {beat}");
+        }
+    }
 }
