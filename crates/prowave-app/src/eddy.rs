@@ -107,6 +107,8 @@ mod tests {
             len: 0.5,
             pitch: 36,
             vel: 100,
+            art: 0,
+            chan: 0,
         });
         p
     }
@@ -148,6 +150,8 @@ mod tests {
             len: 0.5,
             pitch: 38,
             vel: 100,
+            art: 0,
+            chan: 0,
         });
         // The loop ends 1 beat into the first repeat: its note at 0 plays, its note at 3 does not.
         p.tracks[0].regions[0].params.loop_beats = 1.0;

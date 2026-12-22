@@ -1,13 +1,14 @@
 //! CLAP hosting (CLever Audio Plug-in, <https://cleveraudio.org>): the C interface of CLAP 1.x,
-//! written out for what an audio effect needs: the factory, audio ports, parameters, latency
-//! and state.
+//! written out for what an audio effect or an instrument needs: the factory, audio and note
+//! ports, parameters, notes, latency and state.
 //!
 //! A CLAP file is a shared library exporting `clap_entry` (on macOS it is the program of a
 //! bundle). A library is loaded once and never unloaded: unloading code that may still have
 //! threads or static data is where hosts crash.
 
 use crate::{
-    buffer_text, c_text, Backend, EditorParent, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES,
+    buffer_text, c_text, Backend, EditorParent, Error, Format, MidiEvent, ParamInfo, PluginInfo,
+    MAX_CHANGES, MAX_EVENTS,
 };
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
@@ -15,6 +16,8 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+mod run_loop;
 
 /// The most plug-ins one file may list.
 const MAX_PLUGINS: u32 = 4096;
@@ -25,7 +28,14 @@ const MAX_CHANNELS: u32 = 64;
 const MAX_STATE: usize = 64 * 1024 * 1024;
 
 const CORE_EVENT_SPACE: u16 = 0;
+const EVENT_NOTE_ON: u16 = 0;
+const EVENT_NOTE_OFF: u16 = 1;
+const EVENT_NOTE_CHOKE: u16 = 2;
 const EVENT_PARAM_VALUE: u16 = 5;
+const EVENT_MIDI: u16 = 10;
+/// `CLAP_NOTE_DIALECT_CLAP` and `CLAP_NOTE_DIALECT_MIDI`.
+const DIALECT_CLAP: u32 = 1;
+const DIALECT_MIDI: u32 = 2;
 const PARAM_IS_STEPPED: u32 = 1 << 0;
 const PARAM_IS_HIDDEN: u32 = 1 << 2;
 const PARAM_IS_READONLY: u32 = 1 << 3;
@@ -237,6 +247,120 @@ struct ParamValueEvent {
     value: f64,
 }
 
+/// `clap_event_note`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NoteEvent {
+    header: EventHeader,
+    note_id: i32,
+    port: i16,
+    channel: i16,
+    key: i16,
+    velocity: f64,
+}
+
+/// `clap_event_midi`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MidiData {
+    header: EventHeader,
+    port: u16,
+    data: [u8; 3],
+}
+
+/// One input event of a block; every kind begins with its header.
+#[repr(C)]
+#[derive(Clone, Copy)]
+union Event {
+    header: EventHeader,
+    param: ParamValueEvent,
+    note: NoteEvent,
+    midi: MidiData,
+}
+
+fn header<T>(time: u32, kind: u16) -> EventHeader {
+    EventHeader {
+        size: std::mem::size_of::<T>() as u32,
+        time,
+        space: CORE_EVENT_SPACE,
+        kind,
+        flags: 0,
+    }
+}
+
+/// A MIDI message as the plug-in's note port takes it (`dialects`), if it takes it at all.
+fn midi_event(message: &MidiEvent, dialects: u32) -> Option<Event> {
+    let channel = i16::from(message.channel());
+    let note = |kind, key: i16, velocity: f64| Event {
+        note: NoteEvent {
+            header: header::<NoteEvent>(message.offset, kind),
+            note_id: -1,
+            port: 0,
+            channel,
+            key,
+            velocity,
+        },
+    };
+    let clap = dialects & DIALECT_CLAP != 0;
+    if clap && (message.is_note_on() || message.is_note_off()) {
+        let kind = if message.is_note_on() {
+            EVENT_NOTE_ON
+        } else {
+            EVENT_NOTE_OFF
+        };
+        let velocity = f64::from(message.data[2]) / 127.0;
+        return Some(note(kind, i16::from(message.data[1]), velocity));
+    }
+    if dialects & DIALECT_MIDI != 0 {
+        return Some(Event {
+            midi: MidiData {
+                header: header::<MidiData>(message.offset, EVENT_MIDI),
+                port: 0,
+                data: message.data,
+            },
+        });
+    }
+    // "All sound off" and "all notes off" for a plug-in that takes only CLAP notes: every key
+    // of the channel is choked.
+    (clap && message.kind() == 0xB0 && matches!(message.data[1], 120 | 123))
+        .then(|| note(EVENT_NOTE_CHOKE, -1, 0.0))
+}
+
+/// `clap_plugin_note_ports` and `clap_note_port_info`.
+#[repr(C)]
+struct NotePortsExt {
+    count: Option<unsafe extern "C" fn(*const Plugin, bool) -> u32>,
+    get: Option<unsafe extern "C" fn(*const Plugin, u32, bool, *mut RawNotePort) -> bool>,
+}
+
+#[repr(C)]
+struct RawNotePort {
+    id: u32,
+    supported_dialects: u32,
+    preferred_dialect: u32,
+    name: [u8; 256],
+}
+
+/// The dialects the first note input port takes (0 without one).
+fn note_dialects(plugin: *const Plugin, ext: *const NotePortsExt) -> u32 {
+    // SAFETY: a non-null extension is static data of the plug-in.
+    let Some(ext) = (unsafe { ext.as_ref() }) else {
+        return 0;
+    };
+    let (Some(count), Some(get)) = (ext.count, ext.get) else {
+        return 0;
+    };
+    // SAFETY: `RawNotePort` is plain data; all-zero is a valid value.
+    let mut raw: RawNotePort = unsafe { std::mem::zeroed() };
+    // SAFETY: the extension's functions on the main thread; `raw` is a writable
+    // `clap_note_port_info`, asked for only when there is a first port.
+    if unsafe { count(plugin, true) > 0 && get(plugin, 0, true, &mut raw) } {
+        raw.supported_dialects
+    } else {
+        0
+    }
+}
+
 #[repr(C)]
 struct ParamsExt {
     count: Option<unsafe extern "C" fn(*const Plugin) -> u32>,
@@ -407,21 +531,23 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
             let desc = unsafe { &*desc };
             // SAFETY: descriptor strings are null or NUL-terminated; `features` is a
             // NULL-terminated list.
-            let (id, name, vendor, effect) = unsafe {
+            let (id, name, vendor, effect, instrument) = unsafe {
                 (
                     c_text(desc.id),
                     c_text(desc.name),
                     c_text(desc.vendor),
                     has_feature(desc.features, c"audio-effect"),
+                    has_feature(desc.features, c"instrument"),
                 )
             };
-            if effect && !id.is_empty() {
+            if (effect || instrument) && !id.is_empty() {
                 out.push(PluginInfo {
                     format: Format::Clap,
                     name: if name.is_empty() { id.clone() } else { name },
                     id,
                     vendor,
                     path: path.to_path_buf(),
+                    instrument,
                 });
             }
         }
@@ -478,8 +604,12 @@ struct Audio {
     out_ports: Vec<Port>,
     in_buffers: Vec<AudioBuffer>,
     out_buffers: Vec<AudioBuffer>,
-    events: [ParamValueEvent; MAX_CHANGES],
+    events: [Event; MAX_CHANGES + MAX_EVENTS],
     event_count: u32,
+    /// An instrument gets silence in, and only its own sound comes out.
+    instrument: bool,
+    /// What the note port takes (`DIALECT_*`).
+    dialects: u32,
 }
 
 pub(crate) struct ClapBackend {
@@ -489,6 +619,8 @@ pub(crate) struct ClapBackend {
     /// What the plug-in asked of the host; the host's `data` points here.
     state: Box<HostState>,
     gui_ext: *const GuiExt,
+    timer_ext: *const run_loop::PluginTimers,
+    fd_ext: *const run_loop::PluginFds,
     /// The plug-in's view was made (`clap_plugin_gui.create`) and not destroyed yet.
     editor: AtomicBool,
     params_ext: *const ParamsExt,
@@ -506,6 +638,8 @@ struct HostState {
     /// It asked its window to take this size (width in the high half, height in the low; 0:
     /// nothing asked).
     resize: AtomicU64,
+    /// Its timers and descriptors.
+    run_loop: run_loop::RunLoop,
 }
 
 /// `clap_plugin_gui`: the plug-in's own view.
@@ -575,7 +709,9 @@ impl ClapX11Window {
 const WINDOW_API: Option<&CStr> = Some(c"cocoa");
 #[cfg(target_os = "linux")]
 const WINDOW_API: Option<&CStr> = Some(CLAP_X11_API);
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+const WINDOW_API: Option<&CStr> = Some(c"win32");
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 const WINDOW_API: Option<&CStr> = None;
 
 /// # Safety
@@ -607,11 +743,31 @@ unsafe extern "C" fn host_refuse(_: *const Host) -> bool {
 unsafe extern "C" fn host_closed(_: *const Host, _: bool) {}
 
 unsafe extern "C" fn host_extension(_: *const Host, name: *const c_char) -> *const c_void {
+    if name.is_null() {
+        return std::ptr::null();
+    }
     // SAFETY: the plug-in passes a NUL-terminated extension id.
-    if !name.is_null() && unsafe { CStr::from_ptr(name) } == c"clap.gui" {
+    let name = unsafe { CStr::from_ptr(name) };
+    if name == c"clap.gui" {
         return std::ptr::from_ref(&HOST_GUI).cast();
     }
-    std::ptr::null()
+    run_loop::host_side(name).unwrap_or(std::ptr::null())
+}
+
+/// The host a plug-in is made with. It points at `state`, which must outlive the plug-in.
+fn host_for(state: &HostState) -> Box<Host> {
+    Box::new(Host {
+        version: VERSION,
+        data: std::ptr::from_ref::<HostState>(state).cast_mut().cast(),
+        name: c"Pro Wave".as_ptr(),
+        vendor: c"Pro Wave".as_ptr(),
+        url: c"https://github.com/fabox-os/Pro-Wave".as_ptr(),
+        host_version: c"0.1.0".as_ptr(),
+        get_extension: host_extension,
+        request_restart: host_ignore,
+        request_process: host_ignore,
+        request_callback: host_callback,
+    })
 }
 
 unsafe extern "C" fn host_ignore(_: *const Host) {}
@@ -632,7 +788,8 @@ unsafe extern "C" fn events_get(list: *const InputEvents, index: u32) -> *const 
     // SAFETY: as in `events_size`.
     let audio = unsafe { &*(*list).ctx.cast::<Audio>() };
     if index < audio.event_count {
-        &audio.events[index as usize].header
+        // SAFETY: every kind of event begins with its header.
+        unsafe { &audio.events[index as usize].header }
     } else {
         std::ptr::null()
     }
@@ -695,24 +852,16 @@ fn ports(plugin: *const Plugin, ext: *const AudioPortsExt, input: bool) -> Vec<u
         .collect()
 }
 
-pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<ClapBackend, Error> {
-    let c_id = CString::new(id).map_err(|_| Error::NotAPlugin("a bad plug-in id".into()))?;
+pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<ClapBackend, Error> {
+    let path = &info.path;
+    let c_id =
+        CString::new(info.id.as_str()).map_err(|_| Error::NotAPlugin("a bad plug-in id".into()))?;
     let state = Box::new(HostState {
         callback: AtomicBool::new(false),
         resize: AtomicU64::new(0),
+        run_loop: Default::default(),
     });
-    let host = Box::new(Host {
-        version: VERSION,
-        data: std::ptr::from_ref::<HostState>(&state).cast_mut().cast(),
-        name: c"Pro Wave".as_ptr(),
-        vendor: c"Pro Wave".as_ptr(),
-        url: c"https://github.com/fabox-os/Pro-Wave".as_ptr(),
-        host_version: c"0.1.0".as_ptr(),
-        get_extension: host_extension,
-        request_restart: host_ignore,
-        request_process: host_ignore,
-        request_callback: host_callback,
-    });
+    let host = host_for(&state);
     let plugin = with_factory(path, |factory| match factory.create {
         // SAFETY: the factory's own function; `host` lives as long as the plug-in (it is kept
         // in the backend) and `c_id` for the call.
@@ -744,14 +893,21 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
     let latency_ext = extension(c"clap.latency").cast::<LatencyExt>();
     let state_ext = extension(c"clap.state").cast::<StateExt>();
     let gui_ext = extension(c"clap.gui").cast::<GuiExt>();
+    let timer_ext = extension(c"clap.timer-support").cast();
+    let fd_ext = extension(c"clap.posix-fd-support").cast();
     let ports_ext = extension(c"clap.audio-ports").cast::<AudioPortsExt>();
 
     let ins = ports(plugin, ports_ext, true);
     let outs = ports(plugin, ports_ext, false);
     let main = |list: &[u32]| list.first().is_some_and(|c| (1..=2).contains(c));
-    if !main(&ins) || !main(&outs) {
+    if !main(&outs) || (!info.instrument && !main(&ins)) {
         destroy("");
         return Err(Error::NotAnEffect);
+    }
+    let note_ports = extension(c"clap.note-ports").cast::<NotePortsExt>();
+    let dialects = note_dialects(plugin, note_ports);
+    if info.instrument && dialects & (DIALECT_CLAP | DIALECT_MIDI) == 0 {
+        return Err(destroy("take notes"));
     }
 
     let mut params = Vec::new();
@@ -809,22 +965,11 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
         out_ports: Vec::new(),
         in_buffers: Vec::new(),
         out_buffers: Vec::new(),
-        events: [ParamValueEvent {
-            header: EventHeader {
-                size: std::mem::size_of::<ParamValueEvent>() as u32,
-                time: 0,
-                space: CORE_EVENT_SPACE,
-                kind: EVENT_PARAM_VALUE,
-                flags: 0,
-            },
-            param_id: 0,
-            cookie: std::ptr::null_mut(),
-            note_id: -1,
-            port: -1,
-            channel: -1,
-            key: -1,
-            value: 0.0,
-        }; MAX_CHANGES],
+        events: [Event {
+            header: header::<EventHeader>(0, 0),
+        }; MAX_CHANGES + MAX_EVENTS],
+        instrument: info.instrument,
+        dialects,
         event_count: 0,
     };
     // The first port of each direction carries the strip's sound; a mono port gets the left
@@ -864,6 +1009,8 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
         _host: host,
         state,
         gui_ext,
+        timer_ext,
+        fd_ext,
         editor: AtomicBool::new(false),
         params_ext,
         latency_ext,
@@ -971,6 +1118,13 @@ impl Backend for ClapBackend {
                 unsafe { on_main(self.plugin) };
             }
         }
+        // SAFETY: the plug-in and its extensions are live until `drop`; this is its main
+        // thread.
+        unsafe {
+            self.state
+                .run_loop
+                .pump(self.plugin, self.timer_ext, self.fd_ext);
+        }
     }
 
     fn main_has_editor(&self) -> bool {
@@ -983,14 +1137,11 @@ impl Backend for ClapBackend {
         }
     }
 
-    // On Windows `EditorParent` has no variants, so nothing can be opened and the rest is
-    // unreachable; it is still compiled there.
+    // Where `EditorParent` has one variant, the `match` below destructures it.
     #[cfg_attr(
-        not(any(target_os = "macos", target_os = "linux")),
-        allow(unreachable_code)
+        any(target_os = "macos", windows),
+        allow(clippy::infallible_destructuring_match)
     )]
-    // On macOS `EditorParent` has one variant, so the `match` below destructures it.
-    #[cfg_attr(target_os = "macos", allow(clippy::infallible_destructuring_match))]
     fn main_editor_open(&self, parent: EditorParent) -> Option<(u32, u32)> {
         let handle = match parent {
             #[cfg(target_os = "macos")]
@@ -999,6 +1150,8 @@ impl Backend for ClapBackend {
             EditorParent::X11 { window, .. } => {
                 ClapX11Window(window as std::os::raw::c_ulong).handle()
             }
+            #[cfg(windows)]
+            EditorParent::Win32(window) => window,
         };
         let api = WINDOW_API?;
         // SAFETY: a non-null extension is static data of the plug-in.
@@ -1060,6 +1213,7 @@ impl Backend for ClapBackend {
         left: &mut [f32],
         right: &mut [f32],
         changes: &[(u32, f32)],
+        events: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
@@ -1080,18 +1234,34 @@ impl Backend for ClapBackend {
             }
             audio.started = true;
         }
-        audio.event_count = 0;
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                let event = &mut audio.events[audio.event_count as usize];
-                event.param_id = param.id;
-                event.cookie = param.cookie;
-                event.value = param.plain(*norm);
-                audio.event_count += 1;
-            }
+        let mut count = 0;
+        // Parameter moves first (they are at frame 0), then the notes, which are in time order.
+        let params = changes.iter().filter_map(|(index, norm)| {
+            let param = self.params.get(*index as usize)?;
+            Some(Event {
+                param: ParamValueEvent {
+                    header: header::<ParamValueEvent>(0, EVENT_PARAM_VALUE),
+                    param_id: param.id,
+                    cookie: param.cookie,
+                    note_id: -1,
+                    port: -1,
+                    channel: -1,
+                    key: -1,
+                    value: param.plain(*norm),
+                },
+            })
+        });
+        let dialects = audio.dialects;
+        let notes = events.iter().filter_map(|m| midi_event(m, dialects));
+        for (slot, event) in audio.events.iter_mut().zip(params.chain(notes)) {
+            *slot = event;
+            count += 1;
         }
-        audio.input[0][..frames].copy_from_slice(&left[..frames]);
-        audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        audio.event_count = count;
+        if !audio.instrument {
+            audio.input[0][..frames].copy_from_slice(&left[..frames]);
+            audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        }
         // The song position goes to the plug-in as the block's transport (at its first frame).
         let transport = TransportEvent::from_position(pos);
         let in_events = InputEvents {

@@ -261,6 +261,8 @@ mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 100,
+                art: 0,
+                chan: 0,
             });
         }
         let long = p.add_empty_region(1, 1.0).unwrap();

@@ -1,22 +1,20 @@
-//! Standard MIDI Files (`.mid`): reading one into the project (File > Import > MIDI File…) and
-//! writing the project's MIDI (File > Export > Selection as MIDI File…).
+//! MIDI files and the project: reading a Standard MIDI File (`.mid`) or a MIDI 2.0 Clip File
+//! (`.midi2`) into it (File > Import > MIDI File…) and writing the project's MIDI (File >
+//! Export > Selection as MIDI File…). The formats themselves are `prowave_midi`'s.
 //!
-//! [`parse`] and [`write`] work on bytes and know nothing of the project. The import makes a
-//! track for each track and channel of the file, with one region holding its notes, and
-//! takes the tempo and signature changes when the project has no regions yet. The export
-//! writes what plays: the notes after region transpose, quantize, mute and MIDI FX, a
-//! tempo track with every tempo change and signature, and the sustain pedal.
-use crate::model::{
-    Control, Note, Project, Region, RegionParams, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL,
-    PITCH_BEND, SYSEX_BYTE,
-};
-use std::collections::VecDeque;
+//! The import makes a track for each track and channel of the file (one for a whole MPE
+//! zone), with one region holding its notes, and takes the tempo, signature and key changes
+//! when the project has no regions yet. Lyrics go to the region's words, which an Aria track
+//! sings. The export writes what plays: the notes after region transpose, quantize, mute and
+//! MIDI FX, with their Articulation IDs and MPE channels, the controllers, the lyrics and a
+//! tempo track with every tempo change, signature and the key.
+use crate::model::{Control, Note, Project, Region, RegionParams, Track, TrackKind, NOTE_CHANNEL};
+#[cfg(test)]
+use prowave_midi::file::MAX_TRACKS;
+use prowave_midi::{clip, smf, FileControl, FileNote, FileTrack, KeySig, MidiFile};
 
 /// Ticks to a quarter note in the files written.
 pub const EXPORT_PPQ: u16 = 480;
-/// Most notes read from one file, and most tracks made from it.
-const MAX_NOTES: usize = 2_000_000;
-const MAX_TRACKS: usize = 512;
 /// Largest file read (the notes of a long piece are well under a megabyte).
 const MAX_FILE_BYTES: u64 = 128 << 20;
 /// Most tempo and signature changes taken from a file.
@@ -26,495 +24,8 @@ const MAX_SIGNATURE_CHANGES: usize = 1024;
 const MAX_MARKERS: usize = 1024;
 /// The furthest bar a region of an imported file may reach (the project's own limit).
 const MAX_BAR: f64 = 9999.0;
-/// The most bytes of SysEx a file's tracks may carry in all (a huge message is dropped).
-const MAX_SYSEX_BYTES: usize = 65536;
 /// The MIDI channel (0-based) drums are on.
 pub const DRUM_CHANNEL: u8 = 9;
-
-/// A note of a file: ticks from the start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileNote {
-    pub start: u64,
-    pub len: u64,
-    pub pitch: u8,
-    pub vel: u8,
-}
-
-/// A controller, pitch bend, channel pressure or SysEx byte of a file, at a tick. The kinds are
-/// the same `num` values as a region's [`Control`]s.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileControl {
-    pub tick: u64,
-    pub num: u8,
-    pub val: u16,
-}
-
-/// The notes of one channel of one track of a file, and what else it plays.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct FileTrack {
-    pub name: String,
-    /// 0-based.
-    pub channel: u8,
-    pub notes: Vec<FileNote>,
-    /// Controllers (the sustain pedal is 64), pitch bend, channel pressure and the bytes of
-    /// SysEx messages, in tick order.
-    pub controls: Vec<FileControl>,
-    /// The program change the track starts with, if the file has one.
-    pub program: Option<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct MidiFile {
-    /// Ticks to a quarter note (0 for an SMPTE-timed file).
-    pub ppq: u16,
-    /// Ticks a second for an SMPTE-timed file (0 for a metrical one). Its ticks are absolute
-    /// time; [`import`] turns them into beats at the project's tempo.
-    pub smpte_ticks_per_second: f64,
-    /// (tick, beats per minute), sorted.
-    pub tempos: Vec<(u64, f64)>,
-    /// (tick, numerator, denominator), sorted.
-    pub signatures: Vec<(u64, u8, u8)>,
-    /// (tick, name), sorted: the file's markers.
-    pub markers: Vec<(u64, String)>,
-    pub tracks: Vec<FileTrack>,
-}
-
-// ------------------------------------------------------------------------- reading
-
-struct Reader<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn byte(&mut self) -> Result<u8, String> {
-        let b = *self
-            .data
-            .get(self.at)
-            .ok_or("the file ends in the middle of an event")?;
-        self.at += 1;
-        Ok(b)
-    }
-
-    fn bytes(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self.at.checked_add(n).ok_or("a length is too big")?;
-        let s = self
-            .data
-            .get(self.at..end)
-            .ok_or("the file ends in the middle of an event")?;
-        self.at = end;
-        Ok(s)
-    }
-
-    fn vlq(&mut self) -> Result<u64, String> {
-        let mut v = 0u64;
-        for _ in 0..4 {
-            let b = self.byte()?;
-            v = (v << 7) | u64::from(b & 0x7f);
-            if b & 0x80 == 0 {
-                return Ok(v);
-            }
-        }
-        Err("a number is too long".into())
-    }
-
-    fn done(&self) -> bool {
-        self.at >= self.data.len()
-    }
-}
-
-/// Reads a Standard MIDI File (format 0, 1 or 2; times in ticks per quarter note).
-pub fn parse(data: &[u8]) -> Result<MidiFile, String> {
-    let mut r = Reader { data, at: 0 };
-    if r.bytes(4).map_err(|_| "not a MIDI file")? != b"MThd" {
-        return Err("not a MIDI file".into());
-    }
-    let len = u32::from_be_bytes(r.bytes(4)?.try_into().map_err(|_| "bad header")?) as usize;
-    if len < 6 {
-        return Err("the header is too short".into());
-    }
-    let head = r.bytes(len)?;
-    let format = u16::from_be_bytes([head[0], head[1]]);
-    let count = u16::from_be_bytes([head[2], head[3]]) as usize;
-    let division = u16::from_be_bytes([head[4], head[5]]);
-    if format > 2 {
-        return Err(format!("MIDI file format {format} is not known"));
-    }
-    // A negative division is SMPTE time: the high byte is -frames a second (29 means the
-    // 29.97 drop-frame rate) and the low byte the ticks in a frame.
-    let (ppq, smpte_ticks_per_second) = if division & 0x8000 != 0 {
-        let fps = 256 - u16::from((division >> 8) as u8);
-        let ticks_per_frame = u16::from((division & 0xff) as u8);
-        if !(24..=30).contains(&fps) || ticks_per_frame == 0 {
-            return Err("a bad SMPTE time division".into());
-        }
-        let fps = if fps == 29 { 29.97 } else { f64::from(fps) };
-        (0, f64::from(ticks_per_frame) * fps)
-    } else if division == 0 {
-        return Err("the time division is zero".into());
-    } else {
-        (division, 0.0)
-    };
-    let mut file = MidiFile {
-        ppq,
-        smpte_ticks_per_second,
-        ..MidiFile::default()
-    };
-    let mut total = 0usize;
-    for _ in 0..count {
-        if r.done() {
-            break;
-        }
-        let id = r.bytes(4)?;
-        let size = u32::from_be_bytes(r.bytes(4)?.try_into().map_err(|_| "bad chunk")?) as usize;
-        // A chunk that claims more than is left is read as far as it goes.
-        let size = size.min(data.len() - r.at);
-        let body = r.bytes(size)?;
-        if id != b"MTrk" {
-            continue;
-        }
-        read_track(body, &mut file, &mut total)?;
-    }
-    file.tempos.sort_by_key(|t| t.0);
-    file.signatures.sort_by_key(|t| t.0);
-    file.markers.sort_by_key(|m| m.0);
-    file.tracks.truncate(MAX_TRACKS);
-    Ok(file)
-}
-
-/// Adds the notes and the tempo and signature changes of one track chunk to `file`.
-fn read_track(body: &[u8], file: &mut MidiFile, total: &mut usize) -> Result<(), String> {
-    let mut r = Reader { data: body, at: 0 };
-    let (mut tick, mut status) = (0u64, 0u8);
-    let mut name = String::new();
-    // Notes sounding: per channel and pitch the start tick and velocity.
-    let mut open: Vec<VecDeque<(u64, u8)>> = vec![VecDeque::new(); 16 * 128];
-    let mut channels: Vec<FileTrack> = Vec::new();
-    // SysEx has no channel: its bytes go to the first channel of this track that has notes.
-    let mut sysex: Vec<FileControl> = Vec::new();
-    let slot = |ch: u8, channels: &mut Vec<FileTrack>| -> usize {
-        match channels.iter().position(|t| t.channel == ch) {
-            Some(i) => i,
-            None => {
-                channels.push(FileTrack {
-                    channel: ch,
-                    ..FileTrack::default()
-                });
-                channels.len() - 1
-            }
-        }
-    };
-    while !r.done() {
-        tick = tick.saturating_add(r.vlq()?);
-        let first = r.byte()?;
-        let event = if first & 0x80 != 0 {
-            first
-        } else {
-            // Running status: the byte read is the first data byte.
-            r.at -= 1;
-            status
-        };
-        match event {
-            0xff => {
-                let kind = r.byte()?;
-                let len = r.vlq()? as usize;
-                let data = r.bytes(len)?;
-                match (kind, data) {
-                    (0x03, _) if name.is_empty() => {
-                        name = String::from_utf8_lossy(data)
-                            .trim()
-                            .chars()
-                            .take(64)
-                            .collect();
-                    }
-                    (0x51, [a, b, c]) => {
-                        let us = u32::from_be_bytes([0, *a, *b, *c]).max(1);
-                        file.tempos.push((tick, 60_000_000.0 / f64::from(us)));
-                    }
-                    (0x58, [num, den, ..]) if *num > 0 && *den < 7 => {
-                        file.signatures.push((tick, *num, 1u8 << *den));
-                    }
-                    // A marker (in Logic it is a meta event too).
-                    (0x06, _) if file.markers.len() < MAX_MARKERS => {
-                        file.markers.push((
-                            tick,
-                            String::from_utf8_lossy(data)
-                                .trim()
-                                .chars()
-                                .take(64)
-                                .collect(),
-                        ));
-                    }
-                    (0x2f, _) => break,
-                    _ => {}
-                }
-            }
-            0xf0 => {
-                // A System Exclusive message: F0, its length, then the rest, usually ending with
-                // F7. Kept whole (F0 first; F7 added when the file leaves it out).
-                let len = r.vlq()? as usize;
-                let rest = r.bytes(len)?;
-                let mut message = vec![0xf0];
-                message.extend_from_slice(rest);
-                if message.last() != Some(&0xf7) {
-                    message.push(0xf7);
-                }
-                if sysex.len() + message.len() <= MAX_SYSEX_BYTES {
-                    sysex.extend(message.into_iter().map(|b| FileControl {
-                        tick,
-                        num: SYSEX_BYTE,
-                        val: u16::from(b),
-                    }));
-                }
-                status = 0;
-            }
-            0xf7 => {
-                // An escape (a continuation of a SysEx message, or a special byte): skipped.
-                let len = r.vlq()? as usize;
-                r.bytes(len)?;
-                status = 0;
-            }
-            0x80..=0xef => {
-                status = event;
-                let ch = event & 0x0f;
-                let one = matches!(event & 0xf0, 0xc0 | 0xd0);
-                let a = r.byte()? & 0x7f;
-                let b = if one { 0 } else { r.byte()? & 0x7f };
-                match event & 0xf0 {
-                    0x90 if b > 0 => {
-                        open[ch as usize * 128 + a as usize].push_back((tick, b));
-                        slot(ch, &mut channels);
-                    }
-                    0x80 | 0x90 => {
-                        let list = &mut open[ch as usize * 128 + a as usize];
-                        if let Some((start, vel)) = list.pop_front() {
-                            let i = slot(ch, &mut channels);
-                            if *total < MAX_NOTES {
-                                *total += 1;
-                                channels[i].notes.push(FileNote {
-                                    start,
-                                    len: tick - start,
-                                    pitch: a,
-                                    vel,
-                                });
-                            }
-                        }
-                    }
-                    0xb0 => {
-                        let i = slot(ch, &mut channels);
-                        channels[i].controls.push(FileControl {
-                            tick,
-                            num: a,
-                            val: u16::from(b),
-                        });
-                    }
-                    0xe0 => {
-                        // Pitch bend: the least significant 7 bits come first.
-                        let i = slot(ch, &mut channels);
-                        channels[i].controls.push(FileControl {
-                            tick,
-                            num: PITCH_BEND,
-                            val: u16::from(a) | (u16::from(b) << 7),
-                        });
-                    }
-                    0xd0 => {
-                        let i = slot(ch, &mut channels);
-                        channels[i].controls.push(FileControl {
-                            tick,
-                            num: CHANNEL_PRESSURE,
-                            val: u16::from(a),
-                        });
-                    }
-                    0xc0 => {
-                        let i = slot(ch, &mut channels);
-                        channels[i].program = Some(a);
-                    }
-                    _ => {}
-                }
-            }
-            _ => return Err("an event that is not MIDI".into()),
-        }
-    }
-    // Notes still sounding at the end of the track end there.
-    for (k, list) in open.iter().enumerate() {
-        for &(start, vel) in list {
-            let (ch, pitch) = ((k / 128) as u8, (k % 128) as u8);
-            let i = slot(ch, &mut channels);
-            channels[i].notes.push(FileNote {
-                start,
-                len: tick.saturating_sub(start).max(1),
-                pitch,
-                vel,
-            });
-        }
-    }
-    if let Some(first) = channels.iter_mut().find(|t| !t.notes.is_empty()) {
-        first.controls.extend(sysex);
-    }
-    let many = channels.len() > 1;
-    for mut t in channels {
-        if t.notes.is_empty() {
-            continue;
-        }
-        t.notes.sort_by_key(|n| (n.start, n.pitch));
-        t.controls.sort_by_key(|c| c.tick);
-        t.name = if many {
-            format!("{name} {}", t.channel + 1).trim().to_string()
-        } else {
-            name.clone()
-        };
-        file.tracks.push(t);
-    }
-    Ok(())
-}
-
-// ------------------------------------------------------------------------- writing
-
-/// The variable-length quantity of `v`, as bytes.
-fn vlq_bytes(v: u64) -> Vec<u8> {
-    let mut out = Vec::new();
-    vlq(&mut out, v);
-    out
-}
-
-fn vlq(out: &mut Vec<u8>, mut v: u64) {
-    let mut bytes = vec![(v & 0x7f) as u8];
-    v >>= 7;
-    while v > 0 {
-        bytes.push((v & 0x7f) as u8 | 0x80);
-        v >>= 7;
-    }
-    out.extend(bytes.iter().rev());
-}
-
-fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
-    out.extend_from_slice(id);
-    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    out.extend_from_slice(body);
-}
-
-/// Events of one track chunk, collected as (tick, order, bytes) and then written with deltas.
-struct Events(Vec<(u64, u8, Vec<u8>)>);
-
-impl Events {
-    fn push(&mut self, tick: u64, order: u8, bytes: Vec<u8>) {
-        self.0.push((tick, order, bytes));
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        // Note Offs before Note Ons at the same tick, so a repeated note is not cut short.
-        self.0.sort_by_key(|e| (e.0, e.1));
-        let mut out = Vec::new();
-        let mut last = 0u64;
-        for (tick, _, bytes) in self.0 {
-            vlq(&mut out, tick - last);
-            out.extend(bytes);
-            last = tick;
-        }
-        vlq(&mut out, 0);
-        out.extend_from_slice(&[0xff, 0x2f, 0x00]);
-        out
-    }
-}
-
-fn meta(kind: u8, data: &[u8]) -> Vec<u8> {
-    let mut v = vec![0xff, kind];
-    vlq(&mut v, data.len() as u64);
-    v.extend_from_slice(data);
-    v
-}
-
-/// Writes a format 1 file: a tempo track, then one track for each of `file.tracks` (whose
-/// notes are in ticks of `file.ppq`).
-pub fn write(file: &MidiFile) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut head = Vec::new();
-    head.extend_from_slice(&1u16.to_be_bytes());
-    head.extend_from_slice(&((file.tracks.len() + 1) as u16).to_be_bytes());
-    head.extend_from_slice(&file.ppq.to_be_bytes());
-    chunk(&mut out, b"MThd", &head);
-
-    let mut tempo = Events(Vec::new());
-    for &(tick, num, den) in &file.signatures {
-        let power = den.max(1).trailing_zeros() as u8;
-        tempo.push(tick, 0, meta(0x58, &[num, power, 24, 8]));
-    }
-    for &(tick, bpm) in &file.tempos {
-        let us = (60_000_000.0 / bpm.clamp(1.0, 1000.0)).round() as u32;
-        tempo.push(tick, 0, meta(0x51, &us.to_be_bytes()[1..]));
-    }
-    for marker in &file.markers {
-        let name = marker.1.trim();
-        if name.is_empty() {
-            continue;
-        }
-        let name: String = name.chars().take(64).collect();
-        tempo.push(marker.0, 0, meta(0x06, name.as_bytes()));
-    }
-    chunk(&mut out, b"MTrk", &tempo.finish());
-
-    for t in &file.tracks {
-        let mut ev = Events(Vec::new());
-        ev.push(0, 0, meta(0x03, t.name.as_bytes()));
-        let ch = t.channel & 0x0f;
-        if let Some(program) = t.program {
-            ev.push(0, 0, vec![0xc0 | ch, program.min(127)]);
-        }
-        for n in &t.notes {
-            ev.push(
-                n.start,
-                2,
-                vec![0x90 | ch, n.pitch.min(127), n.vel.clamp(1, 127)],
-            );
-            ev.push(
-                n.start + n.len.max(1),
-                1,
-                vec![0x80 | ch, n.pitch.min(127), 0],
-            );
-        }
-        let mut sysex: Vec<u8> = Vec::new();
-        let mut sysex_tick = 0u64;
-        for c in &t.controls {
-            match c.num {
-                PITCH_BEND => {
-                    let v = c.val.min(16383);
-                    ev.push(c.tick, 0, vec![0xe0 | ch, (v & 0x7f) as u8, (v >> 7) as u8]);
-                }
-                CHANNEL_PRESSURE => {
-                    ev.push(c.tick, 0, vec![0xd0 | ch, c.val.min(127) as u8]);
-                }
-                SYSEX_BYTE => {
-                    // The bytes of a message are gathered until F7 and written as one message.
-                    let b = c.val.min(255) as u8;
-                    if b == 0xf0 {
-                        sysex.clear();
-                        sysex_tick = c.tick;
-                        sysex.push(b);
-                    } else if !sysex.is_empty() {
-                        sysex.push(b);
-                    }
-                    if b == 0xf7 && sysex.len() > 1 {
-                        // F0, the length of the rest, then the rest (which ends with F7).
-                        let mut msg = vec![0xf0];
-                        msg.extend(vlq_bytes(sysex.len() as u64 - 1));
-                        msg.extend_from_slice(&sysex[1..]);
-                        ev.push(sysex_tick, 0, msg);
-                        sysex.clear();
-                    }
-                }
-                num => ev.push(
-                    c.tick,
-                    0,
-                    vec![0xb0 | ch, num.min(127), c.val.min(127) as u8],
-                ),
-            }
-        }
-        chunk(&mut out, b"MTrk", &ev.finish());
-    }
-    out
-}
-
-// ------------------------------------------------------------------------- the project
 
 /// Ticks of a file for `beats` quarter notes.
 fn ticks(beats: f64, ppq: u16) -> u64 {
@@ -549,6 +60,11 @@ pub fn export(p: &Project, only: Option<(usize, usize)>) -> MidiFile {
             c.den,
         ));
     }
+    file.keys.push(KeySig {
+        tick: 0,
+        sharps: crate::score::fifths(p.key),
+        minor: p.key.ends_with("min"),
+    });
     for marker in &p.markers {
         file.markers
             .push((ticks(marker.beat, ppq), marker.name.clone()));
@@ -558,7 +74,13 @@ pub fn export(p: &Project, only: Option<(usize, usize)>) -> MidiFile {
         if !t.kind.has_regions() || t.kind == TrackKind::Audio {
             continue;
         }
+        let mpe = t
+            .regions
+            .iter()
+            .any(|r| r.notes.iter().any(|n| n.chan != 0));
         let channel = match t.kind {
+            // An MPE zone is managed by channel 1.
+            _ if mpe => 0,
             TrackKind::Drummer => DRUM_CHANNEL,
             TrackKind::ExternalMidi => t.midi_channel.clamp(1, 16) - 1,
             _ => {
@@ -574,48 +96,87 @@ pub fn export(p: &Project, only: Option<(usize, usize)>) -> MidiFile {
             name: t.name.clone(),
             channel,
             program: t.midi_program,
+            mpe,
+            own_channels: mpe,
             ..FileTrack::default()
         };
-        let mut played = Vec::new();
-        for (ri, r) in t.regions.iter().enumerate() {
-            if only.is_some_and(|o| o != (ti, ri)) || r.params.mute {
-                continue;
-            }
-            let origin = p.region_start_beats(r);
-            played.extend(crate::engine_sync::region_notes(t, r, origin, ti as u16));
-            // The file has one channel per track, so the recorded note channels are left out.
-            for c in r.controls.iter().filter(|c| c.num != NOTE_CHANNEL) {
-                track.controls.push(FileControl {
-                    tick: ticks(origin + f64::from(c.start), ppq),
-                    num: c.num,
-                    val: c.val,
-                });
-            }
-        }
-        // What the track's MIDI FX make of them.
-        for n in crate::midi_fx::apply(&t.midi_fx, played) {
-            track.notes.push(FileNote {
-                start: ticks(n.start_beat, ppq),
-                len: ticks(n.end_beat, ppq)
-                    .saturating_sub(ticks(n.start_beat, ppq))
-                    .max(1),
-                pitch: n.pitch,
-                vel: n.vel.clamp(1, 127),
-            });
-        }
+        export_track(p, ti, t, only, &mut track);
         if !track.notes.is_empty() {
             track.notes.sort_by_key(|n| (n.start, n.pitch));
             track.controls.sort_by_key(|c| c.tick);
+            track.lyrics.sort_by_key(|l| l.0);
             file.tracks.push(track);
         }
     }
     file
 }
 
+/// The notes, controllers and lyrics of track `ti` into `track`.
+fn export_track(
+    p: &Project,
+    ti: usize,
+    t: &Track,
+    only: Option<(usize, usize)>,
+    track: &mut FileTrack,
+) {
+    let fx = t.midi_fx.iter().any(|s| s.on);
+    let mut played = Vec::new();
+    for (ri, r) in t.regions.iter().enumerate() {
+        if only.is_some_and(|o| o != (ti, ri)) || r.params.mute {
+            continue;
+        }
+        let origin = p.region_start_beats(r);
+        for (event, note) in crate::engine_sync::region_notes_with_source(t, r, origin, ti as u16) {
+            if fx {
+                played.push(event);
+            } else {
+                track
+                    .notes
+                    .push(file_note(&event, note.art, note.chan, track.channel));
+            }
+        }
+        // The note channels of the orchestra's switching are not MIDI messages.
+        for c in r.controls.iter().filter(|c| c.num != NOTE_CHANNEL) {
+            track.controls.push(FileControl {
+                tick: ticks(origin + f64::from(c.start), EXPORT_PPQ),
+                num: c.num,
+                val: c.val,
+                chan: c.chan,
+            });
+        }
+        if let Some(part) = &r.aria {
+            let mut starts: Vec<f64> = r.notes.iter().map(|n| f64::from(n.start)).collect();
+            starts.sort_by(f64::total_cmp);
+            let words = part.lyrics.split_whitespace();
+            // "-" holds the syllable before: no event of its own.
+            for (start, word) in starts.iter().zip(words).filter(|(_, w)| *w != "-") {
+                let tick = ticks(origin + start, EXPORT_PPQ);
+                track.lyrics.push((tick, word.to_string()));
+            }
+        }
+    }
+    // What the track's MIDI FX make of them; they make new notes, without articulations.
+    for event in crate::midi_fx::apply(&t.midi_fx, played) {
+        track.notes.push(file_note(&event, 0, 0, track.channel));
+    }
+}
+
+fn file_note(n: &prowave_engine::NoteEvent, art: u8, chan: u8, track_channel: u8) -> FileNote {
+    let start = ticks(n.start_beat, EXPORT_PPQ);
+    FileNote {
+        start,
+        len: ticks(n.end_beat, EXPORT_PPQ).saturating_sub(start).max(1),
+        pitch: n.pitch,
+        vel: n.vel.clamp(1, 127),
+        chan: if chan == 0 { track_channel } else { chan },
+        art,
+    }
+}
+
 /// Puts the contents of `file` in the project: a new track for each track of the file, with
 /// one region of its notes, from the bar of its first note to the end of its last. The
-/// tempo and signature changes of the file replace the project's when it has no regions yet.
-/// Returns how many tracks were made.
+/// tempo, signature and key changes of the file replace the project's when it has no regions
+/// yet. Returns how many tracks were made.
 pub fn import(p: &mut Project, file: &MidiFile) -> usize {
     if p.tracks.iter().all(|t| t.regions.is_empty()) {
         apply_timing(p, file);
@@ -628,7 +189,7 @@ pub fn import(p: &mut Project, file: &MidiFile) -> usize {
         f64::from(file.ppq.max(1))
     };
     // The file's markers go on the Marker track, at the bar of their time.
-    for (tick, name) in &file.markers {
+    for (tick, name) in file.markers.iter().take(MAX_MARKERS) {
         let i = p.add_marker(*tick as f64 / ppq);
         if !name.is_empty() {
             p.markers[i].name = name.clone();
@@ -639,74 +200,122 @@ pub fn import(p: &mut Project, file: &MidiFile) -> usize {
         if ft.notes.is_empty() {
             continue;
         }
-        let kind = if ft.channel == DRUM_CHANNEL {
-            TrackKind::Drummer
-        } else {
-            TrackKind::Instrument
-        };
-        let first = ft.notes.iter().map(|n| n.start).min().unwrap_or(0) as f64 / ppq;
-        let last = ft.notes.iter().map(|n| n.start + n.len).max().unwrap_or(0) as f64 / ppq;
-        // Notes past the project's last bar are not placed.
-        let start_bar0 = p
-            .beats_to_bar(first + 1e-9)
-            .floor()
-            .clamp(0.0, MAX_BAR - 1.0);
-        let origin = p.bar_to_beats(start_bar0);
-        let len_bars = (p.beats_to_bar(last - 1e-9) - start_bar0)
-            .ceil()
-            .clamp(1.0, MAX_BAR - start_bar0);
         // A file that wants more tracks than the engine plays gets as many as it can.
         if p.tracks.len() >= prowave_engine::MAX_TRACKS {
             break;
         }
-        let ti = p.add_track(kind);
-        p.tracks[ti].midi_program = ft.program;
-        if !ft.name.is_empty() {
-            p.tracks[ti].name = ft.name.clone();
-        }
-        let notes: Vec<Note> = ft
-            .notes
-            .iter()
-            .map(|n| Note {
-                start: (n.start as f64 / ppq - origin) as f32,
-                len: (n.len as f64 / ppq).max(1.0 / 960.0) as f32,
-                pitch: n.pitch.min(127),
-                vel: n.vel.clamp(1, 127),
-            })
-            .collect();
-        let controls: Vec<Control> = ft
-            .controls
-            .iter()
-            .map(|c| Control {
-                start: (c.tick as f64 / ppq - origin).max(0.0) as f32,
-                num: c.num,
-                val: c.val,
-            })
-            .collect();
-        let name = if ft.name.is_empty() {
-            "MIDI".to_string()
-        } else {
-            ft.name.clone()
-        };
-        p.tracks[ti].regions.push(Region {
-            name,
-            start_bar: start_bar0 as f32 + 1.0,
-            len_bars: len_bars as f32,
-            notes,
-            controls,
-            folder: None,
-            audio: None,
-            params: RegionParams::default(),
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-        });
+        import_track(p, ft, ppq);
         made += 1;
     }
     if made > 0 {
         p.song_rev += 1;
     }
     made
+}
+
+fn import_track(p: &mut Project, ft: &FileTrack, ppq: f64) {
+    let kind = if ft.channel == DRUM_CHANNEL && !ft.mpe {
+        TrackKind::Drummer
+    } else {
+        TrackKind::Instrument
+    };
+    let first = ft.notes.iter().map(|n| n.start).min().unwrap_or(0) as f64 / ppq;
+    let last = ft.notes.iter().map(|n| n.start + n.len).max().unwrap_or(0) as f64 / ppq;
+    // Notes past the project's last bar are not placed.
+    let start_bar0 = p
+        .beats_to_bar(first + 1e-9)
+        .floor()
+        .clamp(0.0, MAX_BAR - 1.0);
+    let origin = p.bar_to_beats(start_bar0);
+    let len_bars = (p.beats_to_bar(last - 1e-9) - start_bar0)
+        .ceil()
+        .clamp(1.0, MAX_BAR - start_bar0);
+    // A region's channel 0 is the track's own: only an MPE zone's member channels are kept.
+    // The upper zone (managed by channel 16) is turned into a lower one.
+    let member = |chan: u8| match (ft.mpe, ft.channel) {
+        (false, _) => 0,
+        (true, 15) => 15 - chan.min(15),
+        (true, _) => chan.min(15),
+    };
+    let ti = p.add_track(kind);
+    p.tracks[ti].midi_program = ft.program;
+    if !ft.name.is_empty() {
+        p.tracks[ti].name = ft.name.clone();
+    }
+    let notes: Vec<Note> = ft
+        .notes
+        .iter()
+        .map(|n| Note {
+            start: (n.start as f64 / ppq - origin) as f32,
+            len: (n.len as f64 / ppq).max(1.0 / 960.0) as f32,
+            pitch: n.pitch.min(127),
+            vel: n.vel.clamp(1, 127),
+            art: n.art,
+            chan: member(n.chan),
+        })
+        .collect();
+    // The MPE Configuration Message has done its work.
+    let setup =
+        |c: &&FileControl| ft.mpe && c.chan == ft.channel && matches!(c.num, 6 | 38 | 100 | 101);
+    let controls: Vec<Control> = ft
+        .controls
+        .iter()
+        .filter(|c| !setup(c))
+        .filter_map(|c| {
+            Control {
+                start: (c.tick as f64 / ppq - origin).max(0.0) as f32,
+                num: c.num,
+                val: c.val,
+                chan: member(c.chan),
+            }
+            .repaired()
+        })
+        .collect();
+    let aria = (!ft.lyrics.is_empty()).then(|| lyrics_part(ft));
+    let name = if ft.name.is_empty() {
+        "MIDI".to_string()
+    } else {
+        ft.name.clone()
+    };
+    p.tracks[ti].regions.push(Region {
+        name,
+        start_bar: start_bar0 as f32 + 1.0,
+        len_bars: len_bars as f32,
+        notes,
+        controls,
+        folder: None,
+        audio: None,
+        params: RegionParams::default(),
+        generated: None,
+        aria,
+        auto: Default::default(),
+    });
+}
+
+/// The words of a file's lyrics, one for each note in time order ("-" holds the word before).
+fn lyrics_part(ft: &FileTrack) -> crate::aria_voice::AriaPart {
+    let mut words = Vec::new();
+    let mut lyrics = ft.lyrics.iter().peekable();
+    for n in &ft.notes {
+        // Each syllable goes to one note: the first that starts at it or after.
+        let mut word = String::new();
+        while let Some((_, text)) = lyrics.next_if(|l| l.0 <= n.start) {
+            word.extend(text.split_whitespace());
+        }
+        words.push(if word.is_empty() {
+            "-".to_string()
+        } else {
+            word
+        });
+    }
+    crate::aria_voice::AriaPart {
+        lyrics: words
+            .join(" ")
+            .chars()
+            .take(crate::aria_voice::MAX_LYRIC_CHARS)
+            .collect(),
+        ..Default::default()
+    }
 }
 
 /// A MIDI file command picked in the File menu; the app runs it with a file dialog.
@@ -716,11 +325,23 @@ pub enum MidiCmd {
     Export,
 }
 
+/// The file name extensions of the MIDI files read and written.
+pub const EXTENSIONS: [&str; 4] = ["mid", "midi", "smf", "midi2"];
+
 /// Whether `path` names a MIDI file.
 pub fn is_midi_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "mid" | "midi" | "smf"))
+        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Reads a Standard MIDI File or a MIDI Clip File, whichever `bytes` is.
+pub fn parse(bytes: &[u8]) -> Result<MidiFile, String> {
+    if bytes.starts_with(clip::HEADER) {
+        clip::parse(bytes)
+    } else {
+        smf::parse(bytes)
+    }
 }
 
 /// Reads the MIDI file at `path` into the project; returns how many tracks it made.
@@ -737,7 +358,8 @@ pub fn import_path(p: &mut Project, path: &std::path::Path) -> Result<usize, Str
     }
 }
 
-/// Writes the project's MIDI (or one region's) to `path`.
+/// Writes the project's MIDI (or one region's) to `path`: a MIDI 2.0 Clip File for the
+/// extension `midi2`, else a Standard MIDI File.
 pub fn export_path(
     p: &Project,
     only: Option<(usize, usize)>,
@@ -747,10 +369,18 @@ pub fn export_path(
     if file.tracks.is_empty() {
         return Err("there are no notes to write".into());
     }
-    std::fs::write(path, write(&file)).map_err(|e| e.to_string())
+    let midi2 = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("midi2"));
+    let bytes = if midi2 {
+        clip::write(&file)
+    } else {
+        smf::write(&file)
+    };
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
-/// The tempo and signature changes of `file` as the project's.
+/// The tempo, signature and key changes of `file` as the project's.
 fn apply_timing(p: &mut Project, file: &MidiFile) {
     let ppq = f64::from(file.ppq.max(1));
     p.tempo_changes.clear();
@@ -779,12 +409,23 @@ fn apply_timing(p: &mut Project, file: &MidiFile) {
         }
         (bar0, at_tick, sig) = (bar, tick, (num, den));
     }
+    if let Some(key) = file.keys.first() {
+        let mode = if key.minor { "min" } else { "maj" };
+        if let Some((name, _)) = crate::score::KEYS
+            .iter()
+            .find(|(name, f)| *f == key.sharps && name.ends_with(mode))
+        {
+            p.key = name;
+        }
+    }
     p.tidy_tempo();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE};
+    use prowave_midi::smf::write;
 
     fn song() -> MidiFile {
         MidiFile {
@@ -804,18 +445,21 @@ mod tests {
                             len: 480,
                             pitch: 60,
                             vel: 100,
+                            ..FileNote::default()
                         },
                         FileNote {
                             start: 480,
                             len: 240,
                             pitch: 64,
                             vel: 80,
+                            ..FileNote::default()
                         },
                         FileNote {
                             start: 480,
                             len: 960,
                             pitch: 67,
                             vel: 90,
+                            ..FileNote::default()
                         },
                     ],
                     controls: vec![
@@ -823,13 +467,16 @@ mod tests {
                             tick: 0,
                             num: 64,
                             val: 127,
+                            ..FileControl::default()
                         },
                         FileControl {
                             tick: 960,
                             num: 64,
                             val: 0,
+                            ..FileControl::default()
                         },
                     ],
+                    ..FileTrack::default()
                 },
                 FileTrack {
                     name: "Drums".into(),
@@ -840,10 +487,14 @@ mod tests {
                         len: 120,
                         pitch: 36,
                         vel: 120,
+                        chan: 9,
+                        ..FileNote::default()
                     }],
                     controls: vec![],
+                    ..FileTrack::default()
                 },
             ],
+            ..MidiFile::default()
         }
     }
 
@@ -894,7 +545,8 @@ mod tests {
                 start: 0,
                 len: 96,
                 pitch: 60,
-                vel: 100
+                vel: 100,
+                ..FileNote::default()
             }]
         );
         assert_eq!(m.tracks[1].channel, 9);
@@ -905,7 +557,9 @@ mod tests {
                 start: 0,
                 len: 144,
                 pitch: 36,
-                vel: 110
+                vel: 110,
+                chan: 9,
+                ..FileNote::default()
             }
         );
         assert_eq!(
@@ -914,7 +568,9 @@ mod tests {
                 start: 48,
                 len: 96,
                 pitch: 64,
-                vel: 90
+                vel: 90,
+                chan: 9,
+                ..FileNote::default()
             }
         );
     }
@@ -949,7 +605,8 @@ mod tests {
                 start: 0,
                 len: 128,
                 pitch: 60,
-                vel: 100
+                vel: 100,
+                ..FileNote::default()
             }]
         );
         // Random bytes never panic.
@@ -1054,6 +711,10 @@ mod tests {
         assert_eq!(out.tracks[1].channel, DRUM_CHANNEL);
     }
 
+    fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+        out.extend(chunk_bytes(id, body));
+    }
+
     fn chunk_bytes(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut v = id.to_vec();
         v.extend((body.len() as u32).to_be_bytes());
@@ -1125,13 +786,15 @@ mod tests {
                     start: 0,
                     len: 480,
                     pitch: 60,
-                    vel: 90
+                    vel: 90,
+                    ..FileNote::default()
                 },
                 FileNote {
                     start: 480,
                     len: 96,
                     pitch: 62,
-                    vel: 80
+                    vel: 80,
+                    ..FileNote::default()
                 },
             ]
         );
@@ -1150,6 +813,7 @@ mod tests {
                 (0, SYSEX_BYTE, 0x09),
                 (0, SYSEX_BYTE, 0xf7),
                 (480, 64, 0),
+                (480, prowave_midi::kind::POLY_PRESSURE, (60 << 8) | 33),
                 (480, CHANNEL_PRESSURE, 22),
             ]
         );
@@ -1329,22 +993,30 @@ mod tests {
                 tick: 0,
                 num: PITCH_BEND,
                 val: 8192,
+                ..FileControl::default()
             },
             FileControl {
                 tick: 100,
                 num: PITCH_BEND,
                 val: 16383,
+                ..FileControl::default()
             },
             FileControl {
                 tick: 200,
                 num: CHANNEL_PRESSURE,
                 val: 90,
+                ..FileControl::default()
             },
         ];
+        // Read back, each event says the channel it was on (the SysEx bytes have none).
+        for c in &mut controls {
+            c.chan = 2;
+        }
         controls.extend(sysex.iter().map(|&b| FileControl {
             tick: 300,
             num: SYSEX_BYTE,
             val: u16::from(b),
+            ..FileControl::default()
         }));
         let file = MidiFile {
             ppq: 480,
@@ -1359,8 +1031,11 @@ mod tests {
                     len: 480,
                     pitch: 60,
                     vel: 90,
+                    chan: 2,
+                    ..FileNote::default()
                 }],
                 controls: controls.clone(),
+                ..FileTrack::default()
             }],
             ..MidiFile::default()
         };
@@ -1442,6 +1117,8 @@ mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 100,
+                art: 0,
+                chan: 0,
             }],
             controls: Vec::new(),
             folder: None,
@@ -1517,5 +1194,113 @@ mod tests {
         assert_eq!(back.markers, parsed.markers);
         let again = parse(&write(&back)).expect("the exported file reads");
         assert_eq!(again.markers, parsed.markers);
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    /// An MPE performance with words, articulations and a key, as another program writes it.
+    fn mpe_song() -> MidiFile {
+        let note = |start, pitch, chan, art| FileNote {
+            start,
+            len: 480,
+            pitch,
+            vel: 90,
+            chan,
+            art,
+        };
+        let bend = |tick, val, chan| FileControl {
+            tick,
+            num: crate::model::PITCH_BEND,
+            val,
+            chan,
+        };
+        MidiFile {
+            ppq: 480,
+            keys: vec![KeySig {
+                tick: 0,
+                sharps: -3,
+                minor: true,
+            }],
+            tracks: vec![FileTrack {
+                name: "Seaboard".into(),
+                notes: vec![note(0, 60, 1, 3), note(0, 67, 2, 0), note(480, 62, 1, 0)],
+                controls: vec![bend(100, 9000, 1), bend(120, 7000, 2)],
+                lyrics: vec![(0, "Hel".into()), (480, "lo".into())],
+                mpe: true,
+                own_channels: true,
+                ..FileTrack::default()
+            }],
+            ..MidiFile::default()
+        }
+    }
+
+    #[test]
+    fn mpe_channels_articulations_words_and_key_survive_both_file_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["take.mid", "take.midi2"] {
+            let path = dir.path().join(name);
+            let file = mpe_song();
+            let midi2 = name.ends_with("midi2");
+            let bytes = if midi2 {
+                clip::write(&file)
+            } else {
+                smf::write(&file)
+            };
+            std::fs::write(&path, bytes).unwrap();
+            assert!(is_midi_path(&path));
+            let mut p = Project::empty();
+            p.tracks.clear();
+            assert_eq!(import_path(&mut p, &path), Ok(1), "{name}");
+            assert_eq!(p.key, "Cmin");
+            let r = &p.tracks[0].regions[0];
+            let got: Vec<(u8, u8, u8)> = r.notes.iter().map(|n| (n.pitch, n.chan, n.art)).collect();
+            assert_eq!(got, [(60, 1, 3), (67, 2, 0), (62, 1, 0)], "{name}");
+            let bends: Vec<(u16, u8)> = r
+                .controls
+                .iter()
+                .filter(|c| c.num == crate::model::PITCH_BEND)
+                .map(|c| (c.val, c.chan))
+                .collect();
+            assert_eq!(bends, [(9000, 1), (7000, 2)], "{name}");
+            // The words go to the notes in order; the second note of a chord holds.
+            assert_eq!(r.aria.as_ref().unwrap().lyrics, "Hel - lo", "{name}");
+
+            let out = dir.path().join(format!("out-{name}"));
+            export_path(&p, None, &out).unwrap();
+            let back = parse(&std::fs::read(&out).unwrap()).unwrap();
+            assert_eq!(back.keys, file.keys, "{name}");
+            let t = &back.tracks[0];
+            assert!(t.mpe, "{name}");
+            let got: Vec<(u8, u8, u8)> = t.notes.iter().map(|n| (n.pitch, n.chan, n.art)).collect();
+            assert_eq!(got, [(60, 1, 3), (67, 2, 0), (62, 1, 0)], "{name}");
+            assert_eq!(
+                t.lyrics,
+                [(0, "Hel".to_string()), (480, "lo".to_string())],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_upper_zone_is_turned_into_a_lower_one() {
+        let mut file = mpe_song();
+        let t = &mut file.tracks[0];
+        t.channel = 15;
+        for (n, chan) in t.notes.iter_mut().zip([14, 13, 14]) {
+            n.chan = chan;
+        }
+        t.controls.clear();
+        let mut p = Project::empty();
+        p.tracks.clear();
+        import(&mut p, &file);
+        let chans: Vec<u8> = p.tracks[0].regions[0]
+            .notes
+            .iter()
+            .map(|n| n.chan)
+            .collect();
+        assert_eq!(chans, [1, 2, 1]);
     }
 }

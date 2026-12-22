@@ -1,9 +1,10 @@
-//! Audio Unit hosting (macOS): the AudioToolbox C interface for effect units (`aufx`, `aumf`).
+//! Audio Unit hosting (macOS): the AudioToolbox C interface for effect units (`aufx`, `aumf`)
+//! and instruments (`aumu`).
 //!
 //! The system keeps the list of Audio Units, so scanning runs no plug-in code. An effect unit
 //! pulls its input through a callback and is asked for its output with `AudioUnitRender`.
 
-use crate::{Backend, Error, Format, ParamInfo, PluginInfo};
+use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ type CfRef = *const c_void;
 
 const TYPE_EFFECT: u32 = fourcc(b"aufx");
 const TYPE_MUSIC_EFFECT: u32 = fourcc(b"aumf");
+const TYPE_INSTRUMENT: u32 = fourcc(b"aumu");
 const FORMAT_LPCM: u32 = fourcc(b"lpcm");
 /// Float, packed, one buffer for each channel.
 const FORMAT_FLAGS: u32 = 1 | 8 | 32;
@@ -368,6 +370,13 @@ extern "C" {
         value: f32,
         offset: u32,
     ) -> OsStatus;
+    fn MusicDeviceMIDIEvent(
+        unit: Unit,
+        status: u32,
+        data1: u32,
+        data2: u32,
+        offset: u32,
+    ) -> OsStatus;
     fn AudioUnitRender(
         unit: Unit,
         flags: *mut u32,
@@ -441,7 +450,7 @@ fn parse_id(id: &str) -> Option<Description> {
 
 pub(crate) fn scan() -> Vec<PluginInfo> {
     let mut out = Vec::new();
-    for kind in [TYPE_EFFECT, TYPE_MUSIC_EFFECT] {
+    for kind in [TYPE_EFFECT, TYPE_MUSIC_EFFECT, TYPE_INSTRUMENT] {
         let wanted = Description {
             kind,
             ..Description::default()
@@ -488,6 +497,7 @@ pub(crate) fn scan() -> Vec<PluginInfo> {
                 name,
                 vendor,
                 path: PathBuf::new(),
+                instrument: desc.kind == TYPE_INSTRUMENT,
             });
         }
     }
@@ -559,7 +569,9 @@ unsafe extern "C" fn pull_input(
     0
 }
 
-pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error> {
+pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<AuBackend, Error> {
+    let id = info.id.as_str();
+    let instrument = info.instrument;
     let desc =
         parse_id(id).ok_or_else(|| Error::NotAPlugin(format!("a bad Audio Unit id {id}")))?;
     // SAFETY: `desc` lives for the call; a null start searches from the beginning.
@@ -600,7 +612,8 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
     };
     let format_ptr = std::ptr::from_ref(&format).cast::<c_void>();
     let format_size = std::mem::size_of::<StreamFormat>();
-    if !set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size)
+    // An instrument has no input.
+    if (!instrument && !set(PROP_STREAM_FORMAT, SCOPE_INPUT, format_ptr, format_size))
         || !set(PROP_STREAM_FORMAT, SCOPE_OUTPUT, format_ptr, format_size)
     {
         fail("");
@@ -619,12 +632,14 @@ pub(crate) fn load(id: &str, rate: f64, block: usize) -> Result<AuBackend, Error
             .cast_mut()
             .cast(),
     };
-    if !set(
-        PROP_RENDER_CALLBACK,
-        SCOPE_INPUT,
-        std::ptr::from_ref(&callback).cast(),
-        std::mem::size_of::<RenderCallback>(),
-    ) {
+    if !instrument
+        && !set(
+            PROP_RENDER_CALLBACK,
+            SCOPE_INPUT,
+            std::ptr::from_ref(&callback).cast(),
+            std::mem::size_of::<RenderCallback>(),
+        )
+    {
         return Err(fail("take an input"));
     }
     // The tempo, position and transport the unit may ask the host for. Units that do not ask
@@ -866,6 +881,7 @@ impl Backend for AuBackend {
         left: &mut [f32],
         right: &mut [f32],
         changes: &[(u32, f32)],
+        events: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
         // What a unit's host callbacks say during this block.
@@ -891,6 +907,12 @@ impl Backend for AuBackend {
         };
         if frames == 0 {
             return;
+        }
+        for event in events {
+            let [status, a, b] = event.data.map(u32::from);
+            // SAFETY: a MIDI message with its frame in the block that is rendered next; a unit
+            // that takes no MIDI answers with an error, which changes nothing.
+            unsafe { MusicDeviceMIDIEvent(self.unit, status, a, b, event.offset) };
         }
         // SAFETY: as above; the pointers stay valid because the vectors are never resized.
         let (out_l, out_r, sample_time) = unsafe {

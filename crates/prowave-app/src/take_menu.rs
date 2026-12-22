@@ -101,6 +101,8 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 90,
+            art: 0,
+            chan: 0,
         }
     }
 

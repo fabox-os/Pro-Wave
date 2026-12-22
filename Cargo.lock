@@ -3561,6 +3561,7 @@ dependencies = [
  "prowave-instruments",
  "prowave-ladspa",
  "prowave-logicx-import",
+ "prowave-midi",
  "prowave-musicxml",
  "prowave-mxl",
  "prowave-plugin-host",
@@ -3624,6 +3625,7 @@ dependencies = [
  "assert_no_alloc",
  "audio_thread_priority",
  "cpal",
+ "libloading 0.8.9",
  "memmap2",
  "prowave-drumkit",
  "prowave-fx",
@@ -3697,6 +3699,10 @@ dependencies = [
  "prowave-plugin-host",
  "tempfile",
 ]
+
+[[package]]
+name = "prowave-midi"
+version = "0.1.0"
 
 [[package]]
 name = "prowave-musicxml"

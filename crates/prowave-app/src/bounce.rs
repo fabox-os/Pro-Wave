@@ -543,6 +543,8 @@ fn render(
     rendered: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<Option<Vec<f32>>, String> {
+    // The live engine plays the loaded plug-ins meanwhile: this one gets copies.
+    let _own_plugins = crate::hosted_plugins::private_instances();
     let engine = Engine::offline(sample_rate).map_err(|e| e.to_string())?;
     let mut sync = EngineSync::new(engine, &project);
     let mut block = vec![0f32; RENDER_BLOCK * 2];
@@ -878,6 +880,8 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 100,
+            art: 0,
+            chan: 0,
         }
     }
 

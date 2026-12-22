@@ -7,7 +7,8 @@
 //! `Contents/x86_64-linux`, `Contents/x86_64-win`); the library exports `GetPluginFactory`. As
 //! with CLAP, a library is loaded once and never unloaded.
 
-use crate::{Backend, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES};
+use crate::vst3_events::{EventList, MidiMap, IID_MIDI_MAPPING};
+use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo, MAX_CHANGES};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -17,11 +18,11 @@ use std::sync::{Mutex, OnceLock};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
-type Tuid = [u8; 16];
-type TResult = i32;
+pub(crate) type Tuid = [u8; 16];
+pub(crate) type TResult = i32;
 type Text128 = [u16; 128];
 
-const OK: TResult = 0;
+pub(crate) const OK: TResult = 0;
 #[cfg(windows)]
 const NO_INTERFACE: TResult = 0x8000_4002_u32 as i32;
 #[cfg(not(windows))]
@@ -30,9 +31,10 @@ const NO_INTERFACE: TResult = -1;
 const NOT_IMPLEMENTED: TResult = 0x8000_4001_u32 as i32;
 #[cfg(not(windows))]
 const NOT_IMPLEMENTED: TResult = 3;
-const FALSE: TResult = 1;
+pub(crate) const FALSE: TResult = 1;
 
 const AUDIO: i32 = 0;
+const EVENT: i32 = 1;
 const INPUT: i32 = 0;
 const OUTPUT: i32 = 1;
 const PARAM_READ_ONLY: i32 = 1 << 1;
@@ -48,7 +50,7 @@ const MAX_STATE: usize = 64 * 1024 * 1024;
 
 /// An interface id from the four numbers the VST3 headers give. Windows stores the first two
 /// the way COM does.
-const fn iid(a: u32, b: u32, c: u32, d: u32) -> Tuid {
+pub(crate) const fn iid(a: u32, b: u32, c: u32, d: u32) -> Tuid {
     let (a, b, c, d) = (
         a.to_be_bytes(),
         b.to_be_bytes(),
@@ -90,14 +92,14 @@ const IID_RUNLOOP: Tuid = iid(0x18C3_5366, 0x9776_4F1A, 0x9C5B_8385, 0x7A87_1389
 pub(crate) const VST3_X11_PLATFORM: &CStr = c"X11EmbedWindowID";
 
 /// Any VST3 object: a pointer to its table of functions.
-type Object = *mut *const c_void;
+pub(crate) type Object = *mut *const c_void;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct Unknown {
-    query: unsafe extern "system" fn(Object, *const Tuid, *mut Object) -> TResult,
-    add_ref: unsafe extern "system" fn(Object) -> u32,
-    release: unsafe extern "system" fn(Object) -> u32,
+pub(crate) struct Unknown {
+    pub(crate) query: unsafe extern "system" fn(Object, *const Tuid, *mut Object) -> TResult,
+    pub(crate) add_ref: unsafe extern "system" fn(Object) -> u32,
+    pub(crate) release: unsafe extern "system" fn(Object) -> u32,
 }
 
 #[repr(C)]
@@ -383,7 +385,12 @@ fn text16(text: &[u16]) -> String {
 ///
 /// # Safety
 /// `id` and `out` are the pointers a plug-in passed to `queryInterface`.
-unsafe fn host_query(this: Object, id: *const Tuid, out: *mut Object, wanted: &Tuid) -> TResult {
+pub(crate) unsafe fn host_query(
+    this: Object,
+    id: *const Tuid,
+    out: *mut Object,
+    wanted: &Tuid,
+) -> TResult {
     if id.is_null() || out.is_null() {
         return FALSE;
     }
@@ -399,7 +406,7 @@ unsafe fn host_query(this: Object, id: *const Tuid, out: *mut Object, wanted: &T
     }
 }
 
-unsafe extern "system" fn host_count(_: Object) -> u32 {
+pub(crate) unsafe extern "system" fn host_count(_: Object) -> u32 {
     1
 }
 
@@ -545,7 +552,20 @@ struct QueueTable {
 struct Queue {
     table: *const QueueTable,
     id: u32,
+    /// The frame of the block at which the value is reached.
+    offset: i32,
     value: f64,
+}
+
+impl Queue {
+    fn empty() -> Self {
+        Self {
+            table: &QUEUE_TABLE,
+            id: 0,
+            offset: 0,
+            value: 0.0,
+        }
+    }
 }
 
 static QUEUE_TABLE: QueueTable = QueueTable {
@@ -585,14 +605,20 @@ unsafe extern "system" fn queue_point(
     }
     // SAFETY: `this` is a `Queue` of the block being processed; both out pointers are writable.
     unsafe {
-        *offset = 0;
-        *value = (*this.cast::<Queue>()).value;
+        let queue = &*this.cast::<Queue>();
+        *offset = queue.offset;
+        *value = queue.value;
     }
     OK
 }
 
-unsafe extern "system" fn queue_add(_: Object, _: i32, _: f64, _: *mut i32) -> TResult {
-    FALSE
+/// Takes a point the plug-in writes and drops it: its own moves are read from its controller.
+unsafe extern "system" fn queue_add(_: Object, _: i32, _: f64, index: *mut i32) -> TResult {
+    if !index.is_null() {
+        // SAFETY: the plug-in's out argument, writable for one number.
+        unsafe { *index = 0 };
+    }
+    OK
 }
 
 #[repr(C)]
@@ -604,12 +630,15 @@ struct ChangesTable {
 }
 
 /// An `IParameterChanges`: the parameter moves of one block. The same type with no moves is
-/// the list a plug-in may write its own moves to; those are not followed yet, so adding fails.
+/// the list a plug-in may write its own moves to. Those are not followed, but adding succeeds:
+/// plug-ins built with DPF print an assertion each block otherwise.
 #[repr(C)]
 struct Changes {
     table: *const ChangesTable,
     count: i32,
     queues: [Queue; MAX_CHANGES],
+    /// Where the plug-in's own points go.
+    sink: Queue,
 }
 
 impl Changes {
@@ -617,12 +646,26 @@ impl Changes {
         Self {
             table: &CHANGES_TABLE,
             count: 0,
-            queues: [Queue {
-                table: &QUEUE_TABLE,
-                id: 0,
-                value: 0.0,
-            }; MAX_CHANGES],
+            queues: [Queue::empty(); MAX_CHANGES],
+            sink: Queue::empty(),
         }
+    }
+}
+
+impl Changes {
+    /// Puts a parameter's value in the list: one queue for each parameter, the latest value
+    /// of a block winning (the queue carries one point).
+    fn set(&mut self, id: u32, offset: i32, value: f64) {
+        let used = (self.count.max(0) as usize).min(MAX_CHANGES);
+        let at = self.queues[..used]
+            .iter()
+            .position(|q| q.id == id)
+            .unwrap_or(used);
+        let Some(queue) = self.queues.get_mut(at) else {
+            return;
+        };
+        (queue.id, queue.offset, queue.value) = (id, offset, value);
+        self.count = self.count.max(at as i32 + 1);
     }
 }
 
@@ -660,8 +703,14 @@ unsafe extern "system" fn changes_data(this: Object, index: i32) -> Object {
     std::ptr::from_mut(&mut changes.queues[index as usize]).cast()
 }
 
-unsafe extern "system" fn changes_add(_: Object, _: *const u32, _: *mut i32) -> Object {
-    std::ptr::null_mut()
+unsafe extern "system" fn changes_add(this: Object, _: *const u32, index: *mut i32) -> Object {
+    if !index.is_null() {
+        // SAFETY: the plug-in's out argument, writable for one number.
+        unsafe { *index = 0 };
+    }
+    // SAFETY: as in `changes_count`.
+    let changes = unsafe { &mut *this.cast::<Changes>() };
+    std::ptr::from_mut(&mut changes.sink).cast()
 }
 
 #[repr(C)]
@@ -1514,13 +1563,13 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     continue;
                 }
                 let mut vendor = crate::buffer_text(&factory_info.vendor);
+                let mut instrument = false;
                 if !factory2.is_null() {
                     let mut info2: ClassInfo2 = std::mem::zeroed();
                     if (table::<FactoryTable>(factory2).class2)(factory2, i, &mut info2) == OK {
                         let kinds = crate::buffer_text(&info2.sub_categories);
-                        if !kinds.split('|').any(|k| k == "Fx")
-                            || kinds.split('|').any(|k| k == "Instrument")
-                        {
+                        instrument = kinds.split('|').any(|k| k == "Instrument");
+                        if !instrument && !kinds.split('|').any(|k| k == "Fx") {
                             continue;
                         }
                         let own = crate::buffer_text(&info2.vendor);
@@ -1535,6 +1584,7 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     name: crate::buffer_text(&info.name),
                     vendor,
                     path: path.to_path_buf(),
+                    instrument,
                 });
             }
             release(factory2);
@@ -1568,6 +1618,10 @@ struct Audio {
     out_changes: Box<Changes>,
     context: Context,
     mono_out: bool,
+    /// An instrument gets silence in.
+    instrument: bool,
+    events: Box<EventList>,
+    midi_map: MidiMap,
 }
 
 #[repr(C)]
@@ -2069,7 +2123,8 @@ unsafe fn buses(component: Object, direction: i32) -> Vec<i32> {
     }
 }
 
-pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst3Backend, Error> {
+pub(crate) fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Vst3Backend, Error> {
+    let (path, id) = (&info.path, info.id.as_str());
     let cid = unhex(id).ok_or_else(|| Error::NotAPlugin(format!("a bad VST3 class id {id}")))?;
     let create = |class: &Tuid, interface: &Tuid| {
         with_factory(path, |factory| {
@@ -2112,7 +2167,7 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
         let ins = buses(component, INPUT);
         let outs = buses(component, OUTPUT);
         let main = |list: &[i32]| list.first().is_some_and(|c| (1..=2).contains(c));
-        if !main(&ins) || !main(&outs) {
+        if !main(&outs) || (!info.instrument && !main(&ins)) {
             return Err(stop(processor, Error::NotAnEffect));
         }
 
@@ -2160,8 +2215,22 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             max_block: block as i32,
             rate,
         };
-        (comp.activate_bus)(component, AUDIO, INPUT, 0, 1);
+        if !ins.is_empty() {
+            (comp.activate_bus)(component, AUDIO, INPUT, 0, 1);
+        }
         (comp.activate_bus)(component, AUDIO, OUTPUT, 0, 1);
+        if (comp.bus_count)(component, EVENT, INPUT) > 0 {
+            (comp.activate_bus)(component, EVENT, INPUT, 0, 1);
+        } else if info.instrument {
+            for c in connections {
+                release(c);
+            }
+            if separate {
+                (table::<ControllerTable>(controller).terminate)(controller);
+            }
+            release(controller);
+            return Err(stop(processor, Error::Refused("take notes")));
+        }
         let started =
             (proc_.setup)(processor, &mut setup) == OK && (comp.set_active)(component, 1) == OK;
         if !started {
@@ -2213,7 +2282,19 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             }
         }
 
+        let mut midi_map = MidiMap::empty();
+        if !controller.is_null() {
+            let mapping = query(controller, &IID_MIDI_MAPPING);
+            if !mapping.is_null() {
+                midi_map = MidiMap::read(mapping);
+                release(mapping);
+            }
+        }
+
         let mut audio = Audio {
+            instrument: info.instrument,
+            events: EventList::new(),
+            midi_map,
             block,
             input: [vec![0.0; block], vec![0.0; block]],
             output: [vec![0.0; block], vec![0.0; block]],
@@ -2409,6 +2490,7 @@ impl Backend for Vst3Backend {
         left: &mut [f32],
         right: &mut [f32],
         changes: &[(u32, f32)],
+        messages: &[MidiEvent],
         pos: &crate::SongPosition,
     ) {
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
@@ -2417,25 +2499,28 @@ impl Backend for Vst3Backend {
         if frames == 0 {
             return;
         }
-        let mut count = 0;
+        audio.in_changes.count = 0;
         for (index, norm) in changes {
             if let Some(param) = self.params.get(*index as usize) {
-                audio.in_changes.queues[count].id = param.id;
-                audio.in_changes.queues[count].value = f64::from(*norm);
-                count += 1;
+                audio.in_changes.set(param.id, 0, f64::from(*norm));
             }
         }
-        while count < MAX_CHANGES {
+        while (audio.in_changes.count as usize) < MAX_CHANGES {
             let Ok((id, value)) = audio.edits.pop() else {
                 break;
             };
-            audio.in_changes.queues[count].id = id;
-            audio.in_changes.queues[count].value = value;
-            count += 1;
+            audio.in_changes.set(id, 0, value);
         }
-        audio.in_changes.count = count as i32;
-        audio.input[0][..frames].copy_from_slice(&left[..frames]);
-        audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        for message in messages {
+            if let Some((id, value)) = audio.midi_map.translate(message) {
+                audio.in_changes.set(id, message.offset as i32, value);
+            }
+        }
+        audio.events.fill(messages);
+        if !audio.instrument {
+            audio.input[0][..frames].copy_from_slice(&left[..frames]);
+            audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        }
         audio.context.set_position(pos);
         let mut data = ProcessData {
             mode: 0,
@@ -2447,7 +2532,7 @@ impl Backend for Vst3Backend {
             outputs: audio.out_buses.as_mut_ptr(),
             in_changes: std::ptr::from_mut::<Changes>(&mut audio.in_changes).cast(),
             out_changes: std::ptr::from_mut::<Changes>(&mut audio.out_changes).cast(),
-            in_events: std::ptr::null_mut(),
+            in_events: audio.events.object(),
             out_events: std::ptr::null_mut(),
             context: &mut audio.context,
         };
@@ -2473,15 +2558,9 @@ impl Backend for Vst3Backend {
     fn main_has_editor(&self) -> bool {
         // The view is made when it is first shown (making it needs the main thread's run
         // loop); until then a controller is taken to have one.
-        cfg!(any(target_os = "macos", target_os = "linux")) && !self.controller.is_null()
+        cfg!(any(target_os = "macos", target_os = "linux", windows)) && !self.controller.is_null()
     }
 
-    // On Windows `EditorParent` has no variants, so nothing can be opened and the rest is
-    // unreachable; it is still compiled there.
-    #[cfg_attr(
-        not(any(target_os = "macos", target_os = "linux")),
-        allow(unreachable_code)
-    )]
     fn main_editor_open(&self, parent: crate::EditorParent) -> Option<(u32, u32)> {
         let (parent_view, platform): (*mut c_void, &CStr) = match parent {
             #[cfg(target_os = "macos")]
@@ -2490,6 +2569,8 @@ impl Backend for Vst3Backend {
             crate::EditorParent::X11 { window, .. } => {
                 (window as usize as *mut c_void, VST3_X11_PLATFORM)
             }
+            #[cfg(windows)]
+            crate::EditorParent::Win32(window) => (window, c"HWND"),
         };
         let ctl = self.controller()?;
         // SAFETY: the controller's and the view's functions on the main thread, in VST3's

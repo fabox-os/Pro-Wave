@@ -36,15 +36,27 @@ fn pick_port(names: &[String], preferred: Option<&str>, avoided: Option<&str>) -
         })
 }
 
-/// The channel of a Note On, sent ahead of the note for the instruments that choose an
-/// articulation by it.
+/// The channel of a channel message, sent ahead of it: the instruments that choose an
+/// articulation by channel and MPE recording both need it.
 pub fn channel_of(msg: &[u8]) -> Option<LiveNote> {
-    matches!(parse(msg), Some(LiveNote::On { .. }))
-        .then(|| LiveNote::Channel { val: msg[0] & 0x0f })
+    // The sustain pedal speaks for the whole keyboard.
+    matches!(
+        parse(msg),
+        Some(
+            LiveNote::On { .. }
+                | LiveNote::Off { .. }
+                | LiveNote::Bend { .. }
+                | LiveNote::Pressure { .. }
+                | LiveNote::Modulation { .. }
+                | LiveNote::Control { .. }
+        )
+    )
+    .then(|| LiveNote::Channel { val: msg[0] & 0x0f })
 }
 
-/// The note, sustain pedal, pitch bend or channel pressure in a raw MIDI message, if it is one
-/// (Note On with velocity 0 is a Note Off). [`channel_of`] gives the channel; other messages are ignored.
+/// The note, controller, pitch bend or channel pressure in a raw MIDI message, if it is one
+/// (Note On with velocity 0 is a Note Off). [`channel_of`] gives the channel; other messages
+/// are ignored.
 pub fn parse(msg: &[u8]) -> Option<LiveNote> {
     let status = *msg.first()?;
     match status & 0xf0 {
@@ -65,21 +77,28 @@ pub fn parse(msg: &[u8]) -> Option<LiveNote> {
             (val <= 127).then_some(LiveNote::Pressure { val })
         }
         _ => {
-            let [_, pitch, vel, ..] = *msg else {
+            let [_, first, second, ..] = *msg else {
                 return None;
             };
-            if pitch > 127 {
+            if first > 127 {
                 return None;
             }
             match status & 0xf0 {
-                0xb0 if pitch == crate::recorder::SUSTAIN => {
-                    Some(LiveNote::Sustain { val: vel.min(127) })
+                0xb0 => {
+                    let val = second.min(127);
+                    match first {
+                        crate::recorder::SUSTAIN => Some(LiveNote::Sustain { val }),
+                        crate::recorder::MODULATION_WHEEL => Some(LiveNote::Modulation { val }),
+                        // 120-127 are channel mode messages (all notes off...), not data.
+                        120.. => None,
+                        number => Some(LiveNote::Control { number, val }),
+                    }
                 }
-                0x90 if vel > 0 => Some(LiveNote::On {
-                    pitch,
-                    vel: vel.min(127),
+                0x90 if second > 0 => Some(LiveNote::On {
+                    pitch: first,
+                    vel: second.min(127),
                 }),
-                0x90 | 0x80 => Some(LiveNote::Off { pitch }),
+                0x90 | 0x80 => Some(LiveNote::Off { pitch: first }),
                 _ => None,
             }
         }
@@ -155,6 +174,7 @@ impl MidiIn {
         let (port, name) = (&ports[index], names[index].clone());
         let tx = self.tx.clone();
         let seen_as = name.clone();
+        let mut zones = prowave_midi::mpe::Detector::default();
         match input.connect(
             port,
             "prowave-in",
@@ -165,6 +185,13 @@ impl MidiIn {
                 }
                 if let Some(note) = parse(msg) {
                     let _ = tx.try_send(note);
+                }
+                if let [status @ 0xb0..=0xbf, number, value, ..] = *msg {
+                    if let Some(zone) = zones.control(status & 0x0f, number, value) {
+                        let _ = tx.try_send(LiveNote::Zone {
+                            members: zone.members,
+                        });
+                    }
                 }
             },
             (),
@@ -240,7 +267,7 @@ mod tests {
 
     #[test]
     fn other_messages_are_ignored() {
-        assert_eq!(parse(&[0xb0, 1, 127]), None, "modulation");
+        assert_eq!(parse(&[0xb0, 123, 0]), None, "all notes off");
         assert_eq!(parse(&[0xf8]), None, "clock");
         assert_eq!(parse(&[0x90, 60]), None, "cut short");
         assert_eq!(parse(&[0x90, 200, 100]), None, "pitch out of range");
@@ -325,14 +352,40 @@ mod tests {
     }
 
     #[test]
-    fn only_a_note_on_says_its_channel() {
+    fn other_controllers_are_live_events() {
+        assert_eq!(
+            parse(&[0xb0, 1, 127]),
+            Some(LiveNote::Modulation { val: 127 })
+        );
+        assert_eq!(
+            parse(&[0xb1, 11, 80]),
+            Some(LiveNote::Control {
+                number: 11,
+                val: 80
+            })
+        );
+    }
+
+    #[test]
+    fn channel_messages_say_their_channel() {
         assert_eq!(
             channel_of(&[0x93, 60, 100]),
             Some(LiveNote::Channel { val: 3 })
         );
-        assert_eq!(channel_of(&[0x93, 60, 0]), None, "a release");
-        assert_eq!(channel_of(&[0x83, 60, 64]), None);
-        assert_eq!(channel_of(&[0xb3, 64, 127]), None);
+        for msg in [
+            &[0x93, 60, 0][..],
+            &[0x83, 60, 64],
+            &[0xe3, 0, 64],
+            &[0xd3, 9],
+            &[0xb3, 74, 9],
+        ] {
+            assert_eq!(
+                channel_of(msg),
+                Some(LiveNote::Channel { val: 3 }),
+                "{msg:?}"
+            );
+        }
+        assert_eq!(channel_of(&[0xb3, 64, 127]), None, "the pedal");
         assert_eq!(channel_of(&[]), None);
     }
 }

@@ -39,12 +39,18 @@ impl TrackKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Note {
     pub start: f32, // beats from region start
     pub len: f32,
     pub pitch: u8,
     pub vel: u8,
+    /// Articulation ID (Logic): 1-254 chooses how the note is played, 0 leaves it to the
+    /// instrument.
+    pub art: u8,
+    /// MPE member channel (1-15, 0-based): the pitch bend, pressure and controllers on it
+    /// belong to this note alone. 0 is the track's own channel.
+    pub chan: u8,
 }
 
 /// One pass of a cycle recording.
@@ -85,14 +91,17 @@ pub struct Control {
     /// The value: 0-127 for a controller and for channel pressure, 0-16383 (centre 8192) for
     /// pitch bend, one byte (0-255) of a System Exclusive message for [`SYSEX_BYTE`].
     pub val: u16,
+    /// MPE member channel, as [`Note::chan`]; 0 for the track's own channel.
+    pub chan: u8,
 }
 
 /// Reserved event kinds (`Control::num` above 127): pitch bend, channel pressure, and one byte of
 /// a System Exclusive message. The bytes of one message are consecutive events at the same start,
-/// in order: the first is 0xF0 and the last 0xF7.
-pub const PITCH_BEND: u8 = 128;
-pub const CHANNEL_PRESSURE: u8 = 129;
-pub const SYSEX_BYTE: u8 = 130;
+/// in order: the first is 0xF0 and the last 0xF7. Key pressure has the value `pitch << 8 |
+/// pressure`; a program change is one that does not start the track.
+pub use prowave_midi::kind::{
+    CHANNEL_PRESSURE, PITCH_BEND, POLY_PRESSURE, PROGRAM_CHANGE, SYSEX_BYTE,
+};
 /// The MIDI channel (0-15) of the notes that follow, recorded for instruments that choose an
 /// articulation by channel. It is not a MIDI message of its own.
 pub const NOTE_CHANNEL: u8 = prowave_instruments::CHANNEL_CONTROL;
@@ -102,14 +111,16 @@ impl Control {
     /// `None` for a kind this app does not know.
     pub fn repaired(self) -> Option<Self> {
         let most = match self.num {
-            0..=127 | CHANNEL_PRESSURE => 127,
+            0..=127 | CHANNEL_PRESSURE | PROGRAM_CHANGE => 127,
             PITCH_BEND => 16383,
+            POLY_PRESSURE => 0x7f7f,
             SYSEX_BYTE => 255,
             NOTE_CHANNEL => 15,
             _ => return None,
         };
         Some(Self {
             val: self.val.min(most),
+            chan: self.chan.min(15),
             ..self
         })
     }
@@ -847,6 +858,9 @@ pub struct Track {
     pub drums: Option<crate::drum_kit::DrumsUse>,
     /// The Drum Kit Designer's acoustic kit, when the track plays one.
     pub acoustic: Option<prowave_engine::drumkit::KitSettings>,
+    /// The instrument plug-in the track plays (its number in `crate::hosted_plugins`), or 0;
+    /// it wins over every other instrument.
+    pub hosted_instrument: u32,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -978,6 +992,7 @@ impl Track {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             midi_channel: 1,
             midi_program: None,
@@ -1182,6 +1197,8 @@ fn demo_notes(seed: u32, bars: f32, lo: u8, hi: u8) -> Vec<Note> {
             len: len * 0.9,
             pitch,
             vel: 70 + (lcg(&mut s) % 50) as u8,
+            art: 0,
+            chan: 0,
         });
         t += [0.5, 1.0, 0.25, 0.75][(lcg(&mut s) % 4) as usize];
     }
@@ -1227,6 +1244,7 @@ impl Project {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1302,6 +1320,7 @@ impl Project {
             synth: None,
             drums: None,
             acoustic: None,
+            hosted_instrument: 0,
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1885,7 +1904,8 @@ impl Project {
     }
 
     /// What a generated region's notes are made for: a number that changes with the bars the
-    /// region covers (their lengths and signatures), and so with its length.
+    /// region covers (their lengths and signatures), and so with its length, and with the notes
+    /// a drummer follows.
     pub fn generated_key(&self, r: &Region) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         let mut mix = |word: u64| {
@@ -1894,6 +1914,11 @@ impl Project {
         for bar in self.region_bars(r) {
             mix(bar.beats.to_bits());
             mix(u64::from(bar.num) << 8 | u64::from(bar.den));
+        }
+        if let Some(Generator::Drummer(d)) = r.generated.as_ref().map(|g| &g.source) {
+            for beat in self.follow_onsets(r, d) {
+                mix(beat.to_bits());
+            }
         }
         hash
     }
@@ -1909,7 +1934,9 @@ impl Project {
         };
         let notes = match &generated.source {
             Generator::Pattern(p) => p.notes(self.region_len_beats(r)),
-            Generator::Drummer(d) => drummer_notes(d, &self.region_bars(r)),
+            Generator::Drummer(d) => {
+                drummer_notes(d, &self.region_bars(r), &self.follow_onsets(r, d))
+            }
         };
         let key = self.generated_key(r);
         let region = &mut self.tracks[ti].regions[ri];

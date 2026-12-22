@@ -1,0 +1,8 @@
+[package]
+name = "prowave-midi"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave MIDI: MIDI 1.0 and 2.0 (UMP) parsers, MPE, Standard MIDI Files and MIDI Clip Files"
+license = "GPL-3.0-or-later"
+
+[dependencies]

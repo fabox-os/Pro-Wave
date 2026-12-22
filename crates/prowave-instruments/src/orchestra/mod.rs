@@ -13,7 +13,7 @@ use crate::dsp::{db_gain, Noise};
 use crate::filter::{Svf, SvfCoefs};
 use crate::param::Settings;
 use crate::voices::{each, Keys, Performance};
-use crate::{Clock, Instrument, CHANNEL_CONTROL};
+use crate::{Clock, Instrument, ARTICULATION_CONTROL, CHANNEL_CONTROL};
 use articulation::{Set, Trigger, MAX_ARTICULATIONS};
 use voice::{Ensemble, Voice, MAX_PLAYERS};
 
@@ -38,6 +38,8 @@ pub struct Orchestra {
     last: usize,
     /// MIDI channel (from 1) of the notes that follow.
     channel: u8,
+    /// The Articulation ID waiting for the next note of each pitch (0: none).
+    note_ids: [u8; 128],
     countdown: u32,
     noise: Noise,
     perf: Performance,
@@ -59,6 +61,7 @@ impl Orchestra {
             switched,
             last: switched,
             channel: 1,
+            note_ids: [0; 128],
             countdown: 0,
             noise: Noise::new(29),
             perf: Performance::default(),
@@ -170,7 +173,15 @@ impl Instrument for Orchestra {
             self.last = i;
             return;
         }
-        let i = set.pick(self.switched, self.channel, vel);
+        // A note's Articulation ID wins over the switching mode.
+        let id = self
+            .note_ids
+            .get_mut(usize::from(pitch))
+            .map_or(0, std::mem::take);
+        let i = match usize::from(id) {
+            id if (1..=set.count).contains(&id) => id - 1,
+            _ => set.pick(self.switched, self.channel, vel),
+        };
         self.last = i;
         let play = self.play_of(i);
         let velocity = f32::from(vel.clamp(1, 127)) / 127.0;
@@ -213,6 +224,12 @@ impl Instrument for Orchestra {
     fn control(&mut self, number: u8, value: u16) {
         if number == CHANNEL_CONTROL {
             self.channel = value.min(15) as u8 + 1;
+            return;
+        }
+        if number == ARTICULATION_CONTROL {
+            if let Some(id) = self.note_ids.get_mut(usize::from(value >> 8)) {
+                *id = value as u8;
+            }
             return;
         }
         if let Some(down) = self.perf.take(number, value) {

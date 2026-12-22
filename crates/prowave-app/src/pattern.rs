@@ -354,6 +354,8 @@ impl PatternParams {
                         len: len.min(len_beats - at_beat) as f32,
                         pitch: row.pitch,
                         vel: ((vel as f32 * fade).round() as u8).clamp(1, 127),
+                        art: 0,
+                        chan: 0,
                     });
                 }
             }
@@ -464,6 +466,10 @@ pub struct DrummerParams {
     pub parts: u8,
     /// Another number plays another variation of the same settings.
     pub seed: u32,
+    /// Who plays: an index into [`crate::drummers::DRUMMERS`].
+    pub drummer: u8,
+    /// The track whose rhythm the kick follows, by name.
+    pub follow: Option<String>,
 }
 
 impl DrummerParams {
@@ -476,6 +482,8 @@ impl DrummerParams {
             fills: 30,
             parts: parts::ALL,
             seed: 1,
+            drummer: 0,
+            follow: None,
         }
     }
 
@@ -485,6 +493,7 @@ impl DrummerParams {
         self.swing = self.swing.min(100);
         self.fills = self.fills.min(100);
         self.parts &= parts::ALL;
+        self.drummer = self.drummer.min(crate::drummers::DRUMMERS.len() as u8 - 1);
     }
 }
 
@@ -533,22 +542,33 @@ impl Rng {
 }
 
 /// A hit before it is turned into a note: sixteenth steps into its bar.
-struct Hit {
-    step: usize,
-    pitch: u8,
-    vel: f32,
-    len: f32,
+pub(crate) struct Hit {
+    pub step: usize,
+    pub pitch: u8,
+    pub vel: f32,
+    pub len: f32,
 }
 
-/// The notes of a Drummer region over `bars`, in quarter notes from its start.
-pub fn drummer_notes(p: &DrummerParams, bars: &[BarSpec]) -> Vec<Note> {
+/// The notes of a Drummer region over `bars`, in quarter notes from its start. `follow` holds
+/// the beats of the followed track's notes (see [`crate::drummers`]).
+pub fn drummer_notes(p: &DrummerParams, bars: &[BarSpec], follow: &[f64]) -> Vec<Note> {
+    let lay_back = crate::drummers::drummer(p.drummer).lay_back;
     let mut out = Vec::new();
     let mut start = 0.0f64;
     for (index, bar) in bars.iter().enumerate() {
         let n16 = (bar.beats * 4.0).round() as usize;
         if n16 > 0 {
             let mut gen = BarGen::new(p, index, bar, n16);
-            let hits = gen.play();
+            let mut hits = gen.play();
+            // The followed notes in this bar, on the nearest sixteenth.
+            let mut steps: Vec<usize> = follow
+                .iter()
+                .map(|b| ((b - start) * 4.0).round())
+                .filter(|s| *s >= 0.0 && *s < n16 as f64)
+                .map(|s| s as usize)
+                .collect();
+            steps.dedup();
+            crate::drummers::shape(&mut hits, p, n16, &steps, || gen.rng.unit());
             let swing = if gen.compound {
                 0.0
             } else {
@@ -560,13 +580,19 @@ pub fn drummer_notes(p: &DrummerParams, bars: &[BarSpec]) -> Vec<Note> {
                     1 | 3 => swing / 12.0,
                     _ => 0.0,
                 };
-                let at = start + h.step as f64 * 0.25 + delay;
+                let behind = match h.pitch {
+                    drums::SNARE | drums::ELECTRIC_SNARE => lay_back,
+                    _ => 0.0,
+                };
+                let at = start + h.step as f64 * 0.25 + delay + behind;
                 let end = (start + bar.beats).max(at);
                 out.push(Note {
                     start: at as f32,
                     len: (h.len as f64).min(end - at).max(0.02) as f32,
                     pitch: h.pitch,
                     vel: h.vel.round().clamp(1.0, 127.0) as u8,
+                    art: 0,
+                    chan: 0,
                 });
             }
         }
@@ -1115,15 +1141,15 @@ mod tests {
     fn the_drummer_is_the_same_every_time_and_a_new_seed_is_another_take() {
         let bars = four_four(8);
         let p = DrummerParams::new(DrumStyle::Rock);
-        let a = drummer_notes(&p, &bars);
-        assert_eq!(a, drummer_notes(&p, &bars));
+        let a = drummer_notes(&p, &bars, &[]);
+        assert_eq!(a, drummer_notes(&p, &bars, &[]));
         let other = DrummerParams {
             seed: 2,
             ..p.clone()
         };
-        assert_ne!(a, drummer_notes(&other, &bars));
+        assert_ne!(a, drummer_notes(&other, &bars, &[]));
         // The first bars do not change when the region grows.
-        let longer = drummer_notes(&p, &four_four(12));
+        let longer = drummer_notes(&p, &four_four(12), &[]);
         let first: Vec<&Note> = a.iter().filter(|n| n.start < 12.0).collect();
         let again: Vec<&Note> = longer.iter().filter(|n| n.start < 12.0).collect();
         assert_eq!(first, again);
@@ -1134,7 +1160,7 @@ mod tests {
         for style in DrumStyle::ALL {
             let mut p = DrummerParams::new(style);
             p.fills = 0;
-            let notes = drummer_notes(&p, &four_four(4));
+            let notes = drummer_notes(&p, &four_four(4), &[]);
             assert!(!notes.is_empty(), "{style:?}");
             assert!(notes.iter().all(|n| n.start >= 0.0 && n.start < 16.0));
             assert!(notes.iter().all(|n| n.len > 0.0 && n.vel >= 1));
@@ -1175,7 +1201,7 @@ mod tests {
             p.fills = 0;
             p.complexity = c;
             p.loudness = l;
-            drummer_notes(&p, &bars)
+            drummer_notes(&p, &bars, &[])
         };
         let hats = |notes: &[Note]| {
             notes
@@ -1198,10 +1224,10 @@ mod tests {
         let mut p = DrummerParams::new(DrumStyle::Funk);
         p.complexity = 100;
         p.fills = 100;
-        let all = drummer_notes(&p, &bars);
+        let all = drummer_notes(&p, &bars, &[]);
         for piece in parts::LIST {
             p.parts = parts::ALL & !piece;
-            let some = drummer_notes(&p, &bars);
+            let some = drummer_notes(&p, &bars, &[]);
             assert!(some.iter().all(|n| part_of(n.pitch) != piece), "{piece}");
             // Taking a piece out leaves the rest as it was (the fill's toms become snare hits).
             assert!(some.len() <= all.len(), "{piece}");
@@ -1212,7 +1238,7 @@ mod tests {
             }
         }
         p.parts = 0;
-        assert!(drummer_notes(&p, &bars).is_empty());
+        assert!(drummer_notes(&p, &bars, &[]).is_empty());
     }
 
     #[test]
@@ -1220,7 +1246,7 @@ mod tests {
         let bars = four_four(8);
         let mut p = DrummerParams::new(DrumStyle::Rock);
         let tom_notes = |p: &DrummerParams| {
-            drummer_notes(p, &bars)
+            drummer_notes(p, &bars, &[])
                 .into_iter()
                 .filter(|n| part_of(n.pitch) == parts::TOMS)
                 .collect::<Vec<_>>()
@@ -1262,7 +1288,7 @@ mod tests {
                 p.complexity = 100;
                 p.fills = 100;
                 p.swing = 100;
-                let notes = drummer_notes(&p, &bars);
+                let notes = drummer_notes(&p, &bars, &[]);
                 assert!(!notes.is_empty(), "{num}/{den} {style:?}");
                 for n in &notes {
                     let bar = (n.start as f64 / beats).floor();
@@ -1294,10 +1320,11 @@ mod tests {
                 beats: 0.01,
                 num: 1,
                 den: 4
-            }]
+            }],
+            &[]
         )
         .is_empty());
-        assert!(drummer_notes(&p, &[]).is_empty());
+        assert!(drummer_notes(&p, &[], &[]).is_empty());
     }
 
     #[test]
@@ -1306,9 +1333,9 @@ mod tests {
         let mut p = DrummerParams::new(DrumStyle::Jazz);
         p.fills = 0;
         p.swing = 0;
-        let straight = drummer_notes(&p, &bars);
+        let straight = drummer_notes(&p, &bars, &[]);
         p.swing = 100;
-        let swung = drummer_notes(&p, &bars);
+        let swung = drummer_notes(&p, &bars, &[]);
         assert_eq!(straight.len(), swung.len());
         let off_beat = |notes: &[Note]| {
             notes
@@ -1349,7 +1376,7 @@ mod tests {
                 p.complexity = complexity;
                 p.loudness = loudness;
                 p.fills = 100;
-                let notes = drummer_notes(&p, &four_four(4));
+                let notes = drummer_notes(&p, &four_four(4), &[]);
                 println!("\n{style:?} complexity {complexity} loudness {loudness}");
                 for bar in [0usize, 3] {
                     println!("  bar {}", bar + 1);
@@ -1395,6 +1422,8 @@ mod tests {
             fills: 200,
             parts: 255,
             seed: 0,
+            drummer: 9,
+            follow: None,
         };
         p.tidy();
         assert_eq!(
@@ -1402,7 +1431,7 @@ mod tests {
             (100, 100, 100, 100, 63)
         );
         // Seed 0 is allowed and gives a drummer like any other.
-        assert!(!drummer_notes(&p, &four_four(2)).is_empty());
+        assert!(!drummer_notes(&p, &four_four(2), &[]).is_empty());
     }
 
     #[test]

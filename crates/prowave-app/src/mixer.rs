@@ -1395,7 +1395,7 @@ pub enum NameStyle {
 }
 
 /// The MIDI FX slot of an Instrument or Drummer track: the name of its first MIDI effect, or an
-/// empty slot. A click selects the track and asks for the MIDI FX window (see `midi_fx_ui`);
+/// empty slot. A click selects the track, and its clicks and menus are `midi_fx_ui::slot_menu`'s;
 /// the Inspector captions an empty slot, as it captions its other empty slots.
 #[allow(clippy::too_many_arguments)]
 fn midi_fx_slot(
@@ -1409,13 +1409,14 @@ fn midi_fx_slot(
     inactive: bool,
     captions: bool,
 ) {
-    match p.tracks[i].midi_fx.first() {
-        Some(fx) => {
-            let off = inactive || !fx.on;
+    let chain = &p.tracks[i].midi_fx;
+    match crate::midi_fx_ui::slot_label(chain) {
+        Some(label) => {
+            let off = inactive || chain.iter().all(|fx| !fx.on);
             slot(
                 g,
                 r,
-                crate::midi_fx_ui::title(&fx.fx),
+                &label,
                 if off { PLUGIN_OFF } else { PLUGIN_BLUE },
                 if off { TEXT_DIM } else { Color32::WHITE },
             );
@@ -1427,7 +1428,11 @@ fn midi_fx_slot(
             }
         }
     }
-    if ui.interact(r, uid, Sense::click()).clicked() {
+    let resp = ui.interact(r, uid, Sense::click());
+    if resp.clicked() || resp.secondary_clicked() {
+        p.selected_track = i;
+    }
+    if crate::midi_fx_ui::slot_menu(&resp, p, i) {
         p.selected_track = i;
         v.midi_fx_asked = true;
     }

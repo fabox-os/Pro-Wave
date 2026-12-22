@@ -13,6 +13,8 @@ use crate::deepwater::Deepwater;
 use crate::drum_machine::DrumMachine;
 use crate::drumkit::{AcousticKit, MicSettings, PieceSettings};
 use crate::epiano::EPiano;
+use crate::plugin::HostPosition;
+use crate::plugin_instrument::{BlockInstrument, InstrumentSlot};
 use crate::sampler::Sampler;
 use prowave_instruments::{Clock, Instrument};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
@@ -106,6 +108,8 @@ pub struct SfPlayer {
     deep: Option<Box<Deepwater>>,
     /// One of `prowave_instruments`, when this player is one (`SfPlayer::instrument`).
     other: Option<Box<dyn Instrument>>,
+    /// An instrument plug-in, when this player is one (`SfPlayer::hosted`).
+    hosted: Option<Box<InstrumentSlot>>,
     /// The sustain pedal is down because a region's controller put it down.
     song_pedal: bool,
     channel: i32,
@@ -138,6 +142,7 @@ impl SfPlayer {
             kit: None,
             deep: None,
             other: None,
+            hosted: None,
             song_pedal: false,
             channel,
             sample_rate: rate,
@@ -155,6 +160,7 @@ impl SfPlayer {
             kit: None,
             deep: None,
             other: None,
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: 0,
@@ -180,6 +186,7 @@ impl SfPlayer {
             kit: Some(Box::new(kit)),
             deep: None,
             other: None,
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: 0,
@@ -231,6 +238,7 @@ impl SfPlayer {
             kit: None,
             deep: None,
             other: None,
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: 0,
@@ -265,6 +273,7 @@ impl SfPlayer {
             kit: None,
             deep: None,
             other: None,
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: rate,
@@ -289,9 +298,49 @@ impl SfPlayer {
             kit: None,
             deep: None,
             other: Some(instrument),
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: 0,
+        }
+    }
+
+    /// A player that plays a hosted instrument plug-in; `None` for one that could not be
+    /// loaded, which keeps the track silent.
+    pub fn hosted(plugin: Option<Box<dyn BlockInstrument>>) -> Self {
+        let mut player = Self::silent();
+        player.hosted = Some(Box::new(InstrumentSlot::new(plugin)));
+        player
+    }
+
+    /// A player with nothing to play yet.
+    fn silent() -> Self {
+        Self {
+            synth: None,
+            sampler: None,
+            piano: None,
+            drums: None,
+            kit: None,
+            deep: None,
+            other: None,
+            hosted: None,
+            song_pedal: false,
+            channel: 0,
+            sample_rate: 0,
+        }
+    }
+
+    /// Tells a hosted plug-in where the song is (see `InstrumentSlot::set_clock`).
+    pub(crate) fn set_host_clock(&mut self, clock: &HostPosition, rate: f32) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.set_clock(clock, rate);
+        }
+    }
+
+    /// Offline rendering on or off for a hosted plug-in.
+    pub(crate) fn set_offline(&mut self, offline: bool) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.set_offline(offline);
         }
     }
 
@@ -321,6 +370,9 @@ impl SfPlayer {
         if let Some(i) = self.other.as_mut() {
             i.control(number, value);
         }
+        if let Some(h) = self.hosted.as_mut() {
+            h.control(number, value);
+        }
     }
 
     /// Lets up a sustain pedal a region put down (the playhead jumped or stopped).
@@ -331,6 +383,9 @@ impl SfPlayer {
             }
             if let Some(i) = self.other.as_mut() {
                 i.control(64, 0);
+            }
+            if let Some(h) = self.hosted.as_mut() {
+                h.control(64, 0);
             }
         }
     }
@@ -345,6 +400,7 @@ impl SfPlayer {
             kit: None,
             deep: Some(Box::new(deep)),
             other: None,
+            hosted: None,
             song_pedal: false,
             channel: 0,
             sample_rate: 0,
@@ -388,6 +444,9 @@ impl SfPlayer {
         if let Some(i) = self.other.as_mut() {
             i.note_on(pitch.min(127), vel.clamp(1, 127));
         }
+        if let Some(h) = self.hosted.as_mut() {
+            h.note_on(pitch, vel);
+        }
     }
 
     /// Releases the sounding `pitch`; it fades out with its release time.
@@ -410,6 +469,9 @@ impl SfPlayer {
         if let Some(i) = self.other.as_mut() {
             i.note_off(pitch.min(127));
         }
+        if let Some(h) = self.hosted.as_mut() {
+            h.note_off(pitch);
+        }
     }
 
     /// A live controller change: `number` 0-127 is a MIDI controller with a 7-bit `value`
@@ -421,6 +483,9 @@ impl SfPlayer {
         }
         if let Some(i) = self.other.as_mut() {
             i.control(number, value);
+        }
+        if let Some(h) = self.hosted.as_mut() {
+            h.control(number, value);
         }
         // The Sampler takes the wheel, the pedal and the bend; Deepwater the bend; the Electric
         // Piano and Drum Machine ignore controllers, and only a SoundFont player takes the rest.
@@ -447,6 +512,9 @@ impl SfPlayer {
 
     /// Releases every sounding note at once.
     pub fn all_notes_off(&mut self) {
+        if let Some(h) = self.hosted.as_mut() {
+            h.all_notes_off();
+        }
         if let Some(s) = self.sampler.as_mut() {
             s.all_notes_off();
         }
@@ -472,6 +540,9 @@ impl SfPlayer {
 
     /// One frame of the instrument's output, `(left, right)`. Does not allocate.
     pub fn render(&mut self) -> (f32, f32) {
+        if let Some(h) = self.hosted.as_mut() {
+            return h.render();
+        }
         if let Some(i) = self.other.as_mut() {
             return i.render();
         }

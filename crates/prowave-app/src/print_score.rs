@@ -3,6 +3,7 @@
 use crate::model::{Note, Project};
 use crate::pdf::{self, Page, BLACK, GREY};
 use crate::score::{self, Accidental, Item, NoteItem, RestItem, Staff, BASS_CLEF, TREBLE_CLEF};
+use crate::score_engrave::{beat_groups, bottom_step, engrave, shapes, Prim};
 
 /// Distance between two staff lines, in points.
 const SPACE: f32 = 6.0;
@@ -39,13 +40,6 @@ fn notes(p: &Project, t: usize) -> Vec<Note> {
 /// Whether track `t` has notes to print.
 pub(crate) fn has_notes(p: &Project, t: usize) -> bool {
     !notes(p, t).is_empty()
-}
-
-fn bottom_step(staff: Staff) -> i32 {
-    match staff {
-        Staff::Treble => 37, // E4
-        Staff::Bass => 25,   // G2
-    }
 }
 
 /// One line of the score on a page.
@@ -166,40 +160,18 @@ impl System<'_> {
         }
     }
 
-    fn note(&mut self, x: f32, n: &NoteItem) {
-        let y = self.y(n.staff, n.step);
-        let bottom = bottom_step(n.staff);
-        // Ledger lines above or below the staff.
-        let below = (n.step..bottom).filter(|s| (bottom - s) % 2 == 0);
-        let above = (bottom + 9..=n.step).filter(|s| (s - bottom - 8) % 2 == 0);
-        for step in below.chain(above) {
-            let ly = self.y(n.staff, step);
-            self.line((x - 6.0, ly), (x + 6.0, ly), 0.5);
-        }
-        self.page.ellipse((x, y), (3.6, 2.7), 0.35, n.value < 2.0);
-        if let Some(a) = n.accidental {
-            self.accidental((x - 8.5, y), a);
-        }
-        if [0.75, 1.5, 3.0].iter().any(|d| (n.value - d).abs() < 1e-3) {
-            self.dot((x + 6.0, y - 1.5), 1.0);
-        }
-        if n.value >= 4.0 {
-            return;
-        }
-        // The stem goes up for notes below the middle line of their staff.
-        let up = n.step < bottom + 4;
-        let way = if up { -1.0 } else { 1.0 };
-        let sx = x - way * 3.3;
-        let end = y + way * 3.4 * SPACE;
-        self.line((sx, y), (sx, end), 0.7);
-        let flags = if n.value <= 0.375 {
-            2
-        } else {
-            u8::from(n.value <= 0.75)
-        };
-        for f in 0..flags {
-            let at = end - way * f32::from(f) * 3.5;
-            self.line((sx, at), (sx + 5.0, at - way * 7.0), 1.1);
+    fn shape(&mut self, shape: Prim) {
+        match shape {
+            Prim::Head { at, filled } => self.page.ellipse(at, (3.6, 2.7), 0.35, filled),
+            Prim::Ledger { from, to } => self.line(from, to, 0.5),
+            Prim::Stem { from, to } => self.line(from, to, 0.7),
+            Prim::Flag { from, to } => self.line(from, to, 1.1),
+            Prim::Beam {
+                from,
+                to,
+                thickness,
+            } => self.line(from, to, thickness),
+            Prim::Dot { at } => self.dot(at, 1.0),
         }
     }
 
@@ -283,6 +255,8 @@ pub(crate) fn pages(p: &Project, t: usize, (width, height, margin): (f32, f32, f
         .collect();
     let fifths = score::fifths(p.key);
     let items = score::layout(&notes, &starts, fifths);
+    let groups = beat_groups(&starts, |bar| p.signature_of_bar(bar as u32));
+    let engraving = engrave(&items, &starts, &groups);
 
     // Clefs, key and time signature at the start of each system.
     let lead = 42.0 + f32::from(fifths.unsigned_abs()) * 6.0 + 16.0;
@@ -354,7 +328,10 @@ pub(crate) fn pages(p: &Project, t: usize, (width, height, margin): (f32, f32, f
             for it in items[lo..].iter().take_while(|it| it.at() < to - 1e-4) {
                 match it {
                     Item::Note(note) => {
-                        s.note(x_of(note.at), note);
+                        if let Some(a) = note.accidental {
+                            let y = s.y(note.staff, note.step);
+                            s.accidental((x_of(note.at) - 8.5, y), a);
+                        }
                         if let Some(next) = note.tie_to {
                             let end = if next < to { x_of(next) } else { s.right };
                             s.tie(x_of(note.at), end, note);
@@ -368,6 +345,10 @@ pub(crate) fn pages(p: &Project, t: usize, (width, height, margin): (f32, f32, f
                     }
                     Item::Rest(rest) => s.rest(x_of(rest.at), rest),
                 }
+            }
+            let y_of = |staff, step| s.y(staff, step);
+            for shape in shapes(&engraving, (from, to), x_of, y_of, SPACE) {
+                s.shape(shape);
             }
         }
         out.push(page);
@@ -387,6 +368,8 @@ mod tests {
             len,
             pitch,
             vel: 100,
+            art: 0,
+            chan: 0,
         };
         p.tracks[0].regions = vec![Region {
             name: "r".into(),

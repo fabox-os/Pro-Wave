@@ -360,6 +360,7 @@ fn inserts_of(
                     name: slot.name.clone(),
                     vendor,
                     path: PathBuf::new(),
+                    instrument: false,
                 });
                 if slot.state.as_ref().is_some_and(|s| !s.is_empty()) {
                     report.with_settings += 1;
@@ -446,6 +447,8 @@ fn midi_regions(p: &Project, strip: &logic::Track, tpq: u32, unread: &mut Unread
                     len: beats_of(n.length_ticks, tpq).max(1.0 / f64::from(tpq)) as f32,
                     pitch: n.pitch.min(127),
                     vel: n.velocity.clamp(1, 127),
+                    art: 0,
+                    chan: 0,
                 })
                 .collect();
             notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
@@ -799,6 +802,7 @@ mod tests {
             name: "Pro-Q 4".into(),
             vendor: "FabFilter".into(),
             path: PathBuf::new(),
+            instrument: false,
         })
     }
 

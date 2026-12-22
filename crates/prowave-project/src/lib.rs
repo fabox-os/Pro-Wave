@@ -58,6 +58,16 @@ pub struct NoteDoc {
     pub len: f32,
     pub pitch: u8,
     pub vel: u8,
+    /// Articulation ID, 0 for none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub art: u8,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// One take of a take folder.
@@ -87,6 +97,9 @@ pub struct ControlDoc {
     pub num: u8,
     /// 0-127, or 0-16383 for pitch bend (see `Control::val` in the app).
     pub val: u16,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -333,6 +346,10 @@ pub struct DrummerDoc {
     /// The kit pieces that play, one bit each: kick, snare, hi-hat, toms, cymbals, percussion.
     pub parts: u8,
     pub seed: u32,
+    /// Who plays (0 or 1).
+    pub drummer: u8,
+    /// The name of the track whose rhythm the kick follows.
+    pub follow: Option<String>,
 }
 
 impl Default for DrummerDoc {
@@ -345,6 +362,8 @@ impl Default for DrummerDoc {
             fills: 30,
             parts: 63,
             seed: 1,
+            drummer: 0,
+            follow: None,
         }
     }
 }
@@ -363,6 +382,9 @@ pub struct TrackDoc {
     pub instrument: Option<String>,
     /// No Instrument was chosen: the track's synth patch is silent.
     pub no_instrument: bool,
+    /// The instrument plug-in the track plays (none: it plays one of the others).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_plugin: Option<PluginDoc>,
     /// Library category of the loaded patch.
     pub category: Option<String>,
     pub transpose: i8,
@@ -642,6 +664,7 @@ impl Default for TrackDoc {
             inserts: Vec::new(),
             instrument: None,
             no_instrument: false,
+            instrument_plugin: None,
             category: None,
             transpose: 0,
             velocity: 0,
@@ -1097,6 +1120,8 @@ mod tests {
                             len: 1.0,
                             pitch: 60,
                             vel: 90,
+                            art: 0,
+                            chan: 0,
                         }],
                         quantize: Some(0.25),
                         ..RegionDoc::default()

@@ -217,6 +217,8 @@ pub(crate) fn scan(path: &std::path::Path) -> Result<Vec<PluginInfo>, Error> {
             name,
             vendor,
             path: path.to_path_buf(),
+            // LV2 instruments (atom note ports) are not hosted.
+            instrument: false,
         });
     }
     Ok(out)
@@ -505,6 +507,7 @@ impl Backend for Lv2Backend {
         left: &mut [f32],
         right: &mut [f32],
         changes: &[(u32, f32)],
+        _events: &[crate::MidiEvent],
         _pos: &crate::SongPosition,
     ) {
         // Not done: the song position (LV2 gives it through a `time:Position` atom port).

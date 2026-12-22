@@ -11,6 +11,7 @@ pub(super) enum Playing {
     Drums,
     Deepwater,
     Sampler,
+    Hosted,
 }
 
 impl EngineSync {
@@ -21,6 +22,9 @@ impl EngineSync {
         }
         if keep != Playing::Kit {
             self.kits.forget(i);
+        }
+        if keep != Playing::Hosted {
+            self.hosted.forget(i);
         }
         if keep != Playing::Drums {
             if let Some(slot) = self.drum_kits.get_mut(i) {

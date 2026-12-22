@@ -34,6 +34,16 @@ pub use sample::Sample;
 /// `number` of a live control that carries the MIDI channel (0-15) of the notes that follow;
 /// instruments with an articulation set use it.
 pub const CHANNEL_CONTROL: u8 = 131;
+/// `number` of a control that gives an Articulation ID to the next note of a pitch: the value
+/// is `pitch << 8 | id`, with id 0 for none.
+pub const ARTICULATION_CONTROL: u8 = 132;
+/// `number` of a control that gives the MIDI channel to the next note of a pitch sent to an
+/// external instrument (MPE): the value is `pitch << 8 | channel`, channel 0-15 with 0 for the
+/// track's own. The engine takes it; instruments never see it.
+pub const NOTE_OUT_CHANNEL: u8 = 135;
+/// `number` of a control that gives the MIDI channel (as [`NOTE_OUT_CHANNEL`]) to the next
+/// controller of the track sent to an external instrument. The engine takes it.
+pub const CONTROL_OUT_CHANNEL: u8 = 136;
 /// `number` of a live pitch bend (0-16383, centre 8192).
 pub const PITCH_BEND: u8 = 128;
 /// `number` of channel pressure (0-127).

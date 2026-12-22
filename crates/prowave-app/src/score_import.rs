@@ -85,6 +85,8 @@ pub fn import_musicxml(p: &mut Project, path: &Path) -> Result<usize, String> {
         let mut divisions = 1u32;
         let mut cursor = 0.0f64;
         let mut notes = Vec::new();
+        // Notes a tie is still open on: (pitch, index in `notes`).
+        let mut tied: Vec<(u8, usize)> = Vec::new();
         let mut sig = project_sig.unwrap_or((4, 4));
         let mut chord_start;
         for measure in &part.measures {
@@ -106,27 +108,60 @@ pub fn import_musicxml(p: &mut Project, path: &Path) -> Result<usize, String> {
             }
             let start = cursor;
             chord_start = start;
+            // The farthest any voice got: `<backup>` moves the cursor back.
+            let mut reached = start;
             for note in &measure.notes {
-                let beats = (note.duration as f64 / f64::from(divisions)).max(MIN_LEN);
+                if note.grace {
+                    continue;
+                }
+                let beats = note.duration as f64 / f64::from(divisions);
+                if note.backup {
+                    cursor = (cursor - beats).max(start);
+                    continue;
+                }
+                let beats = beats.max(MIN_LEN);
                 let at = if note.chord { chord_start } else { cursor };
                 if !note.chord {
                     chord_start = at;
                     cursor += beats;
                 }
-                if note.rest || note.pitch.is_none() || notes.len() >= MAX_NOTES_PER_TRACK {
+                reached = reached.max(cursor);
+                if note.rest || note.forward || note.pitch.is_none() {
                     continue;
+                }
+                let pitch = note.pitch.map_or(60, |p| p.midi());
+                // A tied note lengthens the one it is tied to.
+                if note.tie_stop {
+                    if let Some(i) = tied.iter().position(|&(p, _)| p == pitch) {
+                        let n: &mut ImportedNote = &mut notes[tied[i].1];
+                        if (n.start + n.len - at).abs() < 1e-6 {
+                            n.len += beats;
+                            if !note.tie_start {
+                                tied.swap_remove(i);
+                            }
+                            continue;
+                        }
+                        tied.swap_remove(i);
+                    }
+                }
+                if notes.len() >= MAX_NOTES_PER_TRACK {
+                    continue;
+                }
+                if note.tie_start && tied.len() < 256 {
+                    tied.retain(|&(p, _)| p != pitch);
+                    tied.push((pitch, notes.len()));
                 }
                 // MusicXML has no velocity; Logic's default for an imported score is mezzo.
                 notes.push(ImportedNote {
                     start: at,
                     len: beats,
-                    pitch: note.pitch.map_or(60, |p| p.midi()),
+                    pitch,
                     vel: 100,
                 });
             }
             // An empty measure still takes the space its time signature says.
             let bar_len = f64::from(sig.0) * 4.0 / f64::from(sig.1.max(1));
-            cursor = start + bar_len.max(cursor - start);
+            cursor = start + bar_len.max(reached - start);
         }
         if !notes.is_empty() {
             tracks.push(ImportedTrack {
@@ -330,6 +365,8 @@ fn commit(
                 len: n.len.max(MIN_LEN) as f32,
                 pitch: n.pitch.min(127),
                 vel: n.vel.clamp(1, 127),
+                art: 0,
+                chan: 0,
             })
             .collect();
         let ti = p.add_track(track.kind);
@@ -358,6 +395,53 @@ fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voices_ties_and_grace_notes_are_read() {
+        let note = |step: &str, dur: u32, extra: &str| {
+            format!(
+                "<note>{extra}<pitch><step>{step}</step><octave>4</octave></pitch>\
+                 <duration>{dur}</duration></note>"
+            )
+        };
+        // Bar 1: a whole note in voice one; after <backup>, four quarters in voice two, the
+        // last tied into bar 2.
+        let xml = format!(
+            "<score-partwise><part-list><score-part id=\"P1\"><part-name>P</part-name>\
+             </score-part></part-list><part id=\"P1\"><measure number=\"1\">\
+             <attributes><divisions>1</divisions></attributes>{}\
+             <backup><duration>4</duration></backup>{}{}<forward><duration>1</duration></forward>{}\
+             </measure><measure number=\"2\">{}{}</measure></part></score-partwise>",
+            note("C", 4, ""),
+            note("E", 1, ""),
+            note("F", 1, ""),
+            note("G", 1, "<tie type=\"start\"/>"),
+            note("G", 2, "<tie type=\"stop\"/>"),
+            note("A", 0, "<grace/>"),
+        );
+        let dir = std::env::temp_dir().join(format!("prowave-voices-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("voices.musicxml");
+        std::fs::write(&path, xml).expect("write the test score");
+        let mut p = Project::empty();
+        assert_eq!(import_musicxml(&mut p, &path), Ok(1));
+        let _ = std::fs::remove_dir_all(&dir);
+        let t = p.tracks.last().expect("a track");
+        let got: Vec<(f32, f32, u8)> = t.regions[0]
+            .notes
+            .iter()
+            .map(|n| (n.start, n.len, n.pitch))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0.0, 4.0, 60),
+                (0.0, 1.0, 64),
+                (1.0, 1.0, 65),
+                (3.0, 3.0, 67)
+            ]
+        );
+    }
 
     #[test]
     fn musicxml_notes_become_tracks() {

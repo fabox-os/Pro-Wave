@@ -11,6 +11,7 @@
 //! - **Drummer:** the style, the busyness and loudness on a pad (drag the dot), the swing and
 //!   how often it fills, the pieces of the kit that play, and a new variation. The lanes show
 //!   what it plays.
+use crate::drummers;
 use crate::i18n::{tr, trf};
 use crate::model::{Generator, Project, Track, TrackKind};
 use crate::pattern::{
@@ -111,7 +112,7 @@ pub fn is_drum_track(t: &Track) -> bool {
 
 /// The name of a pattern row: a Drum Machine's own pad (a sample pad shows its file), else a
 /// General MIDI drum on a drum track, else the note.
-fn row_label(pitch: u8, drums: bool, kit: Option<&crate::drum_kit::DrumsUse>) -> String {
+pub(crate) fn row_label(pitch: u8, drums: bool, kit: Option<&crate::drum_kit::DrumsUse>) -> String {
     if let Some(pad) = kit.and_then(|_| prowave_engine::drum_machine::pad_of(pitch)) {
         if let Some(kit) = kit {
             return kit.pad_label(pad);
@@ -731,6 +732,13 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         vec2(176.0, 128.0),
     );
     changed |= xy_pad(ui, &g, pad, &mut d, (ti, ri));
+    let followable: Vec<String> = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| *i != ti && t.kind.has_regions() && t.kind != TrackKind::Audio)
+        .map(|(_, t)| t.name.clone())
+        .collect();
 
     // Style and variation beside the pad.
     let side = Rect::from_min_max(
@@ -739,7 +747,18 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
     );
     ui.scope_builder(UiBuilder::new().max_rect(side), |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(tr("Style:"));
+        egui::ComboBox::from_id_salt("drummer_name")
+            .selected_text(drummers::drummer(d.drummer).name)
+            .width(side.width() - 8.0)
+            .show_ui(ui, |ui| {
+                for (i, who) in drummers::DRUMMERS.iter().enumerate() {
+                    let on = usize::from(d.drummer) == i;
+                    if ui.selectable_label(on, who.name).clicked() {
+                        drummers::pick(&mut d, i as u8);
+                        changed = true;
+                    }
+                }
+            });
         egui::ComboBox::from_id_salt("drummer_style")
             .selected_text(style_name(d.style))
             .width(side.width() - 8.0)
@@ -795,6 +814,28 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
                     changed = true;
                 }
             }
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("Follow:"));
+            egui::ComboBox::from_id_salt("drummer_follow")
+                .selected_text(d.follow.as_deref().unwrap_or(tr("None")))
+                .width(140.0)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(d.follow.is_none(), tr("None"))
+                        .clicked()
+                    {
+                        d.follow = None;
+                        changed = true;
+                    }
+                    for name in &followable {
+                        let on = d.follow.as_ref() == Some(name);
+                        if ui.selectable_label(on, name).clicked() {
+                            d.follow = Some(name.clone());
+                            changed = true;
+                        }
+                    }
+                });
         });
         if ui.button(tr("Convert to MIDI Region")).clicked() {
             convert = true;

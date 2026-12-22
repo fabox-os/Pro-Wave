@@ -1,0 +1,141 @@
+//! The functions and structures of `libpipewire-0.3.so.0` we use, found at run time. The
+//! declarations follow `pipewire/stream.h`, `pipewire/thread-loop.h` and `spa/buffer/buffer.h`.
+
+use libloading::Library;
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::OnceLock;
+
+pub(super) type ThreadLoop = c_void;
+pub(super) type Loop = c_void;
+pub(super) type Properties = c_void;
+pub(super) type Stream = c_void;
+
+pub(super) const DIRECTION_OUTPUT: c_int = 1;
+/// `PW_ID_ANY`.
+pub(super) const ANY: u32 = u32::MAX;
+pub(super) const AUTOCONNECT: c_int = 1 << 0;
+pub(super) const MAP_BUFFERS: c_int = 1 << 2;
+pub(super) const RT_PROCESS: c_int = 1 << 4;
+pub(super) const STATE_ERROR: c_int = -1;
+pub(super) const STATE_STREAMING: c_int = 3;
+pub(super) const EVENTS_VERSION: u32 = 2;
+
+/// `pw_stream_events`; the ones we do not listen to are null.
+#[repr(C)]
+pub(super) struct Events {
+    pub version: u32,
+    pub destroy: *const c_void,
+    pub state_changed: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, *const c_char)>,
+    pub control_info: *const c_void,
+    pub io_changed: *const c_void,
+    pub param_changed: *const c_void,
+    pub add_buffer: *const c_void,
+    pub remove_buffer: *const c_void,
+    pub process: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub drained: *const c_void,
+    pub command: *const c_void,
+    pub trigger_done: *const c_void,
+}
+
+// SAFETY: a table of functions and nulls, never written.
+unsafe impl Sync for Events {}
+
+#[repr(C)]
+pub(super) struct Chunk {
+    pub offset: u32,
+    pub size: u32,
+    pub stride: i32,
+    pub flags: i32,
+}
+
+#[repr(C)]
+pub(super) struct Data {
+    pub kind: u32,
+    pub flags: u32,
+    pub fd: i64,
+    pub map_offset: u32,
+    pub max_size: u32,
+    pub data: *mut c_void,
+    pub chunk: *mut Chunk,
+}
+
+#[repr(C)]
+pub(super) struct SpaBuffer {
+    pub metas_count: u32,
+    pub datas_count: u32,
+    pub metas: *mut c_void,
+    pub datas: *mut Data,
+}
+
+#[repr(C)]
+pub(super) struct Buffer {
+    pub buffer: *mut SpaBuffer,
+    pub user_data: *mut c_void,
+    pub size: u64,
+    /// Frames the graph asks for in this cycle (0 when it does not say).
+    pub requested: u64,
+}
+
+macro_rules! api {
+    ($($field:ident: $symbol:literal => $type:ty,)*) => {
+        pub(super) struct Api {
+            $(pub $field: $type,)*
+            /// Keeps the functions above mapped.
+            _library: Library,
+        }
+
+        impl Api {
+            fn load() -> Result<Self, libloading::Error> {
+                // SAFETY: loading libpipewire runs its initialisers, which are safe to run.
+                let library = unsafe { Library::new("libpipewire-0.3.so.0") }?;
+                // SAFETY: each symbol is declared with the signature of its header.
+                unsafe {
+                    Ok(Self {
+                        $($field: *library.get::<$type>($symbol)?,)*
+                        _library: library,
+                    })
+                }
+            }
+        }
+    };
+}
+
+api! {
+    init: b"pw_init\0" => unsafe extern "C" fn(*mut c_int, *mut c_void),
+    loop_new: b"pw_thread_loop_new\0"
+        => unsafe extern "C" fn(*const c_char, *const c_void) -> *mut ThreadLoop,
+    loop_get: b"pw_thread_loop_get_loop\0" => unsafe extern "C" fn(*mut ThreadLoop) -> *mut Loop,
+    loop_start: b"pw_thread_loop_start\0" => unsafe extern "C" fn(*mut ThreadLoop) -> c_int,
+    loop_stop: b"pw_thread_loop_stop\0" => unsafe extern "C" fn(*mut ThreadLoop),
+    loop_destroy: b"pw_thread_loop_destroy\0" => unsafe extern "C" fn(*mut ThreadLoop),
+    loop_lock: b"pw_thread_loop_lock\0" => unsafe extern "C" fn(*mut ThreadLoop),
+    loop_unlock: b"pw_thread_loop_unlock\0" => unsafe extern "C" fn(*mut ThreadLoop),
+    properties_new: b"pw_properties_new\0"
+        => unsafe extern "C" fn(*const c_char, ...) -> *mut Properties,
+    stream_new: b"pw_stream_new_simple\0"
+        => unsafe extern "C" fn(*mut Loop, *const c_char, *mut Properties, *const Events,
+            *mut c_void) -> *mut Stream,
+    stream_connect: b"pw_stream_connect\0"
+        => unsafe extern "C" fn(*mut Stream, c_int, u32, c_int, *const *const u32, u32) -> c_int,
+    stream_state: b"pw_stream_get_state\0"
+        => unsafe extern "C" fn(*mut Stream, *mut *const c_char) -> c_int,
+    stream_dequeue: b"pw_stream_dequeue_buffer\0"
+        => unsafe extern "C" fn(*mut Stream) -> *mut Buffer,
+    stream_queue: b"pw_stream_queue_buffer\0"
+        => unsafe extern "C" fn(*mut Stream, *mut Buffer) -> c_int,
+    stream_destroy: b"pw_stream_destroy\0" => unsafe extern "C" fn(*mut Stream),
+}
+
+/// The library, initialised, or `None` when the system has no libpipewire.
+pub(super) fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+    API.get_or_init(|| {
+        let api = Api::load()
+            .map_err(|e| tracing::debug!("no PipeWire library: {e}"))
+            .ok()?;
+        // SAFETY: `pw_init` accepts null for both arguments.
+        unsafe { (api.init)(std::ptr::null_mut(), std::ptr::null_mut()) };
+        Some(api)
+    })
+    .as_ref()
+}

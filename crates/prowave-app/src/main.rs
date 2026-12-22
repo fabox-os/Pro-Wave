@@ -47,10 +47,12 @@ mod drag_feedback;
 mod drum_kit;
 mod drum_machine_ui;
 mod drum_pad_ui;
+mod drummers;
 mod ebbtide;
 mod eddy;
 mod editor_pane;
 mod engine_sync;
+mod event_edit;
 mod event_list;
 mod export_tracks;
 mod file_browser;
@@ -102,6 +104,7 @@ mod midi_fx;
 mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
+mod midi_setups;
 mod mix_group;
 mod mixer;
 mod mixer_window;
@@ -110,6 +113,7 @@ mod mooring;
 mod movie;
 mod movie_decode;
 mod movie_view;
+mod mpe_input;
 mod mtc_in;
 mod musical_typing;
 mod native_menu;
@@ -121,6 +125,13 @@ mod patches;
 mod pattern;
 mod pdf;
 mod performers;
+#[cfg(test)]
+mod phase2_tests;
+mod piano_color;
+mod piano_extras;
+mod piano_handles;
+mod piano_lane;
+mod piano_ops;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
@@ -148,6 +159,8 @@ mod ruler_marks;
 mod sampler_load;
 mod scales;
 mod score;
+mod score_edit;
+mod score_engrave;
 mod score_export;
 mod score_import;
 mod score_pane;
@@ -178,6 +191,7 @@ mod stack_dialog;
 mod start_screen;
 mod stem_splitter;
 mod step_editor;
+mod step_lanes;
 mod step_pane;
 mod swell;
 mod sync_menu;
@@ -202,6 +216,7 @@ mod track_dialogs;
 mod track_icons;
 mod tracks_area;
 mod transform;
+mod transform_presets;
 mod transform_ui;
 mod transport;
 mod ui_scale;
@@ -427,6 +442,7 @@ pub struct UiState {
 
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
+    pub step_lanes: step_lanes::StepLanes,
     /// What the View menu shows of the Tracks area.
     pub view: view_options::ViewOptions,
     pub chords: chord_track::ChordTrack,
@@ -565,6 +581,7 @@ impl UiState {
             ripple: ripplegrid::RippleState::default(),
 
             show_colors: false,
+            step_lanes: Default::default(),
             view: view_options::ViewOptions::default(),
             chords: chord_track::ChordTrack::default(),
             arrangement: arrangement_track::ArrangementTrack::default(),
@@ -722,7 +739,7 @@ impl App {
         match cmd {
             midi_file::MidiCmd::Import => {
                 let picked = rfd::FileDialog::new()
-                    .add_filter(i18n::tr("MIDI File"), &["mid", "midi", "smf"])
+                    .add_filter(i18n::tr("MIDI File"), &midi_file::EXTENSIONS)
                     .pick_file();
                 if let Some(path) = picked {
                     s.status = Some(match midi_file::import_path(p, &path) {
@@ -740,6 +757,7 @@ impl App {
                 });
                 let picked = rfd::FileDialog::new()
                     .add_filter(i18n::tr("MIDI File"), &["mid"])
+                    .add_filter(i18n::tr("MIDI 2.0 Clip File"), &["midi2"])
                     .set_file_name(format!("{}.mid", p.name))
                     .save_file();
                 if let Some(path) = picked {
@@ -1239,6 +1257,8 @@ mod file_name_tests {
                     len: 1.0,
                     pitch: 60,
                     vel: 100,
+                    art: 0,
+                    chan: 0,
                 }],
                 controls: Vec::new(),
                 folder: None,
@@ -1390,11 +1410,30 @@ impl App {
             .tracks
             .get(track)
             .is_some_and(|t| t.kind != model::TrackKind::Audio);
+        // In MPE input a member channel's bend and controllers are one note's: the
+        // instruments here have no per-note expression, so they are not played to all.
+        let mut channel = 0;
         for note in &input {
             if !plays {
                 break;
             }
+            if let recorder::LiveNote::Channel { val } = *note {
+                channel = val;
+            }
+            let member = s.rec.mpe() && channel != 0;
             s.audition.push(match *note {
+                recorder::LiveNote::Bend { .. }
+                | recorder::LiveNote::Modulation { .. }
+                | recorder::LiveNote::Control { .. }
+                    if member =>
+                {
+                    continue
+                }
+                recorder::LiveNote::Control { number, val } => piano_roll::Audition::Control {
+                    track: track.min(usize::from(u16::MAX)) as u16,
+                    number,
+                    value: u16::from(val),
+                },
                 recorder::LiveNote::On { pitch, vel } => piano_roll::Audition::On {
                     pitch,
                     vel,
@@ -1420,9 +1459,9 @@ impl App {
                 },
                 // The engine has no sustain pedal or pressure for the keys yet: they are only
                 // recorded.
-                recorder::LiveNote::Sustain { .. } | recorder::LiveNote::Pressure { .. } => {
-                    continue
-                }
+                recorder::LiveNote::Sustain { .. }
+                | recorder::LiveNote::Pressure { .. }
+                | recorder::LiveNote::Zone { .. } => continue,
             });
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).

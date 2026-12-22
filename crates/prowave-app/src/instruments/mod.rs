@@ -73,6 +73,7 @@ pub fn clear(t: &mut crate::model::Track) {
     t.sampler = None;
     t.acoustic = None;
     t.synth = None;
+    t.hosted_instrument = 0;
     t.no_instrument = false;
 }
 

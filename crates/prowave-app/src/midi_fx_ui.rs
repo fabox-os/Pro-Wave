@@ -1,10 +1,12 @@
 //! The MIDI FX window (Track > MIDI FX…): the chain of effects of the selected track, with each
-//! effect's settings. Changes bump the song revision so the engine gets the new notes.
+//! effect's settings. Changes bump the song revision so the engine gets the new notes. Also the
+//! menus of a channel strip's MIDI FX slot.
 use crate::i18n::{tr, trf};
 use crate::midi_fx::{
     ArpPattern, ChordKind, FxSlot, LfoShape, MidiFx, ModTarget, MAX_FX, MOD_PERIODS,
 };
 use crate::model::Project;
+use crate::native_popup::{self, Item};
 use crate::pattern::StepRate;
 use crate::step_editor::NOTE_NAMES;
 use crate::UiState;
@@ -304,6 +306,92 @@ fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize) -> bool {
     changed
 }
 
+/// A line of a channel strip's MIDI FX slot menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SlotAction {
+    /// Adds the effect at this place in [`MidiFx::all_defaults`].
+    Add(usize),
+    Open,
+    Bypass(usize),
+    Remove(usize),
+}
+
+/// What the slot reads: the first effect's name and how many more there are.
+pub(crate) fn slot_label(chain: &[FxSlot]) -> Option<String> {
+    let first = title(&chain.first()?.fx);
+    Some(match chain.len() {
+        1 => first.to_string(),
+        n => format!("{first} +{}", n - 1),
+    })
+}
+
+fn add_items() -> Vec<Item<SlotAction>> {
+    MidiFx::all_defaults()
+        .iter()
+        .enumerate()
+        .map(|(i, fx)| Item::action(title(fx), SlotAction::Add(i)))
+        .collect()
+}
+
+fn chain_items(chain: &[FxSlot]) -> Vec<Item<SlotAction>> {
+    let mut items = vec![Item::action(tr("Open"), SlotAction::Open)];
+    for (i, slot) in chain.iter().enumerate() {
+        items.push(Item::sub(
+            title(&slot.fx),
+            vec![
+                Item::checked(tr("Bypass"), !slot.on, SlotAction::Bypass(i)),
+                Item::action(tr("Remove"), SlotAction::Remove(i)),
+            ],
+        ));
+    }
+    items.push(Item::Separator);
+    items.push(Item::sub(tr("Add MIDI FX"), add_items()).enabled(chain.len() < MAX_FX));
+    items
+}
+
+/// Does `action` to the chain. Returns true if the chain changed.
+fn apply_slot(chain: &mut Vec<FxSlot>, action: SlotAction) -> bool {
+    match action {
+        SlotAction::Add(kind) if chain.len() < MAX_FX => {
+            let Some(fx) = MidiFx::all_defaults().into_iter().nth(kind) else {
+                return false;
+            };
+            chain.push(FxSlot { fx, on: true });
+            true
+        }
+        SlotAction::Bypass(i) => chain.get_mut(i).map(|s| s.on = !s.on).is_some(),
+        SlotAction::Remove(i) if i < chain.len() => {
+            chain.remove(i);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The clicks on track `ti`'s MIDI FX slot, as Logic's: an empty slot opens the menu of
+/// effects, a filled one opens the window and right-clicks to its menu. Returns true when the
+/// window is wanted.
+pub(crate) fn slot_menu(response: &egui::Response, p: &mut Project, ti: usize) -> bool {
+    let Some(track) = p.tracks.get_mut(ti) else {
+        return false;
+    };
+    let chain = &mut track.midi_fx;
+    let (action, mut open) = if chain.is_empty() {
+        (native_popup::menu(response, add_items), false)
+    } else {
+        let action = native_popup::context_menu(response, || chain_items(chain));
+        (action, response.clicked())
+    };
+    if let Some(action) = action {
+        // A new effect shows its settings, as in Logic.
+        open |= matches!(action, SlotAction::Add(_) | SlotAction::Open);
+        if apply_slot(chain, action) {
+            p.song_rev += 1;
+        }
+    }
+    open
+}
+
 /// Draws the window when it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.show_midi_fx {
@@ -415,6 +503,26 @@ mod tests {
         h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s));
         s.show_midi_fx = false;
         h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s));
+    }
+
+    #[test]
+    fn the_slot_menu_adds_bypasses_and_removes() {
+        let mut chain = Vec::new();
+        assert_eq!(slot_label(&chain), None);
+        assert!(apply_slot(&mut chain, SlotAction::Add(2)));
+        let first = title(&chain[0].fx);
+        assert_eq!(slot_label(&chain).as_deref(), Some(first));
+        for _ in 0..MAX_FX {
+            apply_slot(&mut chain, SlotAction::Add(0));
+        }
+        assert_eq!(chain.len(), MAX_FX);
+        assert_eq!(slot_label(&chain), Some(format!("{first} +{}", MAX_FX - 1)));
+        assert!(apply_slot(&mut chain, SlotAction::Bypass(0)) && !chain[0].on);
+        assert!(apply_slot(&mut chain, SlotAction::Remove(0)));
+        assert_eq!(chain.len(), MAX_FX - 1);
+        assert!(!apply_slot(&mut chain, SlotAction::Remove(99)));
+        assert!(!apply_slot(&mut chain, SlotAction::Add(99)));
+        assert_eq!(chain_items(&chain).len(), chain.len() + 3);
     }
 
     #[test]

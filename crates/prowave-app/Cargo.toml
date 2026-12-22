@@ -50,6 +50,7 @@ prowave-hydrogen-import = { version = "0.1.0", path = "../prowave-hydrogen-impor
 prowave-instruments = { version = "0.1.0", path = "../prowave-instruments" }
 prowave-ladspa = { version = "0.1.0", path = "../prowave-ladspa" }
 prowave-logicx-import = { version = "0.1.0", path = "../prowave-logicx-import" }
+prowave-midi = { version = "0.1.0", path = "../prowave-midi" }
 prowave-musicxml = { version = "0.1.0", path = "../prowave-musicxml" }
 prowave-mxl = { version = "0.1.0", path = "../prowave-mxl" }
 prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }

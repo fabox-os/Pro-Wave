@@ -1,14 +1,15 @@
 //! MIDI Transform (Logic Pro: Functions > Transform > MIDI Transform): changes the notes of a
 //! region that meet some conditions in one go. The conditions say which notes (a range of
-//! pitches, velocities and lengths); the operations say what happens to them (pitch, velocity,
-//! length and position each get one). The presets of the Piano Roll's Functions menu
+//! pitches, velocities, lengths, positions and MPE channels); the operations say what happens
+//! to them (pitch, velocity, length, position and channel each get one). The presets of the Piano Roll's Functions menu
 //! (Transpose, Fixed Velocity, Legato, Humanize) are sets of these.
 use crate::model::Note;
+use serde::{Deserialize, Serialize};
 
 /// Notes sorted into the same chord start within this many beats of each other.
 const SAME_START: f32 = 1e-4;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PitchOp {
     Keep,
     /// Semitones up (or down).
@@ -16,7 +17,7 @@ pub enum PitchOp {
     Set(u8),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum VelocityOp {
     Keep,
     Add(i16),
@@ -27,7 +28,7 @@ pub enum VelocityOp {
     Randomize(u8),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LengthOp {
     Keep,
     /// Beats.
@@ -38,7 +39,7 @@ pub enum LengthOp {
     Legato,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PositionOp {
     Keep,
     /// Beats later (or earlier); notes do not go before the start of the region.
@@ -52,18 +53,31 @@ pub enum PositionOp {
     Randomize(f32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ChannelOp {
+    Keep,
+    /// MPE member channel, 0-15 (0: the track's own).
+    Set(u8),
+}
+
 /// Which notes, and what is done to them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Transform {
     /// Lowest and highest pitch that match.
     pub pitch: (u8, u8),
     pub velocity: (u8, u8),
     /// Shortest and longest length that match, in beats.
     pub length: (f32, f32),
+    /// First and last start that match, in beats from the start of the region.
+    pub position: (f32, f32),
+    /// Lowest and highest MPE channel that match, 0-15.
+    pub channel: (u8, u8),
     pub pitch_op: PitchOp,
     pub velocity_op: VelocityOp,
     pub length_op: LengthOp,
     pub position_op: PositionOp,
+    pub channel_op: ChannelOp,
 }
 
 impl Default for Transform {
@@ -73,10 +87,13 @@ impl Default for Transform {
             pitch: (0, 127),
             velocity: (1, 127),
             length: (0.0, f32::MAX),
+            position: (0.0, f32::MAX),
+            channel: (0, 15),
             pitch_op: PitchOp::Keep,
             velocity_op: VelocityOp::Keep,
             length_op: LengthOp::Keep,
             position_op: PositionOp::Keep,
+            channel_op: ChannelOp::Keep,
         }
     }
 }
@@ -138,6 +155,9 @@ impl Transform {
             && (self.velocity.0..=self.velocity.1).contains(&n.vel)
             && n.len >= self.length.0
             && n.len <= self.length.1
+            && n.start >= self.position.0
+            && n.start <= self.position.1
+            && (self.channel.0..=self.channel.1).contains(&n.chan)
     }
 }
 
@@ -234,6 +254,9 @@ pub fn apply(
                 }
             }
         };
+        if let ChannelOp::Set(c) = t.channel_op {
+            n.chan = c.min(15);
+        }
         if n != before {
             notes[i] = n;
             changed += 1;
@@ -252,6 +275,8 @@ mod tests {
             len,
             pitch,
             vel,
+            art: 0,
+            chan: 0,
         }
     }
 
@@ -280,6 +305,28 @@ mod tests {
         let hits: Vec<bool> = song().iter().map(|x| t.matches(x)).collect();
         assert_eq!(hits, [false, true, true, false]);
         assert!(Transform::default().matches(&n(0.0, 99.0, 0, 1)));
+    }
+
+    #[test]
+    fn position_and_channel_pick_and_change_notes() {
+        let mut notes = song();
+        notes[3].chan = 2;
+        let t = Transform {
+            position: (0.5, 2.0),
+            channel_op: ChannelOp::Set(5),
+            ..Transform::default()
+        };
+        assert_eq!(apply(&t, &mut notes, None, 8.0, 1), 2);
+        assert_eq!(
+            notes.iter().map(|x| x.chan).collect::<Vec<_>>(),
+            [0, 5, 5, 2]
+        );
+        let t = Transform {
+            channel: (2, 2),
+            ..Transform::default()
+        };
+        let hits = notes.iter().filter(|x| t.matches(x)).count();
+        assert_eq!(hits, 1);
     }
 
     #[test]

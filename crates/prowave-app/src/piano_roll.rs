@@ -2,19 +2,22 @@
 //! (Time Quantize, Scale Quantize, Velocity), piano keys, ruler with the region strip, and
 //! the note grid.
 //!
-//! Works today: select (click, Shift-click, marquee), move (time and pitch, with Snap),
-//! resize from the right edge, create (click), drag-select, delete (Del or right-click), keyboard nudging, Time Quantize
-//! with Strength and Swing, Scale Quantize, velocity editing, zoom and scrolling. Edits go to
-//! the project and reach the engine when the mouse is released. Score, Step Sequencer and
-//! Smart Tempo are not implemented yet and show dimmed.
+//! Select (click, Shift-click, marquee), move (time and pitch, with Snap), resize from the
+//! right edge, create, delete (Del or right-click), keyboard nudging, the Pointer, Pencil, Brush
+//! and Velocity tools, Time Quantize with Strength, Swing and Q-Flam, Scale Quantize, zoom and
+//! scrolling. Edits go to the project and reach the engine when the mouse is released. The lane
+//! under the notes is in `piano_lane`, the Time Handles in `piano_handles`.
 use crate::i18n::{tr, trf};
-use crate::model::{Note, Project, TrackKind};
+use crate::model::{Note, Project, Track, TrackKind};
 use crate::note_edit::{self, GRIDS, MODES, ROOTS};
+use crate::piano_color::NoteColor;
+use crate::piano_extras::{self, PianoExtras};
 use crate::tracks_area::{snap_step, snap_to, Snap};
 use crate::widgets::{
-    back_chevron, menu_title, popup_button, slider_h, todo_item, BLUE, BTN_BG, TEXT, TEXT_DIM,
+    back_chevron, menu_title, popup_button, slider_h, BLUE, BTN_BG, TEXT, TEXT_DIM,
 };
 use crate::UiState;
+use crate::{piano_handles, piano_lane, piano_ops};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
@@ -76,10 +79,17 @@ pub enum Audition {
     },
 }
 
+/// The tools' names, in the toolbar's order.
+pub const TOOL_NAMES: [&str; 4] = ["Pointer", "Pencil", "Brush", "Velocity"];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Pointer,
     Pencil,
+    /// Paints a note into every grid cell the pointer passes.
+    Brush,
+    /// Dragging a note up or down changes its velocity.
+    Velocity,
 }
 
 enum Drag {
@@ -100,6 +110,13 @@ enum Drag {
     Marquee {
         from: Pos2,
     },
+    Brush {
+        beat: f32,
+    },
+    Velocity {
+        anchor_y: f32,
+        orig: Vec<(usize, u8)>,
+    },
 }
 
 pub struct PianoView {
@@ -108,8 +125,10 @@ pub struct PianoView {
     held: Option<u8>,
     /// Fit the region to the width of the editor on the next frame.
     fit: bool,
-    /// Note whose velocity stem is being dragged in the velocity lane.
-    vel_drag: Option<usize>,
+    /// The lane under the notes.
+    lane: piano_lane::LaneState,
+    pub extras: PianoExtras,
+    handles: piano_handles::Handles,
     /// Keep `held` sounding until this time even if the mouse is up (click-created notes).
     release_at: Option<f64>,
     pub beat_px: f32,
@@ -135,7 +154,9 @@ impl Default for PianoView {
             tool: Tool::Pointer,
             held: None,
             fit: true,
-            vel_drag: None,
+            lane: Default::default(),
+            extras: Default::default(),
+            handles: Default::default(),
             release_at: None,
             beat_px: 64.0,
             key_h: 12.0,
@@ -323,12 +344,64 @@ struct Actions {
     select_all: bool,
     quantize: bool,
     scale: bool,
+    /// Note Repeat at this rate.
+    repeat: Option<f32>,
+    /// Give the selected notes this Articulation ID.
+    articulation: Option<u8>,
     /// Open the MIDI Transform window, with this preset (or as it was left).
     transform: Option<Option<crate::transform::Preset>>,
     /// Whether there is something to undo / redo, and the one picked in the Edit menu.
     can_undo: bool,
     can_redo: bool,
     undo: Option<crate::undo::UndoCmd>,
+}
+
+fn tool_icon(g: &Painter, c: Pos2, tool: Tool, col: Color32) {
+    match tool {
+        Tool::Pointer => {
+            g.add(Shape::line(
+                vec![
+                    c + vec2(-3.0, -6.0),
+                    c + vec2(5.0, 2.0),
+                    c + vec2(1.0, 2.5),
+                    c + vec2(-1.0, 7.0),
+                    c + vec2(-3.0, -6.0),
+                ],
+                Stroke::new(1.3, col),
+            ));
+        }
+        Tool::Pencil => {
+            g.line_segment(
+                [c + vec2(5.0, -6.0), c + vec2(-4.0, 3.0)],
+                Stroke::new(2.4, col),
+            );
+            g.add(Shape::convex_polygon(
+                vec![
+                    c + vec2(-4.0, 3.0),
+                    c + vec2(-6.0, 7.0),
+                    c + vec2(-2.0, 5.0),
+                ],
+                col,
+                Stroke::NONE,
+            ));
+        }
+        Tool::Brush => {
+            g.line_segment(
+                [c + vec2(6.0, -7.0), c + vec2(0.0, 0.0)],
+                Stroke::new(2.0, col),
+            );
+            g.circle_filled(c + vec2(-2.0, 3.0), 3.5, col);
+        }
+        Tool::Velocity => {
+            for (k, h) in [4.0, 8.0, 12.0].into_iter().enumerate() {
+                let x = c.x - 5.0 + k as f32 * 5.0;
+                g.line_segment(
+                    [pos2(x, c.y + 6.0), pos2(x, c.y + 6.0 - h)],
+                    Stroke::new(2.4, col),
+                );
+            }
+        }
+    }
 }
 
 fn toolbar(
@@ -338,6 +411,7 @@ fn toolbar(
     has_sel: bool,
     snap: &mut Snap,
     act: &mut Actions,
+    track: Option<(&Track, Option<u8>)>,
 ) {
     const NS: &str = "piano_toolbar";
     let g = ui.painter_at(bar);
@@ -415,7 +489,21 @@ fn toolbar(
                 ui.close();
             }
         }
-        todo_item(ui, tr("Note Repeat…"));
+        ui.add_enabled_ui(has_sel, |ui| {
+            ui.menu_button(tr("Note Repeat"), |ui| {
+                for (label, rate) in piano_extras::REPEAT_RATES {
+                    if ui.button(tr(label)).clicked() {
+                        act.repeat = Some(rate);
+                        ui.close();
+                    }
+                }
+            });
+            if let Some((t, current)) = track {
+                ui.menu_button(tr("Articulation"), |ui| {
+                    act.articulation = piano_extras::articulation_menu(ui, t, current);
+                });
+            }
+        });
     });
     let (view, w) = menu_title(ui, &g, x, cy, tr("View"), uid("View"));
     x += w + 14.0;
@@ -434,55 +522,37 @@ fn toolbar(
             v.fit = true;
             ui.close();
         }
-        todo_item(ui, tr("Note Colors"));
+        ui.separator();
+        ui.menu_button(tr("Note Colors"), |ui| {
+            for mode in NoteColor::ALL {
+                if ui
+                    .selectable_label(v.extras.color == mode, tr(mode.label()))
+                    .clicked()
+                {
+                    v.extras.color = mode;
+                    ui.close();
+                }
+            }
+        });
+        ui.checkbox(&mut v.extras.show_handles, tr("Time Handles"));
+        ui.checkbox(&mut v.extras.show_fx, tr("Show MIDI FX Changes"));
     });
 
-    // Tool buttons: Pointer / Pencil (shortcuts: Esc and P).
-    for (i, tool) in [Tool::Pointer, Tool::Pencil].into_iter().enumerate() {
+    // Tool buttons (shortcuts: Esc, P, B and V).
+    for (i, tool) in [Tool::Pointer, Tool::Pencil, Tool::Brush, Tool::Velocity]
+        .into_iter()
+        .enumerate()
+    {
         let r = Rect::from_min_size(pos2(x + i as f32 * 30.0, cy - 10.0), vec2(26.0, 20.0));
-        let resp = ui.interact(
-            r,
-            uid(if i == 0 {
-                "tool_pointer"
-            } else {
-                "tool_pencil"
-            }),
-            Sense::click(),
-        );
+        let resp = ui.interact(r, uid(&format!("tool_{i}")), Sense::click());
         let on = v.tool == tool;
         if on {
             g.rect_filled(r, 4.0, BLUE);
         } else if resp.hovered() {
             g.rect_filled(r, 4.0, Color32::from_white_alpha(14));
         }
-        let col = if on { Color32::WHITE } else { TEXT };
-        let c = r.center();
-        if i == 0 {
-            g.add(Shape::line(
-                vec![
-                    c + vec2(-3.0, -6.0),
-                    c + vec2(5.0, 2.0),
-                    c + vec2(1.0, 2.5),
-                    c + vec2(-1.0, 7.0),
-                    c + vec2(-3.0, -6.0),
-                ],
-                Stroke::new(1.3, col),
-            ));
-        } else {
-            g.line_segment(
-                [c + vec2(5.0, -6.0), c + vec2(-4.0, 3.0)],
-                Stroke::new(2.4, col),
-            );
-            g.add(Shape::convex_polygon(
-                vec![
-                    c + vec2(-4.0, 3.0),
-                    c + vec2(-6.0, 7.0),
-                    c + vec2(-2.0, 5.0),
-                ],
-                col,
-                Stroke::NONE,
-            ));
-        }
+        tool_icon(&g, r.center(), tool, if on { Color32::WHITE } else { TEXT });
+        let resp = resp.on_hover_text(tr(TOOL_NAMES[i]));
         if resp.clicked() {
             v.tool = tool;
         }
@@ -598,18 +668,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     s.piano_focus = hovered;
 
     let has_sel = !s.piano.selected.is_empty();
+    let track = region.map(|(t, r)| {
+        let art =
+            piano_extras::common_articulation(&p.tracks[t].regions[r].notes, &s.piano.selected);
+        (&p.tracks[t], art)
+    });
     let mut act = Actions {
         delete: false,
         select_all: false,
         quantize: false,
         scale: false,
+        repeat: None,
+        articulation: None,
         transform: None,
         can_undo: s.can_undo,
         can_redo: s.can_redo,
         undo: None,
     };
     let mut snap = s.tracks.snap;
-    toolbar(ui, bar, &mut s.piano, has_sel, &mut snap, &mut act);
+    toolbar(ui, bar, &mut s.piano, has_sel, &mut snap, &mut act, track);
     s.tracks.snap = snap;
     if let Some(preset) = act.transform {
         s.transform.open_with(preset);
@@ -688,6 +765,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(editor.right(), grid.top()),
     );
 
+    let heard_from = s.audition.len();
     let v = &mut s.piano;
     let (down, now) = ui.input(|i| (i.pointer.primary_down(), i.time));
     if v.held.is_some() && !down {
@@ -905,6 +983,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let resp = ui.interact(grid, id("grid"), Sense::click_and_drag());
     let shift = ui.input(|i| i.modifiers.shift);
     let edge_beats = 10.0 / beat_px;
+    let fx_notes = if v.extras.show_fx {
+        v.extras.fx_notes(p, ti, ri).to_vec()
+    } else {
+        Vec::new()
+    };
+    let used = piano_lane::used(&p.tracks[ti].regions[ri].controls);
     let notes = &mut p.tracks[ti].regions[ri].notes;
     // Right-click deletes the note under the pointer.
     let (secondary, hover, down_now) = ui.input(|i| {
@@ -944,6 +1028,21 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         if let Some(pt) = origin.or(resp.interact_pointer_pos()) {
             let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
             match note_edit::hit_note(notes, beat, pitch as u8, edge_beats) {
+                _ if v.tool == Tool::Brush => {
+                    v.dirty |=
+                        piano_ops::brush(notes, pitch as u8, beat, beat, step, v.new_velocity) > 0;
+                    v.selected.clear();
+                    v.drag = Drag::Brush { beat };
+                }
+                Some((i, _)) if v.tool == Tool::Velocity => {
+                    if !v.selected.contains(&i) {
+                        v.selected = vec![i];
+                    }
+                    v.drag = Drag::Velocity {
+                        anchor_y: pt.y,
+                        orig: v.selected.iter().map(|&k| (k, notes[k].vel)).collect(),
+                    };
+                }
                 Some((i, on_edge)) => {
                     audition(
                         &mut s.audition,
@@ -984,6 +1083,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         len: step.max(0.0625),
                         pitch: pitch as u8,
                         vel: v.new_velocity,
+                        art: 0,
+                        chan: 0,
                     });
                     let index = notes.len() - 1;
                     v.selected = vec![index];
@@ -1028,6 +1129,30 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     for &(i, len) in orig {
                         notes[i].len = (len + delta).max(0.0625);
                     }
+                }
+                Drag::Brush { beat: last } => {
+                    let pitch = pitch as u8;
+                    v.dirty |=
+                        piano_ops::brush(notes, pitch, *last, beat, step, v.new_velocity) > 0;
+                    audition(
+                        &mut s.audition,
+                        &mut v.held,
+                        Some(pitch),
+                        v.new_velocity,
+                        track_u8,
+                    );
+                    v.drag = Drag::Brush { beat };
+                }
+                Drag::Velocity { anchor_y, orig } => {
+                    let delta = (anchor_y - pt.y).round() as i32;
+                    for &(i, vel) in orig {
+                        notes[i].vel = (i32::from(vel) + delta).clamp(1, 127) as u8;
+                    }
+                    if let Some(&(i, _)) = orig.first() {
+                        resp.clone()
+                            .on_hover_text_at_pointer(notes[i].vel.to_string());
+                    }
+                    v.dirty = true;
                 }
                 Drag::Marquee { from } => {
                     let (b0, p0) = (beat_at(from.x), pitch_at(from.y));
@@ -1082,7 +1207,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     v.release_at = Some(now + 0.25);
                 }
                 // A click (press and release without dragging) on empty space creates a note.
-                None if !shift => {
+                None if !shift && v.tool != Tool::Velocity => {
                     let (beat, pitch) = (beat_at(pt.x), pitch_at(pt.y));
                     if beat >= 0.0 {
                         let start = (beat / step).floor() * step;
@@ -1091,6 +1216,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                             len: step.max(0.0625),
                             pitch: pitch as u8,
                             vel: v.new_velocity,
+                            art: 0,
+                            chan: 0,
                         });
                         v.selected = vec![notes.len() - 1];
                         audition(
@@ -1108,51 +1235,32 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             }
         }
     }
-    // ---- Velocity lane (FL Studio style): drag a stem up or down to set that note's velocity.
-    let vresp = ui.interact(vel_rect, id("vel_lane"), Sense::click_and_drag());
-    if vresp.drag_started() || vresp.clicked() {
-        let origin = ui.input(|i| i.pointer.press_origin());
-        if let Some(pt) = origin.or(vresp.interact_pointer_pos()) {
-            let near = |n: &Note| (x_of(n.start) - pt.x).abs();
-            let best = notes
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| near(n) <= 7.0)
-                .min_by(|a, b| near(a.1).total_cmp(&near(b.1)))
-                .map(|(i, _)| i);
-            v.vel_drag = best;
-            if let Some(i) = best {
-                if !v.selected.contains(&i) {
-                    v.selected = vec![i];
-                }
-            }
-        }
+    // ---- The lane under the notes: velocities or a controller.
+    let axis = piano_lane::Axis {
+        left: grid.left(),
+        beat_px,
+        scroll_x,
+    };
+    {
+        let region = &mut p.tracks[ti].regions[ri];
+        let target = piano_lane::Target {
+            notes: &mut region.notes,
+            controls: &mut region.controls,
+            selected: &mut v.selected,
+            len: len_beats,
+        };
+        let draw_step = step.clamp(1.0 / 32.0, 0.125);
+        v.dirty |= piano_lane::edit(
+            ui,
+            vel_rect,
+            axis,
+            &mut v.lane,
+            target,
+            draw_step,
+            id("vel_lane"),
+        );
     }
-    if let Some(i) = v.vel_drag {
-        match (down_now, hover) {
-            (true, Some(pt)) => {
-                let nv = (((vel_rect.bottom() - pt.y) / vel_rect.height()) * 127.0)
-                    .round()
-                    .clamp(1.0, 127.0) as i32;
-                if let Some(cur) = notes.get(i).map(|n| n.vel as i32) {
-                    let delta = nv - cur;
-                    let targets = if v.selected.contains(&i) {
-                        v.selected.clone()
-                    } else {
-                        vec![i]
-                    };
-                    for k in targets {
-                        if let Some(n) = notes.get_mut(k) {
-                            n.vel = (n.vel as i32 + delta).clamp(1, 127) as u8;
-                        }
-                    }
-                    v.dirty = true;
-                }
-            }
-            (true, None) => {}
-            (false, _) => v.vel_drag = None,
-        }
-    }
+    let notes = &mut p.tracks[ti].regions[ri].notes;
 
     // ---- Keyboard (only while the pointer is over the editor)
     if hovered && !ui.ctx().egui_wants_keyboard_input() {
@@ -1173,6 +1281,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             v.tool = Tool::Pointer;
+        }
+        if ui.input(|i| i.key_pressed(Key::B) && i.modifiers.is_none()) {
+            v.tool = Tool::Brush;
+        }
+        if ui.input(|i| i.key_pressed(Key::V) && i.modifiers.is_none()) {
+            v.tool = Tool::Velocity;
         }
         act.delete |= del;
         act.select_all |= all;
@@ -1260,7 +1374,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     ) {
         act.quantize = true;
     }
-    y += 34.0;
+    y += 27.0;
     for (label, key, value) in [
         (tr("Strength"), "strength", &mut v.strength),
         (tr("Swing"), "swing", &mut v.swing),
@@ -1279,13 +1393,42 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             FontId::proportional(11.5),
             TEXT,
         );
-        y += 18.0;
+        y += 15.0;
         let r = Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0));
         if let Some(n) = slider_h(ui, &gi, r, id(key), *value, true) {
             *value = n;
         }
-        y += 28.0;
+        y += 18.0;
     }
+    // Q-Flam, centred: left rolls a chord downwards, right upwards.
+    gi.text(
+        pos2(ix, y),
+        Align2::LEFT_TOP,
+        tr("Q-Flam"),
+        FontId::proportional(11.5),
+        TEXT_DIM,
+    );
+    gi.text(
+        pos2(ix + iw, y),
+        Align2::RIGHT_TOP,
+        format!("{}", v.extras.flam_ticks.round() as i32),
+        FontId::proportional(11.5),
+        TEXT,
+    );
+    y += 15.0;
+    let most = piano_extras::MOST_FLAM;
+    let r = Rect::from_min_size(pos2(ix, y), vec2(iw, 14.0));
+    if let Some(n) = slider_h(
+        ui,
+        &gi,
+        r,
+        id("flam"),
+        0.5 + v.extras.flam_ticks / most / 2.0,
+        true,
+    ) {
+        v.extras.flam_ticks = ((n - 0.5) * 2.0 * most / 5.0).round() * 5.0;
+    }
+    y += 26.0;
     gi.line_segment(
         [
             pos2(insp.left() + 6.0, y - 8.0),
@@ -1293,7 +1436,6 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         ],
         Stroke::new(1.0, Color32::from_gray(0x2c)),
     );
-    y += 4.0;
 
     gi.text(
         pos2(ix, y),
@@ -1343,7 +1485,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     ) {
         act.scale = true;
     }
-    y += 38.0;
+    y += 32.0;
     gi.line_segment(
         [
             pos2(insp.left() + 6.0, y - 10.0),
@@ -1372,7 +1514,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         FontId::proportional(11.5),
         TEXT,
     );
-    y += 18.0;
+    y += 15.0;
     if let Some(n) = slider_h(
         ui,
         &gi,
@@ -1418,27 +1560,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         );
         let curve = Rect::from_min_size(pos2(ix + iw - 30.0, ay + 18.0), vec2(30.0, 20.0));
         gi.rect_filled(curve, 3.0, Color32::from_gray(0x4a));
-        let box_r = Rect::from_min_size(pos2(ix, ay + 42.0), vec2(iw, 44.0));
-        gi.rect_filled(box_r, 3.0, Color32::from_gray(0x30));
-        gi.text(
-            pos2(box_r.center().x, box_r.top() + 10.0),
-            Align2::CENTER_CENTER,
-            tr("Note Velocity"),
-            FontId::proportional(11.5),
-            Color32::from_rgb(0x4c, 0xe0, 0x4c),
-        );
+        let box_r = Rect::from_min_size(pos2(ix, ay + 42.0), vec2(iw, 22.0));
+        let shown = piano_lane::name(v.lane.param);
+        let resp = popup_button(ui, &gi, box_r, id("lane_param"), &shown);
+        egui::Popup::menu(&resp).show(|ui| {
+            piano_lane::menu(ui, &used, &mut v.lane.param);
+        });
     }
 
     let hint = tr("Click: add · Drag: select · Del/Right-click: delete");
     let hint_font = FontId::proportional(10.5);
     let hint_text = crate::mixer::elide(&gi, hint, &hint_font, iw);
-    gi.text(
-        pos2(ix, insp.bottom() - 18.0),
-        Align2::LEFT_TOP,
-        hint_text,
-        hint_font,
-        Color32::from_gray(0x88),
-    );
+    if insp.bottom() - 18.0 > y + 18.0 {
+        gi.text(
+            pos2(ix, insp.bottom() - 18.0),
+            Align2::LEFT_TOP,
+            hint_text,
+            hint_font,
+            Color32::from_gray(0x88),
+        );
+    }
 
     // ---- Apply toolbar/inspector actions
     let targets: Vec<usize> = if v.selected.is_empty() {
@@ -1448,12 +1589,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     };
     if act.quantize {
         note_edit::quantize(notes, &targets, GRIDS[v.grid].1, v.strength, v.swing);
+        piano_ops::flam(notes, &targets, v.extras.flam_beats());
         v.dirty = true;
     }
     if act.scale {
         if let Some(root) = v.scale_root {
             note_edit::scale_quantize(notes, &targets, root, MODES[v.scale_mode].1);
             v.dirty = true;
+        }
+    }
+    if let Some(rate) = act.repeat {
+        v.selected = piano_ops::note_repeat(notes, &v.selected, rate);
+        v.dirty = true;
+    }
+    if let Some(art) = act.articulation {
+        for &i in &v.selected {
+            if let Some(n) = notes.get_mut(i) {
+                n.art = art;
+                v.dirty = true;
+            }
         }
     }
     if act.delete && !v.selected.is_empty() {
@@ -1523,7 +1677,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         let selected = v.selected.contains(&i);
         // Logic draws a note with a light edge of its velocity colour around a deeper body.
-        let color = velocity_color(n.vel);
+        let color = v.extras.color.of(n, region_color);
         let (fill, edge) = if selected {
             (NOTE_SEL, Color32::WHITE)
         } else {
@@ -1534,6 +1688,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         };
         gg.rect_filled(r, 1.5, fill);
         gg.rect_stroke(r, 1.5, Stroke::new(1.0, edge), StrokeKind::Inside);
+    }
+    // What the MIDI FX make of the region, outlined over it.
+    for &(start, len, pitch) in &fx_notes {
+        let r = Rect::from_min_size(
+            pos2(x_of(start), y_of(i32::from(pitch)) + 1.0),
+            vec2((len * beat_px).max(3.0), key_h - 2.0),
+        );
+        gg.rect_filled(r, 1.5, Color32::from_white_alpha(18));
+        gg.rect_stroke(
+            r,
+            1.5,
+            Stroke::new(1.0, Color32::from_white_alpha(170)),
+            StrokeKind::Outside,
+        );
     }
     if let Drag::Marquee { from } = &v.drag {
         if let Some(now) = ui.input(|i| i.pointer.hover_pos()) {
@@ -1548,50 +1716,30 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
     }
 
-    // Velocity lane.
-    let gv = ui.painter_at(Rect::from_min_max(vel_label.min, vel_rect.max));
-    gv.rect_filled(vel_label, 0.0, Color32::from_gray(0x2c));
-    gv.text(
-        vel_label.center(),
-        Align2::CENTER_CENTER,
-        tr("Velocity"),
-        FontId::proportional(10.5),
-        TEXT_DIM,
+    let region = &p.tracks[ti].regions[ri];
+    piano_lane::draw(
+        &ui.painter_at(Rect::from_min_max(vel_label.min, vel_rect.max)),
+        vel_label,
+        vel_rect,
+        axis,
+        v.lane.param,
+        &region.notes,
+        &region.controls,
+        &v.selected,
+        &bars,
     );
-    gv.rect_filled(vel_rect, 0.0, ROW_WHITE);
-    for f in [0.25f32, 0.5, 0.75] {
-        let y = vel_rect.bottom() - f * vel_rect.height();
-        gv.line_segment(
-            [pos2(vel_rect.left(), y), pos2(vel_rect.right(), y)],
-            Stroke::new(1.0, Color32::from_gray(0x36)),
-        );
-    }
-    for &(rel, _) in &bars {
-        let bx = x_of(rel as f32);
-        gv.line_segment(
-            [pos2(bx, vel_rect.top()), pos2(bx, vel_rect.bottom())],
-            Stroke::new(1.0, Color32::from_gray(0x44)),
-        );
-    }
-    for (i, n) in p.tracks[ti].regions[ri].notes.iter().enumerate() {
-        let x = x_of(n.start);
-        if x < vel_rect.left() - 4.0 || x > vel_rect.right() + 4.0 {
-            continue;
+    let lane = ui.interact(vel_label, id("lane_label"), Sense::click());
+    egui::Popup::menu(&lane).show(|ui| {
+        let used = piano_lane::used(&region.controls);
+        piano_lane::menu(ui, &used, &mut v.lane.param);
+    });
+    if let Some(pt) = ui.input(|i| i.pointer.hover_pos()) {
+        if matches!(v.tool, Tool::Velocity) && grid.contains(pt) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
-        let top = vel_rect.bottom() - n.vel as f32 / 127.0 * (vel_rect.height() - 6.0);
-        let col = if v.selected.contains(&i) {
-            NOTE_SEL
-        } else {
-            Color32::from_rgb(115, 197, 113)
-        };
-        // Logic shows each note's velocity as a dot with a line along the note.
-        let end = x_of(n.start + n.len);
-        gv.line_segment(
-            [pos2(x, top), pos2(end.max(x + 2.0), top)],
-            Stroke::new(1.5, col),
-        );
-        gv.circle_filled(pos2(x, top), 2.5, Color32::from_rgb(131, 218, 127));
     }
+    let notes = &region.notes;
+    piano_extras::audition_articulations(&mut s.audition, heard_from, notes, &v.selected);
 
     // Ruler (absolute bar numbers) and region strip.
     let gr = ui.painter_at(Rect::from_min_max(
@@ -1683,12 +1831,32 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         ));
     }
 
+    // The Time Handles lie over the region strip, so they are drawn after it.
+    if v.extras.show_handles && v.selected.len() > 1 {
+        let g = ui.painter_at(region_bar);
+        v.dirty |= piano_handles::show(
+            ui,
+            &g,
+            region_bar,
+            axis,
+            &mut v.handles,
+            &mut p.tracks[ti].regions[ri].notes,
+            &v.selected,
+            step,
+            id("handles"),
+        );
+    }
+
     // Rebuild the engine song once per gesture, not on every frame of a drag.
     if v.dirty && !ui.input(|i| i.pointer.any_down()) {
         v.dirty = false;
         p.song_rev += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "piano_roll_tests.rs"]
+mod pointer_tests;
 
 #[cfg(test)]
 mod tests {

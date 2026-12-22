@@ -57,8 +57,8 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 220 | 0 | 220 | 100.00% |
-| Roadmap items | 42 | 17 | 77 | 54.55% |
+| Menu entries | 222 | 0 | 222 | 100.00% |
+| Roadmap items | 45 | 18 | 77 | 58.44% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.
@@ -67,13 +67,13 @@ Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW:
 
 ## Features
 
-- **Real-time engine.** Sample-accurate transport with cycle, metronome, count-in and a tempo and signature map (any meter, including 6/8 and 7/8). A lock-free command queue between the UI and the audio thread, with no allocation, locks or disk access on the audio thread. 64-bit summing and plug-in delay compensation.
+- **Real-time engine.** Sample-accurate transport with cycle, metronome, count-in and a tempo and signature map (any meter, including 6/8 and 7/8). A lock-free command queue between the UI and the audio thread, with no allocation, locks or disk access on the audio thread. 64-bit summing and plug-in delay compensation. On Linux it plays through ALSA, or through JACK or PipeWire when their server runs.
 - **Tracks and regions.** Audio, Instrument, Drummer, Pattern, Aux, VCA, Folder and External MIDI tracks. Move, repeat, cut, copy, paste, split, join and delete regions with snapping; Paste Replace, Bounce in Place and Bounce and Join; undo with a jumpable history.
 - **Recording.** MIDI and audio recording with count-in, cycle and takes. Follow or send MIDI clock and MIDI Time Code; MIDI output with program, bank, pitch bend and SysEx.
 - **Piano Roll, Score and more editors.** Draw, select, move and resize notes; time and scale quantize with strength and swing; velocity lane, Event List, Step Sequencer and MIDI Transform. A Score view with clefs, key and time signatures, rests and ties, and **MusicXML export**.
 - **Mixer and automation.** Channel strips with sends, buses, groups, VCA, pan, faders and meters. Automation for faders, pan, send levels and every effect parameter, with Read, Touch, Latch and Write modes.
 - **Real effects.** Channel EQ, Multi-Band EQ, **Pult EQ** (Pultec-style tube EQ), **Kestrel EQ** (console-style EQ with an input transformer), **Mosaic Decimator** (bit and sample-rate reducer), **Dustbowl Lo-Fi** (worn tape and vinyl), **Compressor** (six models, side chain), **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (your own impulse responses, Volume and Filter envelopes, X-Over, Output EQ, mastering presets), **ChromaVerb**, Tape Delay, Echo, **Delay Designer**, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Overdrive, Distortion II, Bitcrusher, Filter, Exciter, SubBass, Voice Transformer, **Match EQ**, **Pedalboard** and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
-- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS, and CLAP/VST3 on Linux/X11), automation, state and delay compensation, and a Plugin Manager. Sliders are the portable default; Editor is opt-in. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
+- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, and CLAP, VST3 and Audio Unit instruments in the instrument slot, with their own windows (macOS, Linux/X11, Windows), state, delay compensation and a Plugin Manager; effect parameters can be automated. Sliders are the portable default; Editor is opt-in. Each CLAP, VST3, Audio Unit and LV2 plug-in runs in a restricted process of its own: one that crashes while playing does not take Pro Wave down.
 - **Instruments and sounds.** A built-in subtractive synthesizer with drum-kit modes (48 voices), **SoundFont (.sf2)** instruments, a physically modelled **Electric Piano**, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
 - **Flex Time, Flex Pitch and Smart Tempo.** Warp and re-pitch audio, detect tempo, and make a project follow a recording.
 - **Audio regions.** WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk; region gain, fades, crossfades, reverse and normalize, never destructive.

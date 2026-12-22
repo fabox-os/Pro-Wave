@@ -113,6 +113,8 @@ mod tests {
                 len: 0.25,
                 pitch: 40,
                 vel: 100,
+                art: 0,
+                chan: 0,
             })
             .collect();
         crate::groove::set_groove_track(&mut p, Some(g));

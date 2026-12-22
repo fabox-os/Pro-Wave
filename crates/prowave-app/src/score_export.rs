@@ -294,6 +294,8 @@ mod tests {
             len,
             pitch,
             vel: 100,
+            art: 0,
+            chan: 0,
         }
     }
 
