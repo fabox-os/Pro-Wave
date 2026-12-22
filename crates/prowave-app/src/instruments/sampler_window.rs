@@ -34,7 +34,7 @@ pub struct Editor {
 
 impl Editor {
     /// The zones shown for `sampler`: the edited ones, else the file's (read once).
-    fn zones(&mut self, sampler: &SamplerUse) -> Result<Arc<Mapping>, String> {
+    pub(super) fn zones(&mut self, sampler: &SamplerUse) -> Result<Arc<Mapping>, String> {
         if let Some(edit) = &sampler.edit {
             return Ok(edit.clone());
         }
@@ -51,7 +51,7 @@ impl Editor {
 
 /// Keeps `mapping` as the edited zones of `sampler`. An edited Quick Sampler becomes an
 /// ordinary Sampler: its modes no longer describe it.
-fn keep(sampler: &mut SamplerUse, mapping: Mapping) {
+pub(super) fn keep(sampler: &mut SamplerUse, mapping: Mapping) {
     if matches!(sampler.source, SamplerSource::Quick(_)) {
         sampler.source = SamplerSource::Custom(sampler.source.name());
     }

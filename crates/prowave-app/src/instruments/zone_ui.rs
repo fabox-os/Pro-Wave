@@ -8,6 +8,7 @@ use prowave_engine::sampler::{CcRange, LoopMode};
 use super::common::{pick_audio, pick_audio_files, slider};
 use super::map_view;
 use super::mapping::{Group, Mapping, ZoneDef, MAX_GROUPS};
+use super::zone_ops::{Edit, ACTIONS};
 use crate::drum_machine_ui::key_name;
 use crate::i18n::tr;
 use crate::UiState;
@@ -26,6 +27,7 @@ fn loop_name(mode: LoopMode) -> &'static str {
 pub const LOOP_NAMES: [&str; 4] = ["No Loop", "One Shot", "Continuous Loop", "Loop While Held"];
 
 pub fn show(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState, track: usize) {
+    edit_menu(ui, mapping, s);
     let editor = &mut s.instruments.editor;
     editor.group = editor.group.min(mapping.groups.len().saturating_sub(1));
     if editor.zone.is_some_and(|z| z >= mapping.zones.len()) {
@@ -58,6 +60,29 @@ pub fn show(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState, track: usize) {
         });
         ui.add_space(8.0);
         ui.vertical(|ui| detail(ui, mapping, &mut editor.zone));
+    });
+}
+
+/// The Edit menu: everything the Sampler's key commands do to zones and groups.
+fn edit_menu(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState) {
+    let state = &mut s.instruments;
+    ui.menu_button(tr("Edit"), |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                for (_, title, action) in ACTIONS {
+                    if ui.button(tr(title)).clicked() {
+                        action(&mut Edit {
+                            mapping,
+                            group: &mut state.editor.group,
+                            zone: &mut state.editor.zone,
+                            clip: &mut state.zone_clip,
+                            error: &mut state.error,
+                        });
+                        ui.close();
+                    }
+                }
+            });
     });
 }
 

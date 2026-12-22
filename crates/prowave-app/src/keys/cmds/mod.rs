@@ -12,15 +12,21 @@ mod drum_pads;
 mod events;
 mod live;
 pub(crate) mod markers;
+mod marquee;
+mod marquee_ops;
 pub(crate) mod memory;
 mod mixer;
+mod mixer_parts;
 pub(crate) mod naming;
 pub(crate) mod navigate;
 pub(crate) mod nudge;
 mod piano;
 mod project_audio;
+mod quick_sampler;
 mod region_edits;
+mod region_stretch;
 mod regions;
+mod sampler;
 mod score;
 mod score_notation;
 pub(crate) mod screensets;
@@ -38,6 +44,7 @@ mod tracks;
 mod transform;
 mod transport;
 mod views;
+mod views_extra;
 
 /// What a command does.
 type Run = fn(&mut Project, &mut UiState);
@@ -158,6 +165,7 @@ impl<'a> Reg<'a> {
 pub(super) fn all(out: &mut Vec<Command>) {
     transport::add(out);
     markers::add(out);
+    marquee::add(out);
     nudge::add(out);
     regions::add(out);
     takes::add(out);
@@ -165,6 +173,8 @@ pub(super) fn all(out: &mut Vec<Command>) {
     track_views::add(out);
     select::add(out);
     mixer::add(out);
+    mixer_parts::add(out);
+    views_extra::add(out);
     automation::add(out);
     views::add(out);
     tools::add(out);
@@ -178,6 +188,8 @@ pub(super) fn all(out: &mut Vec<Command>) {
     project_audio::add(out);
     transform::add(out);
     drum_pads::add(out);
+    sampler::add(out);
+    quick_sampler::add(out);
     smart_tempo::add(out);
     navigate::add(out);
     region_edits::add(out);

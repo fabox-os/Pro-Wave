@@ -18,10 +18,12 @@ use crate::tracks_area::{DragMode, Snap, TrackTool};
 use crate::UiState;
 use prowave_engine::NoteShape;
 
+mod feature_situations;
+
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 18] = [
+pub(super) const SITUATIONS: [Situation; 25] = [
     |_, _| {},
     arrangement,
     changed,
@@ -40,6 +42,13 @@ pub(super) const SITUATIONS: [Situation; 18] = [
     drum_pads,
     smart_tempo,
     pattern_changed,
+    feature_situations::marquee,
+    feature_situations::sampler,
+    feature_situations::sampler_first_zone,
+    feature_situations::quick,
+    feature_situations::quick_classic,
+    feature_situations::drum_kit,
+    feature_situations::hidden_row,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {

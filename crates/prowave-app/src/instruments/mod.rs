@@ -17,15 +17,20 @@ pub mod pad_docs;
 pub mod pad_quick;
 pub mod patch;
 pub mod quick;
+pub(crate) mod quick_ops;
 mod quick_slicing;
 mod quick_wave;
 mod quick_window;
 pub use quick_window::load as load_quick;
 mod record;
+pub mod sample_scan;
+#[cfg(test)]
+pub(crate) use sampler_window::Tab as SamplerTab;
 mod sampler_window;
 pub mod sfz;
 mod synth_ui;
 pub mod waveform;
+pub(crate) mod zone_ops;
 mod zone_ui;
 #[cfg(test)]
 pub use zone_ui::LOOP_NAMES;
@@ -47,6 +52,8 @@ pub struct State {
     /// The track whose Drum Kit Designer window is open.
     pub kit: Option<usize>,
     pub editor: sampler_window::Editor,
+    /// The settings Copy Zone Settings keeps.
+    pub zone_clip: Option<mapping::ZoneDef>,
     pub quick_view: quick_window::View,
     pub kit_view: kit_window::View,
     pub waves: waveform::Cache,
@@ -73,6 +80,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     pad_quick::show(ctx, p, s);
     kit_window::show(ctx, p, s);
     common::release_keys(ctx, s);
+}
+
+/// Shows the Sampler window's Mapping (0), Sound (1) or Modulation (2) view.
+pub(crate) fn sampler_tab(s: &mut UiState, n: usize) {
+    use sampler_window::Tab;
+    s.instruments.editor.tab = [Tab::Mapping, Tab::Sound, Tab::Modulation][n.min(2)];
 }
 
 /// Takes away every instrument the track plays.
