@@ -471,7 +471,8 @@ pub(crate) const FEATURE: Feature = Feature {
         } else {
             !targets(p, &s.tracks).is_empty()
         };
-        !s.bouncing && !s.file_menu.rendering() && some
+        // Not while loops are still being matched to a new tempo or key.
+        !s.bouncing && !s.file_menu.rendering() && !s.browser.follow.busy() && some
     },
     apply: |label, p, s| {
         if label == JOIN {
