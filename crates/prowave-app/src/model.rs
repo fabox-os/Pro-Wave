@@ -716,6 +716,10 @@ pub struct TrackParams {
     pub groove: bool,
     /// Plays with the Groove Track's timing.
     pub follow_groove: bool,
+    /// The MIDI channel (1..=16) live notes must come on to play this track (0: all).
+    pub midi_in_channel: u8,
+    /// The Flex mode new Flex edits on this track start with (none: chosen by the region).
+    pub flex_mode: Option<prowave_engine::FlexMode>,
 }
 
 impl Default for TrackParams {
@@ -727,6 +731,8 @@ impl Default for TrackParams {
             vel_limit: (1, 127),
             groove: false,
             follow_groove: false,
+            midi_in_channel: 0,
+            flex_mode: None,
         }
     }
 }
@@ -860,6 +866,8 @@ pub struct Track {
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
+    /// The MIDI port live notes must come from to play this track (none: any).
+    pub midi_in_port: Option<String>,
     pub midi_channel: u8,
     /// The pan knob is in Stereo Pan mode with this width (-1..=1, negative: swapped); `None`
     /// is the Balance knob.
@@ -1016,6 +1024,7 @@ impl Track {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -1275,6 +1284,7 @@ impl Project {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -1352,6 +1362,7 @@ impl Project {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,

@@ -471,6 +471,14 @@ pub struct TrackDoc {
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
+    /// The port live notes must come from (none: any).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_in_port: Option<String>,
+    /// The channel live notes must come on (0: all).
+    pub midi_in_channel: u8,
+    /// The track's Flex mode, by its name (none: chosen by each region).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flex_mode: Option<String>,
     pub midi_channel: u8,
     /// Stereo Pan's width, -1 to 1; absent for the Balance knob.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -736,6 +744,9 @@ impl Default for TrackDoc {
             summing_stack: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
+            midi_in_channel: 0,
+            flex_mode: None,
             midi_channel: 1,
             stereo_width: None,
             midi_program: None,

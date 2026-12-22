@@ -487,6 +487,9 @@ fn doc_of(
             smart: t.smart.as_ref().map(|l| l.to_doc()),
             vca: t.vca,
             midi_port: t.midi_port.clone(),
+            midi_in_port: t.midi_in_port.clone(),
+            midi_in_channel: t.params.midi_in_channel,
+            flex_mode: t.params.flex_mode.map(|m| m.name().to_string()),
             midi_channel: t.midi_channel,
             stereo_width: t.stereo_width,
             midi_program: t.midi_program,
@@ -1059,6 +1062,14 @@ fn project_of(
                 vel_limit: ordered(t.vel_limit, 1),
                 groove: t.groove,
                 follow_groove: t.follow_groove && !t.groove,
+                midi_in_channel: if t.midi_in_channel <= 16 {
+                    t.midi_in_channel
+                } else {
+                    0
+                },
+                flex_mode: prowave_engine::FlexMode::ALL
+                    .into_iter()
+                    .find(|m| Some(m.name()) == t.flex_mode.as_deref()),
             },
             sends: sends_from_doc(t),
             auto: automation_from_doc(t),
@@ -1069,6 +1080,7 @@ fn project_of(
             folded: t.folded,
             vca: t.vca,
             midi_port: port_name(&t.midi_port),
+            midi_in_port: port_name(&t.midi_in_port),
             midi_channel: t.midi_channel.clamp(1, 16),
             stereo_width: t
                 .stereo_width

@@ -228,6 +228,7 @@ mod to_sampler;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
+mod track_inputs;
 mod tracks_area;
 mod tracks_tools;
 mod transform;
@@ -1406,7 +1407,12 @@ impl App {
         // The keyboard input does not take the port the time code comes from.
         if let Some(midi) = self.midi.as_mut() {
             midi.avoid(self.project.mtc_in.as_deref());
-            midi.prefer(self.project.midi_in_port.as_deref());
+            // The selected track's own port, else the project's.
+            let track = self.project.tracks.get(self.project.selected_track);
+            let port = track
+                .and_then(|t| t.midi_in_port.as_deref())
+                .or(self.project.midi_in_port.as_deref());
+            midi.prefer(port);
         }
         let mut events = Vec::new();
         input.poll(&mut events);
@@ -1424,8 +1430,20 @@ impl App {
         let mut input = Vec::new();
         let mut controllers = Vec::new();
         if let Some(midi) = self.midi.as_mut() {
+            // The Track Inspector's MIDI In Port and Channel of the track that plays.
+            let ti = self
+                .ui
+                .rec
+                .target()
+                .map_or(self.project.selected_track, |(t, _)| t);
+            let track = self.project.tracks.get(ti);
+            midi.listen_to(track.map_or(0, |t| t.params.midi_in_channel));
             midi.poll(&mut input);
             midi.poll_controllers(&mut controllers);
+            let wanted = track.and_then(|t| t.midi_in_port.as_deref());
+            if wanted.is_some() && midi.port_name() != wanted {
+                input.clear();
+            }
         }
         let now = std::time::Instant::now();
         self.ui

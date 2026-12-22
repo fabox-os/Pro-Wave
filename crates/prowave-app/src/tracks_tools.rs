@@ -222,7 +222,12 @@ fn flex_marker(
     x: f32,
     changed: &mut bool,
 ) -> bool {
-    let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) else {
+    let Some(track) = p.tracks.get_mut(t) else {
+        return false;
+    };
+    // The track's Flex mode (Track Inspector), else Logic's usual choice.
+    let mode = track.params.flex_mode.unwrap_or_default();
+    let Some(region) = track.regions.get_mut(r) else {
         return false;
     };
     if region.folder.is_some() {
@@ -232,10 +237,7 @@ fn flex_marker(
         return false;
     };
     if a.flex.is_none() {
-        a.flex = Some(crate::flex_edit::FlexEdit::new(
-            a.file.clone(),
-            Default::default(),
-        ));
+        a.flex = Some(crate::flex_edit::FlexEdit::new(a.file.clone(), mode));
         *changed = true;
     }
     let (from, secs) = crate::flex_edit::shown_span(a);

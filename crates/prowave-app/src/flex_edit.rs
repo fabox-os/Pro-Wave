@@ -877,9 +877,12 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
 
 /// The region's Flex mode, or the one that suits its track (Monophonic for most recordings).
 fn flex_mode_of(p: &Project, t: usize, r: usize) -> FlexMode {
+    let track = p.tracks.get(t).and_then(|t| t.params.flex_mode);
     audio_of(p, t, r)
         .and_then(|a| a.flex.as_ref())
-        .map_or(FlexMode::Monophonic, |f| f.mode)
+        .map(|f| f.mode)
+        .or(track)
+        .unwrap_or(FlexMode::Monophonic)
 }
 
 /// Adds a software instrument track under track `t` with a region at the place of region `r`

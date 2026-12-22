@@ -5,7 +5,9 @@
 use crate::quick_access::{controller, Controller};
 use crate::recorder::LiveNote;
 use midir::{MidiInput, MidiInputConnection};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How often to look for a MIDI keyboard while none is connected.
@@ -24,6 +26,8 @@ pub struct MidiIn {
     /// Control Changes, for Automation Quick Access.
     controllers: (SyncSender<Controller>, Receiver<Controller>),
     last_try: Option<Instant>,
+    /// The channel (1..=16) the selected track listens to (0: all).
+    channel: Arc<AtomicU8>,
 }
 
 /// Which of the ports to open: the one the project asks for if it is there, else the first
@@ -57,9 +61,20 @@ pub fn channel_of(msg: &[u8]) -> Option<LiveNote> {
     .then(|| LiveNote::Channel { val: msg[0] & 0x0f })
 }
 
+/// Whether a track listening to `channel` (0: all) takes `msg`. Note Offs and the pedal
+/// coming up always pass, so no note hangs when the channel is changed.
+fn heard(msg: &[u8], channel: u8) -> bool {
+    let Some(&status) = msg.first() else {
+        return false;
+    };
+    let releases = status & 0xf0 == 0x80
+        || status & 0xf0 == 0x90 && msg.get(2) == Some(&0)
+        || status & 0xf0 == 0xb0 && msg.get(2).is_some_and(|&v| v < 64);
+    channel == 0 || releases || status & 0x0f == channel - 1
+}
+
 /// The note, controller, pitch bend or channel pressure in a raw MIDI message, if it is one
-/// (Note On with velocity 0 is a Note Off). [`channel_of`] gives the channel; other messages
-/// are ignored.
+/// (Note On with velocity 0 is a Note Off). [`channel_of`] gives the channel; other messages are ignored.
 pub fn parse(msg: &[u8]) -> Option<LiveNote> {
     let status = *msg.first()?;
     match status & 0xf0 {
@@ -121,13 +136,19 @@ impl MidiIn {
             rx,
             controllers: sync_channel(1024),
             last_try: None,
+            channel: Arc::default(),
         };
         midi.connect();
         midi
     }
 
+    /// Notes, bend and pressure from other channels than `channel` (1..=16; 0: all) are left
+    /// out from now on.
+    pub fn listen_to(&self, channel: u8) {
+        self.channel.store(channel, Ordering::Relaxed);
+    }
+
     /// The name of the connected keyboard.
-    #[allow(dead_code)]
     pub fn port_name(&self) -> Option<&str> {
         self.port.as_deref()
     }
@@ -180,17 +201,16 @@ impl MidiIn {
         let controllers = self.controllers.0.clone();
         let seen_as = name.clone();
         let mut zones = prowave_midi::mpe::Detector::default();
+        let wanted = self.channel.clone();
         match input.connect(
             port,
             "prowave-in",
             move |_stamp, msg, _| {
                 crate::lantern::record(crate::lantern::Dir::In, &seen_as, msg);
-                if let Some(channel) = channel_of(msg) {
-                    let _ = tx.try_send(channel);
+                if let Some(control) = controller(msg) {
+                    let _ = controllers.try_send(control);
                 }
-                if let Some(note) = parse(msg) {
-                    let _ = tx.try_send(note);
-                }
+                // An MPE zone is announced on the manager channel, whatever the track hears.
                 if let [status @ 0xb0..=0xbf, number, value, ..] = *msg {
                     if let Some(zone) = zones.control(status & 0x0f, number, value) {
                         let _ = tx.try_send(LiveNote::Zone {
@@ -198,8 +218,14 @@ impl MidiIn {
                         });
                     }
                 }
-                if let Some(control) = controller(msg) {
-                    let _ = controllers.try_send(control);
+                if !heard(msg, wanted.load(Ordering::Relaxed)) {
+                    return;
+                }
+                if let Some(channel) = channel_of(msg) {
+                    let _ = tx.try_send(channel);
+                }
+                if let Some(note) = parse(msg) {
+                    let _ = tx.try_send(note);
                 }
             },
             (),
@@ -234,6 +260,19 @@ impl MidiIn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_hears_its_channel_and_every_release() {
+        let on = |channel: u8| [0x90 | channel, 60, 100];
+        assert!(heard(&on(0), 0) && heard(&on(9), 0));
+        assert!(heard(&on(2), 3) && !heard(&on(3), 3));
+        assert!(!heard(&[0xe1, 0, 64], 1));
+        for release in [[0x85, 60, 0], [0x95, 60, 0], [0xb5, 64, 0]] {
+            assert!(heard(&release, 1), "{release:?}");
+        }
+        assert!(!heard(&[0xb5, 64, 127], 1));
+        assert!(!heard(&[], 0));
+    }
 
     #[test]
     fn note_messages_become_live_notes_on_any_channel() {

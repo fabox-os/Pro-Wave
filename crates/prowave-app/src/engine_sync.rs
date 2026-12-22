@@ -1851,6 +1851,7 @@ mod tests {
             icon: None,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,

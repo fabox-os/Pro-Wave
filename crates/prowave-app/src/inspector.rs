@@ -890,16 +890,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             label(&g, left, y, tr("Q-Reference:"), false);
             checkbox(ui, &g, pos2(vx, y), "qref", true, false);
             y += ROW_H;
-            label(&g, left, y, tr("Flex Mode:"), false);
-            popup(
-                ui,
-                &g,
-                Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                "flex",
-                tr("Off"),
-                false,
-            );
-            y += ROW_H;
+            let columns = crate::region_midi::Columns { left, vx, vw };
+            crate::track_inputs::flex_row(ui, &g, &columns, &mut y, p, ti);
         } else {
             let external = p.tracks[ti].kind == TrackKind::ExternalMidi;
             if external {
@@ -1205,9 +1197,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                     }
                 }
             }
+            let columns = crate::region_midi::Columns { left, vx, vw };
+            crate::track_inputs::midi_rows(ui, &g, &columns, &mut y, p, ti);
             for (t, v) in [
-                (tr("MIDI In Port:"), tr("All")),
-                (tr("MIDI In Channel:"), tr("All")),
                 (tr("MIDI Out Channel:"), tr("All")),
                 (tr("Freeze Mode:"), tr("Pre Fader")),
             ]
