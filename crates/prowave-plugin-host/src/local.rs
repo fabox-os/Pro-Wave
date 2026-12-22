@@ -18,12 +18,40 @@ struct AudioSide {
     events: Events,
 }
 
+/// A parameter's position, as the main thread knows it and as the plug-in last gave it. The two
+/// differ until a move reaches the plug-in, or for good when its controller does not keep it
+/// (DPF's VST3 wrapper always answers 0 for the first parameter of a plug-in that takes MIDI).
+#[derive(Clone, Copy)]
+struct Position {
+    known: f32,
+    said: f32,
+}
+
+impl Position {
+    fn of(backend: &dyn Backend, index: usize) -> Self {
+        let value = backend.main_param(index);
+        Self {
+            known: value,
+            said: value,
+        }
+    }
+
+    /// What the plug-in says now: the new position if the plug-in itself moved the parameter.
+    fn hear(&mut self, now: f32) -> Option<f32> {
+        let changed = (now - self.said).abs() > 1e-6 && (now - self.known).abs() > 1e-6;
+        self.said = now;
+        if changed {
+            self.known = now;
+        }
+        changed.then_some(now)
+    }
+}
+
 struct Shared {
     backend: Box<dyn Backend>,
     info: PluginInfo,
     params: Vec<ParamInfo>,
-    /// The positions as the main thread last knew them.
-    values: Mutex<Vec<f32>>,
+    values: Mutex<Vec<Position>>,
     to_audio: Mutex<rtrb::Producer<(u32, f32)>>,
     audio: UnsafeCell<AudioSide>,
     latency: AtomicUsize,
@@ -48,7 +76,9 @@ pub(crate) struct LocalProcessor(Arc<Shared>);
 impl LocalInstance {
     pub(crate) fn new(backend: Box<dyn Backend>, info: PluginInfo) -> Self {
         let params = backend.params();
-        let values = (0..params.len()).map(|i| backend.main_param(i)).collect();
+        let values = (0..params.len())
+            .map(|i| Position::of(&*backend, i))
+            .collect();
         let (tx, rx) = rtrb::RingBuffer::new(QUEUE);
         let latency = backend.main_latency();
         Self(Arc::new(Shared {
@@ -83,7 +113,7 @@ impl LocalInstance {
             .values
             .lock()
             .ok()
-            .and_then(|v| v.get(index).copied())
+            .and_then(|v| v.get(index).map(|p| p.known))
             .unwrap_or(0.0)
     }
 
@@ -93,10 +123,13 @@ impl LocalInstance {
             return;
         }
         let norm = norm.clamp(0.0, 1.0);
-        if let Ok(mut values) = self.0.values.lock() {
-            values[index] = norm;
-        }
         self.0.backend.main_set_param(index, norm);
+        if let Ok(mut values) = self.0.values.lock() {
+            values[index] = Position {
+                known: norm,
+                said: self.0.backend.main_param(index),
+            };
+        }
         if let Ok(mut tx) = self.0.to_audio.lock() {
             // A full queue drops the move: the audio thread is not running, and the next move
             // of the same knob will carry the value.
@@ -127,7 +160,7 @@ impl LocalInstance {
         let ok = self.0.backend.main_load(state);
         if let Ok(mut values) = self.0.values.lock() {
             for (i, v) in values.iter_mut().enumerate() {
-                *v = self.0.backend.main_param(i);
+                *v = Position::of(&*self.0.backend, i);
             }
         }
         self.0
@@ -150,13 +183,11 @@ impl LocalInstance {
     pub(crate) fn refresh(&self, skip: impl Fn(usize) -> bool) -> Vec<(usize, f32)> {
         let mut moved = Vec::new();
         if let Ok(mut values) = self.0.values.lock() {
-            for (i, known) in values.iter_mut().enumerate() {
+            for (i, position) in values.iter_mut().enumerate() {
                 if skip(i) {
                     continue;
                 }
-                let now = self.0.backend.main_param(i);
-                if (now - *known).abs() > 1e-6 {
-                    *known = now;
+                if let Some(now) = position.hear(self.0.backend.main_param(i)) {
                     moved.push((i, now));
                 }
             }
@@ -240,5 +271,40 @@ impl LocalProcessor {
     /// Clears the plug-in's memory (tails, filter state).
     pub fn reset(&mut self) {
         self.0.backend.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Position;
+
+    fn at(value: f32) -> Position {
+        Position {
+            known: value,
+            said: value,
+        }
+    }
+
+    #[test]
+    fn only_the_plug_ins_own_moves_are_reported() {
+        // The host set 0.75; the plug-in has not caught up, then does.
+        let mut set = Position {
+            known: 0.75,
+            said: 0.0,
+        };
+        assert_eq!(set.hear(0.0), None, "no snap back before the move arrives");
+        assert_eq!(set.hear(0.75), None);
+        assert_eq!(set.known, 0.75);
+        // Its own window then moves it, and back.
+        assert_eq!(set.hear(0.2), Some(0.2));
+        assert_eq!(set.hear(0.2), None);
+        assert_eq!(set.hear(0.75), Some(0.75));
+        // A switch rounds what it was given.
+        let mut switch = Position {
+            known: 0.75,
+            said: 0.0,
+        };
+        assert_eq!(switch.hear(1.0), Some(1.0));
+        assert_eq!(at(0.5).hear(0.5), None);
     }
 }

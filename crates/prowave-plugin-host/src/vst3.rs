@@ -557,6 +557,17 @@ struct Queue {
     value: f64,
 }
 
+impl Queue {
+    fn empty() -> Self {
+        Self {
+            table: &QUEUE_TABLE,
+            id: 0,
+            offset: 0,
+            value: 0.0,
+        }
+    }
+}
+
 static QUEUE_TABLE: QueueTable = QueueTable {
     unknown: Unknown {
         query: queue_query,
@@ -601,8 +612,13 @@ unsafe extern "system" fn queue_point(
     OK
 }
 
-unsafe extern "system" fn queue_add(_: Object, _: i32, _: f64, _: *mut i32) -> TResult {
-    FALSE
+/// Takes a point the plug-in writes and drops it: its own moves are read from its controller.
+unsafe extern "system" fn queue_add(_: Object, _: i32, _: f64, index: *mut i32) -> TResult {
+    if !index.is_null() {
+        // SAFETY: the plug-in's out argument, writable for one number.
+        unsafe { *index = 0 };
+    }
+    OK
 }
 
 #[repr(C)]
@@ -614,12 +630,15 @@ struct ChangesTable {
 }
 
 /// An `IParameterChanges`: the parameter moves of one block. The same type with no moves is
-/// the list a plug-in may write its own moves to; those are not followed yet, so adding fails.
+/// the list a plug-in may write its own moves to. Those are not followed, but adding succeeds:
+/// plug-ins built with DPF print an assertion each block otherwise.
 #[repr(C)]
 struct Changes {
     table: *const ChangesTable,
     count: i32,
     queues: [Queue; MAX_CHANGES],
+    /// Where the plug-in's own points go.
+    sink: Queue,
 }
 
 impl Changes {
@@ -627,12 +646,8 @@ impl Changes {
         Self {
             table: &CHANGES_TABLE,
             count: 0,
-            queues: [Queue {
-                table: &QUEUE_TABLE,
-                id: 0,
-                offset: 0,
-                value: 0.0,
-            }; MAX_CHANGES],
+            queues: [Queue::empty(); MAX_CHANGES],
+            sink: Queue::empty(),
         }
     }
 }
@@ -688,8 +703,14 @@ unsafe extern "system" fn changes_data(this: Object, index: i32) -> Object {
     std::ptr::from_mut(&mut changes.queues[index as usize]).cast()
 }
 
-unsafe extern "system" fn changes_add(_: Object, _: *const u32, _: *mut i32) -> Object {
-    std::ptr::null_mut()
+unsafe extern "system" fn changes_add(this: Object, _: *const u32, index: *mut i32) -> Object {
+    if !index.is_null() {
+        // SAFETY: the plug-in's out argument, writable for one number.
+        unsafe { *index = 0 };
+    }
+    // SAFETY: as in `changes_count`.
+    let changes = unsafe { &mut *this.cast::<Changes>() };
+    std::ptr::from_mut(&mut changes.sink).cast()
 }
 
 #[repr(C)]
