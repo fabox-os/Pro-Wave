@@ -4,7 +4,7 @@
 //! The system keeps the list of Audio Units, so scanning runs no plug-in code. An effect unit
 //! pulls its input through a callback and is asked for its output with `AudioUnitRender`.
 
-use crate::{Backend, Error, Format, MidiEvent, ParamInfo, PluginInfo};
+use crate::{Backend, Error, Format, ParamInfo, PluginInfo};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -876,22 +876,18 @@ impl Backend for AuBackend {
         }
     }
 
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[(u32, f32)],
-        events: &[MidiEvent],
-        pos: &crate::SongPosition,
-    ) {
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &crate::Block) {
+        let (changes, events, pos) = (block.changes, block.events, block.pos);
         // What a unit's host callbacks say during this block.
         self.host.position.write(pos);
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                let value = param.min + (param.max - param.min) * norm;
+        for change in changes {
+            if let Some(param) = self.params.get(change.index as usize) {
+                let value = param.min + (param.max - param.min) * change.norm;
+                let at = change.offset;
                 // SAFETY: `unit` is valid until `drop`; setting a parameter is real-time safe
-                // by the Audio Unit contract.
-                unsafe { AudioUnitSetParameter(self.unit, param.id, SCOPE_GLOBAL, 0, value, 0) };
+                // by the Audio Unit contract. The last argument is the frame of the next
+                // render at which the value is reached.
+                unsafe { AudioUnitSetParameter(self.unit, param.id, SCOPE_GLOBAL, 0, value, at) };
             }
         }
         // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
@@ -908,7 +904,8 @@ impl Backend for AuBackend {
         if frames == 0 {
             return;
         }
-        for event in events {
+        // Per-note expression is not passed to Audio Units.
+        for event in events.iter().filter_map(|e| e.flattened()) {
             let [status, a, b] = event.data.map(u32::from);
             // SAFETY: a MIDI message with its frame in the block that is rendered next; a unit
             // that takes no MIDI answers with an error, which changes nothing.

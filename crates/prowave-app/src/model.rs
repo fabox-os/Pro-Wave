@@ -240,6 +240,11 @@ pub struct RegionParams {
 
     /// MIDI regions: the Region Inspector's playback parameters (see `region_midi.rs`).
     pub midi: crate::region_midi::MidiParams,
+
+    /// A software-instrument loop: the key it was made in, so that its notes follow the
+    /// project's, and the semitones that takes now (kept up to date by `loops`, not saved).
+    pub loop_key: Option<crate::loops::LoopKey>,
+    pub loop_shift: i8,
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the
@@ -311,6 +316,8 @@ pub struct Insert {
     /// The settings that do not fit in `params` (see [`crate::fx_banks`]); `None` for an
     /// effect without any, or one that has the settings it started with.
     pub bank: Option<crate::fx_banks::BankId>,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    pub side: u16,
 }
 
 impl Insert {
@@ -324,6 +331,7 @@ impl Insert {
             plugin: None,
             hosted: 0,
             bank: None,
+            side: 0,
         }
     }
 
@@ -337,6 +345,7 @@ impl Insert {
             plugin: Some(plugin),
             hosted: 0,
             bank: None,
+            side: 0,
         }
     }
 
@@ -347,6 +356,15 @@ impl Insert {
             hosted,
             ..Self::new(prowave_engine::FxKind::Plugin)
         }
+    }
+
+    /// Whether the engine can go from one to the other by moving settings, without making
+    /// the effect anew.
+    pub(crate) fn same_processor(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.plugin == other.plugin
+            && self.hosted == other.hosted
+            && self.side == other.side
     }
 
     /// The effect's kind name; for a plug-in see [`Insert::label`].
@@ -415,6 +433,7 @@ impl AutoMode {
 }
 
 /// What an automation lane moves and its points (the engine's own types).
+pub use crate::instrument_automation::InstrumentLane;
 pub use prowave_engine::{AutoPoint, AutoTarget};
 
 /// The automation of one effect parameter: slot and parameter number, and the points, whose
@@ -444,6 +463,8 @@ pub struct Automation {
     pub pan: Vec<AutoPoint>,
     pub fx: Vec<FxLane>,
     pub sends: Vec<SendLane>,
+    /// The hosted instrument's parameters.
+    pub instrument: Vec<InstrumentLane>,
     /// The control held (Touch), or held and let go but still writing (Latch): the strip
     /// plays that control's own value, not its lane. Not saved.
     pub held: Option<AutoTarget>,
@@ -476,6 +497,11 @@ impl Automation {
                 .sends
                 .iter()
                 .find(|l| l.slot == slot)
+                .map_or(&[], |l| &l.points),
+            AutoTarget::Instrument { param } => self
+                .instrument
+                .iter()
+                .find(|l| l.param == param)
                 .map_or(&[], |l| &l.points),
         }
     }
@@ -516,6 +542,9 @@ impl Automation {
                 };
                 &mut self.sends[i].points
             }
+            AutoTarget::Instrument { param } => {
+                crate::instrument_automation::lane_mut(&mut self.instrument, param)
+            }
         }
     }
 
@@ -541,6 +570,11 @@ impl Automation {
                 .iter()
                 .map(|l| (AutoTarget::Send { slot: l.slot }, &l.points[..])),
         )
+        .chain(
+            self.instrument
+                .iter()
+                .map(|l| (AutoTarget::Instrument { param: l.param }, &l.points[..])),
+        )
     }
 
     /// Whether any lane has points.
@@ -552,6 +586,7 @@ impl Automation {
     pub fn prune(&mut self) {
         self.fx.retain(|l| !l.points.is_empty());
         self.sends.retain(|l| !l.points.is_empty());
+        self.instrument.retain(|l| !l.points.is_empty());
     }
 
     /// Whether the engine plays the lane of `target` (rather than the fader or knob).
@@ -597,7 +632,9 @@ impl Automation {
         match target {
             AutoTarget::Volume => (-60.0, 6.0),
             AutoTarget::Pan => (-1.0, 1.0),
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => (0.0, 1.0),
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                (0.0, 1.0)
+            }
         }
     }
 
@@ -611,7 +648,9 @@ impl Automation {
         let moved = match target {
             AutoTarget::Volume => 0.1,
             AutoTarget::Pan => 0.01,
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => 0.004,
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                0.004
+            }
         };
         let last = self.last.filter(|(b, _)| beat >= *b);
         if let Some((lb, lv)) = last {
@@ -637,6 +676,7 @@ impl Automation {
         self.pan.clear();
         self.fx.clear();
         self.sends.clear();
+        self.instrument.clear();
         self.last = None;
     }
 
@@ -749,6 +789,9 @@ pub struct AudioRegion {
     pub peaks: Arc<OnceLock<Vec<(f32, f32)>>>,
     /// Flex Time and Flex Pitch: when set, `file` is the sound made from this edit.
     pub flex: Option<crate::flex_edit::FlexEdit>,
+    /// An Apple Loop region: `file` is the copy made for the project's tempo and key, and
+    /// is made again when they change.
+    pub follow: Option<crate::loops::link::LoopLink>,
     /// Where the region's sound starts in `file`, in the file's own frames: 0 for a region
     /// that plays its file from the start. Split puts the right-hand piece further in.
     pub start_frame: u64,
@@ -782,6 +825,7 @@ impl AudioRegion {
             file,
             peaks,
             flex: None,
+            follow: None,
             start_frame: 0,
             len_frames: None,
         }
@@ -907,6 +951,8 @@ pub struct Track {
     /// The instrument plug-in the track plays (its number in `crate::hosted_plugins`), or 0;
     /// it wins over every other instrument.
     pub hosted_instrument: u32,
+    /// The bus each further output pair of that plug-in plays into (0: not heard).
+    pub hosted_outputs: Vec<u16>,
     /// The icon the user picked (Track > Assign Track Icon); `None` is the automatic one.
     pub icon: Option<crate::track_icons::IconKind>,
     /// The parent of a Summing Stack (Track > Create Track Stack > Summing Stack): an Aux strip
@@ -1041,6 +1087,7 @@ impl Track {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             midi_channel: 1,
             stereo_width: None,
@@ -1304,6 +1351,7 @@ impl Project {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             summing_stack: false,
             smart: None,
@@ -1383,6 +1431,7 @@ impl Project {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             icon: None,
             summing_stack: false,
             smart: None,

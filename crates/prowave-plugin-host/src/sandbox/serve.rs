@@ -88,6 +88,8 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
     let shared = map.get();
     let mut left = vec![0.0f32; block];
     let mut right = vec![0.0f32; block];
+    let mut side = [vec![0.0f32; block], vec![0.0f32; block]];
+    let mut pair = [vec![0.0f32; block], vec![0.0f32; block]];
     loop {
         wake.wait();
         if shared.quit.load(Ordering::Acquire) != 0 {
@@ -102,7 +104,8 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
         }
         let changes = (shared.change_count.load(Ordering::Relaxed) as usize).min(MAX_CHANGES);
         for slot in &shared.changes[..changes] {
-            processor.set_param_norm(
+            processor.set_param_at(
+                slot[2].load(Ordering::Relaxed),
                 slot[0].load(Ordering::Relaxed) as usize,
                 f32::from_bits(slot[1].load(Ordering::Relaxed)),
             );
@@ -121,7 +124,30 @@ fn serve_audio(map: &Map, wake: &Wake, mut processor: crate::local::LocalProcess
             left[i] = f32::from_bits(shared.audio[0][i].load(Ordering::Relaxed));
             right[i] = f32::from_bits(shared.audio[1][i].load(Ordering::Relaxed));
         }
+        let given = (shared.side_frames.load(Ordering::Relaxed) as usize).min(frames);
+        if given > 0 {
+            for (channel, slots) in side.iter_mut().zip(&shared.side) {
+                for (sample, slot) in channel.iter_mut().zip(slots).take(given) {
+                    *sample = f32::from_bits(slot.load(Ordering::Relaxed));
+                }
+            }
+            processor.set_side_chain(&side[0][..given], &side[1][..given]);
+        }
         processor.process(&mut left[..frames], &mut right[..frames]);
+        for (n, channels) in shared
+            .extra
+            .iter()
+            .enumerate()
+            .take(processor.extra_outputs())
+        {
+            let [l, r] = &mut pair;
+            processor.extra_output(n, &mut l[..frames], &mut r[..frames]);
+            for (samples, slots) in pair.iter().zip(channels) {
+                for (slot, sample) in slots.iter().zip(&samples[..frames]) {
+                    slot.store(sample.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
         for i in 0..frames {
             shared.audio[0][i].store(left[i].to_bits(), Ordering::Relaxed);
             shared.audio[1][i].store(right[i].to_bits(), Ordering::Relaxed);
@@ -149,6 +175,8 @@ struct Server {
     quiet: HashMap<usize, Instant>,
     last_tick: Instant,
     window: Option<EditorWindow>,
+    /// The shared memory, for the heartbeat.
+    pulse: Map,
 }
 
 impl Server {
@@ -266,6 +294,7 @@ impl Server {
     }
 
     fn tick(&mut self) {
+        self.pulse.get().beats.fetch_add(1, Ordering::Relaxed);
         loop {
             match self.requests.try_recv() {
                 Ok(line) => self.request(&line),
@@ -347,7 +376,11 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
             .unwrap_or_default(),
         instrument: text(8) == "1",
     };
-    let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
+    let (Some(map), Some(pulse), Some(wake)) = (
+        Map::open(&text(4), false),
+        Map::open(&text(4), false),
+        Wake::open(&text(5), false),
+    ) else {
         fail("the shared memory is not there")
     };
     // Before the plug-in's file is loaded, so that its own start runs restricted too.
@@ -371,7 +404,13 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
         local.backend().main_has_editor(),
     );
     let latency = instance.latency_samples();
-    out.line(&format!("r\tready\t{latency}\t{}", u8::from(has_editor)));
+    let has_side = local.backend().main_has_side_chain();
+    let extra_outputs = local.backend().main_extra_outputs();
+    out.line(&format!(
+        "r\tready\t{latency}\t{}\t{}\t{extra_outputs}",
+        u8::from(has_editor),
+        u8::from(has_side)
+    ));
     for (i, param) in instance.params().iter().enumerate() {
         out.line(&format!(
             "r\tparam\t{}\t{}\t{}",
@@ -405,6 +444,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
         quiet: HashMap::new(),
         last_tick: Instant::now(),
         window: None,
+        pulse,
     };
     #[cfg(target_os = "macos")]
     crate::mac::run(Box::new(move || server.tick()));

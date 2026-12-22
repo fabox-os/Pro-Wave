@@ -159,7 +159,7 @@ fn slot(ui: &mut Ui, p: &mut Project, s: &mut UiState, track: usize, scene: u8) 
         s.live.press(p, track, scene);
     }
     if let Some(dragged) = response.dnd_release_payload::<crate::loops::Dragged>() {
-        add::add_file(p, s, track, scene, &dragged.0);
+        add::add_file(p, s, track, scene, &dragged.path);
     }
     paint(ui, p, s, rect, track, scene);
     menu(&response, p, s, track, scene);

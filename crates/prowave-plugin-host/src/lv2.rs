@@ -502,22 +502,16 @@ impl Backend for Lv2Backend {
         false
     }
 
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[(u32, f32)],
-        _events: &[crate::MidiEvent],
-        _pos: &crate::SongPosition,
-    ) {
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &crate::Block) {
         // Not done: the song position (LV2 gives it through a `time:Position` atom port).
         let frames = left.len().min(right.len()).min(self.block);
         if frames == 0 {
             return;
         }
-        // Apply changes.
-        for (idx, norm) in changes {
-            let i = *idx as usize;
+        // Apply changes. A control port holds one value for the whole block, so a move in
+        // the middle of it is made at its start (the last move wins).
+        for change in block.changes {
+            let (i, norm) = (change.index as usize, change.norm);
             if i >= self.control_ports.len() {
                 continue;
             }

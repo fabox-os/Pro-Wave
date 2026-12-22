@@ -3,8 +3,9 @@
 //! Every followed lane is read at the beat of the audio it is about to move (the playhead less
 //! the strip's latency). Faders, pan and send knobs move at exactly that sample; a jump (a step
 //! in the lane) is spread over a few samples so it does not click. Effect parameters are set at
-//! a jump's sample, and every [`FX_STEP`] samples while they glide. A hosted plug-in's block is
-//! played in parts of 32 frames where one of its parameters moves (see [`crate::plugin`]).
+//! a jump's sample, and every [`FX_STEP`] samples while they glide. A hosted plug-in takes a
+//! move at its frame, or has its block played in parts (see [`crate::plugin`]); a hosted
+//! instrument's parameters move as its notes are played.
 
 use super::{EngineCore, AUTO_BLOCK, MAX_TRACKS};
 use crate::pan::pan_gains;
@@ -79,6 +80,8 @@ impl EngineCore {
             }
             self.auto_state.lanes[k].delay = match lane.target {
                 AutoTarget::Fx { slot, .. } => self.delay_to_effect(t, usize::from(slot)),
+                // An instrument plays its notes at the playhead, and its parameters with them.
+                AutoTarget::Instrument { .. } => 0,
                 _ => self.latency.fader[t],
             };
         }
@@ -94,6 +97,23 @@ impl EngineCore {
             }
         }
         beat
+    }
+
+    /// Whether lane `k`'s parameter has to be set to `v` now: at a jump's sample, every
+    /// [`FX_STEP`] samples while it glides, and at the start of each block.
+    fn parameter_due(&mut self, k: usize, v: f32, block: bool) -> bool {
+        let Some(r) = self.auto_state.lanes.get_mut(k) else {
+            return block;
+        };
+        r.since = r.since.saturating_add(1);
+        let moved = (v - r.value).abs();
+        let due =
+            block || r.value.is_nan() || moved >= FX_JUMP || (moved > 0.0 && r.since >= FX_STEP);
+        if due {
+            r.value = v;
+            r.since = 0;
+        }
+        due
     }
 
     /// Moves everything the followed lanes move to where it is at this sample. `block` is true
@@ -139,22 +159,17 @@ impl EngineCore {
                 }
                 AutoTarget::Fx { slot, param } => {
                     let v = v.clamp(0.0, 1.0);
-                    let mut set = block;
-                    if let Some(r) = self.auto_state.lanes.get_mut(k) {
-                        r.since = r.since.saturating_add(1);
-                        let moved = (v - r.value).abs();
-                        set = block
-                            || r.value.is_nan()
-                            || moved >= FX_JUMP
-                            || (moved > 0.0 && r.since >= FX_STEP);
-                        if set {
-                            r.value = v;
-                            r.since = 0;
-                        }
-                    }
-                    if set {
+                    if self.parameter_due(k, v, block) {
                         if let Some(chain) = self.chains[t].as_mut() {
                             chain.set_param_norm(usize::from(slot), usize::from(param), v);
+                        }
+                    }
+                }
+                AutoTarget::Instrument { param } => {
+                    let v = v.clamp(0.0, 1.0);
+                    if self.parameter_due(k, v, block) {
+                        if let Some(Some(player)) = self.sf.get_mut(t) {
+                            player.set_hosted_param(usize::from(param), v);
                         }
                     }
                 }

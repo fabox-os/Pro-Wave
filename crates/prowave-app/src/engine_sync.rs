@@ -265,7 +265,9 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
             .iter()
             .map(|i| {
                 if i.hosted != 0 {
-                    crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate)
+                    let mut fx = crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate);
+                    fx.set_side_bus(usize::from(i.side));
+                    fx
                 } else {
                     let mut fx = Fx::new(i.kind, i.params, i.bypass, sample_rate);
                     if i.bank.is_some() {
@@ -418,7 +420,8 @@ pub(crate) fn region_notes_with_source(
     let played = rp.midi.play(&r.notes, rp.quantize, grooves);
     played.into_iter().filter_map(move |n| {
         let start = n.start;
-        let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
+        let pitch =
+            n.pitch as i32 + rp.transpose as i32 + rp.loop_shift as i32 + tp.transpose as i32;
         let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
         let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
         let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);
@@ -950,7 +953,7 @@ impl EngineSync {
             let external = t.kind == TrackKind::ExternalMidi;
             // An instrument plug-in wins over everything.
             if t.hosted_instrument != 0 && !external {
-                if !self.sync_hosted(i, t.hosted_instrument) {
+                if !self.sync_hosted(i, t.hosted_instrument, &t.hosted_outputs) {
                     break;
                 }
                 self.forget_others(i, Playing::Hosted);
@@ -1148,7 +1151,7 @@ impl EngineSync {
                 && self.fx[i]
                     .iter()
                     .zip(want)
-                    .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+                    .all(|(a, b)| a.same_processor(b));
             if !same_kinds {
                 let chain = chain_of(want, sr);
                 if !self.send(Command::SetInserts {
@@ -1251,7 +1254,7 @@ impl EngineSync {
                 .master_fx
                 .iter()
                 .zip(want)
-                .all(|(a, b)| a.kind == b.kind && a.plugin == b.plugin && a.hosted == b.hosted);
+                .all(|(a, b)| a.same_processor(b));
         if !same_kinds {
             if !self.send(Command::SetMasterInserts(chain_of(want, sr))) {
                 return false;
@@ -1879,6 +1882,7 @@ mod tests {
             drums: None,
             acoustic: None,
             hosted_instrument: 0,
+            hosted_outputs: Vec::new(),
             summing_stack: false,
             smart: None,
             midi_channel: 1,

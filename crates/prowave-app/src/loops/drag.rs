@@ -1,5 +1,6 @@
-//! Dragging a file from the browser onto the Tracks area: onto an audio track at the bar under
-//! the pointer, or below the tracks for a new one.
+//! Dragging a file from the browser onto the Tracks area: onto a track that can take it (an
+//! audio track; for a software-instrument loop, an instrument or drummer track too) at the bar
+//! under the pointer, or elsewhere for a new track.
 use super::place::{self, Target};
 use crate::model::{Project, TrackKind};
 use crate::UiState;
@@ -8,13 +9,20 @@ use std::path::{Path, PathBuf};
 
 /// What is being dragged.
 #[derive(Clone)]
-pub(crate) struct Dragged(pub PathBuf);
+pub(crate) struct Dragged {
+    pub path: PathBuf,
+    /// A software-instrument loop.
+    pub instrument: bool,
+}
 
 /// Makes the row `response` of the file `path` draggable.
-pub fn drag_source(ui: &Ui, response: &Response, path: &Path) -> Response {
+pub fn drag_source(ui: &Ui, response: &Response, path: &Path, instrument: bool) -> Response {
     let row = ui.interact(response.rect, response.id, Sense::click_and_drag());
     if row.drag_started() {
-        row.dnd_set_drag_payload(Dragged(path.to_path_buf()));
+        row.dnd_set_drag_payload(Dragged {
+            path: path.to_path_buf(),
+            instrument,
+        });
     }
     if row.dragged() {
         let name = path
@@ -46,9 +54,9 @@ pub fn drop_zone(
     scroll_y: f32,
     beat_of: impl Fn(f32) -> f64,
 ) {
-    if !egui::DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
+    let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx()) else {
         return;
-    }
+    };
     let Some(at) = ui
         .ctx()
         .pointer_interact_pos()
@@ -60,9 +68,13 @@ pub fn drop_zone(
     let row = rows
         .iter()
         .position(|&(top, height)| y >= top && y < top + height);
-    let track = row.filter(|&i| p.tracks.get(i).is_some_and(|t| t.kind == TrackKind::Audio));
+    let takes = |kind| {
+        kind == TrackKind::Audio
+            || dragged.instrument && matches!(kind, TrackKind::Instrument | TrackKind::Drummer)
+    };
+    let track = row.filter(|&i| p.tracks.get(i).is_some_and(|t| takes(t.kind)));
     let bar = p.beats_to_bar(beat_of(at.x)).floor() as f32 + 1.0;
-    // Where it would land: the audio track under the pointer, else a new one below them.
+    // Where it would land: the track under the pointer that takes it, else a new one below.
     let (top, height) = match track {
         Some(i) => rows[i],
         None => (rows.last().map_or(0.0, |&(top, h)| top + h), 40.0),
@@ -81,7 +93,7 @@ pub fn drop_zone(
     );
     if ui.input(|i| i.pointer.any_released()) {
         if let Some(dragged) = egui::DragAndDrop::take_payload::<Dragged>(ui.ctx()) {
-            let path = &dragged.0;
+            let path = &dragged.path;
             // Anything but audio (MIDI, a movie, a patch) opens as it does on double-click.
             if crate::import::is_audio_path(path) {
                 place::add(p, s, path, Target { track, bar });
@@ -117,7 +129,7 @@ mod tests {
         let mut h = Harness::new(600.0, 300.0);
         let show = |ui: &mut Ui, p: &Project, s: &mut UiState| {
             let row = ui.selectable_label(false, "Groove.caf");
-            drag_source(ui, &row, Path::new("/nonexistent/Groove.caf"));
+            drag_source(ui, &row, Path::new("/nonexistent/Groove.caf"), false);
             drop_zone(ui, p, s, lanes, &rows, 0.0, |x| f64::from(x - 200.0) / 10.0);
         };
         h.settle(|ui| show(ui, &p, &mut s));

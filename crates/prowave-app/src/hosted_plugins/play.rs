@@ -5,10 +5,12 @@
 //! offline render (a bounce) runs beside it on its own thread and must not share it, so
 //! inside [`private_instances`] every effect and instrument loads a copy of its own, with the
 //! settings of the live one, which ends with that engine.
+use super::outputs::{routing, Routing};
 use super::{rack, with_slot, Instance};
 use prowave_engine::{BlockEffect, BlockInstrument, Fx, HostPosition, SfPlayer, PLUGIN_BLOCK};
 use prowave_plugin_host as host;
 use std::cell::Cell;
+use std::sync::Arc;
 
 thread_local! {
     static PRIVATE: Cell<bool> = const { Cell::new(false) };
@@ -50,6 +52,22 @@ impl BlockEffect for Hosted {
         self.0.set_param_norm(index, norm);
     }
 
+    fn sample_accurate(&self) -> bool {
+        self.0.sample_accurate()
+    }
+
+    fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
+        self.0.set_param_at(offset, index, norm);
+    }
+
+    fn has_side_chain(&self) -> bool {
+        self.0.has_side_chain()
+    }
+
+    fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        self.0.set_side_chain(left, right);
+    }
+
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
         // The plug-in works in place.
         out_l.copy_from_slice(in_l);
@@ -84,9 +102,13 @@ impl BlockEffect for Hosted {
 }
 
 /// A hosted instrument plug-in as the engine plays it.
-struct Playing(host::Processor);
+struct Playing(host::Processor, Arc<Routing>);
 
 impl BlockInstrument for Playing {
+    fn param(&mut self, offset: u32, index: usize, norm: f32) {
+        self.0.set_param_at(offset, index, norm);
+    }
+
     fn midi(&mut self, offset: u32, message: [u8; 3]) {
         self.0.send_midi(host::MidiEvent {
             offset,
@@ -96,6 +118,18 @@ impl BlockInstrument for Playing {
 
     fn set_position(&mut self, pos: &HostPosition) {
         self.0.set_position(&song(pos));
+    }
+
+    fn extra_outputs(&self) -> usize {
+        self.0.extra_outputs()
+    }
+
+    fn extra_bus(&self, pair: usize) -> u16 {
+        self.1.bus(pair)
+    }
+
+    fn extra_output(&mut self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        self.0.extra_output(pair, left, right);
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -209,7 +243,7 @@ pub fn fx(plugin: u32, bypass: bool, sample_rate: f32) -> Fx {
 
 /// Plug-in `plugin` as a track's instrument. One that cannot be loaded gives a silent player.
 pub fn instrument(plugin: u32, sample_rate: f32) -> SfPlayer {
-    let playing =
-        processor(plugin, sample_rate).map(|p| Box::new(Playing(p)) as Box<dyn BlockInstrument>);
+    let playing = processor(plugin, sample_rate)
+        .map(|p| Box::new(Playing(p, routing(plugin))) as Box<dyn BlockInstrument>);
     SfPlayer::hosted(playing)
 }

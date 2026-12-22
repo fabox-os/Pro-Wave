@@ -29,8 +29,16 @@
 //! with every block ([`Processor::set_position`], see [`SongPosition`]): a CLAP plug-in gets a
 //! transport event, a VST3 plug-in its `ProcessContext`, an Audio Unit its host callbacks.
 //!
-//! Not done: side-chain inputs (they get silence), surround, note expression; LV2 instruments
-//! and the song position for LV2 plug-ins.
+//! **Side chain**: an effect with a second input (CLAP, VST3) hears what
+//! [`Processor::set_side_chain`] gives it.
+//!
+//! **Several outputs**: an instrument's further stereo ports (CLAP, VST3) are read with
+//! [`Processor::extra_output`] after each block. **Per-note expression** arrives as MPE's
+//! member channels and reaches a CLAP plug-in as note expressions (`clap_expression.rs`).
+//!
+//! Not done: side chains and further outputs of Audio Units and LV2 plug-ins (their extra
+//! inputs get silence), surround, VST3 note expression; LV2 instruments and the song position
+//! for LV2 plug-ins.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 // A browser can load no plug-in, so what follows a load is dead code there.
 #![cfg_attr(target_arch = "wasm32", allow(unused, unreachable_code))]
@@ -45,7 +53,10 @@ use prowave_wasm::dl;
 
 #[cfg(target_os = "macos")]
 mod au;
+mod changes;
 mod clap;
+mod clap_events;
+mod clap_expression;
 mod folders;
 mod handle;
 mod local;
@@ -54,10 +65,13 @@ mod lv2;
 #[cfg(target_os = "macos")]
 mod mac;
 mod midi;
+mod outputs;
 mod sandbox;
 mod scan;
+mod side;
 mod song_position;
 mod vst3;
+mod vst3_changes;
 mod vst3_events;
 #[cfg(windows)]
 mod win32;
@@ -67,6 +81,7 @@ pub(crate) mod x11;
 pub use folders::{folders, installed};
 pub use handle::{Instance, Processor, Revival};
 pub use midi::{MidiEvent, MAX_EVENTS};
+pub use outputs::MAX_EXTRA_OUTPUTS;
 pub use sandbox::restrict_this_process;
 pub use scan::{
     info_line, parse_info_line, scan_audio_units, scan_file, scan_in_child,
@@ -95,6 +110,33 @@ pub(crate) enum EditorParent {
 const MAX_CHANGES: usize = 128;
 /// The parameter moves that can wait between the main thread and the audio thread.
 const QUEUE: usize = 1024;
+/// Puts a block's side chain into the two buffers a plug-in's side input reads: silence when
+/// nothing feeds it, and for a `mono` input the middle of the two.
+pub(crate) fn fill_side(
+    into: &mut [Vec<f32>; 2],
+    side: Option<[&[f32]; 2]>,
+    mono: bool,
+    frames: usize,
+) {
+    let [left, right] = into;
+    let (left, right) = (&mut left[..frames], &mut right[..frames]);
+    match side {
+        Some([l, r]) if mono => {
+            for ((out, l), r) in left.iter_mut().zip(l).zip(r) {
+                *out = 0.5 * (l + r);
+            }
+        }
+        Some([l, r]) => {
+            left.copy_from_slice(&l[..frames]);
+            right.copy_from_slice(&r[..frames]);
+        }
+        None => {
+            left.fill(0.0);
+            right.fill(0.0);
+        }
+    }
+}
+
 /// The most parameters read from one plug-in.
 pub const MAX_PARAMS: usize = 4096;
 
@@ -179,6 +221,18 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// What a block brings a plug-in beside the sound it processes.
+pub(crate) struct Block<'a> {
+    /// Parameter moves, in time order, inside the block.
+    pub changes: &'a [changes::Change],
+    /// Notes and controllers, in time order, inside the block (instruments only).
+    pub events: &'a [MidiEvent],
+    /// Where the song is (already made sensible, see [`SongPosition::sanitized`]).
+    pub pos: &'a SongPosition,
+    /// The side chain's signal, left and right, as long as the block, when one feeds it.
+    pub side: Option<[&'a [f32]; 2]>,
+}
+
 /// One format's side of a loaded plug-in. The `main_` methods are called on the main thread
 /// only, `process` and `reset` on the audio thread only; the two may run at the same time, as
 /// each format allows.
@@ -195,18 +249,23 @@ pub(crate) trait Backend {
     fn main_load(&self, state: &[u8]) -> bool;
     /// Work the plug-in asked to do on the main thread.
     fn main_idle(&self) {}
-    /// One block in place, after applying `changes` (parameter index, position), playing
-    /// `events` (in time order, inside the block; instruments only), at song position `pos`
-    /// (already made sensible, see [`SongPosition::sanitized`]). An instrument's input is
-    /// silence; it writes its sound.
-    fn process(
-        &self,
-        left: &mut [f32],
-        right: &mut [f32],
-        changes: &[(u32, f32)],
-        events: &[MidiEvent],
-        pos: &SongPosition,
-    );
+    /// Whether the plug-in has a side-chain input.
+    fn main_has_side_chain(&self) -> bool {
+        false
+    }
+    /// The stereo output pairs an instrument has beyond its main one (up to
+    /// [`MAX_EXTRA_OUTPUTS`]).
+    fn main_extra_outputs(&self) -> usize {
+        0
+    }
+    /// What extra pair `pair` got in the last block, on the audio thread.
+    fn extra_output(&self, _pair: usize, left: &mut [f32], right: &mut [f32]) {
+        left.fill(0.0);
+        right.fill(0.0);
+    }
+    /// One block in place, with what `block` brings. A format that can takes each parameter
+    /// move at its frame. An instrument's input is silence; it writes its sound.
+    fn process(&self, left: &mut [f32], right: &mut [f32], block: &Block);
     fn reset(&self);
     /// Whether the plug-in has a window of its own.
     fn main_has_editor(&self) -> bool {

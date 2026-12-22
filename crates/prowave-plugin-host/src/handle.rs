@@ -4,7 +4,7 @@
 use crate::local::{LocalInstance, LocalProcessor};
 #[cfg(any(unix, windows))]
 use crate::sandbox::{Remote, RemoteProcessor};
-use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition};
+use crate::{Backend, Format, MidiEvent, ParamInfo, PluginInfo, SongPosition};
 #[cfg(any(unix, windows))]
 use std::sync::Arc;
 
@@ -172,6 +172,16 @@ impl Instance {
         })
     }
 
+    /// Whether the plug-in has a side-chain input.
+    pub fn has_side_chain(&self) -> bool {
+        each!(self, x => x.has_side_chain())
+    }
+
+    /// The stereo output pairs an instrument has beyond its main one.
+    pub fn extra_outputs(&self) -> usize {
+        each!(self, x => x.extra_outputs())
+    }
+
     /// Whether the plug-in's own window can be shown (it runs in a process of its own and the
     /// system has a window system).
     pub fn has_editor(&self) -> bool {
@@ -223,10 +233,47 @@ impl Processor {
         each_processor!(&mut self.0, p => p.set_position(pos))
     }
 
-    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the next
-    /// block.
+    /// Whether the plug-in has a side-chain input.
+    pub fn has_side_chain(&self) -> bool {
+        each_processor!(&self.0, p => p.has_side_chain())
+    }
+
+    /// The stereo output pairs an instrument has beyond its main one.
+    pub fn extra_outputs(&self) -> usize {
+        each_processor!(&self.0, p => p.extra_outputs())
+    }
+
+    /// Extra output pair `pair` (0 is outputs 3-4) of the last [`Processor::process`], on the
+    /// audio thread; silence for a pair there is none of. No allocation, no lock.
+    pub fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        each_processor!(&self.0, p => p.extra_output(pair, left, right))
+    }
+
+    /// The side chain's signal (left, right) for the next [`Processor::process`], as long as
+    /// its block. A plug-in without the input ignores it; one that is not given it hears
+    /// silence there. On the audio thread; no allocation, no lock.
+    pub fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        each_processor!(&mut self.0, p => p.set_side_chain(left, right))
+    }
+
+    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the start
+    /// of the next block.
     pub fn set_param_norm(&mut self, index: usize, norm: f32) {
-        each_processor!(&mut self.0, p => p.set_param_norm(index, norm))
+        self.set_param_at(0, index, norm);
+    }
+
+    /// Automation at a frame: parameter `index` goes to position `norm` at frame `offset` of
+    /// the next block (one past the block's end: at its last frame). A plug-in of a format
+    /// that cannot say when ([`Processor::sample_accurate`]) takes it at the block's start. On
+    /// the audio thread; no allocation, no lock.
+    pub fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
+        each_processor!(&mut self.0, p => p.set_param_at(offset, index, norm))
+    }
+
+    /// Whether the plug-in's format takes a parameter move at a frame inside a block: CLAP,
+    /// VST3 and Audio Units do; an LV2 control port holds one value for a whole block.
+    pub fn sample_accurate(&self) -> bool {
+        each_processor!(&self.0, p => p.format() != Format::Lv2)
     }
 
     pub fn latency_samples(&self) -> usize {

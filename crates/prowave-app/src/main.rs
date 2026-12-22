@@ -117,6 +117,7 @@ mod i18n;
 mod import;
 mod inkwave;
 mod inspector;
+mod instrument_automation;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
@@ -181,7 +182,10 @@ mod piano_ops;
 mod piano_quantize;
 mod piano_roll;
 mod plugin_manager;
+mod plugin_outputs_ui;
 mod plugin_picker;
+mod plugin_settings_ui;
+mod plugin_side_chain;
 mod plugin_ui_prefs;
 mod plugins;
 mod plumbline_ui;
@@ -1845,6 +1849,8 @@ impl eframe::App for App {
             self.sync.as_mut().map(|s| &mut s.engine),
         );
         let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
+        let engine = self.sync.as_mut().map(|s| &mut s.engine);
+        loops::preview::drive(&self.project, &mut self.ui, engine);
         if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
             self.history.record(&self.project);
         }
@@ -1924,13 +1930,15 @@ impl eframe::App for App {
         if std::mem::take(&mut self.ui.import_audio_cmd) {
             self.import_audio_file(&ctx);
         }
-        if std::mem::take(&mut self.ui.bounce_cmd) {
+        // A bounce waits for loops that are being matched to a new tempo or key.
+        let matched = !self.ui.browser.follow.busy();
+        if matched && std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
         }
-        if std::mem::take(&mut self.ui.bounce_region_cmd) {
+        if matched && std::mem::take(&mut self.ui.bounce_region_cmd) {
             self.bounce_region_in_place();
         }
-        if std::mem::take(&mut self.ui.bounce_join_cmd) {
+        if matched && std::mem::take(&mut self.ui.bounce_join_cmd) {
             self.bounce_and_join();
         }
         if std::mem::take(&mut self.ui.open_band_cmd) {

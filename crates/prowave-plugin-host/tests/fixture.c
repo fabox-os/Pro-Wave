@@ -1,15 +1,18 @@
 /* Tiny CLAP plug-ins for the host's tests.
  *
  * "Test Gain", an effect: a stereo gain with a parameter "Gain" (0..2, default 1), a latency of
- * 7 samples (reported, not applied) and a state of one double. Its second parameter, "Crash",
+ * 7 samples (reported, not applied) and a state of one double. Its second input port is a
+ * side chain, which it adds to its output as it is. Its second parameter, "Crash",
  * ends the process when it is moved past half, and its third, "Hang", makes the audio thread
  * stop for good: what a broken plug-in does while playing. Its fourth, "Probe", makes it write
  * the transport it was given into its output (see p_process), and its fifth, "Reach", makes it
  * try what a plug-in's process may not do and write what happened (see reach). Loading the
- * state 666 ends the process. On Windows it has a window of its own.
+ * state 666 ends the process, and loading 667 never returns. On Windows it has a window of
+ * its own.
  *
  * "Test Synth", an instrument: each held key is a cosine at its pitch with the note's velocity
- * as its level, times parameter "Level" and MIDI controller 7. Key 0 ends the process.
+ * as its level, times parameter "Level" and MIDI controller 7. A note expression tunes its
+ * key (in semitones) and its pressure adds to its level. Key 0 ends the process.
  *
  * Built with CRASH_ON_INIT or HANG_ON_INIT the file does that as it is loaded, as a broken
  * plug-in does while it is being listed. The structures are CLAP 1.2's, written out so the
@@ -125,8 +128,14 @@ typedef struct {
 typedef struct {
     plugin_t plugin;
     double level, volume, rate;
-    double velocity[128], phase[128];
+    double velocity[128], phase[128], tune[128], press[128];
 } synth_t;
+typedef struct {
+    event_header_t header;
+    int32_t expression_id, note_id;
+    int16_t port, channel, key;
+    double value;
+} event_expression_t;
 typedef struct {
     uint32_t id, supported, preferred;
     char name[256];
@@ -185,22 +194,33 @@ static void reach(float *out) {
 #endif
 }
 
+static void p_event(gain_t *g, const event_header_t *h) {
+    const event_param_t *e = (const event_param_t *)h;
+    if (h->space != 0 || h->type != 5) return;
+    if (e->param_id == 42) g->gain = e->value;
+    if (e->param_id == 43 && e->value > 0.5) abort();
+    if (e->param_id == 44 && e->value > 0.5) for (;;) { volatile int stuck = 1; (void)stuck; }
+    if (e->param_id == 45) g->probe = e->value;
+    if (e->param_id == 46) g->reach = e->value;
+}
+
+/* The events are followed to the frame: each one holds from its time on. */
 static int32_t p_process(const plugin_t *p, const process_t *process) {
     gain_t *g = self(p);
-    uint32_t n = process->in_events->size(process->in_events);
-    for (uint32_t i = 0; i < n; i++) {
-        const event_header_t *h = process->in_events->get(process->in_events, i);
-        const event_param_t *e = (const event_param_t *)h;
-        if (h->space != 0 || h->type != 5) continue;
-        if (e->param_id == 42) g->gain = e->value;
-        if (e->param_id == 43 && e->value > 0.5) abort();
-        if (e->param_id == 44 && e->value > 0.5) for (;;) { volatile int stuck = 1; (void)stuck; }
-        if (e->param_id == 45) g->probe = e->value;
-        if (e->param_id == 46) g->reach = e->value;
+    uint32_t count = process->in_events->size(process->in_events), next = 0;
+    for (uint32_t i = 0; i < process->frames; i++) {
+        while (next < count) {
+            const event_header_t *h = process->in_events->get(process->in_events, next);
+            if (h->time > i) break;
+            p_event(g, h);
+            next++;
+        }
+        for (uint32_t c = 0; c < 2; c++) {
+            float side = process->input_count > 1 ? process->inputs[1].data32[c][i] : 0.0f;
+            process->outputs[0].data32[c][i] =
+                (float)(process->inputs[0].data32[c][i] * g->gain) + side;
+        }
     }
-    for (uint32_t c = 0; c < 2; c++)
-        for (uint32_t i = 0; i < process->frames; i++)
-            process->outputs[0].data32[c][i] = (float)(process->inputs[0].data32[c][i] * g->gain);
     /* Probe: the first frames of the left channel say what transport the host sent. */
     if (g->probe > 0.5 && process->frames >= 14) {
         float *out = process->outputs[0].data32[0];
@@ -239,7 +259,11 @@ static void s_note(synth_t *s, int key, double velocity) {
         return;
     }
     if (key == 0 && velocity > 0.0) abort();
-    if (velocity > 0.0) s->phase[key & 127] = 0.0;
+    if (velocity > 0.0) {
+        s->phase[key & 127] = 0.0;
+        s->tune[key & 127] = 0.0;
+        s->press[key & 127] = 0.0;
+    }
     s->velocity[key & 127] = velocity;
 }
 
@@ -249,6 +273,11 @@ static void s_event(synth_t *s, const event_header_t *h) {
     if (h->type == 0) s_note(s, n->key, n->velocity);
     if (h->type == 1) s_note(s, n->key, 0.0);
     if (h->type == 2) s_note(s, -1, 0.0);
+    if (h->type == 4) {
+        const event_expression_t *x = (const event_expression_t *)h;
+        if (x->expression_id == 2) s->tune[x->key & 127] = x->value;
+        if (x->expression_id == 6) s->press[x->key & 127] = x->value;
+    }
     if (h->type == 5 && ((const event_param_t *)h)->param_id == 50)
         s->level = ((const event_param_t *)h)->value;
     if (h->type == 10) {
@@ -270,11 +299,17 @@ static int32_t s_process(const plugin_t *p, const process_t *process) {
         double sum = 0.0;
         for (int k = 0; k < 128; k++) {
             if (s->velocity[k] <= 0.0) continue;
-            sum += cos(s->phase[k]) * s->velocity[k];
-            s->phase[k] += 6.283185307179586 * 440.0 * pow(2.0, (k - 69) / 12.0) / s->rate;
+            sum += cos(s->phase[k]) * s->velocity[k] * (1.0 + s->press[k]);
+            double semitones = k - 69 + s->tune[k];
+            s->phase[k] += 6.283185307179586 * 440.0 * pow(2.0, semitones / 12.0) / s->rate;
         }
-        for (uint32_t c = 0; c < 2; c++)
+        for (uint32_t c = 0; c < 2; c++) {
             process->outputs[0].data32[c][i] = (float)(sum * s->level * s->volume);
+            /* Outputs 3-4: a quarter of it to the left, half of it to the right. */
+            if (process->output_count > 1)
+                process->outputs[1].data32[c][i] =
+                    (float)(sum * s->level * s->volume * 0.25 * (c + 1));
+        }
     }
     return 1;
 }
@@ -318,7 +353,7 @@ static bool s_state_load(const plugin_t *p, const istream_t *i) {
     synth(p)->level = value;
     return true;
 }
-static uint32_t s_ports_count(const plugin_t *p, bool input) { (void)p; return input ? 0 : 1; }
+static uint32_t s_ports_count(const plugin_t *p, bool input) { (void)p; return input ? 0 : 2; }
 
 static uint32_t params_count(const plugin_t *p) { (void)p; return 5; }
 static bool params_info(const plugin_t *p, uint32_t index, param_info_t *info) {
@@ -359,13 +394,14 @@ static const struct {
     void (*flush)(const plugin_t *, const void *, const void *);
 } PARAMS = {params_count, params_info, params_value, params_text, params_from_text, params_flush};
 
-static uint32_t ports_count(const plugin_t *p, bool input) { (void)p; (void)input; return 1; }
+static uint32_t ports_count(const plugin_t *p, bool input) { (void)p; return input ? 2 : 1; }
 static bool ports_get(const plugin_t *p, uint32_t index, bool input, port_info_t *info) {
-    (void)p; (void)input;
-    if (index != 0) return false;
+    (void)p;
+    if (index > (input ? 1u : 0u)) return false;
     memset(info, 0, sizeof *info);
     info->channel_count = 2;
-    info->flags = 1;
+    info->id = index;
+    info->flags = index == 0;
     info->port_type = "stereo";
     info->in_place_pair = UINT32_MAX;
     return true;
@@ -385,6 +421,7 @@ static bool state_load(const plugin_t *p, const istream_t *s) {
     double value;
     if (s->read(s, &value, sizeof value) != (int64_t)sizeof value) return false;
     if (value == 666.0) abort();
+    if (value == 667.0) for (;;) STALL();
     self(p)->gain = value;
     return true;
 }
@@ -457,10 +494,21 @@ static const struct {
     void (*flush)(const plugin_t *, const void *, const void *);
 } S_PARAMS = {s_params_count, s_params_info, s_params_value, params_text, params_from_text,
               params_flush};
+static bool s_ports_get(const plugin_t *p, uint32_t index, bool input, port_info_t *info) {
+    (void)p;
+    if (input || index > 1) return false;
+    memset(info, 0, sizeof *info);
+    info->channel_count = 2;
+    info->id = index;
+    info->flags = index == 0;
+    info->port_type = "stereo";
+    info->in_place_pair = UINT32_MAX;
+    return true;
+}
 static const struct {
     uint32_t (*count)(const plugin_t *, bool);
     bool (*get)(const plugin_t *, uint32_t, bool, port_info_t *);
-} S_PORTS = {s_ports_count, ports_get};
+} S_PORTS = {s_ports_count, s_ports_get};
 static const struct {
     bool (*save)(const plugin_t *, const ostream_t *);
     bool (*load)(const plugin_t *, const istream_t *);

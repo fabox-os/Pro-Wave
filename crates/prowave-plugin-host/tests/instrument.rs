@@ -130,3 +130,67 @@ fn a_note_that_crashes_the_instrument_costs_only_its_sound() {
     processor.process(&mut l, &mut r);
     assert!(l.iter().all(|s| *s == 0.0), "silence");
 }
+
+/// How often the left channel changes its sign in a second of blocks, and its peak.
+fn second(processor: &mut prowave_plugin_host::Processor) -> (usize, f32) {
+    let (mut last, mut changes, mut peak) = (0.0f32, 0, 0.0f32);
+    for _ in 0..375 {
+        let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+        processor.process(&mut l, &mut r);
+        for s in l {
+            peak = peak.max(s.abs());
+            if last != 0.0 && (s > 0.0) != (last > 0.0) {
+                changes += 1;
+            }
+            last = s;
+        }
+    }
+    (changes, peak)
+}
+
+#[test]
+fn a_member_channels_bend_and_pressure_reach_its_note_alone() {
+    for (place, instance) in both() {
+        let mut processor = instance.processor();
+        // MPE channel 2: bent an octave up (12 of 48 semitones) before the note starts.
+        processor.send_midi(MidiEvent::new(0, [0xE1, 0, 80]));
+        processor.send_midi(MidiEvent::note_on(0, 1, 69, 127));
+        let (changes, peak) = second(&mut processor);
+        assert!((1756..=1762).contains(&changes), "{place}: {changes}");
+        assert!((peak - 1.0).abs() < 0.01, "{place}: {peak}");
+
+        // Full pressure on that channel doubles the fixture's level; the channel's own wheel
+        // does not tune it, as CLAP's note expressions are per note.
+        processor.send_midi(MidiEvent::new(0, [0xD1, 127, 0]));
+        processor.send_midi(MidiEvent::new(0, [0xE2, 0, 0]));
+        let (changes, peak) = second(&mut processor);
+        assert!((1756..=1762).contains(&changes), "{place}: {changes}");
+        assert!((peak - 2.0).abs() < 0.02, "{place}: {peak}");
+        processor.send_midi(MidiEvent::note_off(0, 1, 69));
+    }
+}
+
+#[test]
+fn a_further_output_pair_is_read_beside_the_main_one() {
+    for (place, instance) in both() {
+        assert_eq!(instance.extra_outputs(), 1, "{place}");
+        let mut processor = instance.processor();
+        assert_eq!(processor.extra_outputs(), 1, "{place}");
+        processor.send_midi(MidiEvent::note_on(40, 0, 69, 127));
+        let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+        processor.process(&mut l, &mut r);
+        // The fixture's outputs 3-4 are a quarter and a half of its main one.
+        let (mut a, mut b) = ([9.0f32; 128], [9.0f32; 128]);
+        processor.extra_output(0, &mut a, &mut b);
+        assert_eq!(onset(&a), Some(40), "{place}");
+        for i in 0..128 {
+            assert!((a[i] - 0.25 * l[i]).abs() < 1e-6, "{place}: {i}");
+            assert!((b[i] - 0.5 * l[i]).abs() < 1e-6, "{place}: {i}");
+        }
+        processor.extra_output(1, &mut a, &mut b);
+        assert!(
+            a.iter().chain(&b).all(|s| *s == 0.0),
+            "{place}: there is no 5-6"
+        );
+    }
+}

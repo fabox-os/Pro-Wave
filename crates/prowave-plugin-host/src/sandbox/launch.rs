@@ -35,6 +35,8 @@ impl Pipes {
 pub(super) struct Hello {
     pub(super) latency: usize,
     pub(super) has_editor: bool,
+    pub(super) has_side_chain: bool,
+    pub(super) extra_outputs: usize,
     pub(super) params: Vec<ParamInfo>,
     pub(super) values: Vec<f32>,
 }
@@ -117,6 +119,9 @@ fn hello(answers: &Receiver<String>) -> Result<Hello, Error> {
     }
     let latency = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let has_editor = parts.next() == Some("1");
+    let has_side_chain = parts.next() == Some("1");
+    let extra_outputs: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let extra_outputs = extra_outputs.min(crate::MAX_EXTRA_OUTPUTS);
     let mut params = Vec::new();
     let mut values = Vec::new();
     loop {
@@ -141,6 +146,8 @@ fn hello(answers: &Receiver<String>) -> Result<Hello, Error> {
     Ok(Hello {
         latency,
         has_editor,
+        has_side_chain,
+        extra_outputs,
         params,
         values,
     })

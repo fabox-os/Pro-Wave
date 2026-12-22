@@ -128,6 +128,17 @@ pub enum AutoTarget {
     /// The level knob of send slot `slot` (0..[`MAX_SENDS`]), as a position 0..=1 (see
     /// [`send_gain`]).
     Send { slot: u8 },
+    /// Parameter `param` of the strip's hosted instrument plug-in, as a position 0..=1 along
+    /// the parameter's range.
+    Instrument { param: u8 },
+}
+
+impl AutoTarget {
+    /// Whether the lane moves the strip's fader or pan knob (the rest move an effect, a send
+    /// or the instrument).
+    pub fn moves_fader(self) -> bool {
+        matches!(self, AutoTarget::Volume | AutoTarget::Pan)
+    }
 }
 
 /// One point of an automation lane. `curve` bends the stretch from this point to the next:
@@ -189,7 +200,9 @@ impl AutoLane {
         let (lo, hi) = match self.target {
             AutoTarget::Volume => (-96.0, 6.0),
             AutoTarget::Pan => (-1.0, 1.0),
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => (0.0, 1.0),
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                (0.0, 1.0)
+            }
         };
         self.points
             .retain(|p| p.beat.is_finite() && p.beat >= 0.0 && p.value.is_finite());

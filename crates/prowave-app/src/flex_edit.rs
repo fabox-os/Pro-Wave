@@ -338,6 +338,8 @@ pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
     };
     // The edit is made from the whole recording; a region that was trimmed or split plays
     // its own part of the result.
+    // Flex edits the sound the region has now: it stops following the project.
+    a.follow = None;
     match &mut a.flex {
         Some(f) => f.mode = mode,
         None => a.flex = Some(FlexEdit::new(a.file.clone(), mode)),

@@ -98,7 +98,7 @@ pub(crate) fn electric_piano(ui: &mut Ui, piano: &mut EPianoUse) {
 /// The content of the window of `t`. `beat` is the playhead while the song plays.
 pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     if let Instrument::Hosted(plugin) = current(t) {
-        hosted::content(ui, t, plugin);
+        hosted::content(ui, t, plugin, beat);
     } else if let (Instrument::Plugin(_), Some(before)) = (current(t), t.synth.as_ref()) {
         let mut edited = before.clone();
         crate::synth_views::show(ui, &mut edited, beat);
@@ -134,6 +134,7 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
         } else {
             egui::vec2(1_040.0, 720.0)
         };
+        let outputs = t.hosted_outputs.clone();
         egui::Window::new(title)
             .id(Id::unique(("instrument_window", ti, sliders)))
             .open(&mut open)
@@ -151,6 +152,7 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
             close(ctx, ti);
             hosted::close_editor(t.hosted_instrument);
         }
+        crate::plugin_outputs_ui::make_audible(p, ti, &outputs);
     }
 }
 

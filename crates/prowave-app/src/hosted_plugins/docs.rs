@@ -5,7 +5,7 @@ use prowave_project::PluginDoc;
 /// The largest plug-in state read back from a project file, in bytes.
 const MAX_STATE: usize = 64 * 1024 * 1024;
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut out, b| {
         let _ = write!(out, "{b:02x}");
@@ -14,7 +14,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The bytes of `text` written by [`hex`]; `None` for anything else or a state too large.
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(super) fn unhex(text: &str) -> Option<Vec<u8>> {
     if !text.is_ascii() || !text.len().is_multiple_of(2) || text.len() / 2 > MAX_STATE {
         return None;
     }

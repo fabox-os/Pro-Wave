@@ -15,7 +15,7 @@ use crate::pan::pan_gains;
 use crate::routing::AutoPoint;
 #[cfg(test)]
 use crate::routing::SendSpec;
-use crate::routing::{AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
+use crate::routing::{AutoLane, Route, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
 use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
 use crate::tempo_map::{SmpteRate, TempoMap};
@@ -39,6 +39,8 @@ mod expression;
 #[cfg(test)]
 mod expression_tests;
 mod latency;
+mod preview;
+pub use preview::Preview;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod send_pdc_tests;
@@ -378,6 +380,11 @@ impl AudioClip {
 pub enum Command {
     /// Live Loops and the Remix FX.
     Live(prowave_live::Command),
+    /// Prelisten a sound (`None` stops it); the one before is sent back to be dropped.
+    Preview(Option<Box<Preview>>),
+    PreviewGain {
+        gain: f32,
+    },
     Play,
     /// Clicks `clicks` times, `beats_per_click` quarter notes apart, then plays from where
     /// the playhead is (Logic: Count-in). Pause or Stop cancels it.
@@ -643,6 +650,7 @@ impl Command {
                 | Self::SetPdc { .. }
                 | Self::SetAutomation(_)
                 | Self::SetInput(_)
+                | Self::Preview(_)
         )
     }
 
@@ -685,6 +693,8 @@ pub enum Garbage {
     FxTap(Box<FxTap>),
     /// A loop of Live Loops that is no longer played.
     LiveClip(Box<prowave_live::Clip>),
+    /// A prelistened sound that was replaced or stopped.
+    Preview(Box<Preview>),
 }
 
 /// Where [`Command::SetFxTap`] listens.
@@ -998,6 +1008,7 @@ pub struct EngineCore {
     host_bpm: f32,
     /// Live Loops and the Remix FX.
     live: Option<Box<live::Live>>,
+    preview: Option<Box<Preview>>,
     /// A count-in is running: the clicks left, the frames to the next one, the frames
     /// between clicks and how many clicks it has.
     counting: bool,
@@ -1193,6 +1204,7 @@ impl EngineCore {
             tuning_hz: 440.0,
             host_bpm: 120.0,
             live: Some(live::Live::new(sample_rate as f32)),
+            preview: None,
             counting: false,
             count_left: 0,
             count_wait: 0,
@@ -1897,6 +1909,16 @@ impl EngineCore {
             owed = retires.then_some(self.trash.pushed);
             match cmd {
                 Command::Live(command) => self.live_command(command),
+                Command::Preview(new) => {
+                    if let Some(old) = std::mem::replace(&mut self.preview, new) {
+                        let _ = self.trash.push(Garbage::Preview(old));
+                    }
+                }
+                Command::PreviewGain { gain } => {
+                    if let Some(preview) = self.preview.as_mut() {
+                        preview.set_gain(gain);
+                    }
+                }
                 Command::CountIn {
                     clicks,
                     beats_per_click,
@@ -2267,10 +2289,11 @@ impl EngineCore {
                         chain.restore();
                     }
                     self.auto_any = self.automation.iter().any(|l| l.follow);
-                    for lane in self.automation.iter().filter(|l| {
-                        l.follow
-                            && !matches!(l.target, AutoTarget::Fx { .. } | AutoTarget::Send { .. })
-                    }) {
+                    for lane in self
+                        .automation
+                        .iter()
+                        .filter(|l| l.follow && l.target.moves_fader())
+                    {
                         let t = lane.track as usize;
                         if t < MAX_TRACKS && !self.auto_on[t] {
                             self.auto_on[t] = true;
@@ -2861,6 +2884,7 @@ impl EngineCore {
                 };
             }
             (l, r) = self.live_remix(l, r);
+            (l, r) = self.preview_mix(l, r);
             pre_l = pre_l.max(finite_or_zero(l as f32).abs());
             pre_r = pre_r.max(finite_or_zero(r as f32).abs());
             let master = self.master.next() as f64;
@@ -3001,6 +3025,7 @@ fn flush_denormals() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routing::AutoTarget;
 
     #[cfg(target_arch = "x86_64")]
     #[test]

@@ -625,6 +625,15 @@ pub fn detect_notes(mono: &[f32], sample_rate: u32, onsets: &[f64]) -> Vec<Detec
 
 /// Writes interleaved stereo as a 32-bit float WAV.
 pub fn write_wav(path: &Path, stereo: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    let b = wav_bytes(stereo, sample_rate)?;
+    // Written next to its final name first, so a reader never sees half a file.
+    let tmp = path.with_extension("wav.part");
+    std::fs::File::create(&tmp)?.write_all(&b)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The bytes of a 32-bit float stereo WAV file holding `stereo` (left and right in turn).
+pub fn wav_bytes(stereo: &[f32], sample_rate: u32) -> std::io::Result<Vec<u8>> {
     let frames = stereo.len() / 2;
     let data_len =
         u32::try_from(frames * 8).map_err(|_| std::io::Error::other("too long for a WAV file"))?;
@@ -645,10 +654,7 @@ pub fn write_wav(path: &Path, stereo: &[f32], sample_rate: u32) -> std::io::Resu
         let v = if s.is_finite() { *s } else { 0.0 };
         b.extend_from_slice(&v.to_le_bytes());
     }
-    // Written next to its final name first, so a reader never sees half a file.
-    let tmp = path.with_extension("wav.part");
-    std::fs::File::create(&tmp)?.write_all(&b)?;
-    std::fs::rename(&tmp, path)
+    Ok(b)
 }
 
 #[cfg(test)]

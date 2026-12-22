@@ -253,6 +253,7 @@ fn choose_target(ui: &mut Ui, t: &mut Track) {
                 item(ui, &label, target, &mut pick);
             }
         }
+        crate::instrument_automation::menu(ui, t, &mut pick);
         for (slot, insert) in t.inserts.iter().enumerate() {
             if insert.hosted != 0 {
                 continue;

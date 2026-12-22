@@ -113,6 +113,19 @@ pub struct ControlDoc {
     pub chan: u8,
 }
 
+/// What a region keeps of the Apple Loop it comes from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AppleLoopDoc {
+    /// Quarter notes in the whole loop (none: its time is not changed).
+    pub beats: Option<f64>,
+    /// The pitch class of the root of the loop's key, 0 (C) to 11 (B); none: never moved.
+    pub key: Option<u8>,
+    pub minor: bool,
+    /// Drums and percussion keep their attacks when stretched.
+    pub percussive: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct RegionDoc {
@@ -164,6 +177,10 @@ pub struct RegionDoc {
     pub drummer: Option<DrummerDoc>,
     /// Flex Time and Flex Pitch edits of an audio region (`audio` is then the recording).
     pub flex: Option<FlexDoc>,
+    /// The region comes from an Apple Loop and follows the project's tempo and key (`audio`
+    /// is then the loop itself).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apple_loop: Option<AppleLoopDoc>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<AriaDoc>,
     /// Automation kept in the region (older files have none).
@@ -476,6 +493,12 @@ pub struct TrackDoc {
     pub auto_fx: Vec<AutoFxDoc>,
     /// The lanes of the send levels; a point's value is a knob position 0..=1.
     pub auto_send: Vec<AutoSendDoc>,
+    /// The lanes of a hosted instrument's parameters; a point's value is a position 0..=1.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auto_instrument: Vec<AutoInstrumentDoc>,
+    /// The bus of each further output pair of a multi-output instrument plug-in (0: none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hosted_outputs: Vec<u16>,
     /// The mix group of the track (index into `ProjectDoc::groups`).
     pub group: Option<usize>,
     /// Individual track height (factor of the global track zoom).
@@ -617,6 +640,13 @@ pub struct InsertDoc {
     /// formats keep theirs in `PluginDoc::state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginDoc>,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    #[serde(skip_serializing_if = "is_no_bus")]
+    pub side_chain: u16,
+}
+
+fn is_no_bus(n: &u16) -> bool {
+    *n == 0
 }
 
 /// A hosted plug-in in an effect slot: which one, and for most formats its own state.
@@ -666,6 +696,14 @@ pub struct InstrumentDoc {
 #[serde(default)]
 pub struct AutoFxDoc {
     pub slot: u8,
+    pub param: u8,
+    pub points: Vec<PointDoc>,
+}
+
+/// The automation lane of one parameter of a hosted instrument.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AutoInstrumentDoc {
     pub param: u8,
     pub points: Vec<PointDoc>,
 }
@@ -774,6 +812,8 @@ impl Default for TrackDoc {
             auto_pan: Vec::new(),
             auto_fx: Vec::new(),
             auto_send: Vec::new(),
+            auto_instrument: Vec::new(),
+            hosted_outputs: Vec::new(),
             group: None,
             height: 1.0,
             indent: 0,

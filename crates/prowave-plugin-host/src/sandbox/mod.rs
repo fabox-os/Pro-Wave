@@ -21,6 +21,8 @@
 //! its input closes, so it never outlives Pro Wave.
 
 #[cfg(any(unix, windows))]
+mod heartbeat;
+#[cfg(any(unix, windows))]
 mod ipc;
 #[cfg(any(unix, windows))]
 mod launch;
@@ -59,14 +61,24 @@ struct Shared {
     frames: AtomicU32,
     reset: AtomicU32,
     quit: AtomicU32,
+    /// Counted up by the plug-in process's main thread each time it goes round (its
+    /// heartbeat).
+    beats: AtomicU32,
     change_count: AtomicU32,
     event_count: AtomicU32,
-    /// Parameter index, position as `f32` bits.
-    changes: [[AtomicU32; 2]; MAX_CHANGES],
+    /// The block's parameter moves, in time order: parameter index, position as `f32` bits,
+    /// frame.
+    changes: [[AtomicU32; 3]; MAX_CHANGES],
     /// MIDI messages of the block ([`crate::MidiEvent::to_word`]).
     events: [AtomicU64; MAX_EVENTS],
     /// The block: sound in, the plug-in's sound out, as `f32` bits.
     audio: [[AtomicU32; MAX_BLOCK]; 2],
+    /// The extra outputs of an instrument after the block, pair by pair.
+    extra: [[[AtomicU32; MAX_BLOCK]; 2]; crate::MAX_EXTRA_OUTPUTS],
+    /// Frames of side chain in `side` for this block (0: none).
+    side_frames: AtomicU32,
+    /// The side chain's signal, as `f32` bits.
+    side: [[AtomicU32; MAX_BLOCK]; 2],
     /// Where the song is at the block's first frame ([`crate::SongPosition::to_words`]).
     position: [AtomicU64; crate::song_position::WORDS],
 }

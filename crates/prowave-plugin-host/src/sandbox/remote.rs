@@ -1,10 +1,12 @@
 //! The side of a plug-in's process that runs inside Pro Wave: it starts the process, asks it
 //! things, watches that it still answers, and starts it again when it ends.
 
+use super::heartbeat::Heartbeat;
 use super::ipc::{names, Map, Wake};
 use super::launch::{fail, Launch, Pipes};
 use super::processor::AudioSide;
 use super::{field, hex, unhex};
+use crate::side::SideBuffer;
 use crate::{Error, ParamInfo, PluginInfo, Revival};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
@@ -53,6 +55,11 @@ pub(crate) struct Remote {
     wake_name: String,
     pub(super) params: Vec<ParamInfo>,
     has_editor: AtomicBool,
+    /// Fixed for as long as the plug-in is the same one (the audio side's buffer is made
+    /// for it).
+    has_side_chain: bool,
+    /// Also fixed: the engine made its buffers for them.
+    extra_outputs: usize,
     pub(super) mirror: Arc<Mirror>,
     /// The plug-in's wording of each parameter, for the position it was asked at.
     texts: Mutex<HashMap<usize, (u32, String)>>,
@@ -64,6 +71,7 @@ pub(crate) struct Remote {
     pub(super) offline: AtomicBool,
     /// The block the watch last saw waiting, and since when.
     waiting: Mutex<Option<(u32, Instant)>>,
+    heartbeat: Mutex<Heartbeat>,
     reviving: AtomicBool,
     /// When the process was restarted lately.
     restarts: Mutex<Vec<Instant>>,
@@ -113,6 +121,8 @@ impl Remote {
             *values = hello.values;
         }
         mirror.latency.store(hello.latency, Ordering::Relaxed);
+        let mut audio = AudioSide::default();
+        audio.side = hello.has_side_chain.then(|| SideBuffer::new(block));
         Ok(Arc::new(Remote {
             info: info.clone(),
             program: program.to_path_buf(),
@@ -127,9 +137,12 @@ impl Remote {
             pipes: Mutex::new(pipes),
             map,
             wake,
-            audio: UnsafeCell::new(AudioSide::default()),
+            has_side_chain: hello.has_side_chain,
+            extra_outputs: hello.extra_outputs,
+            audio: UnsafeCell::new(audio),
             offline: AtomicBool::new(false),
             waiting: Mutex::new(None),
+            heartbeat: Mutex::default(),
             reviving: AtomicBool::new(false),
             restarts: Mutex::default(),
         }))
@@ -218,11 +231,14 @@ impl Remote {
         self.send(&format!("load\t{}", hex(state)), true).as_deref() == Some("ok")
     }
 
-    /// The watch on the audio side: a block unanswered for [`HUNG`] while playing means the
-    /// plug-in is stuck for good, and its process is ended (which [`Remote::revive`] can then
-    /// start again). The plug-in's main-thread work runs in its process.
+    /// The watch on the process, on Pro Wave's main thread: a block unanswered for [`HUNG`]
+    /// while playing, or a heartbeat that stands still while nothing plays (see
+    /// `heartbeat.rs`), means the plug-in is stuck for good, and its process is ended (which
+    /// [`Remote::revive`] can then start again). The plug-in's main-thread work runs in its
+    /// process.
     pub(crate) fn idle(&self) {
         let shared = self.map.get();
+        self.watch_heartbeat(shared.beats.load(Ordering::Relaxed));
         let asked = shared.asked.load(Ordering::Acquire);
         let unanswered = shared.done.load(Ordering::Acquire) != asked;
         let Ok(mut waiting) = self.waiting.lock() else {
@@ -245,8 +261,32 @@ impl Remote {
         }
     }
 
+    fn watch_heartbeat(&self, beats: u32) {
+        // A window of the plug-in's own may hold its main thread in a dialog for as long as
+        // the user likes.
+        let excused = self.crashed()
+            || self.reviving.load(Ordering::Acquire)
+            || self.mirror.editor_open.load(Ordering::Relaxed);
+        let Ok(mut heartbeat) = self.heartbeat.lock() else {
+            return;
+        };
+        if heartbeat.stopped(beats, excused, Instant::now()) {
+            if let Ok(mut pipes) = self.pipes.lock() {
+                pipes.end();
+            }
+        }
+    }
+
     pub(crate) fn crashed(&self) -> bool {
         self.mirror.crashed()
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.has_side_chain
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.extra_outputs
     }
 
     pub(crate) fn has_editor(&self) -> bool {

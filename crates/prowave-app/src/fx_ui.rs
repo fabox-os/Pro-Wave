@@ -6,6 +6,7 @@
 //! itself when its lane is played.
 use crate::automation;
 use crate::i18n::{tr, trf};
+use crate::instrument_automation::Lanes;
 use crate::mixer::Meters;
 use crate::model::{AutoTarget, Insert, Project, Track};
 use crate::plugin_ui_prefs::PluginUiMode;
@@ -533,6 +534,7 @@ fn plugin_window(
         .inner_margin(egui::Margin::ZERO);
     let mut edits: Vec<Edit> = Vec::new();
     let mut to_editor = false;
+    let mut side = insert.side;
     egui::Window::new(format!("{owner} · {}", insert.name()))
         .id(egui::Id::unique("plugin_window"))
         .open(&mut open)
@@ -589,16 +591,29 @@ fn plugin_window(
                         ui.label(RichText::new(text).color(DIM));
                         return;
                     };
+                    if let Some(info) = &info {
+                        let config = crate::recent_files::config_dir();
+                        let (number, dir) = (insert.hosted, config.as_deref());
+                        crate::plugin_settings_ui::row(ui, number, instance, info, dir);
+                    }
+                    if instance.has_side_chain() {
+                        crate::plugin_side_chain::row(ui, &mut side);
+                    }
+                    ui.add_space(6.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut s.mixer.plugin_search)
                             .hint_text(tr("Search"))
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(6.0);
-                    let track = (!master).then(|| &p.tracks[ti]);
+                    let lanes = if master {
+                        Lanes::None
+                    } else {
+                        Lanes::Effect(&p.tracks[ti], slot)
+                    };
                     let search = s.mixer.plugin_search.clone();
                     let beat = p.position_beats;
-                    plugin_controls(ui, instance, &search, track, slot, beat, &mut edits);
+                    plugin_controls(ui, instance, &search, lanes, beat, &mut edits);
                 });
         });
     if to_editor {
@@ -620,6 +635,7 @@ fn plugin_window(
             }
         }
     }
+    let insert = Insert { side, ..insert };
     apply_plugin_window(p, s, ti, slot, insert, bypass, open, reload);
 }
 
@@ -643,6 +659,7 @@ fn apply_plugin_window(
     };
     if let Some(found) = inserts.and_then(|list| list.get_mut(slot)) {
         found.bypass = bypass;
+        found.side = insert.side;
         if reload {
             if let Some(fresh) = crate::hosted_plugins::again(insert.hosted) {
                 found.hosted = fresh;
@@ -664,8 +681,7 @@ pub(crate) fn plugin_controls(
     ui: &mut Ui,
     instance: &crate::hosted_plugins::Instance,
     search: &str,
-    track: Option<&Track>,
-    slot: usize,
+    lanes: Lanes,
     beat: f64,
     edits: &mut Vec<Edit>,
 ) {
@@ -691,13 +707,7 @@ pub(crate) fn plugin_controls(
         |ui, range| {
             for &index in &rows[range] {
                 let param = &instance.params()[index];
-                let lane = track.filter(|_| index < 256).map(|t| {
-                    let target = AutoTarget::Fx {
-                        slot: slot as u8,
-                        param: index as u8,
-                    };
-                    (t, target)
-                });
+                let lane = lanes.of(index);
                 let free = lane.is_none_or(|(t, target)| automation::editable(t, target));
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(

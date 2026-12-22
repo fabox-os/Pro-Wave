@@ -1,21 +1,27 @@
 //! A plug-in loaded in this process, seen from the main thread and from the audio thread.
 
+use crate::changes::{Change, Changes};
 use crate::midi::Events;
-use crate::{Backend, MidiEvent, ParamInfo, PluginInfo, SongPosition, MAX_CHANGES, QUEUE};
+use crate::side::SideBuffer;
+use crate::{Backend, Block, MidiEvent, ParamInfo, PluginInfo, SongPosition, QUEUE};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// The longest block a plug-in in this process is played with (see [`crate::load`]).
+const MAX_SIDE_BLOCK: usize = 8192;
+
 /// What the audio thread keeps for one plug-in.
 struct AudioSide {
     moves: rtrb::Consumer<(u32, f32)>,
-    changes: [(u32, f32); MAX_CHANGES],
-    /// Moves made on the audio thread itself (automation), waiting for the next block.
-    pending: usize,
+    /// The moves of the next block: automation's, at their frames, and then the knobs'.
+    changes: Changes,
     /// Where the song is at the next block's first frame.
     position: SongPosition,
     /// The notes and controllers of the next block (instruments).
     events: Events,
+    /// The next block's side chain, for a plug-in that has the input.
+    side: Option<SideBuffer>,
 }
 
 /// A parameter's position, as the main thread knows it and as the plug-in last gave it. The two
@@ -81,6 +87,9 @@ impl LocalInstance {
             .collect();
         let (tx, rx) = rtrb::RingBuffer::new(QUEUE);
         let latency = backend.main_latency();
+        let side = backend
+            .main_has_side_chain()
+            .then(|| SideBuffer::new(MAX_SIDE_BLOCK));
         Self(Arc::new(Shared {
             backend,
             info,
@@ -89,10 +98,10 @@ impl LocalInstance {
             to_audio: Mutex::new(tx),
             audio: UnsafeCell::new(AudioSide {
                 moves: rx,
-                changes: [(0, 0.0); MAX_CHANGES],
-                pending: 0,
+                changes: Changes::default(),
                 position: SongPosition::default(),
                 events: Events::default(),
+                side,
             }),
             latency: AtomicUsize::new(latency),
         }))
@@ -199,6 +208,14 @@ impl LocalInstance {
         &*self.0.backend
     }
 
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.0.backend.main_has_side_chain()
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.0.backend.main_extra_outputs()
+    }
+
     /// The handle the audio thread plays.
     pub fn processor(&self) -> LocalProcessor {
         LocalProcessor(Arc::clone(&self.0))
@@ -217,28 +234,47 @@ impl LocalProcessor {
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let shared = Arc::as_ptr(&self.0);
         let audio = self.audio();
-        let mut n = audio.pending;
-        while n < MAX_CHANGES {
-            match audio.moves.pop() {
-                Ok(change) => {
-                    audio.changes[n] = change;
-                    n += 1;
-                }
-                Err(_) => break,
-            }
+        while !audio.changes.is_full() {
+            let Ok((index, norm)) = audio.moves.pop() else {
+                break;
+            };
+            audio.changes.push(Change {
+                offset: 0,
+                index,
+                norm,
+            });
         }
-        audio.pending = 0;
         let frames = left.len().min(right.len());
         // SAFETY: `shared` points into the `Arc` this handle holds.
         let backend = unsafe { &(*shared).backend };
-        backend.process(
-            &mut left[..frames],
-            &mut right[..frames],
-            &audio.changes[..n],
-            audio.events.block(frames),
-            &audio.position,
-        );
+        let block = Block {
+            changes: audio.changes.block(frames),
+            events: audio.events.block(frames),
+            pos: &audio.position,
+            side: audio.side.as_mut().and_then(|s| s.take(frames)),
+        };
+        backend.process(&mut left[..frames], &mut right[..frames], &block);
+        audio.changes.clear();
         audio.events.clear();
+    }
+
+    /// The side chain's signal for the next block, on the audio thread.
+    pub fn set_side_chain(&mut self, left: &[f32], right: &[f32]) {
+        if let Some(side) = self.audio().side.as_mut() {
+            side.set(left, right);
+        }
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.0.backend.main_has_side_chain()
+    }
+
+    pub(crate) fn extra_outputs(&self) -> usize {
+        self.0.backend.main_extra_outputs()
+    }
+
+    pub(crate) fn extra_output(&self, pair: usize, left: &mut [f32], right: &mut [f32]) {
+        self.0.backend.extra_output(pair, left, right);
     }
 
     /// A note or controller for the next block, on the audio thread.
@@ -251,21 +287,25 @@ impl LocalProcessor {
         self.audio().position = pos.sanitized();
     }
 
-    /// Automation, on the audio thread: parameter `index` goes to position `norm` at the next
-    /// block.
-    pub fn set_param_norm(&mut self, index: usize, norm: f32) {
+    /// Automation, on the audio thread: parameter `index` goes to position `norm` at frame
+    /// `offset` of the next block.
+    pub fn set_param_at(&mut self, offset: u32, index: usize, norm: f32) {
         if index >= self.0.params.len() || !norm.is_finite() {
             return;
         }
-        let audio = self.audio();
-        if audio.pending < MAX_CHANGES {
-            audio.changes[audio.pending] = (index as u32, norm.clamp(0.0, 1.0));
-            audio.pending += 1;
-        }
+        self.audio().changes.push(Change {
+            offset,
+            index: index as u32,
+            norm: norm.clamp(0.0, 1.0),
+        });
     }
 
     pub fn latency_samples(&self) -> usize {
         self.0.latency.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn format(&self) -> crate::Format {
+        self.0.info.format
     }
 
     /// Clears the plug-in's memory (tails, filter state).

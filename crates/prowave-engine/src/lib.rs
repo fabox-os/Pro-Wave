@@ -52,6 +52,7 @@ mod output;
 mod pan;
 pub mod plugin;
 pub mod plugin_instrument;
+mod plugin_outputs;
 pub mod plumbline;
 pub mod pult_eq;
 pub mod riptide;
@@ -99,8 +100,8 @@ pub use crate::convolver::{
 };
 pub use crate::core::{
     dsp_load, AudioClip, CaptureSink, ClipEdit, Command, ControlEvent, EngineCore, EngineState,
-    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Shared, Song, StateReader, TrackMix,
-    MASTER_TRACK, MAX_TRACKS,
+    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Preview, Shared, Song, StateReader,
+    TrackMix, MASTER_TRACK, MAX_TRACKS,
 };
 pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{
@@ -108,8 +109,8 @@ pub use crate::disk::{
 };
 pub use crate::flac::{encode_flac, write_flac, write_flac_int};
 pub use crate::flex::{
-    detect_notes, hz_to_midi, pitch_track, shift_pitch, shift_pitch_keeping, warp, write_wav,
-    DetectedNote, FlexMode, PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
+    detect_notes, hz_to_midi, pitch_track, shift_pitch, shift_pitch_keeping, warp, wav_bytes,
+    write_wav, DetectedNote, FlexMode, PitchShift, WarpPoint, MAX_POINTS as MAX_FLEX_POINTS,
 };
 pub use crate::flex_modes::{uses_transients, warp_with, FlexParams};
 pub use crate::flex_shape::{render_pitch, NoteShape};
