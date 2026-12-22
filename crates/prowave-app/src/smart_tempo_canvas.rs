@@ -91,7 +91,7 @@ pub(crate) fn canvas(
                 let span = x_of(from)..=x_of(to);
                 let chosen = Rect::from_x_y_ranges(span, rect.y_range());
                 let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
-                painter.rect_filled(chosen, 0.0, Color32::from_white_alpha(20));
+                painter.rect_filled(chosen, 0.0, Color32::from_white_alpha(45));
             }
         });
     view.left = f64::from(shown.state.clamped_offset().x / width) * secs;
