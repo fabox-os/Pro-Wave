@@ -179,7 +179,11 @@ fn plugin_lines(current: Instrument, installed: &[PluginInfo]) -> Vec<Item<Instr
 pub fn has_window(instrument: Instrument) -> bool {
     matches!(
         instrument,
-        Instrument::Plugin(_) | Instrument::Hosted(_) | Instrument::ElectricPiano | Instrument::Pad
+        Instrument::Plugin(_)
+            | Instrument::Hosted(_)
+            | Instrument::ElectricPiano
+            | Instrument::QuickSampler
+            | Instrument::Pad
     )
 }
 
