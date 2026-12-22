@@ -48,6 +48,10 @@ extern "C" {
     /// Keeps a setting in the page's local storage.
     #[wasm_bindgen(js_name = settingWrite, catch)]
     pub fn setting_write(key: &str, value: &str) -> Result<(), JsValue>;
+    /// Shows the browser's file picker for the extensions in `accept` (".mid,.wav") and
+    /// resolves with the chosen files as an array of `[name, Uint8Array]`.
+    #[wasm_bindgen(js_name = pickFiles, catch)]
+    pub async fn pick_files(accept: &str) -> Result<JsValue, JsValue>;
     /// Hands the user a file to keep.
     #[wasm_bindgen(js_name = downloadFile)]
     pub fn download_file(name: &str, bytes: &[u8]);

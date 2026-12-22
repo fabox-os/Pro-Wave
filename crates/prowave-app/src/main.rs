@@ -91,6 +91,7 @@ mod export_samples_tests;
 mod export_tracks;
 mod file_browser;
 mod file_commands;
+mod file_imports;
 mod file_menu;
 mod flex_doc;
 mod flex_edit;
@@ -769,43 +770,6 @@ impl App {
         }
     }
 
-    /// File > Import > MIDI File… and File > Export > Selection as MIDI File…
-    fn run_midi_cmd(&mut self, cmd: midi_file::MidiCmd) {
-        let (p, s) = (&mut self.project, &mut self.ui);
-        match cmd {
-            midi_file::MidiCmd::Import => {
-                let picked = rfd::FileDialog::new()
-                    .add_filter(i18n::tr("MIDI File"), &midi_file::EXTENSIONS)
-                    .pick_file();
-                if let Some(path) = picked {
-                    s.status = Some(match midi_file::import_path(p, &path) {
-                        Ok(n) => i18n::trf("imported {} tracks from {}", &[&n, &path.display()]),
-                        Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-                    });
-                }
-            }
-            midi_file::MidiCmd::Export => {
-                // The selected region, or all the MIDI of the project.
-                let only = s.tracks.selected.filter(|(t, r)| {
-                    p.tracks.get(*t).is_some_and(|tr| {
-                        tr.kind != model::TrackKind::Audio && *r < tr.regions.len()
-                    })
-                });
-                let picked = rfd::FileDialog::new()
-                    .add_filter(i18n::tr("MIDI File"), &["mid"])
-                    .add_filter(i18n::tr("MIDI 2.0 Clip File"), &["midi2"])
-                    .set_file_name(format!("{}.mid", p.name))
-                    .save_file();
-                if let Some(path) = picked {
-                    s.status = Some(match midi_file::export_path(p, only, &path) {
-                        Ok(()) => i18n::trf("saved {}", &[&path.display()]),
-                        Err(e) => i18n::trf("cannot write {}: {}", &[&path.display(), &e]),
-                    });
-                }
-            }
-        }
-    }
-
     fn import(&mut self, path: &std::path::Path, ctx: &egui::Context) {
         if logicx::is_bundle(path) {
             // A Logic Pro project opens as a new project, as File > Open does, after the question
@@ -889,81 +853,6 @@ impl App {
             Ok(notes) => i18n::trf("exported {} notes to {}", &[&notes, &path.display()]),
             Err(e) => e,
         });
-    }
-
-    /// File > Import entries handled by the format-specific readers.
-    fn run_import_cmd(&mut self, cmd: score_import::ImportCmd, ctx: &egui::Context) {
-        use score_import::ImportCmd;
-        let path = match cmd {
-            ImportCmd::LogicX => rfd::FileDialog::new()
-                .set_title(i18n::tr("LogicX Project (Preview)…"))
-                .pick_folder(),
-            ImportCmd::MusicXml => rfd::FileDialog::new()
-                .set_title(i18n::tr("MusicXML Score…"))
-                .add_filter(i18n::tr("MusicXML"), &["musicxml", "xml", "mxl"])
-                .pick_file(),
-            ImportCmd::GuitarPro => rfd::FileDialog::new()
-                .set_title(i18n::tr("Guitar Pro…"))
-                .add_filter(i18n::tr("Guitar Pro"), &["gp"])
-                .pick_file(),
-            ImportCmd::Hydrogen => rfd::FileDialog::new()
-                .set_title(i18n::tr("Hydrogen Song…"))
-                .add_filter(i18n::tr("Hydrogen Song"), &["h2song"])
-                .pick_file(),
-            ImportCmd::Rex => rfd::FileDialog::new()
-                .set_title(i18n::tr("REX Loop…"))
-                .add_filter(i18n::tr("REX Loop"), &["rx2", "rex"])
-                .pick_file(),
-        };
-        let Some(path) = path else {
-            return;
-        };
-        let result = match cmd {
-            ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, &path)
-                .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::GuitarPro => score_import::import_guitarpro(&mut self.project, &path)
-                .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.project, &path)
-                .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Rex => rex_import::import(&mut self.project, &path, ctx),
-            ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
-        };
-        self.ui.status = Some(match result {
-            Ok(status) => {
-                self.history.record(&self.project);
-                status
-            }
-            Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-        });
-    }
-
-    /// File > Import > Audio File…: the same import as dropping a file on the window.
-    fn import_audio_file(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(
-                i18n::tr("Audio File…"),
-                &[
-                    "wav", "wave", "aif", "aiff", "aifc", "flac", "mp3", "caf", "ogg", "oga",
-                    "m4a", "mp4",
-                ],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        match import::import_audio(&mut self.project, &path, ctx) {
-            Ok(()) => {
-                // The whole import is one undo step.
-                self.history.record(&self.project);
-                self.ui.status = Some(i18n::trf(
-                    "imported {} tracks from {}",
-                    &[&1, &path.display()],
-                ));
-            }
-            Err(e) => {
-                self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
-            }
-        }
     }
 
     /// Starts the bounce the Bounce window asked for (File > Bounce, Export Track as Audio

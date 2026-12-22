@@ -362,11 +362,19 @@ pub fn parse(bytes: &[u8]) -> Result<MidiFile, String> {
 
 /// Reads the MIDI file at `path` into the project; returns how many tracks it made.
 pub fn import_path(p: &mut Project, path: &std::path::Path) -> Result<usize, String> {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    // A file picked or dropped into the browser is held in memory.
+    let held = prowave_engine::memfs::get(path);
+    let size = match &held {
+        Some(bytes) => bytes.len() as u64,
+        None => std::fs::metadata(path).map_err(|e| e.to_string())?.len(),
+    };
     if size > MAX_FILE_BYTES {
         return Err("the file is too big for a MIDI file".into());
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = match held {
+        Some(bytes) => bytes.to_vec(),
+        None => std::fs::read(path).map_err(|e| e.to_string())?,
+    };
     let file = parse(&bytes)?;
     match import(p, &file) {
         0 => Err("there are no notes in it".into()),

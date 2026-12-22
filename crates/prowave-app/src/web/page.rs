@@ -261,11 +261,8 @@ fn dropped(app: &mut App, name: &str, bytes: Vec<u8>, ctx: &egui::Context) {
     let is_project = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(prowave_project::EXTENSION));
-    if bytes.len() > MAX_DROPPED || !(is_project || crate::import::is_audio_path(&path)) {
-        app.ui.status = Some(
-            tr("Only audio files and Pro Wave projects can be dropped into the browser version.")
-                .into(),
-        );
+    if bytes.len() > MAX_DROPPED || !(is_project || storage::can_import(&path)) {
+        app.ui.status = Some(tr("The browser version cannot open that file.").into());
         return;
     }
     memfs::insert(path.clone(), bytes);
@@ -277,6 +274,27 @@ fn dropped(app: &mut App, name: &str, bytes: Vec<u8>, ctx: &egui::Context) {
     } else {
         app.ui.open_paths.push(path);
     }
+}
+
+/// Shows the browser's file picker for files with `extensions`; what is chosen is opened as a
+/// dropped file is. Returns `true`: the choice comes later.
+pub(crate) fn pick(extensions: &[&str]) -> bool {
+    let accept: Vec<String> = extensions.iter().map(|e| format!(".{e}")).collect();
+    let ctx = context();
+    spawn_local(async move {
+        match host::pick_files(&accept.join(",")).await {
+            Ok(files) => {
+                for file in js_sys::Array::from(&files).iter() {
+                    let pair = js_sys::Array::from(&file);
+                    let name = pair.get(0).as_string().unwrap_or_default();
+                    let bytes = js_sys::Uint8Array::new(&pair.get(1)).to_vec();
+                    arrive(Arrived::Dropped(name, bytes), &ctx);
+                }
+            }
+            Err(e) => arrive(Arrived::Failed(describe(e)), &ctx),
+        }
+    });
+    true
 }
 
 /// File > Open and Open Recent: a stored project is read first; a dropped one is in memory.
@@ -418,6 +436,7 @@ fn storage_window(app: &mut App, ctx: &egui::Context) {
     };
     let mut open = true;
     let mut done = false;
+    let mut choose = false;
     egui::Window::new(title)
         .id(egui::Id::unique("browser-storage"))
         .collapsible(false)
@@ -442,6 +461,7 @@ fn storage_window(app: &mut App, ctx: &egui::Context) {
             }
             Window::Open(Some(names)) if names.is_empty() => {
                 ui.label(tr("No projects are stored in this browser yet."));
+                choose = ui.button(tr("Choose a File…")).clicked();
             }
             Window::Open(Some(names)) => {
                 egui::ScrollArea::vertical()
@@ -454,8 +474,14 @@ fn storage_window(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                     });
+                ui.separator();
+                choose = ui.button(tr("Choose a File…")).clicked();
             }
         });
+    if choose {
+        pick(&[prowave_project::EXTENSION]);
+        done = true;
+    }
     if open && !done {
         with_page(|page| page.window = Some(window));
     }

@@ -23,7 +23,11 @@ const REX_PPQ: u64 = 15_360;
 /// Reads a `.rx2`/`.rex` loop and adds one audio track with a region per slice. Returns a status
 /// line describing what was imported.
 pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    // A file picked or dropped into the browser is held in memory.
+    let bytes = match prowave_engine::memfs::get(path) {
+        Some(bytes) => bytes.to_vec(),
+        None => std::fs::read(path).map_err(|e| e.to_string())?,
+    };
     let rex = prowave_rex::RexFile::parse(&bytes)?;
     if rex.frame_count() == 0 {
         return Err("the REX loop has no audio".into());
@@ -41,8 +45,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
     // Everything that can fail happens before the project changes, so a failed import leaves
     // the tempo and tracks as they were.
     let waveform = stereo_samples(&rex);
-    let wav = temporary_wav(path).map_err(|e| format!("cannot decode the REX loop: {e}"))?;
-    prowave_engine::write_wav(&wav, &waveform, rex.sample_rate)
+    let wav = keep_decoded(path, &waveform, rex.sample_rate)
         .map_err(|e| format!("cannot decode the REX loop: {e}"))?;
     let file = prowave_engine::AudioFile::open(&wav)
         .map_err(|e| format!("cannot read the decoded REX loop: {e}"))?;
@@ -132,6 +135,30 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
         status.push(')');
     }
     Ok(status)
+}
+
+/// Writes the decoded loop where its regions read it: a temporary file, or memory where there
+/// is no file system.
+fn keep_decoded(source: &Path, stereo: &[f32], rate: u32) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let audio = prowave_export::Audio::stereo(stereo, rate);
+        let format = prowave_export::Format {
+            container: prowave_export::Container::Wave,
+            resolution: prowave_export::Resolution::Float32,
+            dither: prowave_export::Dither::None,
+        };
+        let path = crate::web::storage::fresh_folder("rex")
+            .join(source.with_extension("wav").file_name().unwrap_or_default());
+        prowave_engine::memfs::insert(path.clone(), prowave_export::to_bytes(&audio, format)?);
+        Ok(path)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let wav = temporary_wav(source)?;
+        prowave_engine::write_wav(&wav, stereo, rate)?;
+        Ok(wav)
+    }
 }
 
 /// The sample range of slice `index` when it should play: not muted, not empty, and inside the
