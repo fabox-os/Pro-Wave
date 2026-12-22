@@ -1,21 +1,15 @@
-//! Apple Loops tags: the category, genre, key, beat count and so on that Logic Pro and
-//! GarageBand show in their Loop Browsers, read from a loop's `.caf` file.
-//!
-//! An Apple Loop is a Core Audio Format (CAF) file with a `uuid` chunk that holds
-//! null-terminated key/value strings. It has no tempo field: the tempo is the beat count
-//! times 60, divided by the loop's duration, so the duration is read too (from the `pakt`
-//! chunk of compressed loops, or the size of the `data` chunk of PCM ones). Only chunk headers
-//! and the small metadata chunk are read, never the audio.
+//! The CAF form of an Apple Loop: a Core Audio Format file with a `uuid` chunk that holds
+//! null-terminated key/value strings. It has no tempo field: the tempo is the beat count times
+//! 60, divided by the loop's duration, so the duration is read too (from the `pakt` chunk of
+//! compressed loops, or the size of the `data` chunk of PCM ones). Only chunk headers and the
+//! small metadata chunk are read, never the audio.
 //!
 //! The layout follows the community notes on the format (a census of the loops Apple ships).
-//! Loops in the older AIFF-based format are not read.
-
-use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use super::{LoopTags, TEMPO_RANGE};
+use std::io::{Read, Seek, SeekFrom};
 
 /// The identifier of the Apple Loop metadata `uuid` chunk.
-const LOOP_UUID: [u8; 16] = [
+pub(crate) const LOOP_UUID: [u8; 16] = [
     0x29, 0x81, 0x92, 0x73, 0xb5, 0xbf, 0x4a, 0xef, 0xb7, 0x8d, 0x62, 0xd1, 0xef, 0x90, 0xbb, 0x2c,
 ];
 /// The largest metadata chunk read. Real ones are a few hundred bytes.
@@ -24,81 +18,6 @@ const MAX_TAG_CHUNK: u64 = 64 * 1024;
 const MAX_PAIRS: usize = 64;
 /// Chunks looked at before giving up on a file.
 const MAX_CHUNKS: usize = 64;
-/// Tempos outside this range are not shown (a wrong beat count would give one).
-const TEMPO_RANGE: std::ops::RangeInclusive<f32> = 20.0..=400.0;
-
-/// What the metadata of an Apple Loop says.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LoopTags {
-    /// Instrument category, such as "Bass", and its subcategory, such as "Electric Bass".
-    pub category: String,
-    pub subcategory: String,
-    pub genre: String,
-    pub descriptors: Vec<String>,
-    /// The number of beats; a one-shot has none.
-    pub beats: Option<u32>,
-    pub time_signature: String,
-    /// The root note, such as "A" or "F#", and the scale ("major", "minor", "both", ...).
-    pub key: String,
-    pub key_type: String,
-    /// Beats per minute, from the beat count and the duration, when both are known.
-    pub tempo: Option<f32>,
-}
-
-impl LoopTags {
-    /// The key as the browser shows it: "Am" for A minor, "A" for A major or either scale.
-    pub fn key_text(&self) -> String {
-        if self.key.is_empty() {
-            return String::new();
-        }
-        if self.key_type == "minor" {
-            format!("{}m", self.key)
-        } else {
-            self.key.clone()
-        }
-    }
-
-    /// One line for the browser: tempo, key and category, for example "128 BPM · Am · Bass".
-    pub fn summary(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(tempo) = self.tempo {
-            parts.push(format!("{tempo:.0} BPM"));
-        }
-        let key = self.key_text();
-        if !key.is_empty() {
-            parts.push(key);
-        }
-        if !self.category.is_empty() {
-            parts.push(self.category.clone());
-        }
-        parts.join(" · ")
-    }
-
-    /// Whether `needle` (lower case) appears in the tags: category, subcategory, genre,
-    /// descriptors, key, time signature or tempo.
-    pub fn matches(&self, needle: &str) -> bool {
-        let text = |s: &str| s.to_lowercase().contains(needle);
-        text(&self.category)
-            || text(&self.subcategory)
-            || text(&self.genre)
-            || text(&self.time_signature)
-            || text(&self.key_text())
-            || self.descriptors.iter().any(|d| text(d))
-            || self.tempo.is_some_and(|t| text(&format!("{t:.0} bpm")))
-    }
-}
-
-/// The tags of the Apple Loop at `path`, if it is a `.caf` file with Apple Loop metadata.
-pub fn read_file(path: &Path) -> Option<LoopTags> {
-    let is_caf = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("caf"));
-    if !is_caf {
-        return None;
-    }
-    read_tags(&mut BufReader::new(File::open(path).ok()?))
-}
 
 /// The audio format of the loop, as far as the duration needs it.
 struct Desc {
@@ -244,6 +163,7 @@ fn tags_from(pairs: Vec<(String, String)>) -> LoopTags {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::apple_loops::read_file;
     use std::io::Cursor;
 
     fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {

@@ -34,7 +34,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
 /// The two programs.
 #[derive(Clone, Debug)]
 pub struct Tools {
-    ffmpeg: PathBuf,
+    pub(crate) ffmpeg: PathBuf,
     ffprobe: PathBuf,
 }
 
@@ -81,7 +81,7 @@ pub struct Frame {
     pub seconds: f64,
 }
 
-fn command(program: &Path) -> Command {
+pub(crate) fn command(program: &Path) -> Command {
     let mut c = Command::new(program);
     c.stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
@@ -94,7 +94,7 @@ fn command(program: &Path) -> Command {
 }
 
 /// The movie's path as an argument that can only be read as a file.
-fn input(path: &Path) -> std::ffi::OsString {
+pub(crate) fn input(path: &Path) -> std::ffi::OsString {
     let mut arg = std::ffi::OsString::from("file:");
     arg.push(path);
     arg
@@ -137,7 +137,7 @@ fn run(mut c: Command, limit: u64) -> Option<Vec<u8>> {
     ok.then_some(bytes)
 }
 
-fn stop(child: &mut Child) {
+pub(crate) fn stop(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -154,6 +154,16 @@ pub fn probe(tools: &Tools, path: &Path) -> Option<Info> {
         .args(["-of", "default=noprint_wrappers=1"])
         .arg(input(path));
     parse_probe(&String::from_utf8_lossy(&run(c, 64 * 1024)?))
+}
+
+/// Whether `path` has a sound stream.
+pub fn has_audio(tools: &Tools, path: &Path) -> bool {
+    let mut c = command(&tools.ffprobe);
+    c.args(["-v", "error", "-protocol_whitelist", "file"])
+        .args(["-select_streams", "a:0", "-show_entries"])
+        .args(["stream=codec_type", "-of", "default=noprint_wrappers=1"])
+        .arg(input(path));
+    run(c, 4096).is_some_and(|out| out.starts_with(b"codec_type=audio"))
 }
 
 /// Reads ffprobe's `key=value` lines.

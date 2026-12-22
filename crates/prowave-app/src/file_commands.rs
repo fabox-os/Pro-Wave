@@ -34,9 +34,6 @@ pub enum FileCmd {
 }
 
 impl FileCmd {
-    /// Save As before Save: egui ignores an extra Shift when matching Cmd+S.
-    const ALL: [FileCmd; 4] = [FileCmd::SaveAs, FileCmd::Save, FileCmd::Open, FileCmd::New];
-
     /// Logic's key commands: Cmd+N, Cmd+O, Cmd+S, Shift+Cmd+S (Ctrl on Windows/Linux). The
     /// other commands are menu-only.
     pub fn shortcut(self) -> Option<KeyboardShortcut> {
@@ -70,18 +67,6 @@ impl FileCmd {
             _ => None,
         }
     }
-}
-
-/// The file command whose key command was pressed this frame, if any (consumes the keys).
-pub fn pressed(ctx: &egui::Context) -> Option<FileCmd> {
-    // None uses Alt, which egui ignores when matching: ⌥⌘O is Open Movie, not Open.
-    if ctx.input(|i| i.modifiers.alt) {
-        return None;
-    }
-    FileCmd::ALL.into_iter().find(|c| {
-        c.shortcut()
-            .is_some_and(|s| ctx.input_mut(|i| i.consume_shortcut(&s)))
-    })
 }
 
 /// What gets saved, minus state that changes on its own (playhead, selected track), so that

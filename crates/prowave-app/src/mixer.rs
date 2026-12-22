@@ -87,6 +87,12 @@ pub struct MixerView {
     /// Visibility per strip type, in `FILTERS` order.
     pub filters: [bool; 8],
     pub wide: bool,
+    /// View > Show Signal Flow Channel Strips: only the strips the selected one's signal goes
+    /// through, and the ones that feed it.
+    pub signal_flow: bool,
+    /// The tracks selected besides the selected one (Edit > Select Audio Channel Strips, or
+    /// Shift and Command clicks on the track headers).
+    pub also_selected: Vec<usize>,
     pub scroll_x: f32,
     /// Peak hold per strip (linear), shared with the Inspector strips.
     pub peak_hold: HashMap<StripKey, f32>,
@@ -140,6 +146,8 @@ impl MixerView {
             mode: MixerMode::Tracks,
             filters: [true; 8],
             wide: false,
+            signal_flow: false,
+            also_selected: Vec::new(),
             scroll_x: 0.0,
             peak_hold: HashMap::new(),
             fx_window: None,
@@ -359,13 +367,15 @@ fn eq_thumb(
 }
 
 /// What a fader or knob did this frame.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct Moved {
     /// The new value, when it was dragged or double-clicked.
     value: Option<f32>,
     /// The gesture began / ended (a double click is both).
     started: bool,
     stopped: bool,
+    /// What egui saw of the control, for its right-click menu.
+    response: Option<egui::Response>,
 }
 
 /// The pan knob at `c` showing `value` (-1..1); drag it, or double-click for the centre. Not
@@ -385,8 +395,14 @@ fn pan_knob(
     let mut out = Moved::default();
     // The value the knob is dragged to, when it is being dragged.
     let mut dragging = None;
+    let sense = if editable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let resp = ui.interact(r, id, sense);
+    out.response = Some(resp.clone());
     if editable {
-        let resp = ui.interact(r, id, Sense::click_and_drag());
         if resp.dragged() {
             out.value = Some((value - resp.drag_delta().y * 0.01).clamp(-1.0, 1.0));
         }
@@ -769,10 +785,16 @@ fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
     } else {
         match v.mode {
             MixerMode::Single => vec![StripKey::Track(p.selected_track.min(p.tracks.len() - 1))],
-            MixerMode::Tracks | MixerMode::All => (0..p.tracks.len())
-                .filter(|i| strip_visible(p.tracks[*i].kind, &v.filters))
-                .map(StripKey::Track)
-                .collect(),
+            MixerMode::Tracks | MixerMode::All => {
+                let flow = v
+                    .signal_flow
+                    .then(|| crate::signal_flow::path(p, p.selected_track.min(p.tracks.len() - 1)));
+                (0..p.tracks.len())
+                    .filter(|i| strip_visible(p.tracks[*i].kind, &v.filters))
+                    .filter(|i| flow.as_ref().is_none_or(|f| f.contains(i)))
+                    .map(StripKey::Track)
+                    .collect()
+            }
         }
     };
     if v.filters[5] {
@@ -852,6 +874,8 @@ enum SendAct {
     NoSend,
     Bus(u16),
     OnFaders,
+    /// Copy Fader to Send: the send gets the fader's level.
+    CopyFader,
 }
 
 /// Logic's send menu, the same for a filled slot and an empty one (`send` is `None`): the
@@ -884,7 +908,7 @@ fn send_menu_items(
     let buses = bus_pages(|b| Item::checked(bus_label(b, aux), bus == Some(b), SendAct::Bus(b)));
     items.push(Item::sub(tr("Bus"), buses));
     items.push(Item::Separator);
-    items.push(Item::disabled(tr("Copy Fader to Send"), SendAct::Keep));
+    items.push(Item::action(tr("Copy Fader to Send"), SendAct::CopyFader).enabled(filled));
     let sending = bus.is_some_and(|b| on_faders == Some(b));
     items.push(
         Item::checked(tr("Sends on Faders"), sending, SendAct::OnFaders).enabled(bus.is_some()),
@@ -894,10 +918,21 @@ fn send_menu_items(
 
 /// Carries out a choice of the send menu on the slot's send (`None`: an empty slot, or the
 /// send taken away). A bus picked in an empty slot makes a new send (level 0.5, post-fader).
-fn apply_send(act: SendAct, send: &mut Option<SendSlot>, on_faders: &mut Option<u16>) {
+fn apply_send(
+    act: SendAct,
+    send: &mut Option<SendSlot>,
+    on_faders: &mut Option<u16>,
+    fader_db: f32,
+) {
     let bus = send.and_then(|s| s.bus);
     match act {
         SendAct::Keep => {}
+        SendAct::CopyFader => {
+            if let Some(s) = send {
+                // The inverse of `prowave_engine::send_gain`.
+                s.level = (10f32.powf(fader_db / 20.0) / 2.0).sqrt().clamp(0.0, 1.0);
+            }
+        }
         SendAct::PostFader | SendAct::PreFader => {
             if let Some(s) = send {
                 s.pre = act == SendAct::PreFader;
@@ -946,6 +981,7 @@ fn send_slots(
     inactive: bool,
     aux: &[(u16, String)],
     on_faders: &mut Option<u16>,
+    fader_db: f32,
 ) {
     let mut remove = None;
     for k in 0..rows {
@@ -963,6 +999,7 @@ fn send_slots(
                 inactive,
                 aux,
                 on_faders,
+                fader_db,
             ) {
                 remove = Some(k);
             }
@@ -976,7 +1013,7 @@ fn send_slots(
             let choice =
                 crate::native_popup::menu(&resp, || send_menu_items(None, aux, *on_faders));
             if let Some(act) = choice {
-                apply_send(act, &mut picked, on_faders);
+                apply_send(act, &mut picked, on_faders, fader_db);
             }
             if let Some(send) = picked {
                 sends.push(send);
@@ -1002,6 +1039,7 @@ fn send_slot(
     inactive: bool,
     aux: &[(u16, String)],
     on_faders: &mut Option<u16>,
+    fader_db: f32,
 ) -> bool {
     let Some(bus) = send.bus else {
         return false;
@@ -1026,7 +1064,7 @@ fn send_slot(
     let mut edit = Some(*send);
     let choice = crate::native_popup::menu(&resp, || send_menu_items(Some(*send), aux, *on_faders));
     if let Some(act) = choice {
-        apply_send(act, &mut edit, on_faders);
+        apply_send(act, &mut edit, on_faders, fader_db);
     }
     match edit {
         Some(changed) => *send = changed,
@@ -1359,21 +1397,28 @@ fn automation_slot(
         );
     }
     let resp = ui.interact(r, uid, Sense::click());
-    let mut picked = None;
-    let mut open_editor = false;
-    // `None` is Show Automation; the modes are the other lines.
+    #[derive(Clone, Copy)]
+    enum Pick {
+        Mode(AutoMode),
+        Trim,
+        Show,
+    }
+    let trim = p.tracks[i].auto.trim;
     let choice = crate::native_popup::menu(&resp, || {
-        let mut items: Vec<Item<Option<AutoMode>>> = AutoMode::ALL
+        let mut items: Vec<Item<Pick>> = AutoMode::ALL
             .into_iter()
-            .map(|m| Item::checked(tr(m.label()), m == mode, Some(m)))
+            .map(|m| Item::checked(tr(m.label()), m == mode, Pick::Mode(m)))
             .collect();
         items.push(Item::Separator);
-        items.push(Item::action(tr("Show Automation"), None));
+        items.push(Item::checked(tr("Trim"), trim, Pick::Trim));
+        items.push(Item::action(tr("Show Automation"), Pick::Show));
         items
     });
+    let (mut picked, mut open_editor) = (None, false);
     match choice {
-        Some(Some(m)) => picked = Some(m),
-        Some(None) => open_editor = true,
+        Some(Pick::Mode(m)) => picked = Some(m),
+        Some(Pick::Trim) => p.tracks[i].auto.trim = !trim,
+        Some(Pick::Show) => open_editor = true,
         None => {}
     }
     if let Some(m) = picked {
@@ -1467,7 +1512,8 @@ pub fn channel_strip(
     ns: &'static str,
     name_style: NameStyle,
 ) {
-    let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
+    let selected = matches!(key, StripKey::Track(i)
+        if i == p.selected_track || v.also_selected.contains(&i));
     let inactive = matches!(key, StripKey::Track(i)
         if p.is_muted(i) || crate::tracks_area::silenced_by_solo(p, i));
     // Named before the strip borrows its sends mutably: the send menus name the buses.
@@ -1652,6 +1698,7 @@ pub fn channel_strip(
                     t.sends.iter().map(|s| s.bus).collect()
                 };
                 let before = buses(&p.tracks[i]);
+                let fader_db = p.tracks[i].volume_db;
                 send_slots(
                     ui,
                     g,
@@ -1663,6 +1710,7 @@ pub fn channel_strip(
                     inactive,
                     &aux,
                     &mut v.sends_on_faders,
+                    fader_db,
                 );
                 // A send that was just pointed at a bus nothing listens to gets its Aux strip,
                 // as in Logic. Only a change made here does: a project that came with such a
@@ -1769,7 +1817,19 @@ pub fn channel_strip(
             let editable = crate::automation::editable(t, AutoTarget::Pan);
             // The Inspector's knob also prints its value over its face while it is dragged.
             let in_knob = name_style == NameStyle::Plain;
-            let m = pan_knob(ui, g, pan_c, id(ns, (key, "pan")), shown, editable, in_knob);
+            let knob_id = id(ns, (key, "pan"));
+            let width = t.stereo_width;
+            // The ring of Stereo Pan lies under the knob, which wins where they overlap.
+            let new_width =
+                width.and_then(|w| crate::pan_puck::width_ring(ui, g, pan_c, knob_id, shown, w));
+            let m = pan_knob(ui, g, pan_c, knob_id, shown, editable, in_knob);
+            if let Some(w) = new_width {
+                p.tracks[i].stereo_width = Some(w);
+            }
+            let knob = m.response.as_ref();
+            if let Some(mode) = knob.and_then(|r| crate::pan_puck::mode_menu(r, width)) {
+                p.tracks[i].stereo_width = mode;
+            }
             if let Some(value) = m.value {
                 let delta = value - shown;
                 crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);
@@ -1984,6 +2044,28 @@ fn set_send_level(sends: &mut Vec<SendSlot>, bus: u16, db: f32) {
 /// The strip's Group slot: the mix group of the track, else the VCA track that moves its level
 /// (empty for none). Click to pick a mix group, make a new one, change what the group moves
 /// together, or pick one of the project's VCA tracks.
+/// Selects every audio track's strip.
+fn select_audio_strips(p: &mut Project, extra: &mut Vec<usize>) {
+    let mut audio = (0..p.tracks.len()).filter(|&i| p.tracks[i].kind == TrackKind::Audio);
+    if let Some(first) = audio.next() {
+        *extra = audio.collect();
+        p.selected_track = first;
+    }
+}
+
+/// Every selected strip takes the copied settings, as in Logic.
+fn paste_strips(p: &mut Project, c: &CopiedStrip, onto: &[usize]) {
+    for &i in onto {
+        let Some(t) = p.tracks.get_mut(i) else {
+            continue;
+        };
+        t.inserts.clone_from(&c.inserts);
+        t.sends.clone_from(&c.sends);
+        t.volume_db = c.volume_db;
+        t.pan = c.pan;
+    }
+}
+
 /// A strip's Setting slot: copy, paste or clear what is on the strip.
 fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
@@ -2425,20 +2507,23 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             }
             ui.close();
         }
+        let selected = s.tracks.selected_tracks(p);
         let can_paste = v.copied.is_some() && !p.tracks.is_empty();
         if ui
             .add_enabled(can_paste, egui::Button::new(tr("Paste Channel Strip")))
             .clicked()
         {
-            if let (Some(c), Some(t)) = (v.copied.clone(), p.tracks.get_mut(p.selected_track)) {
-                t.inserts = c.inserts;
-                t.sends = c.sends;
-                t.volume_db = c.volume_db;
-                t.pan = c.pan;
+            if let Some(c) = &v.copied {
+                paste_strips(p, c, &selected);
             }
             ui.close();
         }
-        todo_item(ui, tr("Select Audio Channel Strips"));
+        let any_audio = p.tracks.iter().any(|t| t.kind == TrackKind::Audio);
+        let pick = egui::Button::new(tr("Select Audio Channel Strips"));
+        if ui.add_enabled(any_audio, pick).clicked() {
+            select_audio_strips(p, &mut s.tracks.track_extra);
+            ui.close();
+        }
     });
     if undo_pick.is_some() {
         s.undo_cmd = undo_pick;
@@ -2479,7 +2564,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             v.wide = !v.wide;
             ui.close();
         }
-        todo_item(ui, tr("Show Signal Flow Channel Strips"));
+        if ui
+            .selectable_label(v.signal_flow, tr("Show Signal Flow Channel Strips"))
+            .clicked()
+        {
+            v.signal_flow = !v.signal_flow;
+            ui.close();
+        }
     });
 
     let menus_end = x;
@@ -2695,6 +2786,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     ui.allocate_rect(area, Sense::hover());
     let bar = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
     toolbar(ui, p, s, bar);
+    let before = p.selected_track;
+    s.mixer.also_selected.clone_from(&s.tracks.track_extra);
     let v = &mut s.mixer;
 
     let body = Rect::from_min_max(pos2(area.left(), bar.bottom()), area.max);
@@ -2775,6 +2868,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
     if std::mem::take(&mut v.midi_fx_asked) {
         s.show_midi_fx = true;
+    }
+    // A click on a strip selects it alone.
+    if p.selected_track != before {
+        s.tracks.track_extra.clear();
     }
 }
 
@@ -2909,6 +3006,47 @@ mod tests {
         assert_eq!(list[0].level, 0.0);
         set_send_level(&mut list, 4, -60.0);
         assert_eq!(list.len(), 1, "nothing to add for a silent send");
+    }
+
+    #[test]
+    fn select_audio_strips_paste_and_signal_flow_work_on_several_strips() {
+        let mut p = mixer_project();
+        let a = p.add_track(TrackKind::Audio);
+        let b = p.add_track(TrackKind::Audio);
+        p.selected_track = 0;
+        let mut extra = Vec::new();
+        select_audio_strips(&mut p, &mut extra);
+        assert_eq!((p.selected_track, extra.clone()), (a, vec![b]));
+
+        let copied = CopiedStrip {
+            inserts: Vec::new(),
+            sends: Vec::new(),
+            volume_db: -6.0,
+            pan: 0.5,
+        };
+        paste_strips(&mut p, &copied, &[a, b]);
+        assert_eq!((p.tracks[a].volume_db, p.tracks[b].volume_db), (-6.0, -6.0));
+        assert_eq!(p.tracks[0].volume_db, 0.0);
+
+        let mut v = MixerView::default();
+        let all = strip_keys(&p, &v).len();
+        v.signal_flow = true;
+        p.selected_track = a;
+        let flow = strip_keys(&p, &v);
+        assert!(flow.len() < all);
+        assert!(flow.contains(&StripKey::Track(a)) && !flow.contains(&StripKey::Track(b)));
+    }
+
+    #[test]
+    fn copy_fader_to_send_gives_the_send_the_faders_gain() {
+        let mut send = Some(crate::model::SendSlot {
+            bus: Some(1),
+            level: 0.0,
+            pre: true,
+        });
+        apply_send(SendAct::CopyFader, &mut send, &mut None, -6.0);
+        let gain = prowave_engine::send_gain(send.map_or(0.0, |s| s.level));
+        assert!((20.0 * gain.log10() + 6.0).abs() < 0.01, "{gain}");
     }
 
     /// A press at `from`, a drag up to `to` and the release. Returns the mouse cursor of the

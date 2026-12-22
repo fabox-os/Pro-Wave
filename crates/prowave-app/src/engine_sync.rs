@@ -3,6 +3,9 @@ use crate::drum_kit::DrumsUse;
 use crate::model::{Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track};
 use crate::model::{TrackKind, NOTE_CHANNEL};
 use crate::patches::synth_patch;
+#[cfg(test)]
+use crate::pdc::latency_of;
+use crate::pdc::pdc_plan;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
     NoteEvent, Pdc, Route, SendSpec, SfPlayer, Song, SynthPatch, TrackMix, MAX_MONITORS,
@@ -96,6 +99,8 @@ pub struct EngineSync {
     routes: Vec<Route>,
     /// The compensation delays the engine has, by track.
     pdc: Vec<(usize, usize)>,
+    /// The Stereo Pan widths the engine has, by track.
+    stereo: Vec<Option<f32>>,
     automation: Vec<AutoLane>,
     /// A command was rejected during the last `sync`.
     retry: bool,
@@ -270,12 +275,15 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
     ))
 }
 
-/// How much of a lane's value is the VCA's: only a fader lane adds the VCA's level.
+/// What is added to a lane's value: the VCA's level on a fader lane, and the offset of a Trim
+/// pass.
 fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
-    match target {
+    let trim = crate::trim::offset(&p.tracks[i], target).map_or(0.0, |(offset, _)| offset);
+    let vca = match target {
         AutoTarget::Volume => p.vca_of(i).map_or(0.0, |v| v.volume_db),
         _ => 0.0,
-    }
+    };
+    vca + trim
 }
 
 /// The lanes the engine should have for the project's automation.
@@ -288,7 +296,7 @@ fn automation_lanes(p: &Project) -> Vec<AutoLane> {
                     track: i as u16,
                     target,
                     follow,
-                    offset_db: lane_offset(p, i, target),
+                    offset: lane_offset(p, i, target),
                     points: points.into_owned(),
                 }
                 .sanitized(),
@@ -315,10 +323,13 @@ fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
             if lane.track as usize != i
                 || lane.target != target
                 || lane.follow != follow
-                || lane.offset_db != lane_offset(p, i, target)
+                || lane.offset != lane_offset(p, i, target)
                 || lane.points.len() != points.len().min(prowave_engine::MAX_AUTO_POINTS)
                 || !lane.points.iter().zip(points.iter()).all(|(a, b)| {
-                    a.beat == b.beat && a.value == b.value.clamp(lo, hi) && a.curve == b.curve
+                    a.beat == b.beat
+                        && a.value == b.value.clamp(lo, hi)
+                        && a.curve == b.curve
+                        && a.handles == b.handles.map(prowave_engine::Handles::sanitized)
                 })
             {
                 return false;
@@ -326,63 +337,6 @@ fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
         }
     }
     it.next().is_none()
-}
-
-/// The delay the strip's instrument plug-in and every effect put on the sound, in samples.
-fn latency_of(t: &Track, sample_rate: f32) -> usize {
-    let instrument = match t.hosted_instrument {
-        0 => 0,
-        _ if t.kind == TrackKind::ExternalMidi => 0,
-        plugin => crate::hosted_plugins::latency_samples(plugin),
-    };
-    let effects: usize = t
-        .inserts
-        .iter()
-        .filter(|i| !i.bypass)
-        .map(|i| {
-            if i.hosted != 0 {
-                crate::hosted_plugins::latency_samples(i.hosted)
-            } else {
-                i.kind.latency_samples(sample_rate)
-                    + i.plugin.map_or(0, crate::plugins::reported_latency)
-            }
-        })
-        .sum();
-    instrument + effects
-}
-
-/// Delay compensation for every track: (before the fader and sends, after them), in samples.
-/// Strips whose effects look ahead delay the sound; the others wait for them so everything
-/// stays in time. The signal sent to a bus is aligned too, and an Aux strip's own effects
-/// are made up for after the fader.
-fn pdc_plan(p: &Project, sample_rate: f32) -> Vec<(usize, usize)> {
-    let sounds = |t: &Track| !matches!(t.kind, TrackKind::Vca | TrackKind::Folder);
-    let lat: Vec<usize> = p
-        .tracks
-        .iter()
-        .map(|t| latency_of(t, sample_rate))
-        .collect();
-    let (mut plain, mut aux) = (0, 0);
-    for (i, _) in p.tracks.iter().enumerate().filter(|(_, t)| sounds(t)) {
-        if p.aux_bus_of(i) > 0 {
-            aux = aux.max(lat[i]);
-        } else {
-            plain = plain.max(lat[i]);
-        }
-    }
-    p.tracks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            if !sounds(t) {
-                (0, 0)
-            } else if p.aux_bus_of(i) > 0 {
-                (0, aux - lat[i])
-            } else {
-                (plain - lat[i], aux)
-            }
-        })
-        .collect()
 }
 
 /// Engine track number for UI track `i`. Tracks past the engine's `MAX_TRACKS` have none:
@@ -435,19 +389,17 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
         .collect()
 }
 
-/// [`region_notes`], each event with the note of the region it comes from.
-pub(crate) fn region_notes_with_source<'a>(
-    t: &'a Track,
-    r: &'a Region,
+/// [`region_notes`], each event with the note it comes from, as the region plays it.
+pub(crate) fn region_notes_with_source(
+    t: &Track,
+    r: &Region,
     origin: f64,
     track: u16,
-) -> impl Iterator<Item = (NoteEvent, &'a crate::model::Note)> {
+) -> impl Iterator<Item = (NoteEvent, crate::model::Note)> {
     let (rp, tp) = (r.params, t.params);
-    r.notes.iter().filter_map(move |n| {
-        let start = match rp.quantize {
-            Some(q) if q > 0.0 => (n.start / q).round() * q,
-            _ => n.start,
-        };
+    let played = rp.midi.play(&r.notes, rp.quantize);
+    played.into_iter().filter_map(move |n| {
+        let start = n.start;
         let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
         let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
         let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
@@ -463,6 +415,17 @@ pub(crate) fn region_notes_with_source<'a>(
             n,
         ))
     })
+}
+
+/// Region Inspector > Clip Length: the region's own notes end where it ends.
+pub(crate) fn clip_length(p: &Project, r: &Region, notes: &mut Vec<NoteEvent>) {
+    if r.params.midi.clip_length {
+        let end = p.region_end_beats(r);
+        notes.retain(|n| n.start_beat < end - 1e-9);
+        notes
+            .iter_mut()
+            .for_each(|n| n.end_beat = n.end_beat.min(end));
+    }
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -585,6 +548,7 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
                 .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
                 .flat_map(|(_, r)| {
                     let mut notes = region_notes(t, r, p.region_start_beats(r), track);
+                    clip_length(p, r, &mut notes);
                     // The repeats of a looped region; the last one stops where the loop ends.
                     for (origin, play) in p.loop_repeats(r) {
                         notes.extend(
@@ -799,6 +763,7 @@ impl EngineSync {
             irs: std::collections::HashMap::new(),
             routes: Vec::new(),
             pdc: Vec::new(),
+            stereo: Vec::new(),
             automation: Vec::new(),
             retry: false,
             plugin_rev: crate::hosted_plugins::revision(),
@@ -1137,19 +1102,23 @@ impl EngineSync {
         let n = p.tracks.len().min(MAX_TRACKS).max(self.fx.len());
         self.fx.resize_with(n, Vec::new);
         self.routes.resize(n, Route::default());
+        self.stereo.resize(n, None);
         let revision = crate::hosted_plugins::revision();
         // A plug-in that was missing and is installed now is only in the engine once the chains
         // that use it are built again: those are rebuilt although their kinds did not change.
         let relinked = revision != self.plugin_rev;
-        if !self.sync_master_fx(p, sr, relinked) {
+        let low = crate::low_latency::plan(p, sr);
+        if !self.sync_master_fx(&low.master_inserts(&p.master_inserts), sr, relinked) {
             return;
         }
         for i in 0..n {
-            let want: &[Insert] = p
+            let inserts = p
                 .tracks
                 .get(i)
                 .filter(|_| i < MAX_TRACKS)
-                .map_or(&[], |t| &t.inserts);
+                .map_or(&[][..], |t| &t.inserts);
+            let want = low.inserts(i, inserts);
+            let want: &[Insert] = &want;
             let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
             let same_kinds = !rebuild
                 && self.fx[i].len() == want.len()
@@ -1208,6 +1177,16 @@ impl EngineSync {
                 }
                 self.routes[i] = route;
             }
+            let width = p.tracks.get(i).and_then(|t| t.stereo_width);
+            if self.stereo[i] != width {
+                if !self.send(Command::SetStereoPan {
+                    track: i as u16,
+                    width,
+                }) {
+                    return;
+                }
+                self.stereo[i] = width;
+            }
         }
         // Delay compensation follows the effects (a limiter looks ahead).
         let plan = pdc_plan(p, sr);
@@ -1250,8 +1229,7 @@ impl EngineSync {
     /// The effects of the Stereo Out strip, sent like a track's: a new chain when the kinds
     /// change (or a hosted plug-in was found again, see `sync_strips`), else the changed
     /// settings. Returns false when the engine's queue was full.
-    fn sync_master_fx(&mut self, p: &Project, sr: f32, relinked: bool) -> bool {
-        let want = &p.master_inserts;
+    fn sync_master_fx(&mut self, want: &[Insert], sr: f32, relinked: bool) -> bool {
         let rebuild = relinked && want.iter().any(|x| x.hosted != 0);
         let same_kinds = !rebuild
             && self.master_fx.len() == want.len()
@@ -1862,6 +1840,7 @@ mod tests {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1873,6 +1852,7 @@ mod tests {
             icon: None,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -1884,6 +1864,7 @@ mod tests {
             summing_stack: false,
             smart: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1988,7 +1969,7 @@ mod tests {
         p.tracks[vca].volume_db = -4.0;
         p.assign_vca(1, Some(vca));
         assert!(!automation_unchanged(&p, &lanes));
-        assert_eq!(automation_lanes(&p)[0].offset_db, -4.0);
+        assert_eq!(automation_lanes(&p)[0].offset, -4.0);
         // The effects as the audio thread gets them.
         let chain = chain_of(&p.tracks[0].inserts, 48_000.0);
         assert_eq!(chain.fx.len(), p.tracks[0].inserts.len());

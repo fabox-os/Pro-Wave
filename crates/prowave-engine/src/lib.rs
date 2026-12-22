@@ -15,9 +15,12 @@ pub mod breakwater;
 pub mod capstone;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+#[cfg(not(target_arch = "wasm32"))]
+mod capture_config;
 mod clock;
 mod convolver;
 mod core;
+mod curve;
 pub mod deepwater;
 mod disk;
 pub mod drum_machine;
@@ -39,12 +42,15 @@ pub mod kestrel_eq;
 pub mod linux_audio;
 mod lookout;
 #[cfg(not(target_arch = "wasm32"))]
+mod loopback;
+#[cfg(not(target_arch = "wasm32"))]
 mod mapped;
 pub mod mastering;
 mod monitor;
 pub mod mosaic;
 mod mtc;
 mod output;
+mod pan;
 pub mod plugin;
 pub mod plugin_instrument;
 pub mod plumbline;
@@ -76,6 +82,9 @@ pub mod vortex_pulse;
 mod wasapi;
 pub mod whitecap;
 
+/// Live Loops and the Remix FX: what [`Command::Live`] takes.
+pub use prowave_live as live;
+
 pub use crate::analysis::{
     tempo_curve, transients, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE,
 };
@@ -93,6 +102,7 @@ pub use crate::core::{
     FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Shared, Song, StateReader, TrackMix,
     MASTER_TRACK, MAX_TRACKS,
 };
+pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{
     ring_blocks_for, AudioError, AudioFile, DiskThread, FileSpan, RING_BLOCKS, RING_BLOCKS_MAX,
 };
@@ -111,6 +121,8 @@ pub use crate::lookout::{
     ink, lookout, Canvas, Fft, InkSettings, LookoutMap, PitchScale, INK_FFT, INK_HOP,
     MAX_INK_SECONDS,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::loopback::{measure_loopback, LoopbackError, Measurement};
 pub use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 pub use crate::mtc::{
     full_frame, quarter_frame_data, rate_code, rate_of_code, MtcDecoder, MtcEvent, MtcGenerator,
@@ -122,11 +134,12 @@ pub use crate::output::{
 };
 #[cfg(target_os = "linux")]
 pub use crate::output::{JACK_DEVICE, PIPEWIRE_DEVICE};
+pub use crate::pan::pan_gains;
 pub use crate::plugin::{BlockEffect, HostPosition, PLUGIN_BLOCK};
 pub use crate::plugin_instrument::BlockInstrument;
 pub use crate::routing::{
-    curve_shape, lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec,
-    MAX_AUTO_POINTS, MAX_BUSES, MAX_SENDS,
+    lane_value, send_gain, AutoLane, AutoPoint, AutoTarget, Route, SendSpec, MAX_AUTO_POINTS,
+    MAX_BUSES, MAX_SENDS,
 };
 pub use crate::soundfont::{
     PresetInfo, SfPlayer, SoundFontBank, MAX_SOUNDFONT_BYTES, PITCH_BEND_CONTROL,

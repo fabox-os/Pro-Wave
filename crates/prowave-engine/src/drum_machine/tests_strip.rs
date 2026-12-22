@@ -187,3 +187,38 @@ fn every_one_of_the_48_pads_of_the_starting_kit_is_named_and_empty_pads_are_sile
     }
     assert_eq!(sounding, 42);
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_look_ahead_insert_on_one_pad_delays_the_others_to_match() {
+    use crate::fx::{Fx, FxKind};
+    let first = |m: &mut DrumMachine, key: u8| {
+        m.note_on(key, 127);
+        render(m, 2_000)
+            .iter()
+            .position(|(l, r)| l.abs() + r.abs() > 1e-4)
+            .unwrap()
+    };
+    let limiter = || {
+        Some(Box::new(Chain::new(vec![Fx::new(
+            FxKind::Limiter,
+            FxKind::Limiter.defaults(),
+            false,
+            SR,
+        )])))
+    };
+    let mut plain = with_sample(|_| {}, ramp(48_000));
+    let kick_at = first(&mut plain, 36);
+    let mut latent = with_sample(|_| {}, ramp(48_000));
+    // The limiter sits on the snare pad: the sample pad waits for it.
+    latent.set_chain(2, limiter());
+    let look = latent.latency_samples();
+    assert!(look > 16, "{look}");
+    assert_eq!(first(&mut latent, 36), kick_at + look);
+    // Bypassing it takes the delay away again, without allocating.
+    assert_no_alloc::assert_no_alloc(|| {
+        latent.set_pad_fx(2, 0, FxKind::Limiter.defaults(), true);
+        render_quiet(&mut latent, 100);
+    });
+    assert_eq!(latent.latency_samples(), 0);
+}

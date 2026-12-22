@@ -606,9 +606,13 @@ test of all the features above on Windows and macOS.
   -- --ignored`, and `cargo run -p prowave-engine --example record`). The I button hears the input
   through the track's strip (`monitor.rs`, resampled, a backlog is dropped); Count-in clicks one
   bar before recording; tracks can play into a bus (Output slot); Capture Recording makes a region
-  of what was played on a MIDI keyboard. Not done: Linux and macOS runs, cycle takes, punch in/out,
-  more channels than the device's default format, measuring the alignment with a loopback cable
-  and the monitoring delay
+  of what was played on a MIDI keyboard. Not done: Linux and macOS runs and the monitoring delay
+  - 2026-12-22: cycle recording makes take folders (one take per pass, swipe comping), Autopunch
+    (punch in and out), inputs with more channels than the default format, and a Recording Delay
+    setting with a built-in loopback measurement (Project Settings > Audio > Measure…). Tested
+    with synthetic signals only. Not tried here, for lack of hardware: a real loopback cable, a
+    multichannel interface. The Windows engine captures through its own WASAPI path while the
+    measurement uses cpal, so its result there needs checking on a real machine.
 - **DoD:** Import 24 tracks 48k/24-bit, play without dropouts
 
 ### Phase 2: MIDI & Sequencer (Weeks 11-18)
@@ -656,11 +660,20 @@ test of all the features above on Windows and macOS.
     `a_vocal_is_put_on_a_scale_and_on_a_groove`; not yet tried on a recorded voice.
 
 ### Phase 4: Mixer & Channel Strip (Weeks 25-30)
-- [~] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck to do
+- [x] Mixer UI: faders, pan, inserts (15 slots, Logic's limit, done), sends (8 slots, pre/post, done), VCA, Sends on Fader and Groups (done); stereo pan puck (done 2026-12-22: Balance or Stereo Pan per strip; Binaural Pan is not offered)
 - [x] DSP: Channel EQ (8 bands with on/off, slopes, Gain-Q couple, Stereo/Left/Right/Mid/Side processing, FFT analyzer before or after the EQ), Compressor (6 models: Platinum Digital, Studio VCA, Studio FET, Vintage VCA, Vintage FET, Vintage Opto; knee, auto gain, detector, distortion, limiter, mix, filtered side chain), Gate (with side chain), Limiter, Overdrive. Done 2026-12-22 in `crates/prowave-fx`, tested on synthetic signals. Notes: the FFT is Pro Wave's own (no `rustfft`), a side chain is fed by a bus (not directly by a track or input), the Channel EQ does not oversample, and the models were not compared with Logic or the hardware by ear or measurement.
 - [~] Automation (fader, pan and every effect setting with Read/Touch/Latch/Write, curved stretches: done; Track and Region automation with lanes on the tracks and conversion between them: done): Trim, two-handle Bezier curves, Automation Quick Access, Sample-accurate parameter automation
+  - 2026-12-22: all four are built and tested for Pro Wave's own parameters. Still open: the
+    parameters of hosted plug-ins move once per block, not per sample.
 - [~] Bus summing: 64-bit double (done), PDC (done for the effects' look-ahead; plug-in and instrument latency to do), Low Latency Mode
+  - 2026-12-22: PDC covers the latency of hosted plug-ins, instruments, strips into buses,
+    monitored bus inputs and Drum Machine pad inserts; Low Latency Mode is built. Still open: a
+    Drum Machine pad's send to a bus leaves before the strip's delay, and a monitored bus-input
+    strip that feeds another bus is not aligned.
 - **DoD:** Mix 24 tracks with EQ/Comp on each, automation, PDC verified null test
+  - Met (2026-12-22) offline, by the tests in `mix_dod`: a 24-track mix with a Channel EQ and a
+    Compressor on each track and automation, and a PDC null test. Not measured: playback of that
+    mix on real audio hardware.
 
 ### Phase 5: Instruments - Part 1 (Weeks 31-40)
 - [~] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS (2026-12-22: done and tested: the Sampler window with a key/velocity map (drag zones and their edges), groups, velocity layers, round robin, choke groups, a 12/24 dB low/high/band-pass filter, two LFOs, a second envelope, the ten-slot matrix, `.pwsampler` patches; SFZ import with its groups and its filter. Not done: EXS was only read from files built from the published reverse-engineered layout, not from one saved by Logic; its groups' volume and pan, filter, envelopes and matrix are not imported; SFZ LFO, pitch and filter envelope opcodes are not read)
@@ -668,7 +681,7 @@ test of all the features above on Windows and macOS.
 - [~] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip (2026-12-22: 48 pads in three banks; a pad has a sample with start/end, reverse, one-shot or gate, attack, release, filter, tune, level, pan, choke, mute, solo, up to four built-in effects and two bus sends. Not done: a pad has no Quick Sampler window of its own (no loop or slices), no plug-ins, and no channel strip in the Mixer)
 - [x] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls) (2026-12-22: eight pieces with two or three models each, level, pan, tune, damping and mute, four kits, four microphone levels, room size and overhead height. The sounds are synthesised by Pro Wave; they were not compared by ear with Logic's recorded kits)
 - [~] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise (2026-12-22: the synth is done, with its window and saved with the project. The preset requirement cannot be met: Apple's presets are not available to this project and must not be copied, and the parameters are Pro Wave's own, so no Logic preset loads or matches)
-- [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. The Library patches of these names still play synth sounds instead of loading them)
+- [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. Since 2026-12-22 the Library patches of these names load them)
 - [x] Retro Synth: 4 engines Analog/Sync/Wavetable/FM in one UI (2026-12-22)
 - **DoD:** Load Sampler instrument, play with MIDI, patch saving (2026-12-22: met in tests: a saved patch loads again, and a MIDI region plays the loaded Sampler through the engine's offline render at the expected pitch. Not tried with a hardware MIDI keyboard or sound card)
 
@@ -698,10 +711,10 @@ test of all the features above on Windows and macOS.
   - Done (2026-12-22): the Audio Track Editor and the Mixer in its own window (Window > Mixer,
     ⌘2) were the parts missing. The Library sits left of the Inspector, as in Logic. The separate
     window was tried on X11 without a window manager, not on macOS or Windows.
-- [ ] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-11-23, #167: the Library names only the instruments a track really plays; the Sampler, B3, Alchemy and ES2 entries play synth patches and say so)
+- [x] Library: Patches (Channel Strip + Instrument + FX), save/load, search (2026-12-22: a patch loads its instrument with its settings and its effects; **Save…** keeps the selected track's whole channel strip (level, pan, sends, effects, plug-ins, MIDI FX, instrument) as a `.pwpatch` of your own, **Delete** removes it, **Revert** restores what the track had, and the search finds factory and user patches. The B3, Clav, E-Piano, ES2, Alchemy, Retro Synth, Studio Strings and Horns, drum kit, Drum Machine, Quick Sampler and Sampler (tape keyboard, with sounds Pro Wave makes) entries load those instruments. Not done: the Bass, Guitar, Piano, Mallet, Percussion and World categories have no matching instrument and still play the built-in synth voice; a Track Stack cannot be saved as one patch; Logic's `.patch` files are not read)
 - [x] Smart Controls: 8 knobs per patch, mapping editor (map knob to multiple params with range scaling), Learn (2026-12-22: View > Show Smart Controls; an automatic mapping of the instrument's dials, the effects and the channel strip, or your own, saved with the project for each track and the Stereo Out)
-- [ ] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection
-- [ ] Live Loops: Grid (Cells, Scenes, Trigger modes, Quantize Start), Record Live Loops performance to Tracks, Remix FX (X/Y pad with Gate, Filter, Repeater, Reverse)
+- [~] Key Commands: 1200+ commands, searchable, customizable, Presets, Conflict detection (2026-12-22: **Help > Logic-style Key Commands…** (Option-K) lists 254 commands: every menu entry and the Transport, track, region, tool, view and Piano Roll actions that have no menu entry; 84 have a default key. Search by name, section or key; **Learn** to set a key, add up to four, clear or reset; a key another command has is asked about before it moves; presets (**Default**, **No Single-Letter Keys** and your own), import and export; saved in the config folder; menus print the keys in use. Not done: 1200 commands (Logic lists commands for editors and functions Pro Wave does not have, and no filler was added); keys for the score, automation and sample editors' own actions; presets for national keyboard layouts; the macOS menu bar's keys were compile-checked, not tried on a Mac)
+- [x] Live Loops: Grid (Cells, Scenes, Trigger modes, Quantize Start), Record Live Loops performance to Tracks, Remix FX (X/Y pad with Gate, Filter, Repeater, Reverse) — 2026-12-22: View > Show Live Loops; launcher and effects in `crates/prowave-live`, tested in the engine and the app and tried headless on Linux, not compared with Logic by ear. The grid is a window, not a split of the Tracks area; Remix FX act on the whole mix only; audio loops follow a tempo change by playing faster or slower, without time-stretch; Play From Here, editing and recording inside cells are not done.
 - [~] Loop Browser: Apple Loops metadata parsing (key, tempo, style), drag-drop with auto tempo/key adaptation, All Files Browser
   - Started (2026-10-30): Loop Browser and All Files panes list a folder and add a file on
     double-click. No Apple Loops tags or tempo matching yet.
@@ -712,7 +725,22 @@ test of all the features above on Windows and macOS.
   - Done (2026-10-31): ALAC and AAC decoding are enabled (with Ogg Vorbis, M4A/MP4 and ADPCM),
     so the audio inside Apple Loops should open. Tried only with test files, not with real
     Apple Loops.
-- [~] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie (2026-12-22: File > Movie, a movie that follows the playhead in the Video window and the Movie pane, with a filmstrip and the movie's timecode, through the `ffmpeg` and `ffprobe` programs. Not done: a track among the global tracks, the movie's sound, Detect Cuts, Export Audio to Movie)
+  - Done (2026-12-22): AIFF-based Apple Loops are read too (`basc` chunk; the texts of `cate` are
+    recognised by name). Dragging a file from the browser onto the Tracks area, or
+    double-clicking a loop, puts it on the bar, stretched to the project tempo and moved to the
+    project key (drums are not transposed). All Files also opens MIDI files, movies, patches and
+    projects. Pro Wave writes six loops of its own, which the Loop Browser shows until you choose
+    a folder. Not ticked: no real Apple Loop was available to check against; a software
+    instrument (green) Apple Loop is added as its audio, not as a MIDI region; a loop does not
+    follow later tempo or key changes; no preview by clicking in the browser.
+- [x] Video Track: Movie Track with filmstrip, SMPTE, Detect Cuts, Export Audio to Movie
+  - Done (2026-12-22): File > Movie, a movie that follows the playhead in the Video window and
+    the Movie pane with the movie's timecode, Track > Show Movie Track (pictures at their places
+    in the song), Import Audio from Movie (an audio track where the movie is), Detect Cuts (a
+    marker at each change of scene) and Export Audio to Movie (the movie's pictures unchanged,
+    with the song's mix as its sound), through the `ffmpeg` and `ffprobe` programs. Tested with
+    movies made by ffmpeg, not with camera or film footage, and only on Linux. The cuts go to
+    the Marker track, not to a separate list of scene markers.
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 
 ### Phase 9: WASM, Collaboration & Polish (Weeks 67-74)
@@ -748,7 +776,7 @@ test of all the features above on Windows and macOS.
 
 ---
 
-## 3b. Controls that do nothing yet (checked 2026-11-23)
+## 3b. Controls that do nothing yet (checked 2026-11-23, updated 2026-12-22)
 
 Everything here can be seen in the app but has no effect. All of it is greyed or dimmed, so a
 click never silently does nothing. The controls that looked active and did nothing were built
@@ -757,13 +785,16 @@ Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Ou
 
 - Menus: every entry of the menu bar works (since 2026-12-22; `cargo xtask status` counts them
   and a test in `menus.rs` checks that none is left without an action)
-- Tracks area: Functions (Convert to New Sampler Track), every tool except Pointer, Fade and
-  Pencil (Pencil is done since 0.3.0), waveform zoom buttons
-- Mixer: Select Audio Channel Strips, Create New Output Channel Strip, Show Signal Flow
-- Inspector: Channel, Freeze Mode, Q-Reference, Flex Mode, MIDI In Port and Channel, and the
-  rows under More (Dynamics, Gate Time, Clip Length, Score, Q-Velocity, Q-Length, Q-Flam,
-  Q-Range, Q-Strength)
-- Library: Delete, Save
+- Mixer: Create New Output Channel Strip (the engine's output is stereo only)
+- Inspector: Channel (needs several tracks on one channel strip), Freeze Mode (no Freeze
+  feature), Q-Reference (no group quantize), Q-Velocity and Q-Length (need groove templates in
+  region Quantize), MIDI Out Channel on instrument tracks, and the Delay, No Transpose, No
+  Reset, Staff Style and Articulation Set rows of the Track Inspector
+- Mixer send menu: Independent Pan, Post Pan. Control bar: Tuner
+
+Built 2026-12-22: the Tracks area's tools, waveform zoom buttons and Functions entries; Select
+Audio Channel Strips, Show Signal Flow and Copy Fader to Send; the Region Inspector's Loop and
+MIDI rows; MIDI In Port and Channel and Flex Mode; Library Save and Delete.
 
 ---
 

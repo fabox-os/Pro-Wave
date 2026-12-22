@@ -20,9 +20,12 @@ mod audio_editor_pitch;
 mod audio_editor_wave;
 mod audio_prefs;
 mod audio_rec;
+mod audio_takes;
 mod automation;
+mod automation_bezier;
 mod automation_lanes;
 mod automation_menu;
+mod automation_select;
 mod bench;
 mod bounce;
 mod bounce_tracks;
@@ -78,7 +81,6 @@ mod groove;
 mod groove_follow;
 mod group_editor;
 mod groups;
-mod helm;
 mod hornet_ui;
 mod hosted_plugins;
 mod hydrogen_archive;
@@ -89,12 +91,16 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
+mod keys;
 mod lantern;
 mod library;
+mod live;
 mod logicx;
 mod logicx_import;
 mod lookalike;
 mod lookout_ui;
+mod loops;
+mod low_latency;
 mod marker_track;
 mod mastering_assistant;
 mod menu_features;
@@ -105,6 +111,8 @@ mod midi_fx_ui;
 mod midi_in;
 mod midi_out;
 mod midi_setups;
+#[cfg(test)]
+mod mix_dod_tests;
 mod mix_group;
 mod mixer;
 mod mixer_window;
@@ -112,6 +120,9 @@ mod model;
 mod mooring;
 mod movie;
 mod movie_decode;
+mod movie_ffmpeg;
+mod movie_jobs;
+mod movie_track;
 mod movie_view;
 mod mpe_input;
 mod mtc_in;
@@ -121,8 +132,10 @@ mod native_popup;
 mod new_track_dialog;
 mod note_edit;
 mod page_setup;
+mod pan_puck;
 mod patches;
 mod pattern;
+mod pdc;
 mod pdf;
 mod performers;
 #[cfg(test)]
@@ -146,11 +159,15 @@ mod project_assets;
 mod project_io;
 mod project_settings;
 mod prompts;
+mod punch;
+mod quick_access;
 mod recent_files;
 mod recorder;
+mod recording_delay;
 mod redraw;
 mod region_automation;
 mod region_edit;
+mod region_midi;
 mod rename_project;
 mod render_queue;
 mod rex_import;
@@ -172,6 +189,7 @@ mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
+mod signal_flow;
 mod signature_track;
 mod skimmer_ui;
 mod smart_controls;
@@ -211,14 +229,19 @@ mod theme;
 mod tidegauge_ui;
 mod tidemark;
 mod tinge;
+mod to_sampler;
 mod tooltips;
 mod track_dialogs;
 mod track_icons;
+mod track_inputs;
 mod tracks_area;
+mod tracks_content;
+mod tracks_tools;
 mod transform;
 mod transform_presets;
 mod transform_ui;
 mod transport;
+mod trim;
 mod ui_scale;
 #[cfg(test)]
 mod ui_test;
@@ -266,8 +289,8 @@ pub struct UiState {
     pub capture_cmd: bool,
     pub show_quick_help: bool,
 
-    /// Help > Logic-style Key Commands…: the key list window (Helm).
-    pub show_key_commands: bool,
+    /// Help > Logic-style Key Commands…: the Key Commands window.
+    pub key_commands: keys::WindowState,
 
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
@@ -283,6 +306,8 @@ pub struct UiState {
     pub browser: file_browser::BrowserView,
     /// Files to add to the project, from the browsers.
     pub open_paths: Vec<std::path::PathBuf>,
+    /// A loop double-clicked in the Loop Browser, to be added at the playhead.
+    pub loop_pick: Option<std::path::PathBuf>,
     /// Help > Check for Updates… was chosen.
     pub update_check: bool,
     /// Help > Check for Updates Automatically.
@@ -313,6 +338,11 @@ pub struct UiState {
     pub audio_info: Option<engine_sync::AudioInfo>,
     /// The output device and buffer size the user chose (remembered in `audio.txt`).
     pub audio_prefs: audio_prefs::AudioPrefs,
+    /// Low Latency Mode, as the control bar and Project Settings set it.
+    pub low_latency: low_latency::LowLatency,
+    pub recording_delay: recording_delay::RecordingDelay,
+    /// The controller of Mix > Automation Quick Access.
+    pub(crate) quick_access: quick_access::QuickAccess,
     /// A new output choice from Project Settings > Audio, carried out by `App` after the window.
     pub audio_request: Option<audio_prefs::AudioPrefs>,
     /// The output devices and the buffer sizes the chosen device takes, read when the Audio
@@ -373,6 +403,7 @@ pub struct UiState {
     pub smart: smart_controls::SmartState,
     /// The movie's decoder, pictures and window.
     pub movie: movie_view::MovieState,
+    pub live: live::control::State,
     /// True while the pointer is over the Piano Roll (it owns Delete/Cmd+R then).
     pub piano_focus: bool,
     /// Live notes from the Piano Roll, forwarded to the engine every frame.
@@ -479,7 +510,7 @@ impl UiState {
             capture_cmd: false,
             show_quick_help: false,
 
-            show_key_commands: false,
+            key_commands: keys::WindowState::default(),
 
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
@@ -490,6 +521,7 @@ impl UiState {
             show_notes: false,
             browser: file_browser::BrowserView::default(),
             open_paths: Vec::new(),
+            loop_pick: None,
             update_check: false,
             update_auto: true,
             bottom: Bottom::Mixer,
@@ -502,12 +534,13 @@ impl UiState {
             },
             group_watch: groups::GroupWatch::default(),
             inspector: inspector::InspectorView::default(),
-            library: library::LibraryView::default(),
+            library: Default::default(),
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
             editors: editor_pane::Windows::default(),
             smart: smart_controls::SmartState::default(),
             movie: movie_view::MovieState::default(),
+            live: Default::default(),
             show_midi_fx: false,
             settings_tab: None,
             track_dialog: None,
@@ -515,6 +548,9 @@ impl UiState {
             stack_dialog: Default::default(),
             audio_info: None,
             audio_prefs: audio_prefs::AudioPrefs::default(),
+            low_latency: low_latency::LowLatency::default(),
+            recording_delay: recording_delay::RecordingDelay::default(),
+            quick_access: quick_access::QuickAccess::default(),
             audio_request: None,
             audio_devices: Vec::new(),
             audio_buffer_range: None,
@@ -619,6 +655,8 @@ impl UiState {
         self.editors = editor_pane::Windows::default();
         self.smart = smart_controls::SmartState::default();
         self.movie = movie_view::MovieState::default();
+        self.live.reset();
+        self.library.forget_project();
         self.file_menu.close_all();
     }
 }
@@ -713,6 +751,7 @@ impl App {
         self.midi_out = start_midi_out(&mut sync);
         // Dropping the old engine stops its stream.
         let _ = self.sync.replace(sync);
+        self.ui.live.engine_changed();
         // The monitoring feed of an open input went to the old engine: the input is opened again.
         self.ui.audio_rec.forget_input();
         self.ui.audio_info = self.sync.as_mut().map(|s| s.audio_info());
@@ -776,6 +815,10 @@ impl App {
             // about unsaved changes. Open Recent takes the path from `recent_pick`.
             self.ui.recent_pick = Some(path.to_path_buf());
             self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
+            return;
+        }
+        if file_browser::open_other(&mut self.project, &mut self.ui, path, ctx) {
+            self.history.record(&self.project);
             return;
         }
         if midi_file::is_midi_path(path) {
@@ -972,6 +1015,7 @@ impl App {
         self.bounce = Some(running);
         self.region_bounce = placed;
         if realtime {
+            low_latency::apply(&mut self.project, self.ui.low_latency, true);
             if let Some(sync) = self.sync.as_mut() {
                 sync.sync(&mut self.project);
             }
@@ -1312,8 +1356,10 @@ impl App {
     /// bar send no input events), never in the middle of a drag.
     fn track_history(&mut self, ctx: &egui::Context) {
         self.frames_since_record += 1;
+        let by_key = keys::ran(ctx);
         let (gesture_ended, dragging) = ctx.input(|i| {
-            let ended = i.pointer.any_released()
+            let ended = by_key
+                || i.pointer.any_released()
                 || i.events.iter().any(|e| {
                     matches!(
                         e,
@@ -1381,7 +1427,12 @@ impl App {
         // The keyboard input does not take the port the time code comes from.
         if let Some(midi) = self.midi.as_mut() {
             midi.avoid(self.project.mtc_in.as_deref());
-            midi.prefer(self.project.midi_in_port.as_deref());
+            // The selected track's own port, else the project's.
+            let track = self.project.tracks.get(self.project.selected_track);
+            let port = track
+                .and_then(|t| t.midi_in_port.as_deref())
+                .or(self.project.midi_in_port.as_deref());
+            midi.prefer(port);
         }
         let mut events = Vec::new();
         input.poll(&mut events);
@@ -1397,8 +1448,29 @@ impl App {
     /// them into the new region.
     fn play_and_record_midi(&mut self, ctx: &egui::Context) {
         let mut input = Vec::new();
+        let mut controllers = Vec::new();
         if let Some(midi) = self.midi.as_mut() {
+            // The Track Inspector's MIDI In Port and Channel of the track that plays.
+            let ti = self
+                .ui
+                .rec
+                .target()
+                .map_or(self.project.selected_track, |(t, _)| t);
+            let track = self.project.tracks.get(ti);
+            midi.listen_to(track.map_or(0, |t| t.params.midi_in_channel));
             midi.poll(&mut input);
+            midi.poll_controllers(&mut controllers);
+            let wanted = track.and_then(|t| t.midi_in_port.as_deref());
+            if wanted.is_some() && midi.port_name() != wanted {
+                input.clear();
+            }
+        }
+        let now = std::time::Instant::now();
+        self.ui
+            .quick_access
+            .update(&mut self.project, &controllers, now);
+        if self.ui.quick_access.holding() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         // The computer keyboard, when Musical Typing is on, makes the same live notes.
         self.ui.typing.read_keys(ctx);
@@ -1497,10 +1569,23 @@ impl App {
 
     /// Audio inputs: opens the input while a track wants it and records the armed tracks.
     fn record_audio(&mut self, ctx: &egui::Context) {
+        // What is played back is late by the output's delay and by delay compensation, so what
+        // is played along with it is recorded that much later.
+        let pdc_us = self.sync.as_ref().map_or(0, |sync| {
+            let rate = sync.engine.sample_rate().max(1);
+            let samples = pdc::total_latency(&self.project, rate as f32);
+            (samples as u64 * 1_000_000 / u64::from(rate)).min(1_000_000) as u32
+        });
         let latency_us = self
             .sync
             .as_mut()
-            .map_or(0, |sync| sync.engine.state().output_latency_us);
+            .map_or(0, |sync| sync.engine.state().output_latency_us)
+            .saturating_add(pdc_us);
+        let rate = self
+            .sync
+            .as_ref()
+            .map_or(48_000, |s| s.engine.sample_rate());
+        let latency_us = self.ui.recording_delay.compensation_us(latency_us, rate);
         let s = &mut self.ui;
         match s
             .audio_rec
@@ -1544,9 +1629,8 @@ impl App {
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(ctx) {
-            self.ui.file_cmd = Some(cmd);
-        }
+        let typing = ctx.egui_wants_keyboard_input();
+        keys::dispatch(ctx, &mut self.project, &mut self.ui, typing);
         if let Some(sync) = self.sync.as_mut() {
             sync.sync(&mut self.project);
         }
@@ -1627,18 +1711,12 @@ impl eframe::App for App {
             self.chooser_ui(ui, &ctx);
             return;
         }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.project.playing = !self.project.playing;
-        }
+        keys::capture(&ctx, &mut self.ui);
+        // Read before the panels: Return leaves a text field in the frame it is pressed.
+        let typing = ctx.egui_wants_keyboard_input();
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(&ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(&ctx) {
-            self.ui.file_cmd = Some(cmd);
-        }
-        menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
-        helm::handle(&ctx, &mut self.project, &mut self.ui);
-        helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1662,6 +1740,8 @@ impl eframe::App for App {
         self.follow_clock(&ctx);
         // Pattern and Drummer regions follow their length and the bars under them.
         self.project.refresh_generated();
+        let bouncing = self.bounce.is_some();
+        low_latency::apply(&mut self.project, self.ui.low_latency, bouncing);
         if let Some(sync) = self.sync.as_mut() {
             sync.sync(&mut self.project);
             automation::tick(&mut self.project);
@@ -1792,11 +1872,30 @@ impl eframe::App for App {
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
         menu_features::show_all(&ctx, p, s);
+        keys::show(&ctx, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);
         for path in std::mem::take(&mut self.ui.open_paths) {
             self.import(&path, &ctx);
+        }
+        if let Some(path) = self.ui.loop_pick.take() {
+            let bar = self
+                .project
+                .beats_to_bar(self.project.position_beats)
+                .floor() as f32
+                + 1.0;
+            let target = loops::Target { track: None, bar };
+            loops::add(&self.project, &mut self.ui, &path, target);
+        }
+        live::drive(
+            &mut self.project,
+            &mut self.ui,
+            self.sync.as_mut().map(|s| &mut s.engine),
+        );
+        let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
+        if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
+            self.history.record(&self.project);
         }
         self.record_audio(&ctx);
         self.run_bounce(&ctx);
@@ -1856,6 +1955,7 @@ impl eframe::App for App {
         } else {
             self.ui.audition.clear();
         }
+        keys::dispatch(&ctx, &mut self.project, &mut self.ui, typing);
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, &ctx);
         }
@@ -2520,6 +2620,9 @@ fn main() -> eframe::Result {
                 project,
                 ui: UiState {
                     audio_prefs: prefs,
+                    low_latency: low_latency::LowLatency::load(),
+                    recording_delay: recording_delay::RecordingDelay::load(),
+                    quick_access: quick_access::QuickAccess::load(),
                     ..UiState::new()
                 },
                 sync,
@@ -2697,6 +2800,7 @@ fn main() -> eframe::Result {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.ui_scale = ui_scale::load();
                 app.ui.toolbar = customize_toolbar::load();
+                keys::load_saved();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).

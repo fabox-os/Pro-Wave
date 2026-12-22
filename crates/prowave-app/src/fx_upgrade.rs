@@ -52,13 +52,15 @@ fn moved(param: u8, norm: f64) -> Option<(u8, f64)> {
 }
 
 /// Moves the points of one lane; false when the lane names no old parameter.
-fn lane(param: &mut u8, points: &mut [[f64; 3]]) {
+fn lane(param: &mut u8, points: &mut [prowave_project::PointDoc]) {
     let old = *param;
     if let Some((new, _)) = moved(old, 0.0) {
         *param = new;
         for point in points {
-            if let Some((_, value)) = moved(old, point[1]) {
-                point[1] = value;
+            if let Some(value) = point.get_mut(1) {
+                if let Some((_, to)) = moved(old, *value) {
+                    *value = to;
+                }
             }
         }
     }

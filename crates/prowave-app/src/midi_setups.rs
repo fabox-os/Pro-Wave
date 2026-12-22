@@ -65,9 +65,16 @@ pub fn note_setups(
             continue;
         }
         let first = std::iter::once((p.region_start_beats(r), f64::INFINITY));
+        // Region Inspector > Clip Length cuts the region's own notes, not its repeats.
+        let end = if r.params.midi.clip_length {
+            p.region_end_beats(r)
+        } else {
+            f64::INFINITY
+        };
         for (origin, play) in first.chain(p.loop_repeats(r)) {
+            let until = if play.is_finite() { origin + play } else { end };
             for (event, note) in crate::engine_sync::region_notes_with_source(t, r, origin, track) {
-                if event.start_beat < origin + play - 1e-9 {
+                if event.start_beat < until - 1e-9 {
                     events.push(event);
                     sources.push(note);
                 }

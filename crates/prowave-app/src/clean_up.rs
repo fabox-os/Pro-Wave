@@ -59,7 +59,11 @@ impl InUse {
     }
 
     fn add_regions<'a>(&mut self, regions: impl IntoIterator<Item = &'a Region>) {
-        for audio in regions.into_iter().filter_map(|r| r.audio.as_ref()) {
+        let audio = regions.into_iter().flat_map(|r| {
+            let takes = r.folder.iter().flat_map(|f| &f.takes);
+            r.audio.iter().chain(takes.filter_map(|t| t.audio.as_ref()))
+        });
+        for audio in audio {
             self.add(&audio.file.path);
             self.add(crate::flex_edit::recording_path(audio));
         }
@@ -90,6 +94,8 @@ impl InUse {
             .filter_map(|s| s.stored.as_ref());
         for project in std::iter::once(p).chain(others.map(|o| &**o)) {
             used.add_regions(project.tracks.iter().flat_map(|t| &t.regions));
+            let cells = project.tracks.iter().flat_map(|t| t.live.iter().flatten());
+            used.add_regions(cells.map(|c| &c.region));
         }
         used.add_regions(clipboard);
         used

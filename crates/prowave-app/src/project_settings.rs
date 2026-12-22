@@ -76,6 +76,7 @@ const MAX_NAME_CHARS: usize = 128;
 /// Draws the window when a tab is chosen. A change bumps nothing itself: the settings are read
 /// by the engine sync on the next frame.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+    crate::recording_delay::window(ctx, p, s);
     let Some(mut tab) = s.settings_tab else {
         s.audio_tab_open = false;
         return;
@@ -231,6 +232,30 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 }
                 ui.end_row();
             }
+
+            row_label(ui, tr("Low Latency Mode"));
+            ui.horizontal(|ui| {
+                let before = s.low_latency;
+                ui.checkbox(&mut s.low_latency.on, tr("On"));
+                ui.label(tr("Limit"));
+                ui.add(
+                    egui::DragValue::new(&mut s.low_latency.limit_ms)
+                        .range(0.0..=crate::low_latency::MAX_LIMIT_MS)
+                        .speed(0.1)
+                        .suffix(" ms"),
+                )
+                .on_hover_text(tr(
+                    "While the mode is on, plug-ins that would make a record-enabled, monitored or selected instrument track later than this are bypassed.",
+                ));
+                if s.low_latency != before {
+                    s.low_latency.save();
+                }
+            });
+            ui.end_row();
+
+            row_label(ui, tr("Recording Delay"));
+            crate::recording_delay::row(ui, s);
+            ui.end_row();
 
             row_label(ui, tr("Resulting Latency"));
             match info.as_ref().and_then(|i| i.latency_ms()) {

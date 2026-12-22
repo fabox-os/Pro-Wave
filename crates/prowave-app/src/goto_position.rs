@@ -21,7 +21,7 @@ pub struct GotoDialog {
     opened_at: u64,
 }
 
-/// The entries run here. The key command is in `helm.rs`.
+/// The entries run here. The key command is in `keys/defaults.rs`.
 const LABELS: &[&str] = &["Go to Position…"];
 
 pub(crate) const FEATURE: Feature = Feature {

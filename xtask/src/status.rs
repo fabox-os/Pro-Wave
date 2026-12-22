@@ -66,7 +66,7 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
 /// Project Settings tabs, and the `LABELS` list of a module (`menu_features.rs`).
 fn handled_in(source: &str) -> String {
     [
-        between(source, "pub fn from_menu", "pub fn pressed"),
+        between(source, "pub fn from_menu", "\n}"),
         between(
             source,
             "pub fn from_menu(label: &str) -> Option<Self>",
@@ -440,17 +440,21 @@ pub fn run(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// [`handled_in`] every source file of the app.
+/// [`handled_in`] every source file of the app, in its folders too.
 fn handled_sources(root: &Path) -> Result<String, String> {
-    let dir = root.join("crates/prowave-app/src");
+    let mut folders = vec![root.join("crates/prowave-app/src")];
     let mut handled = String::new();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for entry in entries {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.extension().is_some_and(|x| x == "rs") {
-            let source =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            handled.push_str(&handled_in(&source));
+    while let Some(dir) = folders.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                handled.push_str(&handled_in(&source));
+            }
         }
     }
     Ok(handled)
@@ -493,7 +497,8 @@ pub(crate) fn enabled(label: &str) -> bool {
 "#;
     const FILES: &str = r#"
 pub fn from_menu(label: &str) { "New…" => Some(New), }
-pub fn pressed()
+impl Ends {
+}
 "#;
 
     #[test]

@@ -57,10 +57,12 @@ impl TakeFolder {
             left.push(Take {
                 notes: ln,
                 controls: lc,
+                audio: None,
             });
             right.push(Take {
                 notes: rn,
                 controls: rc,
+                audio: None,
             });
         }
         let (mut left_comp, mut right_comp) = (Vec::new(), Vec::new());
@@ -126,6 +128,7 @@ impl TakeFolder {
                         ..*c
                     }))
                     .collect(),
+                audio: None,
             })
             .collect();
         let mut comp = left.comp.clone();
@@ -248,6 +251,7 @@ mod tests {
         let take = |starts: &[f32]| Take {
             notes: starts.iter().map(|&s| note(s)).collect(),
             controls: Vec::new(),
+            audio: None,
         };
         TakeFolder::new(vec![take(&[0.0, 2.0, 5.0]), take(&[1.0, 3.0, 6.0])], 8.0)
     }

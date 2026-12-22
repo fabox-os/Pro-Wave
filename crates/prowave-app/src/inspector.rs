@@ -19,7 +19,7 @@ use prowave_engine::FadeCurve;
 
 const PANEL_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const HEADER_BG: Color32 = Color32::from_rgb(0x42, 0x42, 0x42);
-const ROW_H: f32 = 20.0;
+pub(crate) const ROW_H: f32 = 20.0;
 const HEADER_H: f32 = 24.0;
 /// The inspector's width: Logic's, which is two channel strips of the Mixer's width side by
 /// side (the selected track's and its output's).
@@ -414,7 +414,7 @@ fn section_header(
     resp.clicked()
 }
 
-fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
+pub(crate) fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
     let col = if enabled {
         Color32::from_gray(0xb0)
     } else {
@@ -430,7 +430,14 @@ fn label(g: &Painter, panel_left: f32, y: f32, text: &str, enabled: bool) {
 }
 
 /// Small checkbox. Returns true when toggled.
-fn checkbox(ui: &Ui, g: &Painter, at: Pos2, key: &str, value: bool, enabled: bool) -> bool {
+pub(crate) fn checkbox(
+    ui: &Ui,
+    g: &Painter,
+    at: Pos2,
+    key: &str,
+    value: bool,
+    enabled: bool,
+) -> bool {
     let r = Rect::from_min_size(at + vec2(0.0, (ROW_H - 12.0) / 2.0), vec2(12.0, 12.0));
     let clicked = enabled
         && ui
@@ -465,7 +472,7 @@ fn checkbox(ui: &Ui, g: &Painter, at: Pos2, key: &str, value: bool, enabled: boo
 }
 
 /// Compact popup ("Off ⇕"). Disabled ones are drawn dim and never open.
-fn popup(
+pub(crate) fn popup(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -516,7 +523,7 @@ fn popup(
 
 /// Logic-style value field: drag up/down to change, double-click to reset.
 #[allow(clippy::too_many_arguments)]
-fn drag_value(
+pub(crate) fn drag_value(
     ui: &Ui,
     g: &Painter,
     r: Rect,
@@ -625,8 +632,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             params.mute = !params.mute;
         }
         y += ROW_H;
-        label(&g, left, y, tr("Loop:"), false);
-        checkbox(ui, &g, pos2(vx, y), "region_loop", false, false);
+        // Loop: the region repeats up to the next one on its track, or the end of the song.
+        let looped = sel.is_some_and(|(t, r)| p.tracks[t].regions[r].params.loop_beats > 0.0);
+        label(&g, left, y, tr("Loop:"), has);
+        if checkbox(ui, &g, pos2(vx, y), "region_loop", looped, has) {
+            params.loop_beats = if looped {
+                0.0
+            } else {
+                sel.map_or(0.0, |(t, r)| crate::eddy::room(p, t, r))
+            };
+        }
         y += ROW_H;
         label(&g, left, y, tr("Quantize:"), midi);
         let q_text = QUANTIZE
@@ -651,8 +666,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             });
         }
         y += ROW_H;
-        label(&g, left, y, tr("Q-Swing:"), false);
-        y += ROW_H;
+        let columns = crate::region_midi::Columns { left, vx, vw };
+        let swung = midi && params.quantize.is_some();
+        crate::region_midi::swing_row(ui, &g, &columns, &mut y, &mut params.midi, swung);
         label(&g, left, y, tr("Transpose:"), midi);
         let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
         if let Some(v) = drag_value(
@@ -780,7 +796,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         }
         y += ROW_H;
 
-        // "More" disclosure with the rest of Logic's region parameters (not implemented yet).
+        // "More" disclosure with the rest of Logic's region parameters.
         let more = Rect::from_min_size(pos2(left, y), vec2(w, ROW_H));
         if ui.interact(more, id("more"), Sense::click()).clicked() {
             s.inspector.more_open = !s.inspector.more_open;
@@ -809,20 +825,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         );
         y += ROW_H;
         if s.inspector.more_open {
-            for t in [
-                tr("Dynamics:"),
-                tr("Gate Time:"),
-                tr("Clip Length:"),
-                tr("Score:"),
-                tr("Q-Velocity:"),
-                tr("Q-Length:"),
-                tr("Q-Flam:"),
-                tr("Q-Range:"),
-                tr("Q-Strength:"),
-            ] {
-                label(&g, left, y, t, false);
-                y += ROW_H;
-            }
+            crate::region_midi::more_rows(ui, &g, &columns, &mut y, &mut params.midi, midi);
         }
         if let Some((t, r)) = sel {
             if p.tracks[t].regions[r].params != params {
@@ -887,16 +890,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             label(&g, left, y, tr("Q-Reference:"), false);
             checkbox(ui, &g, pos2(vx, y), "qref", true, false);
             y += ROW_H;
-            label(&g, left, y, tr("Flex Mode:"), false);
-            popup(
-                ui,
-                &g,
-                Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                "flex",
-                tr("Off"),
-                false,
-            );
-            y += ROW_H;
+            let columns = crate::region_midi::Columns { left, vx, vw };
+            crate::track_inputs::flex_row(ui, &g, &columns, &mut y, p, ti);
         } else {
             let external = p.tracks[ti].kind == TrackKind::ExternalMidi;
             if external {
@@ -1202,9 +1197,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                     }
                 }
             }
+            let columns = crate::region_midi::Columns { left, vx, vw };
+            crate::track_inputs::midi_rows(ui, &g, &columns, &mut y, p, ti);
             for (t, v) in [
-                (tr("MIDI In Port:"), tr("All")),
-                (tr("MIDI In Channel:"), tr("All")),
                 (tr("MIDI Out Channel:"), tr("All")),
                 (tr("Freeze Mode:"), tr("Pre Fader")),
             ]

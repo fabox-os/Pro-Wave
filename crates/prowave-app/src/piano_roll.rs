@@ -19,8 +19,7 @@ use crate::widgets::{
 use crate::UiState;
 use crate::{piano_handles, piano_lane, piano_ops};
 use egui::{
-    pos2, vec2, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui,
+    pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 
 const TAB_H: f32 = 26.0;
@@ -434,17 +433,15 @@ fn toolbar(
         if ui
             .add_enabled(
                 has_sel,
-                egui::Button::new(tr("Delete")).shortcut_text(tr("Del")),
+                egui::Button::new(tr("Delete"))
+                    .shortcut_text(crate::keys::hint(ui.ctx(), "piano.delete")),
             )
             .clicked()
         {
             act.delete = true;
             ui.close();
         }
-        let sc = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND,
-            Key::A,
-        ));
+        let sc = crate::keys::hint(ui.ctx(), "piano.select_all");
         if ui
             .add(egui::Button::new(tr("Select All")).shortcut_text(sc))
             .clicked()
@@ -454,7 +451,10 @@ fn toolbar(
         }
         ui.separator();
         if ui
-            .add(egui::Button::new(tr("Quantize")).shortcut_text("Q"))
+            .add(
+                egui::Button::new(tr("Quantize"))
+                    .shortcut_text(crate::keys::hint(ui.ctx(), "piano.quantize")),
+            )
             .clicked()
         {
             act.quantize = true;
@@ -1262,37 +1262,27 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
     let notes = &mut p.tracks[ti].regions[ri].notes;
 
-    // ---- Keyboard (only while the pointer is over the editor)
+    // ---- Keyboard (only while the pointer is over the editor; the keys are in Key Commands)
     if hovered && !ui.ctx().egui_wants_keyboard_input() {
-        let (del, all, q, up, down, left, right, big) = ui.input(|i| {
-            (
-                i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
-                i.modifiers.command && i.key_pressed(Key::A),
-                !i.modifiers.command && i.key_pressed(Key::Q),
-                i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::ArrowLeft),
-                i.key_pressed(Key::ArrowRight),
-                i.modifiers.shift,
-            )
-        });
-        if ui.input(|i| i.key_pressed(Key::P) && !i.modifiers.command) {
+        let take = |id| crate::keys::take(ui, id);
+        act.delete |= take("piano.delete");
+        act.select_all |= take("piano.select_all");
+        act.quantize |= take("piano.quantize");
+        if take("piano.pencil") {
             v.tool = Tool::Pencil;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if take("piano.pointer") {
             v.tool = Tool::Pointer;
         }
-        if ui.input(|i| i.key_pressed(Key::B) && i.modifiers.is_none()) {
+        if take("piano.brush") {
             v.tool = Tool::Brush;
         }
-        if ui.input(|i| i.key_pressed(Key::V) && i.modifiers.is_none()) {
+        if take("piano.velocity") {
             v.tool = Tool::Velocity;
         }
-        act.delete |= del;
-        act.select_all |= all;
-        act.quantize |= q;
-        let dp = (up as i32 - down as i32) * if big { 12 } else { 1 };
-        let dt = (right as i32 - left as i32) as f32 * step;
+        let dp = i32::from(take("piano.up")) - i32::from(take("piano.down"))
+            + 12 * (i32::from(take("piano.octave_up")) - i32::from(take("piano.octave_down")));
+        let dt = (i32::from(take("piano.right")) - i32::from(take("piano.left"))) as f32 * step;
         if (dp != 0 || dt != 0.0) && !v.selected.is_empty() {
             for &i in &v.selected {
                 notes[i].pitch = (notes[i].pitch as i32 + dp).clamp(0, 127) as u8;

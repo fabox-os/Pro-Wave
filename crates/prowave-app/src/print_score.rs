@@ -25,7 +25,8 @@ fn notes(p: &Project, t: usize) -> Vec<Note> {
         return Vec::new();
     };
     let mut all = Vec::new();
-    for r in track.regions.iter().filter(|r| !r.params.mute) {
+    let shown = |r: &&crate::model::Region| !r.params.mute && r.params.midi.score;
+    for r in track.regions.iter().filter(shown) {
         let start = p.region_start_beats(r);
         let len = (p.region_end_beats(r) - start) as f32;
         all.extend(r.notes.iter().filter(|n| n.start < len).map(|n| Note {

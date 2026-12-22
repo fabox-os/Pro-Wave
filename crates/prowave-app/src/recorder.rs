@@ -177,6 +177,7 @@ fn end_pass(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, len: f64) {
     rec.takes.push(Take {
         notes: std::mem::take(&mut region.notes),
         controls: std::mem::take(&mut region.controls),
+        audio: None,
     });
     region.controls.push(Control {
         start: 0.0,
@@ -442,6 +443,9 @@ fn note_channel(controls: &mut Vec<Control>, start: f32, val: u8) {
 
 fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[LiveNote]) {
     let raw = p.position_beats;
+    // Autopunch: outside the punch range only the ends of held notes are taken.
+    let punch = crate::punch::range(p);
+    let punched_in = punch.is_none_or(|(a, b)| (a..b).contains(&raw));
     // The cycle jumped back: the pass is over and the next one is a new take.
     if let Some(len) = rec.cycle_len {
         if raw + 0.25 < rec.last_pos {
@@ -456,8 +460,18 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
     if let Some(len) = rec.cycle_len {
         now = now.min(len);
     }
+    // Punched out: held notes end at the punch.
+    if let Some((_, b)) = punch.filter(|&(_, b)| raw >= b) {
+        for i in rec.open.values() {
+            close(&mut region.notes[*i], (b - rec.start_beat).max(0.0));
+        }
+        rec.open.clear();
+    }
     for ev in input {
         let member = if rec.mpe { rec.chan } else { 0 };
+        if !punched_in && !matches!(ev, LiveNote::Off { .. } | LiveNote::Channel { .. }) {
+            continue;
+        }
         match *ev {
             LiveNote::On { pitch, vel } => {
                 if channels {
@@ -564,6 +578,7 @@ fn finish(rec: &mut Recorder, p: &mut Project) -> Outcome {
         takes.push(Take {
             notes: std::mem::take(&mut region.notes),
             controls: std::mem::take(&mut region.controls),
+            audio: None,
         });
         takes.retain(|t| !t.notes.is_empty());
         region.len_bars = bars_between_len;
@@ -636,6 +651,7 @@ fn finish_onto(rec: &mut Recorder, p: &mut Project, t: usize, r: usize) -> Outco
     takes.push(Take {
         notes: recorded.notes,
         controls: recorded.controls,
+        audio: None,
     });
     for take in &mut takes {
         take.notes.retain(|n| n.start < len);
@@ -653,6 +669,7 @@ fn finish_onto(rec: &mut Recorder, p: &mut Project, t: usize, r: usize) -> Outco
         let first = Take {
             notes: region.notes.clone(),
             controls: region.controls.clone(),
+            audio: None,
         };
         TakeFolder::new(vec![first], len)
     });
@@ -685,6 +702,34 @@ mod tests {
 
     fn off(pitch: u8) -> LiveNote {
         LiveNote::Off { pitch }
+    }
+
+    #[test]
+    fn autopunch_takes_only_the_notes_between_the_punch_points() {
+        let mut p = project();
+        (p.autopunch, p.punch_start, p.punch_end) = (true, 2.0, 4.0);
+        let mut rec = Recorder::default();
+        p.recording = true;
+        p.playing = true;
+        p.position_beats = 0.0;
+        update(&mut rec, &mut p, &[]);
+        for (beat, input) in [
+            (1.0, vec![on(60), off(60)]),
+            (2.5, vec![on(62)]),
+            (3.0, vec![off(62)]),
+            (3.5, vec![on(64)]),
+            (4.5, vec![on(65)]),
+        ] {
+            p.position_beats = beat;
+            update(&mut rec, &mut p, &input);
+        }
+        p.playing = false;
+        let Outcome::Finished(Some((t, r))) = update(&mut rec, &mut p, &[]) else {
+            panic!("a region");
+        };
+        let notes = &p.tracks[t].regions[r].notes;
+        let heard: Vec<(u8, f32, f32)> = notes.iter().map(|n| (n.pitch, n.start, n.len)).collect();
+        assert_eq!(heard, vec![(62, 2.5, 0.5), (64, 3.5, 0.5)], "{heard:?}");
     }
 
     #[test]

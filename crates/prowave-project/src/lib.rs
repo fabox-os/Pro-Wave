@@ -13,6 +13,10 @@
 use serde::{Deserialize, Serialize};
 mod instruments;
 pub use instruments::*;
+mod live;
+pub use live::{LiveCellDoc, LiveDoc};
+mod patch;
+pub use patch::*;
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -76,6 +80,9 @@ fn is_zero(v: &u8) -> bool {
 pub struct TakeDoc {
     pub notes: Vec<NoteDoc>,
     pub controls: Vec<ControlDoc>,
+    /// The media file of an audio take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<String>,
 }
 
 /// A stretch of a take folder that plays one take.
@@ -143,6 +150,10 @@ pub struct RegionDoc {
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
     pub loop_beats: f32,
 
+    /// The Region Inspector's MIDI parameters, when any is changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_params: Option<RegionMidiDoc>,
+
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
@@ -156,8 +167,43 @@ pub struct RegionDoc {
     pub automation: Vec<RegionLaneDoc>,
 }
 
+/// Q-Swing (percent), Q-Strength (percent), Q-Range and Q-Flam (ticks of 1/960 quarter),
+/// Dynamics (percent; 0: Fixed), Gate Time (percent; 0: Fixed, 65535: Legato), Clip Length
+/// and Score.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct RegionMidiDoc {
+    pub q_swing: u8,
+    pub q_strength: u8,
+    pub q_range: i16,
+    pub q_flam: i16,
+    pub dynamics: u16,
+    pub gate: u16,
+    pub clip_length: bool,
+    pub score: bool,
+}
+
+impl Default for RegionMidiDoc {
+    fn default() -> Self {
+        Self {
+            q_swing: 50,
+            q_strength: 100,
+            q_range: 0,
+            q_flam: 0,
+            dynamics: 100,
+            gate: 100,
+            clip_length: false,
+            score: true,
+        }
+    }
+}
+
 /// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
 /// `param` name the effect's setting) or "send" (then `slot` is the send).
+/// One automation point: `[beat, value, curve]`, followed by the two Bezier handles
+/// `x1, y1, x2, y2` when the stretch has them.
+pub type PointDoc = Vec<f64>;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct RegionLaneDoc {
@@ -165,7 +211,7 @@ pub struct RegionLaneDoc {
     pub slot: u8,
     pub param: u8,
     /// Points as [beat from the region's start, value, curve].
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// The words and the voice of a region of an Aria track (the sound is made again from them
@@ -402,9 +448,12 @@ pub struct TrackDoc {
     /// Automation: "Off", "Read", "Touch", "Latch" or "Write", and the points (beat, value)
     /// of the fader (dB) and pan lanes.
     pub auto_mode: String,
+    /// The Trim switch of Touch and Latch.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_trim: bool,
     /// Points as [beat, value, curve].
-    pub auto_volume: Vec<[f64; 3]>,
-    pub auto_pan: Vec<[f64; 3]>,
+    pub auto_volume: Vec<PointDoc>,
+    pub auto_pan: Vec<PointDoc>,
     /// The lanes of the effect parameters; a point's value is a position 0..=1 along the
     /// parameter's range.
     pub auto_fx: Vec<AutoFxDoc>,
@@ -426,7 +475,18 @@ pub struct TrackDoc {
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
+    /// The port live notes must come from (none: any).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_in_port: Option<String>,
+    /// The channel live notes must come on (0: all).
+    pub midi_in_channel: u8,
+    /// The track's Flex mode, by its name (none: chosen by each region).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flex_mode: Option<String>,
     pub midi_channel: u8,
+    /// Stereo Pan's width, -1 to 1; absent for the Balance knob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stereo_width: Option<f32>,
     /// External MIDI: the program and bank sent when the track is routed (absent: none).
     pub midi_program: Option<u8>,
     pub midi_bank: Option<u16>,
@@ -472,6 +532,9 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The loops of the track's row in Live Loops.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<LiveCellDoc>,
     /// The Smart Controls mapping the user made; none is the automatic one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smart: Option<SmartDoc>,
@@ -584,7 +647,7 @@ pub struct InstrumentDoc {
 pub struct AutoFxDoc {
     pub slot: u8,
     pub param: u8,
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// The automation lane of one send level.
@@ -593,7 +656,7 @@ pub struct AutoFxDoc {
 pub struct AutoSendDoc {
     /// The send slot, 0 to `MAX_SENDS - 1`.
     pub slot: u8,
-    pub points: Vec<[f64; 3]>,
+    pub points: Vec<PointDoc>,
 }
 
 /// A mix group: tracks whose faders, pans, Mute and Solo move together as the flags say.
@@ -676,6 +739,7 @@ impl Default for TrackDoc {
             fx: Vec::new(),
             sends: Vec::new(),
             auto_mode: "Read".into(),
+            auto_trim: false,
             auto_volume: Vec::new(),
             auto_pan: Vec::new(),
             auto_fx: Vec::new(),
@@ -687,7 +751,11 @@ impl Default for TrackDoc {
             summing_stack: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
+            midi_in_channel: 0,
+            flex_mode: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             soundfont: None,
@@ -710,6 +778,7 @@ impl Default for TrackDoc {
             groove: false,
             follow_groove: false,
             regions: Vec::new(),
+            live: Vec::new(),
             smart: None,
         }
     }
@@ -752,6 +821,10 @@ pub struct ProjectDoc {
     pub cycle: bool,
     pub cycle_start: f64,
     pub cycle_end: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub autopunch: bool,
+    pub punch_start: f64,
+    pub punch_end: f64,
     pub metronome: bool,
     pub count_in: bool,
     /// The Note Pad's text.
@@ -806,6 +879,9 @@ pub struct ProjectDoc {
     pub master_smart: Option<SmartDoc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movie: Option<MovieDoc>,
+    /// Live Loops settings; absent for the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveDoc>,
     /// Groove templates made from regions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groove_templates: Vec<GrooveDoc>,
@@ -877,6 +953,9 @@ impl Default for ProjectDoc {
             cycle: false,
             cycle_start: 0.0,
             cycle_end: 16.0,
+            autopunch: false,
+            punch_start: 0.0,
+            punch_end: 0.0,
             metronome: false,
             count_in: true,
             notes: String::new(),
@@ -906,6 +985,7 @@ impl Default for ProjectDoc {
             header_hidden: Vec::new(),
             master_smart: None,
             movie: None,
+            live: None,
             groove_templates: Vec::new(),
         }
     }

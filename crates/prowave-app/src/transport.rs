@@ -67,6 +67,7 @@ impl LcdColors {
 
 const REC_RED: Color32 = Color32::from_rgb(0xe6, 0x34, 0x2c);
 const CYCLE_YELLOW: Color32 = Color32::from_rgb(0xe8, 0xa6, 0x2a);
+const LOW_LATENCY_ON: Color32 = Color32::from_rgb(0xd8, 0x80, 0x20);
 const PURPLE: Color32 = Color32::from_rgb(0x9b, 0x3f, 0xd6);
 
 fn stroke(c: Color32) -> Stroke {
@@ -1007,7 +1008,16 @@ pub fn control_bar(
     }
 
     let rx = |dx: f32| pos2(lcd_rect.right() + dx, cy);
-    let _low_latency = tbutton(ui, &g, rx(24.0), "lowlat", icon_low_latency, None, ICON);
+    let low_bg = s.low_latency.on.then_some(LOW_LATENCY_ON);
+    let low_fg = if s.low_latency.on {
+        Color32::WHITE
+    } else {
+        ICON
+    };
+    if tbutton(ui, &g, rx(24.0), "lowlat", icon_low_latency, low_bg, low_fg) {
+        s.low_latency.on = !s.low_latency.on;
+        s.low_latency.save();
+    }
     let _tuner = tbutton(ui, &g, rx(54.0), "tuner", icon_tuner, None, ICON_DIM);
     // Count-in "1234": purple when on.
     let ci = Rect::from_center_size(rx(110.0), vec2(28.0, 24.0));

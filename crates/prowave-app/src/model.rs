@@ -58,6 +58,8 @@ pub struct Note {
 pub struct Take {
     pub notes: Vec<Note>,
     pub controls: Vec<Control>,
+    /// The take of an audio recording (see `audio_takes.rs`).
+    pub audio: Option<AudioRegion>,
 }
 
 /// A stretch of a take folder (beats from the region start) that plays this take.
@@ -235,6 +237,9 @@ pub struct RegionParams {
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
     /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
     pub loop_beats: f32,
+
+    /// MIDI regions: the Region Inspector's playback parameters (see `region_midi.rs`).
+    pub midi: crate::region_midi::MidiParams,
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the
@@ -445,6 +450,10 @@ pub struct Automation {
     /// The beat and value last written in this pass, so the next write replaces what lies
     /// between. Not saved.
     pub last: Option<(f64, f32)>,
+    /// Trim: in Touch and Latch a held control moves its lane instead of replacing it.
+    pub trim: bool,
+    /// The Trim pass in progress. Not saved.
+    pub trim_pass: Option<crate::trim::TrimPass>,
 }
 
 /// Points closer than this (in beats) are written as one unless the value moves.
@@ -617,6 +626,7 @@ impl Automation {
     /// Ends the pass: the next write starts a new one.
     pub fn end_pass(&mut self) {
         self.last = None;
+        self.trim_pass = None;
     }
 
     /// Removes every point of every lane.
@@ -706,6 +716,10 @@ pub struct TrackParams {
     pub groove: bool,
     /// Plays with the Groove Track's timing.
     pub follow_groove: bool,
+    /// The MIDI channel (1..=16) live notes must come on to play this track (0: all).
+    pub midi_in_channel: u8,
+    /// The Flex mode new Flex edits on this track start with (none: chosen by the region).
+    pub flex_mode: Option<prowave_engine::FlexMode>,
 }
 
 impl Default for TrackParams {
@@ -717,6 +731,8 @@ impl Default for TrackParams {
             vel_limit: (1, 127),
             groove: false,
             follow_groove: false,
+            midi_in_channel: 0,
+            flex_mode: None,
         }
     }
 }
@@ -734,6 +750,24 @@ pub struct AudioRegion {
     /// How many frames of the file the region plays from `start_frame`; `None` plays to the
     /// end of the file (the case of every region that was not split).
     pub len_frames: Option<u64>,
+}
+
+/// Two regions are the same when they play the same part of the same file.
+impl PartialEq for AudioRegion {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.file.path, self.start_frame, self.len_frames)
+            == (&other.file.path, other.start_frame, other.len_frames)
+    }
+}
+
+impl std::fmt::Debug for AudioRegion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioRegion")
+            .field("path", &self.file.path)
+            .field("start_frame", &self.start_frame)
+            .field("len_frames", &self.len_frames)
+            .finish()
+    }
 }
 
 impl AudioRegion {
@@ -812,6 +846,8 @@ pub struct Track {
     /// No Instrument was chosen in the Instrument slot: the track's synth patch is silent.
     pub no_instrument: bool,
     pub regions: Vec<Region>,
+    /// The loops of the track's row in Live Loops, by scene.
+    pub live: crate::live::Cells,
     pub params: TrackParams,
     /// Sends to buses, in slot order (up to [`MAX_SENDS`]; an emptied slot is removed).
     pub sends: Vec<SendSlot>,
@@ -832,7 +868,12 @@ pub struct Track {
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
+    /// The MIDI port live notes must come from to play this track (none: any).
+    pub midi_in_port: Option<String>,
     pub midi_channel: u8,
+    /// The pan knob is in Stereo Pan mode with this width (-1..=1, negative: swapped); `None`
+    /// is the Balance knob.
+    pub stereo_width: Option<f32>,
     /// External MIDI tracks: the program (sound) and bank sent when the track is routed; `None`
     /// leaves the device as it is.
     pub midi_program: Option<u8>,
@@ -975,6 +1016,7 @@ impl Track {
             instrument,
             no_instrument: false,
             regions: vec![],
+            live: Vec::new(),
             params: TrackParams::default(),
             sends: Vec::new(),
             auto: Automation::default(),
@@ -985,6 +1027,7 @@ impl Track {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -995,6 +1038,7 @@ impl Track {
             hosted_instrument: 0,
             icon: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1096,6 +1140,8 @@ pub struct Project {
     pub alternatives: crate::alternatives::Alternatives,
     /// File > Page Setup….
     pub page: crate::page_setup::PageSetup,
+    /// The settings of the Live Loops grid.
+    pub live: crate::live::Settings,
     /// Tempo at the start of the song (the first point of the Tempo track).
     pub tempo: f32,
     /// Whether the start tempo ramps to the first of `tempo_changes` (a tempo curve).
@@ -1160,8 +1206,14 @@ pub struct Project {
     /// Cycle (left/right) locators, in beats.
     pub cycle_start: f64,
     pub cycle_end: f64,
+    /// Autopunch: recording keeps only what is between the punch beats.
+    pub autopunch: bool,
+    pub punch_start: f64,
+    pub punch_end: f64,
     pub position_beats: f64, // 0-based
     pub selected_track: usize,
+    /// Low Latency Mode: a setting of the program, not saved with the project.
+    pub low_latency: crate::low_latency::LowLatency,
     pub master_vol: f32,
     /// The effects on the Stereo Out strip, in order (they process the whole mix).
     pub master_inserts: Vec<Insert>,
@@ -1227,6 +1279,7 @@ impl Project {
             instrument: None,
             no_instrument: false,
             regions: vec![],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1237,6 +1290,7 @@ impl Project {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -1249,6 +1303,7 @@ impl Project {
             summing_stack: false,
             smart: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1303,6 +1358,7 @@ impl Project {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            live: Vec::new(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1313,6 +1369,7 @@ impl Project {
             folded: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
             soundfont: None,
             sampler: None,
             epiano: None,
@@ -1325,6 +1382,7 @@ impl Project {
             summing_stack: false,
             smart: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
@@ -1400,6 +1458,7 @@ impl Project {
             name: "Untitled".into(),
             alternatives: Default::default(),
             page: Default::default(),
+            live: Default::default(),
             tempo: 120.0,
             sig: (4, 4),
             key: "Cmaj",
@@ -1413,8 +1472,12 @@ impl Project {
             notes: String::new(),
             cycle_start: 8.0,
             cycle_end: 88.0,
+            autopunch: false,
+            punch_start: 0.0,
+            punch_end: 0.0,
             position_beats: 16.0,
             selected_track: 0,
+            low_latency: Default::default(),
             master_vol: 0.8,
             master_inserts: Vec::new(),
             groups: Vec::new(),

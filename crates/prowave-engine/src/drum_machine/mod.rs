@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+mod align;
 mod pad;
 mod strip;
 mod synth;
@@ -89,6 +90,7 @@ pub struct DrumMachine {
     pads: [PadSettings; PADS],
     samples: [Option<Arc<SampleData>>; PADS],
     strips: [Strip; PADS],
+    align: align::Align,
     voices: [Voice; VOICES],
     /// Each pad's voices of this frame, summed.
     frame: [[f32; 2]; PADS],
@@ -115,6 +117,7 @@ impl DrumMachine {
             pads,
             samples,
             strips: std::array::from_fn(|_| Strip::default()),
+            align: align::Align::default(),
             voices: [Voice::IDLE; VOICES],
             frame: [[0.0; 2]; PADS],
             sends: Sends::new(),
@@ -133,6 +136,13 @@ impl DrumMachine {
         if let Some(s) = self.strips.get_mut(index) {
             s.chain = chain;
         }
+        self.align.make_room(&self.strips, self.sr);
+    }
+
+    /// The delay the pads' look-ahead puts on the machine, in samples: every pad comes out this
+    /// late.
+    pub fn latency_samples(&self) -> usize {
+        self.align.latency()
     }
 
     /// New settings for effect `slot` of pad `index`'s inserts while it plays (no allocation).
@@ -151,6 +161,7 @@ impl DrumMachine {
         {
             fx.set(params, bypass);
         }
+        self.align.measure(&self.strips);
     }
 
     /// New settings for pad `index` (put into range); allocation free, so a pad can be tuned
@@ -315,6 +326,7 @@ impl DrumMachine {
             strip.tail -= 1;
             let s = &self.pads[i];
             let (a, b) = strip.process(s, self.frame[i][0], self.frame[i][1]);
+            let (a, b) = self.align.delay(i, a, b);
             if s.mute || (solo && !s.solo) || !(a.is_finite() && b.is_finite()) {
                 continue;
             }
@@ -322,6 +334,7 @@ impl DrumMachine {
             r += b;
             self.sends.add(s, a, b);
         }
+        self.align.advance();
         (
             if l.is_finite() {
                 l.clamp(-4.0, 4.0)

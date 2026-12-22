@@ -3,6 +3,8 @@
 //!
 //! Plain data, made on the UI thread and handed to the audio thread by [`crate::Command`]s.
 
+use crate::curve::{curve_shape, Handles};
+
 /// Sends in one channel strip.
 pub const MAX_SENDS: usize = 8;
 /// Buses a send can feed (Logic's Bus 1..256); an Aux track listens to one of them.
@@ -103,12 +105,14 @@ pub enum AutoTarget {
 
 /// One point of an automation lane. `curve` bends the stretch from this point to the next:
 /// 0 is a straight line, above 0 it stays near this point's value and then moves (slow
-/// start), below 0 it moves first and then settles (fast start); -1..=1.
+/// start), below 0 it moves first and then settles (fast start); -1..=1. `handles`, when set,
+/// shape the stretch instead: two Bezier handles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AutoPoint {
     pub beat: f64,
     pub value: f32,
     pub curve: f32,
+    pub handles: Option<Handles>,
 }
 
 impl AutoPoint {
@@ -118,24 +122,16 @@ impl AutoPoint {
             beat,
             value,
             curve: 0.0,
+            handles: None,
         }
     }
-}
 
-/// How far along a bent stretch the value is when a straight one would be at `t` (0..=1).
-pub fn curve_shape(t: f32, curve: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let c = if curve.is_finite() {
-        curve.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    if c > 0.0 {
-        t.powf(1.0 + 4.0 * c)
-    } else if c < 0.0 {
-        1.0 - (1.0 - t).powf(1.0 - 4.0 * c)
-    } else {
-        t
+    /// The share of the way to the next point's value at share `t` of the time to it.
+    pub fn shape(&self, t: f32) -> f32 {
+        match self.handles {
+            Some(h) => h.shape(t),
+            None => curve_shape(t, self.curve),
+        }
     }
 }
 
@@ -148,8 +144,9 @@ pub struct AutoLane {
     /// The strip plays the lane (Read, or Touch and Latch while the fader is let go); else its
     /// own fader or knob rules.
     pub follow: bool,
-    /// Added to a Volume lane's value, in dB (the level of the strip's VCA).
-    pub offset_db: f32,
+    /// Added to the lane's value: dB for Volume (the level of the strip's VCA, or a Trim
+    /// pass), the knob's own units for the others (a Trim pass).
+    pub offset: f32,
     pub points: Vec<AutoPoint>,
 }
 
@@ -176,11 +173,12 @@ impl AutoLane {
             } else {
                 0.0
             };
+            p.handles = p.handles.map(Handles::sanitized);
         }
         self.points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         self.points.truncate(MAX_AUTO_POINTS);
-        if !self.offset_db.is_finite() {
-            self.offset_db = 0.0;
+        if !self.offset.is_finite() {
+            self.offset = 0.0;
         }
         self
     }
@@ -203,7 +201,7 @@ pub fn lane_value(pts: &[AutoPoint], beat: f64) -> Option<f32> {
     if span <= 0.0 {
         return Some(b.value);
     }
-    let t = curve_shape(((beat - a.beat) / span) as f32, a.curve);
+    let t = a.shape(((beat - a.beat) / span) as f32);
     Some(a.value + (b.value - a.value) * t)
 }
 
@@ -239,7 +237,7 @@ mod tests {
             track: 0,
             target: AutoTarget::Volume,
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: points.iter().map(|p| AutoPoint::new(p.0, p.1)).collect(),
         }
     }

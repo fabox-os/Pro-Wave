@@ -85,7 +85,7 @@ pub struct InputInfo {
     pub id: String,
     /// The name to show.
     pub name: String,
-    /// Channels in its default format.
+    /// The most channels it can be opened with.
     pub channels: u16,
     /// Whether it is the system's default input.
     pub is_default: bool,
@@ -611,7 +611,8 @@ pub fn input_devices() -> Vec<InputInfo> {
         let mut list: Vec<InputInfo> = devices
             .filter_map(|d| {
                 let id = d.id().ok()?.to_string();
-                let channels = d.default_input_config().ok()?.channels();
+                let limit = MAX_INPUT_CHANNELS as u16;
+                let channels = crate::capture_config::most_channels(&d, limit)?;
                 Some(InputInfo {
                     is_default: default_id.as_deref() == Some(id.as_str()),
                     id,
@@ -629,7 +630,7 @@ pub fn input_devices() -> Vec<InputInfo> {
 }
 
 /// `id`'s device, else the default input, with the audio system it belongs to.
-fn find_device(id: Option<&str>) -> Option<cpal::Device> {
+pub(crate) fn find_device(id: Option<&str>) -> Option<cpal::Device> {
     let hosts = hosts();
     if let Some(wanted) = id {
         for host in &hosts {
@@ -652,8 +653,14 @@ impl Capture {
     /// Opens the input `device` (an [`InputInfo::id`]; `None` or an unknown id is the default
     /// input) and starts listening.
     pub fn open(device: Option<&str>) -> Result<Self, CaptureError> {
+        Self::open_for(device, 0)
+    }
+
+    /// [`Capture::open`] for a track input that needs `needs` channels: a device whose default
+    /// format has fewer is opened in one that has them, when it offers one.
+    pub fn open_for(device: Option<&str>, needs: u16) -> Result<Self, CaptureError> {
         let device = find_device(device).ok_or(CaptureError::NoInputDevice)?;
-        let supported = device.default_input_config().map_err(backend)?;
+        let supported = crate::capture_config::input_config(&device, needs).map_err(backend)?;
         let format = supported.sample_format();
         let mut config: StreamConfig = supported.into();
         config.buffer_size = BufferSize::Default;

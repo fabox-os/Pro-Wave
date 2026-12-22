@@ -67,7 +67,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             .frame(egui::Frame::new())
             .show(ui, |ui| contents(ui, p, s, meters));
         // Key commands work in this window too.
-        crate::helm::handle(ui.ctx(), p, s);
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        crate::keys::dispatch(ui.ctx(), p, s, typing);
         ui.input(|i| i.viewport().close_requested())
     });
     if closed {

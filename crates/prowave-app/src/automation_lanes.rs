@@ -3,6 +3,7 @@
 //! double-click or a right-click removes it. Track lanes belong to the track; region lanes to
 //! the region under the pointer, with beats counted from its start.
 use crate::automation::{frac_of, lane_label, value_of};
+use crate::automation_select::{self, LaneTool};
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Project, Track, TrackKind};
@@ -38,6 +39,9 @@ pub enum LaneKind {
 #[derive(Default)]
 pub struct LaneView {
     pub shown: Option<LaneKind>,
+    /// The tool in hand, as far as the lanes are concerned.
+    pub tool: LaneTool,
+    selection: automation_select::State,
     drag: Option<Held>,
 }
 
@@ -309,7 +313,21 @@ pub(crate) fn show(
         match kind {
             LaneKind::Track => {
                 let points = p.tracks[ti].auto.lane(target).to_vec();
-                if let Some(new) = edit(&resp, ui, &base, &points, &mut view.drag, ti, None) {
+                let new = if view.tool == LaneTool::Pointer {
+                    edit(&resp, ui, &base, &points, &mut view.drag, ti, None)
+                } else {
+                    automation_select::edit(
+                        &mut view.selection,
+                        view.tool,
+                        ui,
+                        &resp,
+                        (ti, None),
+                        target,
+                        &points,
+                        &|at| base.read(at),
+                    )
+                };
+                if let Some(new) = new {
                     let auto = &mut p.tracks[ti].auto;
                     *auto.lane_mut(target) = new;
                     auto.prune();
@@ -340,9 +358,21 @@ pub(crate) fn show(
                         origin: start,
                         ..base
                     };
-                    if let Some(mut new) =
+                    let new = if view.tool == LaneTool::Pointer {
                         edit(&resp, ui, &scale, &points, &mut view.drag, ti, Some(ri))
-                    {
+                    } else {
+                        automation_select::edit(
+                            &mut view.selection,
+                            view.tool,
+                            ui,
+                            &resp,
+                            (ti, Some(ri)),
+                            target,
+                            &points,
+                            &|at| scale.read(at),
+                        )
+                    };
+                    if let Some(mut new) = new {
                         for point in &mut new {
                             point.beat = point.beat.min(len);
                         }
@@ -365,6 +395,15 @@ pub(crate) fn show(
                     scale.draw(&g, r.auto.lane(target), idle, span, REGION_CURVE);
                 }
             }
+        }
+        if view.tool == LaneTool::Select {
+            let t = &p.tracks[ti];
+            let origin = |region: Option<usize>| {
+                region
+                    .and_then(|r| t.regions.get(r))
+                    .map_or(0.0, |r| p.region_start_beats(r))
+            };
+            automation_select::draw(&view.selection, &g, ti, shown, &origin, x_of);
         }
         let chooser = Rect::from_min_size(shown.left_top() + vec2(3.0, 1.0), vec2(160.0, 16.0))
             .intersect(shown);
@@ -416,7 +455,7 @@ mod tests {
     fn view(kind: LaneKind) -> LaneView {
         LaneView {
             shown: Some(kind),
-            drag: None,
+            ..LaneView::default()
         }
     }
 

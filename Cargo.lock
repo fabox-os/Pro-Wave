@@ -3568,6 +3568,7 @@ dependencies = [
  "prowave-project",
  "prowave-rex",
  "prowave-sfz",
+ "prowave-stretch",
  "prowave-vamp",
  "rfd",
  "rhai",
@@ -3630,6 +3631,7 @@ dependencies = [
  "prowave-drumkit",
  "prowave-fx",
  "prowave-instruments",
+ "prowave-live",
  "prowave-stretch",
  "rtrb",
  "rustysynth",
@@ -3690,6 +3692,10 @@ version = "0.1.0"
 dependencies = [
  "libloading 0.8.9",
 ]
+
+[[package]]
+name = "prowave-live"
+version = "0.1.0"
 
 [[package]]
 name = "prowave-logicx-import"

@@ -63,6 +63,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::audio_editor::FEATURE,
     &crate::mixer_window::FEATURE,
     &crate::movie::FEATURE,
+    &crate::live::FEATURE,
     &crate::aria_window::FEATURE,
     &crate::close_window::FEATURE,
     &crate::templates::FEATURE,
@@ -79,6 +80,8 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::print_project::FEATURE,
     &crate::synth_window::FEATURE,
     &crate::mpe_input::FEATURE,
+    &crate::quick_access::FEATURE,
+    &crate::punch::FEATURE,
 ];
 
 /// The module that runs `label`.

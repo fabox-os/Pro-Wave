@@ -91,7 +91,16 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "MIDI…",
         ],
     ),
-    ("Movie", &["Open Movie…", "Remove Movie"]),
+    (
+        "Movie",
+        &[
+            "Open Movie…",
+            "Remove Movie",
+            "Import Audio from Movie",
+            "Export Audio to Movie…",
+            "Detect Cuts",
+        ],
+    ),
     (
         "Import",
         &[
@@ -202,6 +211,7 @@ const TRACK: &[&str] = &[
     "Show Marker Track",
     "Show Signature Track",
     "Show Arrangement Track",
+    "Show Movie Track",
     "-",
     "Assign Track Color…",
     "Assign Track Icon…",
@@ -237,6 +247,7 @@ const RECORD: &[&str] = &[
     "-",
     "Capture Recording",
     "MPE Input",
+    "Autopunch",
     "-",
     "New Take",
     "Delete Take",
@@ -250,6 +261,7 @@ const MIX: &[&str] = &[
     "Create Automation",
     "Convert Automation",
     "Delete Automation",
+    "Automation Quick Access…",
     "-",
     "Group",
     "Edit Groups…",
@@ -295,6 +307,7 @@ const VIEW: &[&str] = &[
     "Show Project Notes",
     "Show Movie",
     "Show Media Browser",
+    "Show Live Loops",
     "-",
     "Color Regions by Track Color",
     "Show Toolbar",
@@ -465,14 +478,12 @@ pub fn bar_fill(light: bool) -> Color32 {
     look(light).bar
 }
 
+/// The key in use for a menu entry (Key Commands).
 pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
-    shortcut(label)
-        .or_else(|| crate::helm::shortcut_of(label))
-        .or_else(|| menu_features::of(label).and_then(|f| (f.shortcut)(label)))
+    crate::keys::shortcut_of(label)
 }
 
-/// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
-/// has the others).
+/// Logic's default key commands for some entries; `keys/defaults.rs` has the others.
 pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
@@ -829,7 +840,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show List Editors" => s.show_lists = !s.show_lists,
         "Show Quick Help" | "Quick Help" => s.show_quick_help = !s.show_quick_help,
 
-        "Logic-style Key Commands…" => crate::helm::toggle(s),
+        "Logic-style Key Commands…" => s.key_commands.open = !s.key_commands.open,
 
         "Allow Control by Other Programs" => {
             s.control_on = !s.control_on;
@@ -1278,58 +1289,6 @@ fn menu_style(light: bool) -> impl Fn(&mut egui::Style) + Send + Sync + 'static 
     }
 }
 
-/// Key commands of the View entries above (Y, I, X), unless a text field has focus.
-pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
-    // The Chartroom opens (and closes) even while a text field has the keyboard.
-    if let Some(k) = shortcut("Chartroom") {
-        if ctx.input_mut(|i| i.consume_shortcut(&k)) {
-            apply("Chartroom", p, s);
-        }
-    }
-    if ctx.egui_wants_keyboard_input() {
-        return;
-    }
-    for label in ["Show Library", "Show Inspector", "Show Mixer"] {
-        // With Musical Typing open the letter keys are notes (Y, I and X included).
-        if s.typing.open {
-            break;
-        }
-        if let Some(k) = shortcut(label) {
-            if ctx.input_mut(|i| i.consume_shortcut(&k)) {
-                apply(label, p, s);
-            }
-        }
-    }
-    // Redo first: matching Cmd+Z ignores an extra Shift. Ctrl+Y is Redo on Windows and Linux.
-    let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-    let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
-    if ctx.input_mut(|i| i.consume_shortcut(&redo))
-        || (!cfg!(target_os = "macos") && ctx.input_mut(|i| i.consume_shortcut(&redo_y)))
-    {
-        s.undo_cmd = Some(UndoCmd::Redo);
-    } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
-        s.undo_cmd = Some(UndoCmd::Undo);
-    }
-    // Cmd/Ctrl + = also comes as Plus on keyboards where = needs no Shift.
-    let bigger = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
-    if ctx.input_mut(|i| i.consume_shortcut(&bigger)) {
-        apply("Bigger Interface", p, s);
-    }
-    for label in [
-        "Bigger Interface",
-        "Smaller Interface",
-        "Actual Interface Size",
-        "Show Musical Typing",
-    ] {
-        if let Some(k) = shortcut(label) {
-            if ctx.input_mut(|i| i.consume_shortcut(&k)) {
-                apply(label, p, s);
-            }
-        }
-    }
-}
-
 /// The menu bar. Returns where its contents end, so the rest of the row can be used (on Linux
 /// it holds the window buttons and moves the window, see `window_chrome`).
 pub fn menu_bar(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState) -> f32 {
@@ -1466,9 +1425,10 @@ mod tests {
                         s.shelf.open,
                         s.ripple.open,
                         s.show_colors,
-                        s.show_key_commands,
+                        s.key_commands.open,
                         s.control_on,
                         s.capstone.open,
+                        s.quick_access.open,
                         (
                             s.tidegauge.open,
                             s.chartroom.open,
@@ -1489,8 +1449,7 @@ mod tests {
                 (
                     i18n::chosen(),
                     i18n::current(),
-                    s.movie.pick,
-                    s.movie.window,
+                    (s.movie.pick, s.movie.window, s.movie.track_shown),
                     s.editors.score,
                     s.editors.steps,
                     s.editors.audio,
@@ -1498,6 +1457,7 @@ mod tests {
                     s.step_lanes.open,
                     s.mixer_window.open,
                     s.aria.open,
+                    s.live.open,
                 ),
             )
         )

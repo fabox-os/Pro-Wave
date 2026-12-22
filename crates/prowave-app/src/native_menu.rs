@@ -50,14 +50,19 @@ pub fn kind(label: &str) -> Kind {
     if crate::menus::is_checkable(label) {
         return Kind::Check;
     }
-    let accel = FileCmd::from_menu(label)
-        .and_then(FileCmd::shortcut)
-        .filter(|s| s.modifiers.command && !s.modifiers.alt)
+    Kind::Plain(accel(label))
+}
+
+/// The accelerator the system menu shows and runs: the file commands' key in Key Commands, if
+/// it has Cmd.
+fn accel(label: &str) -> Option<Accel> {
+    FileCmd::from_menu(label)
+        .and_then(|_| crate::menus::shortcut_of(label))
+        .filter(|s| s.modifiers.command && !s.modifiers.alt && !s.modifiers.ctrl)
         .map(|s| Accel {
             key: s.logical_key,
             shift: s.modifiers.shift,
-        });
-    Kind::Plain(accel)
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -80,7 +85,7 @@ impl NativeMenu {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{kind, Accel, Kind, SystemItem};
+    use super::{accel, kind, Accel, Kind, SystemItem};
     use crate::i18n::{self, tr, Lang};
     use crate::model::Project;
     use crate::{menus, UiState};
@@ -102,8 +107,8 @@ mod mac {
         events: mpsc::Receiver<String>,
         /// Check-mark entries: (label, item, checked, enabled) as last shown.
         checks: Vec<(&'static str, CheckMenuItem, bool, bool)>,
-        /// Other entries: (label, item, enabled) as last shown.
-        plains: Vec<(&'static str, MenuItem, bool)>,
+        /// Other entries: (label, item, enabled, accelerator) as last shown.
+        plains: Vec<(&'static str, MenuItem, bool, Option<Accel>)>,
         recent_menu: Submenu,
         recent_shown: Vec<PathBuf>,
         /// Every item with its English label, relabelled when the language changes.
@@ -131,19 +136,57 @@ mod mac {
         }
     }
 
+    fn code(key: egui::Key) -> Option<Code> {
+        use egui::Key as K;
+        const KEYS: [(K, Code); 36] = [
+            (K::A, Code::KeyA),
+            (K::B, Code::KeyB),
+            (K::C, Code::KeyC),
+            (K::D, Code::KeyD),
+            (K::E, Code::KeyE),
+            (K::F, Code::KeyF),
+            (K::G, Code::KeyG),
+            (K::H, Code::KeyH),
+            (K::I, Code::KeyI),
+            (K::J, Code::KeyJ),
+            (K::K, Code::KeyK),
+            (K::L, Code::KeyL),
+            (K::M, Code::KeyM),
+            (K::N, Code::KeyN),
+            (K::O, Code::KeyO),
+            (K::P, Code::KeyP),
+            (K::Q, Code::KeyQ),
+            (K::R, Code::KeyR),
+            (K::S, Code::KeyS),
+            (K::T, Code::KeyT),
+            (K::U, Code::KeyU),
+            (K::V, Code::KeyV),
+            (K::W, Code::KeyW),
+            (K::X, Code::KeyX),
+            (K::Y, Code::KeyY),
+            (K::Z, Code::KeyZ),
+            (K::Num0, Code::Digit0),
+            (K::Num1, Code::Digit1),
+            (K::Num2, Code::Digit2),
+            (K::Num3, Code::Digit3),
+            (K::Num4, Code::Digit4),
+            (K::Num5, Code::Digit5),
+            (K::Num6, Code::Digit6),
+            (K::Num7, Code::Digit7),
+            (K::Num8, Code::Digit8),
+            (K::Num9, Code::Digit9),
+        ];
+        KEYS.iter().find(|(k, _)| *k == key).map(|(_, c)| *c)
+    }
+
+    /// Keys this menu bar cannot show are left to the app.
     fn accelerator(a: Accel) -> Option<Accelerator> {
-        let code = match a.key {
-            egui::Key::N => Code::KeyN,
-            egui::Key::O => Code::KeyO,
-            egui::Key::S => Code::KeyS,
-            _ => return None,
-        };
         let mods = if a.shift {
             Modifiers::META | Modifiers::SHIFT
         } else {
             Modifiers::META
         };
-        Some(Accelerator::new(mods, code))
+        Some(Accelerator::new(mods, code(a.key)?))
     }
 
     /// The system menu item for a menu-list entry; check-mark and plain entries are kept in
@@ -151,7 +194,7 @@ mod mac {
     fn entry(
         label: &'static str,
         checks: &mut Vec<(&'static str, CheckMenuItem, bool, bool)>,
-        plains: &mut Vec<(&'static str, MenuItem, bool)>,
+        plains: &mut Vec<(&'static str, MenuItem, bool, Option<Accel>)>,
         labels: &mut Vec<(&'static str, Label)>,
     ) -> Option<Box<dyn IsMenuItem>> {
         // Brought up to date by the first `update`.
@@ -181,7 +224,7 @@ mod mac {
             }
             Kind::Plain(accel) => {
                 let m = MenuItem::with_id(label, tr(label), enabled, accel.and_then(accelerator));
-                plains.push((label, m.clone(), enabled));
+                plains.push((label, m.clone(), enabled, accel));
                 labels.push((label, Label::Item(m.clone())));
                 Box::new(m)
             }
@@ -352,11 +395,17 @@ mod mac {
                     *was_enabled = on;
                 }
             }
-            for (label, item, was_enabled) in &mut self.plains {
+            // While Key Commands waits for a key, the menu bar must not take it.
+            let learning = s.key_commands.is_learning();
+            for (label, item, was_enabled, shown) in &mut self.plains {
                 let on = menus::enabled(label, p, s);
                 if on != *was_enabled {
                     item.set_enabled(on);
                     *was_enabled = on;
+                }
+                let now = if learning { None } else { accel(label) };
+                if now != *shown && item.set_accelerator(now.and_then(accelerator)).is_ok() {
+                    *shown = now;
                 }
             }
             if self.lang != i18n::current() {

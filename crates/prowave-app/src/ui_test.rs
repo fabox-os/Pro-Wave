@@ -7,6 +7,8 @@ pub struct Harness {
     pub ctx: Context,
     time: f64,
     pub size: Vec2,
+    /// The keys held in the next frames.
+    pub modifiers: Modifiers,
 }
 
 impl Harness {
@@ -15,6 +17,7 @@ impl Harness {
             ctx: Context::default(),
             time: 0.0,
             size: Vec2::new(width, height),
+            modifiers: Modifiers::NONE,
         }
     }
 
@@ -28,6 +31,10 @@ impl Harness {
             events,
             ..RawInput::default()
         };
+        let mut input = input;
+        input
+            .events
+            .insert(0, Event::ModifiersChanged(self.modifiers));
         let mut out = self.ctx.run_ui(input, |u| ui(u));
         // Nothing paints these frames, so the texture changes are not needed.
         out.textures_delta.clear();

@@ -57,8 +57,8 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 222 | 0 | 222 | 100.00% |
-| Roadmap items | 45 | 18 | 77 | 58.44% |
+| Menu entries | 229 | 0 | 229 | 100.00% |
+| Roadmap items | 49 | 17 | 77 | 63.64% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.
@@ -120,7 +120,7 @@ cargo run -p prowave-engine --example beep           # 440 Hz test tone, reports
 ```
 
 Linux uses Ctrl where macOS uses Cmd: Space plays and stops, Ctrl+N/O/S new, open and save,
-Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer.
+Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer. **Help > Logic-style Key Commands…** (Alt+K) lists every command and lets you change its keys.
 
 ## Building
 

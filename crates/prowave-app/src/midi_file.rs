@@ -126,7 +126,19 @@ fn export_track(
             continue;
         }
         let origin = p.region_start_beats(r);
-        for (event, note) in crate::engine_sync::region_notes_with_source(t, r, origin, ti as u16) {
+        // Region Inspector > Clip Length: the notes end where the region does.
+        let end = if r.params.midi.clip_length {
+            p.region_end_beats(r)
+        } else {
+            f64::INFINITY
+        };
+        for (mut event, note) in
+            crate::engine_sync::region_notes_with_source(t, r, origin, ti as u16)
+        {
+            if event.start_beat >= end - 1e-9 {
+                continue;
+            }
+            event.end_beat = event.end_beat.min(end);
             if fx {
                 played.push(event);
             } else {
