@@ -155,11 +155,7 @@ impl Parser {
             0x80..=0xff => {
                 // Any other status byte ends an unfinished SysEx, which is dropped.
                 self.sysex = None;
-                self.status = if matches!(byte, 0xf4 | 0xf5) {
-                    0
-                } else {
-                    byte
-                };
+                self.status = if matches!(byte, 0xf4 | 0xf5) { 0 } else { byte };
                 self.have = 0;
                 if byte == 0xf6 {
                     self.status = 0;
@@ -306,8 +302,14 @@ mod tests {
 
     #[test]
     fn system_common_has_no_running_status_and_stray_data_is_ignored() {
-        assert_eq!(parse(&[5, 6, 0xf2, 1, 1, 7, 7]), [Message::SongPosition(129)]);
-        assert_eq!(parse(&[0xf6, 0xf1, 0x25]), [Message::TuneRequest, Message::TimeCode(0x25)]);
+        assert_eq!(
+            parse(&[5, 6, 0xf2, 1, 1, 7, 7]),
+            [Message::SongPosition(129)]
+        );
+        assert_eq!(
+            parse(&[0xf6, 0xf1, 0x25]),
+            [Message::TuneRequest, Message::TimeCode(0x25)]
+        );
     }
 
     #[test]

@@ -104,6 +104,7 @@ pub fn insert(p: &mut Project, t: usize, r: usize, bytes: &[u8]) -> bool {
         start: offset,
         num: SYSEX_BYTE,
         val: u16::from(b),
+        chan: 0,
     }));
     p.song_rev += 1;
     true

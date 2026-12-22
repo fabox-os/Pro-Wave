@@ -88,6 +88,8 @@ fn a_midi_region_plays_the_loaded_sampler_through_the_engine() {
         len: 1.0,
         pitch: 81,
         vel: 100,
+        art: 0,
+        chan: 0,
     };
     p.tracks[0].regions = vec![crate::model::Region {
         name: "Notes".into(),

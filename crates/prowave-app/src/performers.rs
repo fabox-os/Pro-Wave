@@ -41,7 +41,8 @@ fn performers(p: &Project) -> Vec<Performer> {
         let found = |role: Role| -> Option<Performer> {
             let mut regions = t.regions.iter().enumerate().filter(|(_, r)| match role {
                 Role::Drummer => is_drummer(r),
-                Role::Singer => r.aria.is_some(),
+                // Words from a MIDI file on another track are not sung.
+                Role::Singer => t.kind == TrackKind::Aria && r.aria.is_some(),
             });
             let (region, _) = regions.next()?;
             Some(Performer {
@@ -152,6 +153,8 @@ mod tests {
         p.add_generated_region(sing, false, 1.0).unwrap();
         p.tracks[sing].regions[0].generated = None;
         p.tracks[sing].regions[0].aria = Some(Default::default());
+        assert_eq!(performers(&p).len(), 1, "words alone make no singer");
+        p.tracks[sing].kind = TrackKind::Aria;
         let list = performers(&p);
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].role, list[0].count), (Role::Drummer, 2));

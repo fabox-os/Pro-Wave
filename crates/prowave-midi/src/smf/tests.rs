@@ -95,7 +95,10 @@ fn an_mpe_zone_keeps_its_channels_in_one_track() {
     // The configuration message is there, on the manager channel, with the rest.
     let rest: Vec<_> = t.controls.iter().filter(|c| c.chan != 0).copied().collect();
     assert_eq!(rest, file.tracks[0].controls);
-    assert!(t.controls.iter().any(|c| c.chan == 0 && c.num == 6 && c.val == 15));
+    assert!(t
+        .controls
+        .iter()
+        .any(|c| c.chan == 0 && c.num == 6 && c.val == 15));
 }
 
 #[test]
@@ -112,7 +115,10 @@ fn without_a_zone_channels_become_tracks() {
     };
     let got = parse(&write(&file)).expect("our own file");
     assert_eq!(
-        got.tracks.iter().map(|t| (t.channel, t.name.as_str())).collect::<Vec<_>>(),
+        got.tracks
+            .iter()
+            .map(|t| (t.channel, t.name.as_str()))
+            .collect::<Vec<_>>(),
         [(0, "Two 1"), (1, "Two 2")]
     );
     // Without `own_channels` everything goes out on the track's channel.

@@ -691,17 +691,20 @@ mod tests {
             start: 1.0,
             num: PITCH_BEND,
             val: 12345,
+            chan: 0,
         });
         controls.push(Control {
             start: 2.0,
             num: CHANNEL_PRESSURE,
             val: 90,
+            chan: 0,
         });
         for b in [0xf0u16, 0x41, 0xf7] {
             controls.push(Control {
                 start: 3.0,
                 num: SYSEX_BYTE,
                 val: b,
+                chan: 0,
             });
         }
         let mut s = UiState::new();

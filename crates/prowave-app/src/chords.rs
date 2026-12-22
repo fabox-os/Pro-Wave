@@ -372,6 +372,8 @@ pub(crate) fn write_region(p: &mut Project, ti: usize) -> Option<usize> {
                 len: c.len as f32,
                 pitch,
                 vel: 90,
+                art: 0,
+                chan: 0,
             })
         })
         .collect();

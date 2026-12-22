@@ -349,6 +349,8 @@ mod tests {
                     len,
                     pitch,
                     vel: 90,
+                    art: 0,
+                    chan: 0,
                 })
                 .collect(),
             controls: Vec::new(),

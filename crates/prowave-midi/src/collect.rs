@@ -187,7 +187,9 @@ impl Collector {
             t.controls.sort_by_key(|c| c.tick);
             t.lyrics.sort_by_key(|l| l.0);
             t.name = if many {
-                format!("{} {}", self.name, t.channel + 1).trim().to_string()
+                format!("{} {}", self.name, t.channel + 1)
+                    .trim()
+                    .to_string()
             } else {
                 self.name.clone()
             };

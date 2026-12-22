@@ -1763,3 +1763,5 @@ Move Right = दाएँ ले जाएँ
 Empty = खाली
 Add Pedal = पेडल जोड़ें
 Pedals: {} of {} = पेडल: {} / {}
+MIDI 2.0 Clip File = MIDI 2.0 क्लिप फ़ाइल
+MPE Input = MPE इनपुट

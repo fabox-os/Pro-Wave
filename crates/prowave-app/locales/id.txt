@@ -1763,3 +1763,5 @@ Move Right = Pindah ke Kanan
 Empty = Kosong
 Add Pedal = Tambah Pedal
 Pedals: {} of {} = Pedal: {} dari {}
+MIDI 2.0 Clip File = File klip MIDI 2.0
+MPE Input = Input MPE

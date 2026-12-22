@@ -421,27 +421,39 @@ pub(crate) fn region_notes(t: &Track, r: &Region, origin: f64, track: u16) -> Ve
     if t.kind == TrackKind::Aria {
         return Vec::new();
     }
+    region_notes_with_source(t, r, origin, track)
+        .map(|(event, _)| event)
+        .collect()
+}
+
+/// [`region_notes`], each event with the note of the region it comes from.
+pub(crate) fn region_notes_with_source<'a>(
+    t: &'a Track,
+    r: &'a Region,
+    origin: f64,
+    track: u16,
+) -> impl Iterator<Item = (NoteEvent, &'a crate::model::Note)> {
     let (rp, tp) = (r.params, t.params);
-    r.notes
-        .iter()
-        .filter_map(|n| {
-            let start = match rp.quantize {
-                Some(q) if q > 0.0 => (n.start / q).round() * q,
-                _ => n.start,
-            };
-            let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
-            let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
-            let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
-            let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);
-            (in_keys && in_vels && (0..=127).contains(&pitch)).then_some(NoteEvent {
+    r.notes.iter().filter_map(move |n| {
+        let start = match rp.quantize {
+            Some(q) if q > 0.0 => (n.start / q).round() * q,
+            _ => n.start,
+        };
+        let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
+        let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
+        let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
+        let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);
+        (in_keys && in_vels && (0..=127).contains(&pitch)).then_some((
+            NoteEvent {
                 start_beat: origin + start as f64,
                 end_beat: origin + (start + n.len) as f64,
                 pitch: pitch as u8,
                 vel: vel as u8,
                 track,
-            })
-        })
-        .collect()
+            },
+            n,
+        ))
+    })
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -519,16 +531,10 @@ fn song_controls(p: &Project) -> Vec<ControlEvent> {
                         value: 0,
                     });
                 }
-                out.extend(r.controls.iter().filter_map(|c| {
-                    let c = c.repaired()?;
-                    Some(ControlEvent {
-                        beat: origin + f64::from(c.start),
-                        track,
-                        number: c.num,
-                        value: c.val,
-                    })
-                }));
+                crate::midi_setups::region_controls(t, r, origin, track, &mut out);
             }
+            // Articulation IDs and MPE channels, ahead of the notes they are for.
+            crate::midi_setups::note_setups(p, ti, track, t, &mut out);
             // A Modulator on the track sends its controller along all the regions.
             out.extend(
                 crate::midi_fx::controls(&t.midi_fx, from, to)
@@ -1869,6 +1875,8 @@ mod tests {
             len: 0.5,
             pitch,
             vel,
+            art: 0,
+            chan: 0,
         }
     }
 
@@ -2079,7 +2087,12 @@ mod tests {
         let mut p = Project::demo();
         let t = p.add_track(TrackKind::Instrument);
         p.tracks[t].synth = Some(SynthUse::new(prowave_instruments::Kind::Strings));
-        let control = |start, num, val| Control { start, num, val };
+        let control = |start, num, val| Control {
+            start,
+            num,
+            val,
+            chan: 0,
+        };
         let region = |start_bar, controls| crate::model::Region {
             name: "r".into(),
             start_bar,
@@ -2129,16 +2142,19 @@ mod tests {
                         start: 1.0,
                         num: 64,
                         val: 127,
+                        chan: 0,
                     },
                     Control {
                         start: 2.0,
                         num: 64,
                         val: 0,
+                        chan: 0,
                     },
                     Control {
                         start: 0.5,
                         num: 1,
                         val: 200,
+                        chan: 0,
                     },
                 ],
                 folder: None,

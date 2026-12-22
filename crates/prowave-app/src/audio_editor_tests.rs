@@ -226,6 +226,8 @@ fn a_vocal_is_put_on_a_scale_and_on_a_groove() {
             len: 0.2,
             pitch: 38,
             vel: 100,
+            art: 0,
+            chan: 0,
         })
         .collect();
     crate::groove::set_groove_track(&mut p, Some(g));

@@ -78,6 +78,7 @@ fn timeline_notes_go_out_as_note_on_and_off() {
             vel: 90,
             controller: false,
             value: 0,
+            chan: 0,
         }]
     );
     run(&mut r, RATE as usize / 2);
@@ -90,6 +91,7 @@ fn timeline_notes_go_out_as_note_on_and_off() {
             vel: 0,
             controller: false,
             value: 0,
+            chan: 0,
         }]
     );
 }
@@ -159,6 +161,7 @@ fn live_notes_go_out_and_are_released_by_note_off() {
             vel: 100,
             controller: false,
             value: 0,
+            chan: 0,
         }]
     );
     // A seek or the transport does not cut a held key.
@@ -182,6 +185,7 @@ fn live_notes_go_out_and_are_released_by_note_off() {
             vel: 0,
             controller: false,
             value: 0,
+            chan: 0,
         }]
     );
 }
@@ -222,6 +226,7 @@ fn controller(track: u16, number: u8, value: u16) -> MidiOutEvent {
         vel: value.min(127) as u8,
         controller: true,
         value,
+        chan: 0,
     }
 }
 
@@ -327,5 +332,46 @@ fn pitch_bend_and_pressure_go_out_with_their_full_value() {
         out,
         vec![controller(1, 128, 16383), controller(1, 129, 90)],
         "track 0 is not external, so its bend stays inside the engine"
+    );
+}
+
+/// MPE: each note goes out on its member channel, with its own bend, and is released there.
+#[test]
+fn member_channels_are_sent_to_an_external_instrument() {
+    use prowave_instruments::{ARTICULATION_CONTROL, CONTROL_OUT_CHANNEL, NOTE_OUT_CHANNEL};
+    let mut r = rig(vec![note(1, 60, 0.0, 1.0), note(1, 64, 0.0, 1.0)]);
+    let at = |number, value| ControlEvent {
+        beat: 0.0,
+        track: 1,
+        number,
+        value,
+    };
+    assert!(r
+        .tx
+        .push(Command::set_controls(vec![
+            at(CONTROL_OUT_CHANNEL, 2),
+            at(128, 9000),
+            at(NOTE_OUT_CHANNEL, (60 << 8) | 2),
+            at(NOTE_OUT_CHANNEL, (64 << 8) | 3),
+            at(ARTICULATION_CONTROL, (60 << 8) | 4), // not MIDI: kept inside
+            at(1, 5),
+        ]))
+        .is_ok());
+    assert!(r.tx.push(Command::Play).is_ok());
+    run(&mut r, RATE as usize);
+    let got: Vec<(bool, bool, u8, u16, u8)> = events(&mut r)
+        .iter()
+        .map(|e| (e.controller, e.on, e.pitch, e.value, e.chan))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (true, false, 128, 9000, 2),
+            (true, false, 1, 5, 0),
+            (false, true, 60, 0, 2),
+            (false, true, 64, 0, 3),
+            (false, false, 60, 0, 2),
+            (false, false, 64, 0, 3),
+        ]
     );
 }

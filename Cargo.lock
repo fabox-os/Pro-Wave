@@ -3561,6 +3561,7 @@ dependencies = [
  "prowave-instruments",
  "prowave-ladspa",
  "prowave-logicx-import",
+ "prowave-midi",
  "prowave-musicxml",
  "prowave-mxl",
  "prowave-plugin-host",

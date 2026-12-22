@@ -1711,3 +1711,5 @@ Move Right = Sposta a destra
 Empty = Vuoto
 Add Pedal = Aggiungi pedale
 Pedals: {} of {} = Pedali: {} di {}
+MIDI 2.0 Clip File = File clip MIDI 2.0
+MPE Input = Ingresso MPE

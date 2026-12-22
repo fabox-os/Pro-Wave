@@ -878,6 +878,8 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 100,
+            art: 0,
+            chan: 0,
         }
     }
 

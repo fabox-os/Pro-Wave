@@ -58,6 +58,16 @@ pub struct NoteDoc {
     pub len: f32,
     pub pitch: u8,
     pub vel: u8,
+    /// Articulation ID, 0 for none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub art: u8,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// One take of a take folder.
@@ -87,6 +97,9 @@ pub struct ControlDoc {
     pub num: u8,
     /// 0-127, or 0-16383 for pitch bend (see `Control::val` in the app).
     pub val: u16,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -1097,6 +1110,8 @@ mod tests {
                             len: 1.0,
                             pitch: 60,
                             vel: 90,
+                            art: 0,
+                            chan: 0,
                         }],
                         quantize: Some(0.25),
                         ..RegionDoc::default()

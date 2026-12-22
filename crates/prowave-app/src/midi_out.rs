@@ -8,7 +8,9 @@
 //! The same thread sends MIDI Time Code, which the engine makes on the audio clock, to the port
 //! the project names (`Project::mtc_out`).
 
-use crate::model::{Project, TrackKind, CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE};
+use crate::model::{
+    Project, TrackKind, CHANNEL_PRESSURE, PITCH_BEND, POLY_PRESSURE, PROGRAM_CHANGE, SYSEX_BYTE,
+};
 use midir::{MidiOutput, MidiOutputConnection};
 use prowave_engine::{ClockMessage, MidiOutEvent, MtcMessage};
 use rtrb::Consumer;
@@ -65,6 +67,15 @@ pub fn pitch_bend_message(channel: u8, value: u16) -> [u8; 3] {
 /// The channel pressure message of a channel.
 pub fn channel_pressure_message(channel: u8, value: u16) -> [u8; 2] {
     [0xd0 | (channel.clamp(1, 16) - 1), value.min(127) as u8]
+}
+
+/// The polyphonic key pressure message of one key.
+pub fn key_pressure_message(channel: u8, pitch: u8, value: u8) -> [u8; 3] {
+    [
+        0xa0 | (channel.clamp(1, 16) - 1),
+        pitch.min(127),
+        value.min(127),
+    ]
 }
 
 /// The longest System Exclusive message the sender will hold back (a longer one is dropped).
@@ -444,8 +455,13 @@ impl Sender {
     }
 
     fn send(&mut self, ev: MidiOutEvent) {
-        let Some((port, channel)) = self.route_of(ev.track) else {
+        let Some((port, track_channel)) = self.route_of(ev.track) else {
             return;
+        };
+        // An MPE note or controller names its member channel; the rest use the track's.
+        let channel = match ev.chan {
+            0 => track_channel,
+            member => member.min(15) + 1,
         };
         if ev.controller {
             match ev.pitch {
@@ -456,6 +472,15 @@ impl Sender {
                     self.write(&port, &channel_pressure_message(channel, ev.value));
                 }
                 SYSEX_BYTE => self.sysex_byte(ev.track, &port, ev.value.min(255) as u8),
+                POLY_PRESSURE => {
+                    let [pitch, value] = ev.value.to_be_bytes();
+                    self.write(&port, &key_pressure_message(channel, pitch, value));
+                }
+                PROGRAM_CHANGE => {
+                    for msg in program_messages(channel, Some(ev.vel), None) {
+                        self.write(&port, &msg);
+                    }
+                }
                 number => {
                     self.write(&port, &controller_message(channel, number, ev.vel));
                 }
@@ -763,6 +788,7 @@ mod tests {
             vel: 90,
             controller: false,
             value: 0,
+            chan: 0,
         }
     }
 
@@ -1054,6 +1080,7 @@ mod tests {
                 vel: 0,
                 controller: false,
                 value: 0,
+                chan: 0,
             })
             .is_ok());
         pump(&mut sender);
@@ -1097,6 +1124,7 @@ mod tests {
             vel: value.min(127) as u8,
             controller: true,
             value,
+            chan: 0,
         }
     }
 

@@ -238,6 +238,8 @@ mod tests {
             len: 0.5,
             pitch: 60,
             vel: 100,
+            art: 0,
+            chan: 0,
         }
     }
 
@@ -312,11 +314,13 @@ mod tests {
             start: 0.0,
             num: 64,
             val: 127,
+            chan: 0,
         });
         f.takes[1].controls.push(Control {
             start: 0.0,
             num: 64,
             val: 0,
+            chan: 0,
         });
         assert_eq!(f.flatten().1[0].val, 0);
         f.swipe(0, 0.0, 4.0);

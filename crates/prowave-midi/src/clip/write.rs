@@ -17,7 +17,16 @@ impl Events {
     }
 
     /// Flex Data text, in packets of 12 bytes.
-    fn text(&mut self, tick: u64, group: u8, chan: u8, address: u8, bank: u8, status: u8, text: &str) {
+    fn text(
+        &mut self,
+        tick: u64,
+        group: u8,
+        chan: u8,
+        address: u8,
+        bank: u8,
+        status: u8,
+        text: &str,
+    ) {
         let text: String = text.chars().take(64).collect();
         let chunks: Vec<&[u8]> = text.as_bytes().chunks(12).collect();
         for (i, chunk) in chunks.iter().enumerate() {
@@ -143,7 +152,15 @@ fn track(t: &FileTrack, group: u8, extra_chan: u8, ev: &mut Events) {
         ev.push(0, 0, midi2(channel(t.channel), voice));
     }
     for (tick, text) in &t.lyrics {
-        ev.text(*tick, group, channel(t.channel), 0, BANK_PERFORMANCE, LYRICS, text);
+        ev.text(
+            *tick,
+            group,
+            channel(t.channel),
+            0,
+            BANK_PERFORMANCE,
+            LYRICS,
+            text,
+        );
     }
     for n in &t.notes {
         let chan = channel(n.chan);

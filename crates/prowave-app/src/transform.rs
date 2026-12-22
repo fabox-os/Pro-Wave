@@ -252,6 +252,8 @@ mod tests {
             len,
             pitch,
             vel,
+            art: 0,
+            chan: 0,
         }
     }
 

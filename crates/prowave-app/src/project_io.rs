@@ -564,6 +564,8 @@ fn doc_of(
                             len: n.len,
                             pitch: n.pitch,
                             vel: n.vel,
+                            art: n.art,
+                            chan: n.chan,
                         })
                         .collect(),
                     controls: r
@@ -573,6 +575,7 @@ fn doc_of(
                             start: c.start,
                             num: c.num,
                             val: c.val,
+                            chan: c.chan,
                         })
                         .collect(),
                     takes: r.folder.as_ref().map_or_else(Vec::new, |f| {
@@ -587,6 +590,8 @@ fn doc_of(
                                         len: n.len,
                                         pitch: n.pitch,
                                         vel: n.vel,
+                                        art: n.art,
+                                        chan: n.chan,
                                     })
                                     .collect(),
                                 controls: t
@@ -596,6 +601,7 @@ fn doc_of(
                                         start: c.start,
                                         num: c.num,
                                         val: c.val,
+                                        chan: c.chan,
                                     })
                                     .collect(),
                             })
@@ -786,6 +792,8 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
                     len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
                     pitch: n.pitch.min(127),
                     vel: n.vel.clamp(1, 127),
+                    art: n.art.min(prowave_midi::MAX_ARTICULATION),
+                    chan: n.chan.min(15),
                 })
                 .collect(),
             controls: t
@@ -797,6 +805,7 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
                         start,
                         num: c.num,
                         val: c.val,
+                        chan: c.chan,
                     }
                     .repaired()
                 })
@@ -956,6 +965,8 @@ fn project_of(
                         len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
                         pitch: n.pitch.min(127),
                         vel: n.vel.clamp(1, 127),
+                        art: n.art.min(prowave_midi::MAX_ARTICULATION),
+                        chan: n.chan.min(15),
                     })
                     .collect(),
                 controls: r
@@ -967,6 +978,7 @@ fn project_of(
                             start,
                             num: c.num,
                             val: c.val,
+                            chan: c.chan,
                         }
                         .repaired()
                     })
@@ -1851,6 +1863,8 @@ pub(crate) mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 90,
+                art: 0,
+                chan: 0,
             }],
             controls: Vec::new(),
             folder: None,
@@ -2720,6 +2734,8 @@ pub(crate) mod tests {
                             len: 0.0,
                             pitch: 255,
                             vel: 0,
+                            art: 0,
+                            chan: 0,
                         }],
                         ..RegionDoc::default()
                     },
@@ -2786,11 +2802,14 @@ pub(crate) mod tests {
             len: 0.5,
             pitch,
             vel: 90,
+            art: 0,
+            chan: 0,
         };
         let pedal = |val: u8| Control {
             start: 0.0,
             num: 64,
             val: u16::from(val),
+            chan: 0,
         };
         let takes = vec![
             Take {
@@ -3205,6 +3224,7 @@ mod stack_io_tests {
             start: 0.5,
             num,
             val,
+            chan: 0,
         })
         .collect();
         p.tracks[0].regions[0].controls = events.clone();
@@ -3217,6 +3237,7 @@ mod stack_io_tests {
                     start: 0.5,
                     num,
                     val,
+                    chan: 0,
                 });
         }
         let dir = tempfile::tempdir().unwrap();

@@ -297,10 +297,7 @@ pub fn encode(packet: &Packet, out: &mut Vec<u32>) {
         } => {
             let status = u32::from((part << 4) | len.min(6));
             out.push(
-                head(3, group)
-                    | (status << 16)
-                    | (u32::from(data[0]) << 8)
-                    | u32::from(data[1]),
+                head(3, group) | (status << 16) | (u32::from(data[0]) << 8) | u32::from(data[1]),
             );
             out.push(pack(&data[2..]));
         }
@@ -651,7 +648,11 @@ mod tests {
             at += n;
         }
         assert_eq!(at, words.len());
-        assert_eq!(decode(&words[words.len() - 4..words.len() - 1]), None, "cut");
+        assert_eq!(
+            decode(&words[words.len() - 4..words.len() - 1]),
+            None,
+            "cut"
+        );
         assert_eq!(decode(&[]), None);
     }
 

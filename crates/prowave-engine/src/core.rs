@@ -54,6 +54,8 @@ pub struct MidiOutEvent {
     pub controller: bool,
     /// For a controller: its value in full (0-16383 for pitch bend, see `Control`); 0 for notes.
     pub value: u16,
+    /// MPE member channel (0-based, 1-15); 0 for the channel of the track.
+    pub chan: u8,
 }
 
 /// A controller change on a track's timeline (beats are 0-based quarter notes). Only tracks
@@ -75,6 +77,8 @@ struct ExtNote {
     end_beat: f64,
     /// Played from the keyboard: it ends on Note Off, not at `end_beat`.
     live: bool,
+    /// The member channel its Note On went out on (0: the track's).
+    chan: u8,
 }
 
 /// External notes that can sound at once.
@@ -915,6 +919,10 @@ pub struct EngineCore {
     next_control: usize,
     /// External tracks whose sustain pedal was last sent down.
     ext_sustain: Vec<bool>,
+    /// Per external track: the member channel waiting for the next note of each pitch, and
+    /// the one for the next controller.
+    ext_note_chan: Vec<[u8; 128]>,
+    ext_control_chan: Vec<u8>,
     beat: f64,
     start_beat: f64,
     playing: bool,
@@ -1089,6 +1097,8 @@ impl EngineCore {
             next_note: 0,
             next_control: 0,
             ext_sustain: vec![false; MAX_TRACKS],
+            ext_note_chan: vec![[0; 128]; MAX_TRACKS],
+            ext_control_chan: vec![0; MAX_TRACKS],
             beat: 0.0,
             start_beat: 0.0,
             playing: false,
@@ -1289,7 +1299,7 @@ impl EngineCore {
 
     /// Sends a Note On or Off to the external instrument of `track`. Lost when the queue is
     /// full (nobody is listening), never blocks.
-    fn send_midi(&mut self, track: u16, on: bool, pitch: u8, vel: u8) {
+    fn send_midi(&mut self, track: u16, on: bool, pitch: u8, vel: u8, chan: u8) {
         let _ = self.midi_out.push(MidiOutEvent {
             track,
             on,
@@ -1297,19 +1307,26 @@ impl EngineCore {
             vel,
             controller: false,
             value: 0,
+            chan,
         });
     }
 
     /// A note for an external instrument starts.
     fn ext_note_on(&mut self, n: NoteEvent, live: bool) {
+        let chan = self
+            .ext_note_chan
+            .get_mut(usize::from(n.track))
+            .and_then(|c| c.get_mut(usize::from(n.pitch)))
+            .filter(|_| !live)
+            .map_or(0, std::mem::take);
         // A note that is still sounding is released first, as a keyboard would.
         if let Some(i) = self
             .ext_notes
             .iter()
-            .position(|e| e.track == n.track && e.pitch == n.pitch)
+            .position(|e| e.track == n.track && e.pitch == n.pitch && e.chan == chan)
         {
             let old = self.ext_notes.swap_remove(i);
-            self.send_midi(old.track, false, old.pitch, 0);
+            self.send_midi(old.track, false, old.pitch, 0, old.chan);
         }
         if self.ext_notes.len() < MAX_EXT_NOTES {
             self.ext_notes.push(ExtNote {
@@ -1317,8 +1334,9 @@ impl EngineCore {
                 pitch: n.pitch,
                 end_beat: n.end_beat,
                 live,
+                chan,
             });
-            self.send_midi(n.track, true, n.pitch, n.vel.max(1));
+            self.send_midi(n.track, true, n.pitch, n.vel.max(1), chan);
         }
     }
 
@@ -1331,7 +1349,7 @@ impl EngineCore {
             let due = all || (!e.live && (self.beat >= e.end_beat || !self.playing));
             if due {
                 self.ext_notes.swap_remove(i);
-                self.send_midi(e.track, false, e.pitch, 0);
+                self.send_midi(e.track, false, e.pitch, 0, e.chan);
             } else {
                 i += 1;
             }
@@ -1359,10 +1377,36 @@ impl EngineCore {
             }
             return;
         }
-        // A note's MIDI channel is for Pro Wave's own instruments, not a controller.
-        if c.number == prowave_instruments::CHANNEL_CONTROL {
-            return;
+        use prowave_instruments::{
+            ARTICULATION_CONTROL, CHANNEL_CONTROL, CONTROL_OUT_CHANNEL, NOTE_OUT_CHANNEL,
+        };
+        let track = usize::from(c.track);
+        let low = (c.value & 0x0f) as u8;
+        match c.number {
+            // A note's channel switch and articulation are for Pro Wave's own instruments.
+            CHANNEL_CONTROL | ARTICULATION_CONTROL => return,
+            NOTE_OUT_CHANNEL => {
+                if let Some(chan) = self
+                    .ext_note_chan
+                    .get_mut(track)
+                    .and_then(|t| t.get_mut(usize::from(c.value >> 8)))
+                {
+                    *chan = low;
+                }
+                return;
+            }
+            CONTROL_OUT_CHANNEL => {
+                if let Some(chan) = self.ext_control_chan.get_mut(track) {
+                    *chan = low;
+                }
+                return;
+            }
+            _ => {}
         }
+        let chan = self
+            .ext_control_chan
+            .get_mut(track)
+            .map_or(0, std::mem::take);
         if c.number == 64 {
             if let Some(down) = self.ext_sustain.get_mut(c.track as usize) {
                 *down = c.value >= 64;
@@ -1375,6 +1419,7 @@ impl EngineCore {
             vel: c.value.min(127) as u8,
             controller: true,
             value: c.value,
+            chan,
         });
     }
 
@@ -1389,6 +1434,7 @@ impl EngineCore {
                     vel: 0,
                     controller: true,
                     value: 0,
+                    chan: 0,
                 });
             }
         }
@@ -1415,7 +1461,7 @@ impl EngineCore {
                 i += 1;
             } else {
                 let e = self.ext_notes.swap_remove(i);
-                self.send_midi(e.track, false, e.pitch, 0);
+                self.send_midi(e.track, false, e.pitch, 0, e.chan);
             }
         }
     }
@@ -1919,7 +1965,7 @@ impl EngineCore {
                             while i < self.ext_notes.len() {
                                 if self.ext_notes[i].track == track {
                                     let e = self.ext_notes.swap_remove(i);
-                                    self.send_midi(e.track, false, e.pitch, 0);
+                                    self.send_midi(e.track, false, e.pitch, 0, e.chan);
                                 } else {
                                     i += 1;
                                 }
@@ -2293,7 +2339,7 @@ impl EngineCore {
             let e = self.ext_notes[i];
             if e.live && e.pitch == pitch && track.is_none_or(|t| e.track == t) {
                 self.ext_notes.swap_remove(i);
-                self.send_midi(e.track, false, e.pitch, 0);
+                self.send_midi(e.track, false, e.pitch, 0, e.chan);
             } else {
                 i += 1;
             }
