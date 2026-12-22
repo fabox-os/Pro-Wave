@@ -60,6 +60,7 @@ pub(crate) struct Remote {
     has_side_chain: bool,
     /// Also fixed: the engine made its buffers for them.
     extra_outputs: usize,
+    restricted: AtomicBool,
     pub(super) mirror: Arc<Mirror>,
     /// The plug-in's wording of each parameter, for the position it was asked at.
     texts: Mutex<HashMap<usize, (u32, String)>>,
@@ -115,6 +116,8 @@ impl Remote {
             block,
             map_name: &map_name,
             wake_name: &wake_name,
+            map: &map,
+            wake: &wake,
         };
         let (pipes, hello) = launch.run(&mirror, 1)?;
         if let Ok(mut values) = mirror.values.lock() {
@@ -139,6 +142,7 @@ impl Remote {
             wake,
             has_side_chain: hello.has_side_chain,
             extra_outputs: hello.extra_outputs,
+            restricted: AtomicBool::new(hello.restricted),
             audio: UnsafeCell::new(audio),
             offline: AtomicBool::new(false),
             waiting: Mutex::new(None),
@@ -281,6 +285,10 @@ impl Remote {
         self.mirror.crashed()
     }
 
+    pub(crate) fn restricted(&self) -> bool {
+        self.restricted.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn has_side_chain(&self) -> bool {
         self.has_side_chain
     }
@@ -366,6 +374,8 @@ impl Remote {
             block: self.block,
             map_name: &self.map_name,
             wake_name: &self.wake_name,
+            map: &self.map,
+            wake: &self.wake,
         };
         let Ok((fresh, hello)) = launch.run(&self.mirror, generation) else {
             return;
@@ -384,6 +394,7 @@ impl Remote {
         self.mirror.latency.store(hello.latency, Ordering::Relaxed);
         self.mirror.editor_open.store(false, Ordering::Relaxed);
         self.has_editor.store(hello.has_editor, Ordering::Relaxed);
+        self.restricted.store(hello.restricted, Ordering::Relaxed);
         // From here on the plug-in is alive again (and may crash again: the flag goes first, so
         // that a call to `revive` then starts another process).
         self.reviving.store(false, Ordering::Release);
@@ -411,7 +422,7 @@ impl Drop for Remote {
             let _ = pipes.input.flush();
             // A plug-in may take its time to close, or never do: it gets a moment, not more.
             let until = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < until && matches!(pipes.child.try_wait(), Ok(None)) {
+            while Instant::now() < until && pipes.child.running() {
                 std::thread::sleep(Duration::from_millis(5));
             }
             pipes.end();

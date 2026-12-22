@@ -1,7 +1,7 @@
 //! Windows: the process puts itself in a job that may hold no other process (so it cannot start
 //! programs), ends with it, shows no crash dialog, and may not change the desktop or end the
-//! session. AppContainer, which would also cut the network and files, is not used: a process
-//! cannot put itself in one.
+//! session. In strict mode the parent has started it inside an AppContainer too (a process
+//! cannot put itself in one), which is checked here.
 
 use std::ffi::c_void;
 
@@ -54,7 +54,21 @@ extern "system" {
     fn CloseHandle(handle: Handle) -> i32;
 }
 
-pub(super) fn apply() -> bool {
+/// Strict mode asks for the AppContainer; the job is added either way. (Inside a container the
+/// parent has already refused the process new processes, job or no job.)
+pub(super) fn apply(strict: bool) -> Result<(), String> {
+    if strict && !super::super::appcontainer::inside() {
+        limit_to_a_job();
+        return Err("the process was not started in an AppContainer".to_string());
+    }
+    if limit_to_a_job() || strict {
+        Ok(())
+    } else {
+        Err(format!("job object: {}", std::io::Error::last_os_error()))
+    }
+}
+
+fn limit_to_a_job() -> bool {
     let limits = ExtendedLimits {
         basic: BasicLimits {
             flags: LIMIT_ACTIVE_PROCESS

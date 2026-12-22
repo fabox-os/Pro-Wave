@@ -165,9 +165,9 @@ fn program(arch: u32, pid: u32, strict: bool) -> Vec<sock_filter> {
     code
 }
 
-pub(super) fn apply(strict: bool) -> bool {
+pub(super) fn apply(strict: bool) -> Result<(), String> {
     let Some(arch) = ARCH else {
-        return false;
+        return Err("no seccomp filter for this processor".to_string());
     };
     let mut code = program(arch, std::process::id(), strict);
     let filter = sock_fprog {
@@ -176,12 +176,14 @@ pub(super) fn apply(strict: bool) -> bool {
     };
     // SAFETY: `no_new_privs` takes plain numbers; the filter program lives for the call and the
     // kernel copies it. Failure leaves the process as it was.
-    unsafe {
+    let done = unsafe {
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
             && libc::prctl(
                 libc::PR_SET_SECCOMP,
                 libc::SECCOMP_MODE_FILTER,
                 std::ptr::from_ref(&filter),
             ) == 0
-    }
+    };
+    done.then_some(())
+        .ok_or_else(|| format!("seccomp: {}", std::io::Error::last_os_error()))
 }

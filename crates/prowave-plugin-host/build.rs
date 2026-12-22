@@ -53,7 +53,9 @@ fn main() {
             if let Some(define) = define {
                 command.arg(format!("/D{define}"));
             }
-            command.arg("tests/fixture.c").arg("user32.lib");
+            command
+                .arg("tests/fixture.c")
+                .args(["user32.lib", "advapi32.lib", "ws2_32.lib"]);
         } else {
             if os == "macos" {
                 command.arg("-dynamiclib");
@@ -68,7 +70,11 @@ fn main() {
                 .arg("-o")
                 .arg(&library)
                 .arg("tests/fixture.c");
-            command.arg(if os == "windows" { "-luser32" } else { "-lm" });
+            if os == "windows" {
+                command.args(["-luser32", "-ladvapi32", "-lws2_32"]);
+            } else {
+                command.arg("-lm");
+            }
         }
         if !compile(command) {
             return;

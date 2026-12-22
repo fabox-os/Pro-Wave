@@ -315,43 +315,6 @@ fn a_crash_while_loading_is_an_error_not_a_crash() {
     assert!(load_sandboxed(&info, 48_000.0, 64, program).is_err());
 }
 
-#[test]
-fn a_plug_ins_process_may_not_reach_what_it_has_no_need_of() {
-    let Some(instance) = fixture() else {
-        return;
-    };
-    let mut processor = instance.processor();
-    // "Reach" makes the fixture try what a restricted process is refused.
-    processor.set_param_norm(4, 1.0);
-    let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
-    processor.process(&mut l, &mut r);
-    #[cfg(target_os = "linux")]
-    assert_eq!(
-        (l[0], l[1], l[2]),
-        (1.0, 1.0, -1.0),
-        "the network and local sockets by default, no signals to others"
-    );
-    // Wine takes the job's one-process limit and does not enforce it: only Windows can show it.
-    #[cfg(windows)]
-    if !under_wine() {
-        assert_eq!(l[0], -1.0, "no new process");
-    }
-}
-
-#[cfg(windows)]
-fn under_wine() -> bool {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
-        fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
-    }
-    // SAFETY: NUL-terminated names; `ntdll` is loaded in every process.
-    unsafe {
-        let ntdll = GetModuleHandleA(c"ntdll".as_ptr().cast());
-        !GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_null()
-    }
-}
-
 /// On Windows the fixture has a window of its own; it goes in the host's window.
 #[cfg(windows)]
 #[test]

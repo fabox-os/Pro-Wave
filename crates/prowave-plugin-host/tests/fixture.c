@@ -6,7 +6,8 @@
  * ends the process when it is moved past half, and its third, "Hang", makes the audio thread
  * stop for good: what a broken plug-in does while playing. Its fourth, "Probe", makes it write
  * the transport it was given into its output (see p_process), and its fifth, "Reach", makes it
- * try what a plug-in's process may not do and write what happened (see reach). Loading the
+ * try what a plug-in's process may not do and write what happened (see reach; the test names a
+ * TCP port and a file in PROWAVE_FIXTURE_PORT and PROWAVE_FIXTURE_FILE). Loading the
  * state 666 ends the process, and loading 667 never returns. On Windows it has a window of
  * its own.
  *
@@ -23,13 +24,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <stdio.h>
+
 #if defined(_WIN32)
+#include <winsock2.h>
 #include <windows.h>
 #define EXPORT __declspec(dllexport)
 #define STALL() Sleep(100)
 #else
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
 #include <signal.h>
+#include <spawn.h>
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #define EXPORT __attribute__((visibility("default")))
 #define STALL() usleep(100000)
@@ -165,32 +175,127 @@ static void p_stop(const plugin_t *p) { (void)p; }
 static void p_reset(const plugin_t *p) { (void)p; }
 static void p_main(const plugin_t *p) { (void)p; }
 
-/* What a restricted process must be refused: out[0] a network socket (or, on Windows, another
- * process), out[1] a local socket, out[2] a signal to the parent; 1 where it worked, -1 where
- * it was refused. */
-static void reach(float *out) {
+/* ---- what a restricted process may not do ---- */
+
+/* Connects to 127.0.0.1:port without waiting more than 5 s; 1, or -1 and the error. */
+static float connects(int port, float *error) {
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons((unsigned short)port);
+    to.sin_addr.s_addr = htonl(0x7f000001);
+    fd_set writable, failed;
+    struct timeval limit = {5, 0};
+    int code = 0;
+#if defined(_WIN32)
+    WSADATA data;
+    u_long on = 1;
+    int size = sizeof code;
+    WSAStartup(MAKEWORD(2, 2), &data);
+    SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) { *error = (float)WSAGetLastError(); return -1.0f; }
+    ioctlsocket(s, FIONBIO, &on);
+    if (connect(s, (struct sockaddr *)&to, sizeof to) != 0 &&
+        WSAGetLastError() != WSAEWOULDBLOCK) {
+        code = WSAGetLastError();
+    } else {
+        FD_ZERO(&writable);
+        FD_ZERO(&failed);
+        FD_SET(s, &writable);
+        FD_SET(s, &failed);
+        if (select(0, NULL, &writable, &failed, &limit) <= 0) code = WSAETIMEDOUT;
+        else getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&code, &size);
+    }
+    closesocket(s);
+#else
+    socklen_t size = sizeof code;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) { *error = (float)errno; return -1.0f; }
+    fcntl(s, F_SETFL, O_NONBLOCK);
+    if (connect(s, (struct sockaddr *)&to, sizeof to) != 0 && errno != EINPROGRESS) {
+        code = errno;
+    } else {
+        (void)failed;
+        FD_ZERO(&writable);
+        FD_SET(s, &writable);
+        if (select(s + 1, NULL, &writable, NULL, &limit) <= 0) code = ETIMEDOUT;
+        else getsockopt(s, SOL_SOCKET, SO_ERROR, &code, &size);
+    }
+    close(s);
+#endif
+    *error = (float)code;
+    return code == 0 ? 1.0f : -1.0f;
+}
+
+/* Starts a program that does nothing; 1, or -1 and the error. */
+static float starts_a_program(float *error) {
 #if defined(_WIN32)
     STARTUPINFOA start;
     PROCESS_INFORMATION made;
     char command[] = "cmd.exe /c exit 0";
     memset(&start, 0, sizeof start);
     start.cb = sizeof start;
-    bool ran = CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &start, &made);
-    if (ran) {
-        CloseHandle(made.hProcess);
-        CloseHandle(made.hThread);
+    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &start, &made)) {
+        *error = (float)GetLastError();
+        return -1.0f;
     }
-    out[0] = ran ? 1.0f : -1.0f;
-    out[1] = 1.0f;
-    out[2] = -1.0f;
+    CloseHandle(made.hProcess);
+    CloseHandle(made.hThread);
+    return 1.0f;
 #else
-    int net = socket(AF_INET, SOCK_STREAM, 0);
+    extern char **environ;
+    char *const arguments[] = {"sh", "-c", "exit 0", NULL};
+    pid_t child;
+    int code = posix_spawn(&child, "/bin/sh", NULL, NULL, arguments, environ);
+    *error = (float)code;
+    if (code != 0) return -1.0f;
+    int status = 0;
+    waitpid(child, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 1.0f : -1.0f;
+#endif
+}
+
+/* Whether `path` opens for `mode`: 1 or -1. */
+static float opens(const char *path, const char *mode) {
+    FILE *file = fopen(path, mode);
+    if (file == NULL) return -1.0f;
+    fclose(file);
+    return 1.0f;
+}
+
+/* Tries what a plug-in's process may not do. In out: [0] a program started, [1] a local
+ * socket, [2] a signal to the parent (not on Windows), [3] a TCP connection to the test's
+ * port, [4] that connection's error, [5] the test's file read, [6] a file written beside it,
+ * [7] whether this is an AppContainer (Windows), [8] the error of starting a program. 1 where
+ * it worked, -1 where it was refused, 0 where it was not tried. */
+static void reach(float *out) {
+    const char *port = getenv("PROWAVE_FIXTURE_PORT");
+    const char *file = getenv("PROWAVE_FIXTURE_FILE");
+    for (int i = 0; i < 9; i++) out[i] = 0.0f;
+    out[0] = starts_a_program(&out[8]);
+    if (port != NULL) out[3] = connects(atoi(port), &out[4]);
+    if (file != NULL) {
+        char beside[1024];
+        out[5] = opens(file, "rb");
+        snprintf(beside, sizeof beside, "%s.written", file);
+        out[6] = opens(beside, "wb");
+    }
+#if defined(_WIN32)
+    HANDLE token = NULL;
+    DWORD inside = 0, size = 0;
+    out[1] = 1.0f;
+    out[7] = -1.0f;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        if (GetTokenInformation(token, (TOKEN_INFORMATION_CLASS)29 /* TokenIsAppContainer */,
+                                &inside, sizeof inside, &size) && inside != 0)
+            out[7] = 1.0f;
+        CloseHandle(token);
+    }
+#else
     int local = socket(AF_UNIX, SOCK_STREAM, 0);
-    out[0] = net >= 0 ? 1.0f : -1.0f;
     out[1] = local >= 0 ? 1.0f : -1.0f;
-    out[2] = kill(getppid(), 0) == 0 ? 1.0f : -1.0f;
-    if (net >= 0) close(net);
     if (local >= 0) close(local);
+    out[2] = kill(getppid(), 0) == 0 ? 1.0f : -1.0f;
 #endif
 }
 
@@ -240,7 +345,7 @@ static int32_t p_process(const plugin_t *p, const process_t *process) {
             out[9] = (float)((double)t->loop_end_beats / k);
         }
     }
-    if (g->reach > 0.5 && process->frames >= 3) reach(process->outputs[0].data32[0]);
+    if (g->reach > 0.5 && process->frames >= 9) reach(process->outputs[0].data32[0]);
     return 1;
 }
 

@@ -4,7 +4,8 @@
 //!
 //! Two halves. [`Remote`] (`remote.rs`, with the audio thread's [`RemoteProcessor`] in
 //! `processor.rs`, and `launch.rs`, which starts the process) is the side inside Pro Wave. [`serve`] (`serve.rs`) is the plug-in's process:
-//! it restricts itself (`restrict.rs`), loads the plug-in the ordinary way ([`crate::load`]) and
+//! it restricts itself (`restrict.rs`; on Windows in strict mode it is also started inside an
+//! AppContainer, `spawn.rs`), loads the plug-in the ordinary way ([`crate::load`]) and
 //! answers.
 //!
 //! **Sound and notes** cross in shared memory. The audio thread writes a block, raises a
@@ -20,6 +21,12 @@
 //! lines: a parameter its window moved, its latency, its window closing). The process ends when
 //! its input closes, so it never outlives Pro Wave.
 
+#[cfg(windows)]
+mod appcontainer;
+#[cfg(windows)]
+mod cmdline;
+#[cfg(windows)]
+mod contained;
 #[cfg(any(unix, windows))]
 mod heartbeat;
 #[cfg(any(unix, windows))]
@@ -27,20 +34,25 @@ mod ipc;
 #[cfg(any(unix, windows))]
 mod launch;
 #[cfg(any(unix, windows))]
+mod priority;
+#[cfg(any(unix, windows))]
 mod processor;
 #[cfg(any(unix, windows))]
 mod remote;
 mod restrict;
 #[cfg(any(unix, windows))]
 mod serve;
+mod spawn;
 
 #[cfg(any(unix, windows))]
 pub(crate) use processor::RemoteProcessor;
 #[cfg(any(unix, windows))]
 pub(crate) use remote::Remote;
+pub(crate) use restrict::restrict;
 pub use restrict::restrict_this_process;
 #[cfg(any(unix, windows))]
 pub(crate) use serve::serve;
+pub(crate) use spawn::{spawn, Spawn};
 
 #[cfg(any(unix, windows))]
 use crate::{MAX_CHANGES, MAX_EVENTS};

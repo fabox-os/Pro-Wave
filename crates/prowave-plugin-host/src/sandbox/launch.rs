@@ -1,11 +1,13 @@
 //! Starting a plug-in's process: its arguments and pipes, what it says it loaded, and the
 //! thread that reads what it writes afterwards.
 
+use super::ipc::{Map, Wake};
 use super::remote::Mirror;
+use super::spawn::{spawn, Process, Spawn};
 use crate::{Error, ParamInfo, PluginInfo};
-use std::io::{BufRead, BufReader};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -19,15 +21,14 @@ pub(super) fn fail(why: &str) -> Error {
 }
 
 pub(super) struct Pipes {
-    pub(super) child: Child,
-    pub(super) input: ChildStdin,
+    pub(super) child: Process,
+    pub(super) input: Box<dyn Write + Send>,
     pub(super) answers: Receiver<String>,
 }
 
 impl Pipes {
     pub(super) fn end(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.end();
     }
 }
 
@@ -37,6 +38,8 @@ pub(super) struct Hello {
     pub(super) has_editor: bool,
     pub(super) has_side_chain: bool,
     pub(super) extra_outputs: usize,
+    /// Whether the process restricted itself.
+    pub(super) restricted: bool,
     pub(super) params: Vec<ParamInfo>,
     pub(super) values: Vec<f32>,
 }
@@ -49,6 +52,8 @@ pub(super) struct Launch<'a> {
     pub(super) block: usize,
     pub(super) map_name: &'a str,
     pub(super) wake_name: &'a str,
+    pub(super) map: &'a Map,
+    pub(super) wake: &'a Wake,
 }
 
 impl Launch<'_> {
@@ -59,37 +64,51 @@ impl Launch<'_> {
         generation: u32,
     ) -> Result<(Pipes, Hello), Error> {
         let info = self.info;
-        let mut command = Command::new(self.program);
-        command
-            .arg(crate::HOST_ARG)
-            .arg(info.format.name())
-            .arg(&info.id)
-            .arg(self.rate.to_string())
-            .arg(self.block.to_string())
-            .arg(self.map_name)
-            .arg(self.wake_name)
-            .arg(&info.name)
-            .arg(&info.path)
-            .arg(u8::from(info.instrument).to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        super::hide_console(&mut command);
-        let mut child = command.spawn().map_err(|e| fail(&e.to_string()))?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            return Err(fail("no pipes"));
+        let args: Vec<OsString> = [
+            OsString::from(crate::HOST_ARG),
+            info.format.name().into(),
+            info.id.clone().into(),
+            self.rate.to_string().into(),
+            self.block.to_string().into(),
+            self.map_name.into(),
+            self.wake_name.into(),
+            info.name.clone().into(),
+            info.path.clone().into(),
+            u8::from(info.instrument).to_string().into(),
+        ]
+        .into();
+        #[cfg(windows)]
+        let shared = [(5, self.map.raw()), (6, self.wake.raw())];
+        #[cfg(not(windows))]
+        let shared: [(usize, isize); 0] = {
+            let _ = (self.map, self.wake);
+            []
         };
+        let started = spawn(Spawn {
+            program: self.program,
+            args,
+            plugin: &info.path,
+            shared: &shared,
+        })
+        .map_err(|e| fail(&e.to_string()))?;
+        let output = started.output;
         let (tx, answers) = std::sync::mpsc::channel();
         let for_reader = Arc::clone(mirror);
         std::thread::spawn(move || read_output(output, &for_reader, generation, &tx));
         let mut pipes = Pipes {
-            child,
-            input,
+            child: started.process,
+            input: started.input,
             answers,
         };
         match hello(&pipes.answers) {
             Ok(hello) => Ok((pipes, hello)),
+            Err(Error::Process(why)) => {
+                // A process that ended says how: a missing library, a refused start.
+                std::thread::sleep(Duration::from_millis(100));
+                let status = pipes.child.status();
+                pipes.end();
+                Err(fail(&format!("{why} (the process: {status})")))
+            }
             Err(error) => {
                 pipes.end();
                 Err(error)
@@ -122,6 +141,7 @@ fn hello(answers: &Receiver<String>) -> Result<Hello, Error> {
     let has_side_chain = parts.next() == Some("1");
     let extra_outputs: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let extra_outputs = extra_outputs.min(crate::MAX_EXTRA_OUTPUTS);
+    let restricted = parts.next() == Some("1");
     let mut params = Vec::new();
     let mut values = Vec::new();
     loop {
@@ -148,6 +168,7 @@ fn hello(answers: &Receiver<String>) -> Result<Hello, Error> {
         has_editor,
         has_side_chain,
         extra_outputs,
+        restricted,
         params,
         values,
     })
@@ -156,7 +177,7 @@ fn hello(answers: &Receiver<String>) -> Result<Hello, Error> {
 /// Reads what the process writes until it ends: answers go to the request waiting for one,
 /// the rest is kept in `mirror`.
 fn read_output(
-    output: std::process::ChildStdout,
+    output: Box<dyn Read + Send>,
     mirror: &Mirror,
     generation: u32,
     answers: &Sender<String>,

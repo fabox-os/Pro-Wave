@@ -45,6 +45,39 @@ extern "system" {
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
     fn SetStdHandle(which: u32, handle: Handle) -> i32;
+    fn GetCurrentProcess() -> Handle;
+    fn DuplicateHandle(
+        from: Handle,
+        handle: Handle,
+        to: Handle,
+        out: *mut Handle,
+        access: u32,
+        inherit: i32,
+        options: u32,
+    ) -> i32;
+}
+
+/// A process in an AppContainer is not given names but handles it inherited, written
+/// "handle:<number>". A copy of the handle named is returned (the caller closes it); `None`
+/// for an ordinary name.
+fn inherited(name: &str) -> Option<Handle> {
+    let number: usize = name.strip_prefix("handle:")?.parse().ok()?;
+    const DUPLICATE_SAME_ACCESS: u32 = 2;
+    let mut copy = std::ptr::null_mut();
+    // SAFETY: the number came from the process that started this one, which made the handle
+    // inheritable; a wrong one fails. `copy` is writable.
+    let ok = unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            number as Handle,
+            GetCurrentProcess(),
+            &mut copy,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    };
+    Some(if ok == 0 { std::ptr::null_mut() } else { copy })
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -66,13 +99,21 @@ unsafe impl Send for Map {}
 unsafe impl Sync for Map {}
 
 impl Map {
+    /// The mapping's handle, for a process that is to inherit it.
+    pub(crate) fn raw(&self) -> isize {
+        self.mapping as isize
+    }
+
     pub(crate) fn open(name: &str, create: bool) -> Option<Map> {
+        let given = inherited(name);
         let name = wide(name);
         let size = std::mem::size_of::<Shared>();
         // SAFETY: `name` is NUL-terminated and lives for the calls; a new paging-file mapping is
         // zero-filled, and all-zero is a valid `Shared`.
         unsafe {
-            let mapping = if create {
+            let mapping = if let Some(handle) = given {
+                handle
+            } else if create {
                 let mapping = CreateFileMappingW(
                     INVALID_HANDLE_VALUE,
                     std::ptr::null(),
@@ -129,7 +170,15 @@ unsafe impl Send for Wake {}
 unsafe impl Sync for Wake {}
 
 impl Wake {
+    /// The semaphore's handle, for a process that is to inherit it.
+    pub(crate) fn raw(&self) -> isize {
+        self.0 as isize
+    }
+
     pub(crate) fn open(name: &str, create: bool) -> Option<Wake> {
+        if let Some(handle) = inherited(name) {
+            return (!handle.is_null()).then_some(Wake(handle));
+        }
         let name = wide(name);
         // SAFETY: `name` is NUL-terminated and lives for the call.
         let handle = unsafe {

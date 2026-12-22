@@ -1,7 +1,7 @@
 //! macOS: a seatbelt profile (`sandbox_init`, deprecated but still what the system offers a
-//! process that restricts itself). Never run: there is no Mac here.
+//! process that restricts itself).
 
-use std::ffi::{c_char, c_int, CString};
+use std::ffi::{c_char, c_int, CStr, CString};
 
 extern "C" {
     fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
@@ -31,19 +31,22 @@ fn profile(home: &str, strict: bool) -> String {
     )
 }
 
-pub(super) fn apply(strict: bool) -> bool {
+pub(super) fn apply(strict: bool) -> Result<(), String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/var/empty".into());
-    let Ok(profile) = CString::new(profile(&home, strict)) else {
-        return false;
-    };
+    let profile = CString::new(profile(&home, strict)).map_err(|e| e.to_string())?;
     let mut error: *mut c_char = std::ptr::null_mut();
     // SAFETY: `profile` is NUL-terminated and lives for the call; `error` is writable and, when
     // the call fails, is a string the system allocated that is freed with its own function.
     unsafe {
         let done = sandbox_init(profile.as_ptr(), 0, &mut error) == 0;
-        if !error.is_null() {
+        let why = if error.is_null() {
+            String::new()
+        } else {
+            let why = CStr::from_ptr(error).to_string_lossy().into_owned();
             sandbox_free_error(error);
-        }
-        done
+            why
+        };
+        done.then_some(())
+            .ok_or_else(|| format!("sandbox_init: {why}"))
     }
 }
