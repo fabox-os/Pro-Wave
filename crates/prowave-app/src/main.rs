@@ -230,6 +230,7 @@ mod track_dialogs;
 mod track_icons;
 mod track_inputs;
 mod tracks_area;
+mod tracks_content;
 mod tracks_tools;
 mod transform;
 mod transform_presets;
