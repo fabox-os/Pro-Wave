@@ -5,6 +5,7 @@ use crate::UiState;
 use egui::{Key, Modifiers};
 
 mod audio;
+mod audio_file;
 mod automation;
 mod common;
 mod events;
@@ -166,6 +167,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     score::add(out);
     score_notation::add(out);
     audio::add(out);
+    audio_file::add(out);
     step_input::add(out);
     live::add(out);
     screensets::add(out);

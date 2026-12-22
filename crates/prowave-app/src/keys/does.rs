@@ -85,7 +85,10 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
             (
                 s.audio_editor.view,
                 s.audio_editor.zoom,
-                s.audio_editor.edit_transients
+                s.audio_editor.edit_transients,
+                &s.audio_editor.selection,
+                s.audio_editor.lock_position,
+                s.browser.preview.playing(),
             ),
             (s.audio_editor.selected_note, s.steps.mode),
             (s.steps.learn, s.steps.live, s.steps.browser),

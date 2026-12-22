@@ -24,6 +24,8 @@ pub(crate) enum What {
     ScorePage,
     /// Text written over the Score.
     ScoreText,
+    /// How many dB Change Gain adds to the selection.
+    AudioGain,
 }
 
 /// The window while it is open.
@@ -95,6 +97,10 @@ pub(crate) fn apply(p: &mut Project, s: &mut UiState, naming: &Naming) {
             Err(_) => s.status = Some(tr("Type a page number").into()),
         },
         What::ScoreText => super::score_notation::insert_text(p, s, text),
+        What::AudioGain => match text.parse::<f32>() {
+            Ok(db) => super::audio_file::change_gain(p, s, db),
+            Err(_) => s.status = Some(tr("Type a number of dB").into()),
+        },
     }
 }
 
@@ -152,6 +158,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         What::SavePattern(true) => (tr("Save Pattern Template"), tr("Save")),
         What::ScorePage => (tr("Go to Page"), tr("OK")),
         What::ScoreText => (tr("Insert Score Text"), tr("OK")),
+        What::AudioGain => (tr("Change Gain (dB)"), tr("OK")),
     };
     match crate::prompts::name_window(ctx, "key-command", title, &mut naming.text, ok, None) {
         Some(Reply::Ok) => apply(p, s, &naming),

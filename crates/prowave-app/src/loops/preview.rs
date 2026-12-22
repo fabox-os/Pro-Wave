@@ -27,6 +27,8 @@ pub struct PreviewState {
     /// The level of the preview, 0..=1.
     pub gain: f32,
     sent_gain: f32,
+    /// Played by an editor, so it goes on with the browser closed.
+    keep: bool,
 }
 
 impl Default for PreviewState {
@@ -38,6 +40,7 @@ impl Default for PreviewState {
             sent: false,
             gain: DEFAULT_GAIN,
             sent_gain: DEFAULT_GAIN,
+            keep: false,
         }
     }
 }
@@ -45,12 +48,25 @@ impl Default for PreviewState {
 impl PreviewState {
     /// A click on the row of `path`: plays it, or stops it when it is the one playing.
     pub fn toggle(&mut self, path: &Path) {
+        self.keep = false;
         if self.is_on(path) {
             self.stop();
         } else {
             self.path = Some(path.to_path_buf());
             self.made_for = None;
         }
+    }
+
+    /// [`PreviewState::toggle`] for an editor, which plays with the browser closed.
+    pub fn toggle_from_editor(&mut self, path: &Path) {
+        self.toggle(path);
+        self.keep = self.path.is_some();
+    }
+
+    /// The file playing, if one is.
+    #[cfg(test)]
+    pub fn playing(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub fn stop(&mut self) {
@@ -91,7 +107,7 @@ fn make(path: &Path, bpm: f32, key: &str, gain: f32) -> Result<Preview, String> 
 
 /// Once per frame: makes the sound that is wanted and gives it to the engine.
 pub fn drive(p: &Project, s: &mut UiState, engine: Option<&mut Engine>) {
-    if s.browser.open.is_none() {
+    if s.browser.open.is_none() && !s.browser.preview.keep {
         s.browser.preview.stop();
     }
     let preview = &mut s.browser.preview;

@@ -20,7 +20,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 14] = [
+pub(super) const SITUATIONS: [Situation; 15] = [
     |_, _| {},
     arrangement,
     changed,
@@ -35,6 +35,7 @@ pub(super) const SITUATIONS: [Situation; 14] = [
     live,
     versions,
     engraved,
+    selected_audio,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -220,6 +221,24 @@ fn audio(p: &mut Project, s: &mut UiState) {
         ..NoteShape::new(0.0, 0.5)
     });
     s.audio_editor.view = View::FlexPitch;
+}
+
+/// A recording without Flex with a stretch selected, an anchor in it and a backup of a part.
+fn selected_audio(p: &mut Project, s: &mut UiState) {
+    audio(p, s);
+    let t = p.selected_track;
+    let region = &mut p.tracks[t].regions[0];
+    region.extra.anchor = Some(52_920);
+    let a = region.audio.as_mut().unwrap();
+    a.flex = None;
+    region.extra.backup = Some(crate::model::AudioBackup {
+        path: a.file.path.clone(),
+        start_frame: 4_410,
+        len_frames: Some(44_100),
+    });
+    let path = a.file.path.clone();
+    s.audio_editor.selection = Some((path, 0.6, 1.9));
+    s.audio_editor.view = View::Track;
 }
 
 /// The middle piece of an audio region, which can grow to the next transients.
