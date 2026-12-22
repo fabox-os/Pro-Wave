@@ -332,10 +332,8 @@ mod tests {
             .args(["-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"])
             .output()
             .unwrap();
-        out.stdout
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect()
+        let samples = out.stdout.as_chunks::<4>().0.iter();
+        samples.map(|b| f32::from_le_bytes(*b)).collect()
     }
 
     fn loudest(samples: &[f32], from: f64, to: f64) -> f32 {
