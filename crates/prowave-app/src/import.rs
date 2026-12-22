@@ -125,6 +125,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         midi_bank: None,
         midi_fx: Vec::new(),
         summing_stack: false,
+        pad: None,
         smart: None,
     });
     p.selected_track = p.tracks.len() - 1;

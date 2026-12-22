@@ -19,6 +19,7 @@ use crate::sampler::Sampler;
 use prowave_instruments::{Clock, Instrument};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
+mod drums;
 mod member;
 
 /// The `number` of a live pitch bend in [`SfPlayer::control`] and `Command::LiveControl`.
@@ -175,14 +176,6 @@ impl SfPlayer {
         }
     }
 
-    /// New settings for one pad of the Drum Machine while it plays (nothing for any other
-    /// player). Allocation free.
-    pub fn set_drum_pad(&mut self, pad: usize, settings: crate::drum_machine::PadSettings) {
-        if let Some(d) = self.drums.as_mut() {
-            d.set_pad(pad, settings);
-        }
-    }
-
     /// A player that plays an [`AcousticKit`] (synthesized off the audio thread) in place of a
     /// SoundFont.
     pub fn acoustic_kit(kit: AcousticKit) -> Self {
@@ -217,31 +210,10 @@ impl SfPlayer {
         }
     }
 
-    /// New settings for one insert effect of a pad of the Drum Machine (nothing for any other
-    /// player). Allocation free.
-    pub fn set_pad_fx(
-        &mut self,
-        pad: usize,
-        slot: usize,
-        params: [f32; crate::fx::MAX_FX_PARAMS],
-        bypass: bool,
-    ) {
-        if let Some(d) = self.drums.as_mut() {
-            d.set_pad_fx(pad, slot, params, bypass);
-        }
-    }
-
-    /// The delay the instrument puts on its notes, in samples: a Drum Machine whose pads have
-    /// look-ahead inserts. 0 for every other player.
-    pub fn latency_samples(&self) -> usize {
-        self.drums.as_ref().map_or(0, |d| d.latency_samples())
-    }
-
-    /// What a Drum Machine's pads, or a hosted instrument's further outputs, sent to the
-    /// buses in the last frame: `(bus, left, right)`.
+    /// What a hosted instrument's further outputs sent to the buses in the last frame:
+    /// `(bus, left, right)`.
     pub fn pad_sends(&self) -> impl Iterator<Item = (u16, f32, f32)> + '_ {
-        let further = self.hosted.iter().flat_map(|h| h.extra_frames());
-        self.drums.iter().flat_map(|d| d.sends()).chain(further)
+        self.hosted.iter().flat_map(|h| h.extra_frames())
     }
 
     /// A player that plays a [`Sampler`] (zones built off the audio thread from SFZ, EXS or an
@@ -495,6 +467,9 @@ impl SfPlayer {
         if let Some(s) = self.sampler.as_mut() {
             s.controller(number, value);
         }
+        if let Some(d) = self.drums.as_mut() {
+            d.controller(number, value);
+        }
         if let Some(i) = self.other.as_mut() {
             i.control(number, value);
         }
@@ -502,7 +477,7 @@ impl SfPlayer {
             h.control(number, value);
         }
         // The Sampler takes the wheel, the pedal and the bend; Deepwater the bend; the Electric
-        // Piano and Drum Machine ignore controllers, and only a SoundFont player takes the rest.
+        // Piano ignores controllers, the Drum Machine gives them to its Quick Samplers, and only a SoundFont player takes the rest.
         if number == PITCH_BEND_CONTROL {
             if let Some(d) = self.deep.as_mut() {
                 d.bend(value);

@@ -613,7 +613,22 @@ test of all the features above on Windows and macOS.
     with synthetic signals only. Not tried here, for lack of hardware: a real loopback cable, a
     multichannel interface. The Windows engine captures through its own WASAPI path while the
     measurement uses cpal, so its result there needs checking on a real machine.
+  - 2026-12-22, Linux runs on virtual devices (`jackd -d dummy`, a private PipeWire with null
+    sinks, and the default ALSA device on PipeWire): the app recorded a known signal end to end
+    through each, and the file was compared with what went in. Input monitoring delay: JACK adds
+    1 sample to the server's own period (64, 256 and 2048 frames); native PipeWire adds 1 sample,
+    or one period and a sample (5.4 ms at 256), depending on the order the graph runs the input
+    and the output in; through ALSA on PipeWire, input to output took 20–32 ms at 256 frames on
+    a loaded machine. Still open: any run on macOS (needs a Mac), and a real interface, loopback
+    cable and multichannel input (needs the hardware).
 - **DoD:** Import 24 tracks 48k/24-bit, play without dropouts
+  - 2026-12-22, run on Linux on virtual devices only: 24 stereo 48 kHz 24-bit files imported into
+    the app and played for 32 s, the output recorded and compared sample by sample with the sum of
+    the files. JACK (server in real-time mode) and native PipeWire, 256 frames: no period dropped.
+    The default ALSA device through `pipewire-alsa`: none at the default buffer (a 512-frame
+    period); at 256 frames, 3 short gaps on a quiet machine and 16 with other builds loading it
+    (load ~6 on 4 cores), as cpal leaves the thread of an ALSA plug-in device at normal priority.
+    Not run on macOS or on real hardware.
 
 ### Phase 2: MIDI & Sequencer (Weeks 11-18)
 - [~] MIDI 1.0/2.0 parser, MPE, Articulation ID, SysEx
@@ -684,8 +699,8 @@ test of all the features above on Windows and macOS.
 
 ### Phase 5: Instruments - Part 1 (Weeks 31-40)
 - [~] Sampler (EXS24 clone): Zone/Group editor UI, Velocity layers, Round Robin, Mod Matrix 10 slots, Filter (LP/HP/BP), LFOs, Import SFZ/EXS (2026-12-22: done and tested: the Sampler window with a key/velocity map (drag zones and their edges), groups, velocity layers, round robin, choke groups, a 12/24 dB low/high/band-pass filter, three LFOs, two more envelopes with hold, controller-switched zones, the ten-slot matrix, `.pwsampler` patches; SFZ import with its groups, filter, pitch and filter envelopes and LFOs (one of each for the instrument: regions that disagree get none; the envelopes' delay, start level and velocity/controller variants are not read); EXS import with its groups' volume, pan, ranges, round robin and pedal switching, the filter, the envelopes, the LFOs and the matrix, following the published reverse-engineered layout. One instrument saved by Logic Pro X 10.6 (1759 zones, 20 groups) was read and mapped. Still open: how EXS stores each knob (times, cutoff, depths, LFO rates) is not verified against Logic and nothing was compared by ear; not imported from EXS: the envelope delay stage, release triggers, channel and articulation switching, velocity-to-volume sensitivity, master volume and pan)
-- [~] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim (2026-12-22: all of these are in the Quick Sampler window and tested. Recording is tested with a synthetic input source through the app's own capture path, and a recording is now saved with the project (before, it was lost when the program closed); dropping a file on the window is tested with synthetic drop events. Still open: not tried with a real input device or by dragging from a file manager)
-- [~] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip (2026-12-22: 48 pads in three banks. A sample pad opens its own Quick Sampler window (waveform, start, end and loop handles, Classic or One Shot, reverse, trim, tune, level, attack, release, filter, load, drop, record, slice by transient or beat onto the following pads). A pad takes up to 15 of any effect or plug-in, with the effect windows. A triangle on the track's Mixer strip opens a strip per pad with a sound (inserts, two sends, pan, fader, meter, mute, solo), a track stack summing into the track's strip; tested on synthetic signals and seen under Xvfb. Still open: a pad strip is not a channel of its own (no EQ slot, automation, groups or other output, and no Tracks-area subtracks); a pad's Quick Sampler has no LFOs, modulation or Slice mode; a pad's effect window has no gain-reduction meter or analyzer (Match EQ cannot learn there) and no automation; a pad's send leaves before the strip's delay compensation)
+- [x] Quick Sampler: drag-drop, Slice/One-Shot/Classic, auto-slice by transient/beat, Record, Trim (2026-12-22: all in the Quick Sampler window, with tests. Checked by hand on Linux (X11, Xvfb): a file dragged from the PCManFM file manager, with spaces and an accent in its name, lands in the sampler; **Record** captured a 1 kHz tone played into a PipeWire virtual device, saved at the same level and pitch without dropouts, and **Trim Silence** cut it to the tone. The instrument slot of the strip now opens the window. A file dropped anywhere on the program while the window is open goes into the sampler. Not tried: a physical microphone, and dragging on macOS or Windows)
+- [x] Drum Machine Designer: 48 pads, each pad = Quick Sampler + strip (2026-12-22: as in Logic, the Drum Machine's track heads a track stack and every pad with a sound is a subtrack with a channel strip of its own, so it has EQ, effects with their gain-reduction meters and analyzers, automation, groups, any output and sends lined up by delay compensation like any track. A sample pad is a whole Quick Sampler (Classic, One Shot, Slice, LFOs, envelopes, modulation matrix, record, drop, **Slice to Pads**). Pads that are synthesized drums use Pro Wave's drum synth until a sample is loaded on them (Logic's Drum Synth pads); Apple's kits and samples are not included. Projects saved with the earlier pad strips open with their level, pan, sends and effects on the new tracks. Tested on synthetic signals and with UI tests; playing a pad, a compressor's gain reduction and volume automation on a pad strip, and the windows were checked under Xvfb)
 - [x] Drum Kit Designer: acoustic kits with multi-mic (Close, Overhead, Room, Bleed controls) (2026-12-22: eight pieces with two or three models each, level, pan, tune, damping and mute, four kits, four microphone levels, room size and overhead height. The sounds are synthesised by Pro Wave; they were not compared by ear with Logic's recorded kits)
 - [~] ES2: Vector synth clone - 3 osc (Saw, Pulse, Sine with FM), Filter, Distortion, Vector Envelope, Router 10 slots. Must match Logic presets byte-for-byte parameter wise (2026-12-22: the synth is done, with its window and saved with the project. The preset requirement cannot be met: Apple's presets are not available to this project and must not be copied, and the parameters are Pro Wave's own, so no Logic preset loads or matches)
 - [x] Vintage Series: B3 Organ (drawbars 9 + percussion + Leslie with Horn/Rotor speed, distortion), Vintage Clav (D6 pickup), Vintage E-Piano (2026-12-22: the three instruments and their windows are done and saved with the project; all synthesized, not sampled. Since 2026-12-22 the Library patches of these names load them)
@@ -780,21 +795,21 @@ test of all the features above on Windows and macOS.
 - [x] Release build in CI (x86_64)
 - [x] Packages: tarball, `.deb`, `.rpm`, AppImage and Flatpak, install-checked in the release workflow
 - [x] Starts under a virtual display with software OpenGL in the release workflow
-- [x] Audio thread asks for real-time priority
+- [x] Audio thread asks for real-time priority (not on a Linux ALSA device that is a plug-in, such as the default one over PipeWire: the audio library leaves that thread alone on purpose, as a real-time thread there can get the program killed. At 256 frames choose the PipeWire or JACK output.)
 - [~] Runs on real machines: testers use it on Ubuntu. The graphics fallbacks for NVIDIA (Vulkan, then X11 under Wayland, then software OpenGL) are written but not confirmed by the tester who reported the crash
 - [x] Wayland: the window's app id matches the menu entry (`prowave-studio`, the Flatpak id in a Flatpak)
 - [x] Opens Ogg Vorbis, M4A/MP4 (AAC, ALAC) and ADPCM files besides WAV, AIFF, FLAC, MP3 and CAF
 - [x] `cargo xtask check` passes in CI (checked 2026-10-31)
 - [ ] Sound and audio recording confirmed on real hardware
 - [ ] Output latency measured against the roadmap target (2026-12-22: `prowave-latency` measures the round trip through JACK, or PipeWire under `pw-jack`. Only virtual devices have been measured here, which gives the graph's delay, not a sound card's: needs real hardware and a cable.)
-- [~] Native PipeWire and JACK back-ends (2026-12-22: "JACK" and "PipeWire" in the Output Device list, libraries loaded at run time, so neither is needed to start. JACK plays, and takes its inputs for monitoring on the same clock (monitoring not tried with a signal); tried with `jackd -d dummy`. PipeWire plays; tried with a private PipeWire and a null sink. Not done: PipeWire input; recording through either (it still opens ALSA); reconnecting when the server stops; never heard on real hardware.)
+- [x] Native PipeWire and JACK back-ends (2026-12-22: "JACK" and "PipeWire" in the Output Device list, libraries loaded at run time, so neither is needed to start. Both play, monitor and record: with either as the output, the default input is the same server's (JACK's capture ports; PipeWire's default source, with all its channels). If the server stops, the transport stops, a take in progress is kept, and sound and input start again by themselves once it is back. Verified with real signals on `jackd -d dummy` and on a private PipeWire with null sinks: a tone recorded through each and checked for level and breaks, the monitoring delay measured with a click, and the server stopped and restarted under the tests and under the running app. Recording Delay > Measure… runs through JACK only (on PipeWire use `pw-jack prowave-latency`). Real hardware is the line above, not this one.)
 
 ### Platform: macOS
 - [x] Universal `.app` release build in CI (Apple Silicon and Intel), ad-hoc signed
 - [x] Microphone permission text in the app bundle
-- [~] Menus in the system menu bar: written; the CI job `macos-app` reads them back from the launched app, picks an entry and checks that the app followed (2026-12-22, not run yet; tick once it has passed)
+- [x] Menus in the system menu bar (2026-12-22: the CI job `macos-app` opened `Pro Wave.app` on macOS 26.7, read the system menu bar back from inside the app and through accessibility, picked View > Show Inspector and saw the app follow. The runner is a virtual machine on Apple hardware.)
 - [x] `cargo xtask check` passes in CI (checked 2026-10-31)
-- [ ] Launched on a real Mac (2026-12-22: the CI job `macos-app` builds `Pro Wave.app`, opens it and checks that it stays up with a window on screen; not run yet, tick once it has passed. GitHub's macOS runners are virtual machines on Apple hardware: that shows nothing about sound, or about any particular Mac.)
+- [~] Launched on a real Mac (2026-12-22: launched in CI on macOS 26.7: it stayed up with its window on screen and its menus in the system menu bar. That Mac is a GitHub virtual machine on Apple hardware, not a physical one, so the box stays open until someone opens it on a real Mac.)
 - [ ] Sound and audio recording confirmed through CoreAudio
 - [ ] Output latency measured against the roadmap target
 - [ ] Signed with a Developer ID and notarized

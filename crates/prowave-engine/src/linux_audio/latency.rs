@@ -2,8 +2,10 @@
 //! out on one port and the delay at which it comes back on another is found by correlation.
 //! On PipeWire it runs through PipeWire's JACK library (`pw-jack prowave-latency`).
 
-use super::jack::{Client, Wiring};
+use super::jack::{Client, Events, Wiring};
 use super::Duplex;
+use crate::loopback::LoopbackError;
+use crate::output::{JACK_DEVICE, PIPEWIRE_DEVICE};
 use rtrb::{Producer, RingBuffer};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -13,6 +15,7 @@ use std::time::{Duration, Instant};
 const BURST: usize = 4096;
 /// The longest round trip looked for, in seconds.
 const LONGEST: f32 = 0.5;
+const NOT_BACK: &str = "the signal did not come back";
 /// Silence before the burst, in seconds: the ports are being connected.
 const SETTLE: f32 = 0.5;
 /// The least normalised correlation that counts as the burst coming back.
@@ -110,6 +113,9 @@ struct Probe {
     done: Arc<AtomicBool>,
     /// Frames of the last callback: PipeWire may run another period than it first said.
     period: Arc<AtomicU32>,
+    /// The input listened to, and how many there are.
+    channel: usize,
+    inputs: usize,
 }
 
 impl Duplex for Probe {
@@ -122,7 +128,8 @@ impl Duplex for Probe {
             frame[0] = sent.unwrap_or(0.0);
             frame[1] = 0.0;
             if since.is_some() && self.left > 0 {
-                let arrived = input.and_then(|s| s.get(i * 2)).copied().unwrap_or(0.0);
+                let at = i * self.inputs + self.channel;
+                let arrived = input.and_then(|s| s.get(at)).copied().unwrap_or(0.0);
                 // The ring holds the whole recording: it never refuses.
                 let _ = self.heard.push(arrived);
                 self.left -= 1;
@@ -138,7 +145,14 @@ impl Duplex for Probe {
 /// Measures the round trip of `route` with `buffer` frames a callback (`None`: as the server
 /// runs). Needs a JACK server.
 pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String> {
-    let (client, server) = Client::open("prowave-latency", buffer)?;
+    run(buffer, route, 0).map(|(found, _)| found)
+}
+
+/// [`measure`] listening to input `channel`, also giving the round trip the server reports.
+fn run(buffer: Option<u32>, route: &Route, channel: usize) -> Result<(Measurement, usize), String> {
+    let inputs = (channel + 1).max(2);
+    let (client, server) = Client::open("prowave-latency", buffer, 2, |_| inputs)?;
+    let reported = server.output_latency as usize + server.input_latency as usize;
     let record = (server.rate as f32 * LONGEST) as usize + BURST;
     let (tx, mut rx) = RingBuffer::<f32>::new(record);
     let done = Arc::new(AtomicBool::new(false));
@@ -152,6 +166,8 @@ pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String
         left: record,
         done: Arc::clone(&done),
         period: Arc::clone(&period),
+        channel,
+        inputs,
     };
     let counted = Arc::clone(&xruns);
     let wiring = match route {
@@ -162,13 +178,13 @@ pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String
             capture: capture.clone(),
         },
     };
-    let stream = client.start(
-        Box::new(probe),
-        Box::new(move || {
+    let events = Events {
+        xrun: Box::new(move || {
             counted.fetch_add(1, Ordering::Relaxed);
         }),
-        &wiring,
-    )?;
+        lost: Arc::new(AtomicBool::new(false)),
+    };
+    let stream = client.start(Box::new(probe), events, &wiring)?;
     let until = Instant::now() + Duration::from_secs(10);
     while !done.load(Ordering::Acquire) {
         if Instant::now() > until {
@@ -179,13 +195,49 @@ pub fn measure(buffer: Option<u32>, route: &Route) -> Result<Measurement, String
     drop(stream);
     let heard: Vec<f32> = std::iter::from_fn(|| rx.pop().ok()).collect();
     let (round_trip, correlation) = find_delay(&burst(), &heard)
-        .ok_or("the signal did not come back: is the output joined to the input?")?;
-    Ok(Measurement {
+        .ok_or_else(|| format!("{NOT_BACK}: is the output joined to the input?"))?;
+    let found = Measurement {
         sample_rate: server.rate,
         buffer: period.load(Ordering::Relaxed),
         round_trip,
         correlation,
         xruns: xruns.load(Ordering::Relaxed),
+    };
+    Ok((found, reported))
+}
+
+/// The recording-delay measurement ([`crate::measure_loopback`]) when the output or the input
+/// is one of our own clients: through JACK when both are (input `None` follows the output),
+/// and refused otherwise. `None` when neither is.
+pub(crate) fn loopback(
+    output: Option<&str>,
+    input: Option<&str>,
+    channel: u16,
+) -> Option<Result<crate::loopback::Measurement, LoopbackError>> {
+    let native = |id| matches!(id, Some(JACK_DEVICE | PIPEWIRE_DEVICE));
+    if !native(output) && !native(input) {
+        return None;
+    }
+    let jack = output == Some(JACK_DEVICE) && matches!(input, None | Some(JACK_DEVICE));
+    if !jack {
+        return Some(Err(LoopbackError::Backend(
+            "only JACK to JACK can be measured; on PipeWire run `pw-jack prowave-latency`".into(),
+        )));
+    }
+    let channel = usize::from(channel);
+    if super::jack::capture_ports().is_some_and(|ports| channel >= ports) {
+        return Some(Err(LoopbackError::NoChannel));
+    }
+    Some(match run(None, &Route::Physical, channel) {
+        Ok((found, reported)) => Ok(crate::loopback::Measurement {
+            sample_rate: found.sample_rate,
+            reported_frames: reported as i64,
+            offset_frames: found.round_trip as i64 - reported as i64,
+            confidence: found.correlation,
+        }),
+        // Nothing came back: no cable, or the wrong input.
+        Err(e) if e.starts_with(NOT_BACK) => Err(LoopbackError::NotHeard),
+        Err(e) => Err(LoopbackError::Backend(e)),
     })
 }
 
@@ -233,6 +285,8 @@ mod tests {
             left: record,
             done: Arc::clone(&done),
             period: Arc::new(AtomicU32::new(0)),
+            channel: 0,
+            inputs: 2,
         };
         // A cable that takes 777 samples.
         let mut cable = std::collections::VecDeque::from(vec![0.0f32; 777]);

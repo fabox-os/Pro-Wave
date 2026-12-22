@@ -5,7 +5,7 @@
 use crate::file_commands::FileCmd;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
-use crate::model::Project;
+use crate::model::{Project, SamplerUse};
 use crate::project_assets::{self, AssetKind, ASSET_DIR};
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
@@ -75,33 +75,16 @@ fn for_each_asset(p: &mut Project, f: &mut dyn FnMut(AssetKind, &Path) -> Option
             string(AssetKind::SoundFont, &mut sf.path, f);
         }
         if let Some(sampler) = &mut t.sampler {
-            let source = match &mut sampler.source {
-                SamplerSource::Sfz(path)
-                | SamplerSource::Exs(path)
-                | SamplerSource::Audio { path, .. } => Some((AssetKind::Sampler, path)),
-                // One audio file.
-                SamplerSource::Quick(q) => Some((AssetKind::DrumSample, &mut q.path)),
-                SamplerSource::Custom(_) => None,
-            };
-            if let Some((kind, path)) = source {
-                if let Some(new) = f(kind, path) {
-                    *path = new;
-                }
-            }
-            // The zones of an edited instrument name their own files.
-            if let Some(edit) = &mut sampler.edit {
-                for zone in &mut Arc::make_mut(edit).zones {
-                    if let Some(new) = f(AssetKind::DrumSample, &zone.path) {
-                        zone.path = new;
-                    }
-                }
-            }
+            sampler_assets(sampler, f);
         }
         if let Some(drums) = &mut t.drums {
-            for path in drums.pads.iter_mut().filter_map(|pad| pad.sample.as_mut()) {
-                if let Some(new) = f(AssetKind::DrumSample, path) {
-                    *path = new;
-                }
+            // Each sample pad's Quick Sampler.
+            for sampler in drums
+                .pads
+                .iter_mut()
+                .filter_map(|p| p.sampler.as_deref_mut())
+            {
+                sampler_assets(sampler, f);
             }
         }
         if let Some(path) = t.deepwater.as_mut().and_then(|d| d.sample.as_mut()) {
@@ -116,6 +99,34 @@ fn for_each_asset(p: &mut Project, f: &mut dyn FnMut(AssetKind, &Path) -> Option
     }
     for insert in &mut p.master_inserts {
         ir(insert, f);
+    }
+}
+
+/// The files a Sampler or Quick Sampler plays.
+fn sampler_assets(
+    sampler: &mut SamplerUse,
+    f: &mut dyn FnMut(AssetKind, &Path) -> Option<PathBuf>,
+) {
+    let source = match &mut sampler.source {
+        SamplerSource::Sfz(path) | SamplerSource::Exs(path) | SamplerSource::Audio { path, .. } => {
+            Some((AssetKind::Sampler, path))
+        }
+        // One audio file.
+        SamplerSource::Quick(q) => Some((AssetKind::DrumSample, &mut q.path)),
+        SamplerSource::Custom(_) => None,
+    };
+    if let Some((kind, path)) = source {
+        if let Some(new) = f(kind, path) {
+            *path = new;
+        }
+    }
+    // The zones of an edited instrument name their own files.
+    if let Some(edit) = &mut sampler.edit {
+        for zone in &mut Arc::make_mut(edit).zones {
+            if let Some(new) = f(AssetKind::DrumSample, &zone.path) {
+                zone.path = new;
+            }
+        }
     }
 }
 

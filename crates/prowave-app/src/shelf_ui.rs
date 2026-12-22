@@ -6,14 +6,13 @@
 //! of each kind there are (a click on a kind lists only those), every sample with its kind, and
 //! the sixteen pads as the kit would fill them, before anything is changed.
 
-use crate::drum_kit::DrumsUse;
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::shelf_kit::{counts, pads, read_folder, Listing};
 use crate::shelf_sort::SoundKind;
 use crate::UiState;
 use egui::{Color32, RichText, ScrollArea};
-use prowave_engine::drum_machine::{key_of, PadKind};
+use prowave_engine::drum_machine::key_of;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -122,10 +121,10 @@ pub fn demo(shelf: &mut Shelf) {
 /// that has a sample takes it, and a sample that cannot be read leaves its pad as it was.
 /// Returns how many pads took a sample and how many could not.
 pub fn load_kit(p: &mut Project, ti: usize, listing: &Listing) -> (usize, usize) {
-    let Some(track) = p.tracks.get_mut(ti) else {
+    let Some(track) = p.tracks.get(ti) else {
         return (0, 0);
     };
-    let kit = track.drums.get_or_insert_with(DrumsUse::new);
+    let mut kit = track.drums.clone().unwrap_or_default();
     let (mut put, mut failed) = (0, 0);
     for (pad, sample) in pads(&listing.samples).iter().enumerate() {
         let Some(sample) = sample.map(|i| &listing.samples[i]) else {
@@ -135,11 +134,12 @@ pub fn load_kit(p: &mut Project, ti: usize, listing: &Listing) -> (usize, usize)
             failed += 1;
             continue;
         }
-        kit.pads[pad].settings = PadKind::Sample.settings();
-        kit.pads[pad].sample = Some(sample.path.clone());
+        kit.pads[pad].set_sound(pad, &sample.path);
         put += 1;
     }
+    p.set_drums(ti, kit);
     if put > 0 {
+        let track = &mut p.tracks[ti];
         track.sampler = None;
         track.epiano = None;
         track.soundfont = None;
@@ -670,6 +670,7 @@ fn crop(text: &str, n: usize) -> String {
 mod tests {
     use super::*;
     use crate::model::Track;
+    use prowave_engine::drum_machine::PadKind;
 
     /// A mono 16-bit WAV of `frames` frames of silence.
     fn wav(path: &std::path::Path, frames: usize) {
@@ -737,8 +738,7 @@ mod tests {
             .expect("the track has a drum machine now");
         let name = |pad: usize| {
             kit.pads[pad]
-                .sample
-                .as_ref()
+                .sample()
                 .and_then(|f| f.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
         };

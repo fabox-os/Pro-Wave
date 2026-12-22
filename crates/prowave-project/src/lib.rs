@@ -12,8 +12,10 @@
 //! the file stays human-readable and diffable. Every struct uses `#[serde(default)]`, so older
 //! files keep loading when fields are added; files from a newer format version are rejected.
 use serde::{Deserialize, Serialize};
+mod global_tracks;
 mod instruments;
 mod memory;
+pub use global_tracks::*;
 pub use instruments::*;
 pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
 mod live;
@@ -543,6 +545,9 @@ pub struct TrackDoc {
     pub epiano: Option<Vec<f32>>,
     /// The Drum Machine the track plays (none: not a Drum Machine).
     pub drums: Option<DrumsDoc>,
+    /// The pad of the Drum Machine above that this subtrack plays (none: not a pad's track).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<u8>,
     /// The Deepwater sub bass the track plays (none: not Deepwater).
     pub deepwater: Option<DeepwaterDoc>,
     /// The software instrument of `prowave-instruments` the track plays (none: not one). Files
@@ -835,6 +840,7 @@ impl Default for TrackDoc {
             sampler: None,
             epiano: None,
             drums: None,
+            pad: None,
             deepwater: None,
             synth: None,
             acoustic: None,
@@ -956,58 +962,6 @@ pub struct ProjectDoc {
     /// Groove templates made from regions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groove_templates: Vec<GrooveDoc>,
-}
-
-/// A time-signature change: `num/den` from the start of the 1-based `bar` on.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SigChangeDoc {
-    pub bar: u32,
-    pub num: u8,
-    pub den: u8,
-}
-
-/// A marker from `beat` (quarter notes from the start) on.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct MarkerDoc {
-    pub beat: f64,
-    pub name: String,
-    pub color: [u8; 3],
-}
-
-/// A chord of the Chord track, from `beat` for `len` quarter notes.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct ChordDoc {
-    pub beat: f64,
-    pub len: f64,
-    /// Pitch class of the root, 0 = C.
-    pub root: u8,
-    /// What follows the root in the chord's name: "", "m", "maj7"…
-    pub quality: String,
-    /// Pitch class of another note in the bass.
-    pub bass: Option<u8>,
-}
-
-/// A section of the Arrangement track: whole bars, counted from 0.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SectionDoc {
-    pub start_bar: u32,
-    pub len_bars: u32,
-    pub name: String,
-    pub color: [u8; 3],
-}
-
-/// A tempo change: `bpm` from `beat` (quarter notes from the start) on.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct TempoChangeDoc {
-    pub beat: f64,
-    pub bpm: f32,
-    /// Moves in a straight line to the next change's tempo instead of holding (a tempo curve).
-    pub ramp: bool,
 }
 
 impl Default for ProjectDoc {

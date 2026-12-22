@@ -1,5 +1,8 @@
-//! What a pad plays and how: the drum kinds, one pad's settings and the starting kit of 48 pads
-//! on the keys 36 to 83 (the General MIDI percussion layout).
+//! What a pad plays and how: the drum kinds, one pad's sound settings and the starting kit of 48
+//! pads on the keys 36 to 83 (the General MIDI percussion layout).
+//!
+//! A pad's channel strip (level, pan, effects, sends) is not here: each pad plays into a strip of
+//! its own in the mixer (see [`super::DrumMachine::set_channels`]).
 
 use crate::sampler::FilterMode;
 
@@ -10,8 +13,6 @@ pub const BANK: usize = 16;
 pub const FIRST_KEY: u8 = 36;
 /// The highest choke group number.
 pub const MAX_CHOKE: u8 = 8;
-/// Sends of one pad's channel strip.
-pub const PAD_SENDS: usize = 2;
 
 /// What a pad plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,7 @@ pub enum PadKind {
     Triangle,
     /// Nothing: a pad waiting for a sample.
     Empty,
+    /// A Quick Sampler.
     Sample,
 }
 
@@ -95,7 +97,6 @@ impl PadKind {
             PadKind::Tom => (0.4, 0),
             PadKind::Cymbal => (0.6, 0),
             PadKind::Cowbell => (0.5, 0),
-            PadKind::Sample => (1.0, 0),
             _ => (0.5, 0),
         };
         PadSettings {
@@ -103,81 +104,34 @@ impl PadKind {
             tune: 0.0,
             decay: 1.0,
             tone,
-            level_db: 0.0,
-            pan: 0.0,
-            choke,
-            start: 0.0,
-            end: 1.0,
-            reverse: false,
-            gate: false,
-            looped: false,
-            loop_start: 0.0,
-            loop_end: 1.0,
             attack_ms: 0.0,
-            release_ms: 100.0,
+            choke,
             filter: None,
             cutoff_hz: 8_000.0,
             resonance: 0.0,
-            mute: false,
-            solo: false,
-            sends: [PadSend::OFF; PAD_SENDS],
         }
     }
 }
 
-/// One send of a pad's channel strip (after the fader).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PadSend {
-    /// Bus number from 1; 0 is off.
-    pub bus: u16,
-    /// 0 to 1, the knob position (see [`crate::send_gain`]).
-    pub level: f32,
-}
-
-impl PadSend {
-    pub const OFF: PadSend = PadSend { bus: 0, level: 0.0 };
-}
-
-/// One pad's settings: its drum or sample, the Quick Sampler controls and the channel strip.
+/// One pad's sound settings. A sample pad's own are in its Quick Sampler; of these it takes
+/// Tune and the Choke group.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PadSettings {
     pub kind: PadKind,
     /// Pitch in semitones, -12 to 12.
     pub tune: f32,
-    /// How long it rings, 0.2 to 4 times the natural time. For a sample, the part of it that
-    /// plays (1 and up is all of it).
+    /// How long a synthesized drum rings, 0.2 to 4 times its natural time.
     pub decay: f32,
-    /// Brightness, 0 to 1 (the meaning depends on the drum; for a sample, its low pass).
+    /// A synthesized drum's brightness, 0 to 1 (the meaning depends on the drum).
     pub tone: f32,
-    /// The strip's fader in dB, -24 to 6.
-    pub level_db: f32,
-    /// -1 (left) to 1 (right).
-    pub pan: f32,
+    /// A synthesized drum's fade in.
+    pub attack_ms: f32,
     /// Choke group, 0 (none) to [`MAX_CHOKE`].
     pub choke: u8,
-    /// The part of a sample that plays, as fractions of its length.
-    pub start: f32,
-    pub end: f32,
-    /// Play the sample backwards.
-    pub reverse: bool,
-    /// Stop when the key comes up (Classic) instead of playing to the end (One Shot).
-    pub gate: bool,
-    /// Loop a part of the sample for as long as the key is held (only with
-    /// [`PadSettings::gate`]).
-    pub looped: bool,
-    /// The loop, as fractions of the sample's length.
-    pub loop_start: f32,
-    pub loop_end: f32,
-    pub attack_ms: f32,
-    /// Fade after the key comes up (with [`PadSettings::gate`]).
-    pub release_ms: f32,
-    /// The strip's filter (none: off).
+    /// A synthesized drum's filter (none: off).
     pub filter: Option<FilterMode>,
     pub cutoff_hz: f32,
     pub resonance: f32,
-    pub mute: bool,
-    pub solo: bool,
-    pub sends: [PadSend; PAD_SENDS],
 }
 
 impl PadSettings {
@@ -185,39 +139,14 @@ impl PadSettings {
     pub fn clamped(self) -> Self {
         let natural = self.kind.settings();
         let f = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
-        let start = f(self.start, 0.0, 1.0, 0.0);
-        let mut end = f(self.end, 0.0, 1.0, 1.0);
-        if end <= start {
-            end = 1.0;
-        }
-        let loop_start = f(self.loop_start, 0.0, 1.0, 0.0);
-        let mut loop_end = f(self.loop_end, 0.0, 1.0, 1.0);
-        if loop_end <= loop_start {
-            loop_end = 1.0;
-        }
-        let mut sends = self.sends;
-        for s in &mut sends {
-            if usize::from(s.bus) > crate::MAX_BUSES {
-                s.bus = 0;
-            }
-            s.level = f(s.level, 0.0, 1.0, 0.0);
-        }
         Self {
             tune: f(self.tune, -12.0, 12.0, 0.0),
             decay: f(self.decay, 0.2, 4.0, 1.0),
             tone: f(self.tone, 0.0, 1.0, natural.tone),
-            level_db: f(self.level_db, -24.0, 6.0, 0.0),
-            pan: f(self.pan, -1.0, 1.0, 0.0),
-            choke: self.choke.min(MAX_CHOKE),
-            start: if start >= 1.0 { 0.0 } else { start },
-            end,
-            loop_start: if loop_start >= 1.0 { 0.0 } else { loop_start },
-            loop_end,
             attack_ms: f(self.attack_ms, 0.0, 2_000.0, 0.0),
-            release_ms: f(self.release_ms, 1.0, 5_000.0, 100.0),
+            choke: self.choke.min(MAX_CHOKE),
             cutoff_hz: f(self.cutoff_hz, 20.0, 20_000.0, 8_000.0),
             resonance: f(self.resonance, 0.0, 1.0, 0.0),
-            sends,
             ..self
         }
     }

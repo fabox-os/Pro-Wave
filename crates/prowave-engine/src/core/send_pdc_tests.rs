@@ -1,7 +1,7 @@
 //! Sends and pad sends wait for the bus they play into.
 
 use super::*;
-use crate::drum_machine::{default_kit, DrumMachine, PadSend};
+use crate::drum_machine::{default_kit, DrumMachine, NO_CHANNEL, PADS};
 use crate::fx::{Chain, Fx, FxKind};
 use crate::{Pdc, SendDelays, SendTap};
 use std::sync::Arc;
@@ -154,49 +154,47 @@ fn a_strip_fed_from_a_bus_that_feeds_another_is_lined_up() {
     assert_eq!(input, 64, "the reader of bus 2 hears it 64 samples late");
 }
 
+/// The pad plays into strip 1, so its send is that strip's and waits as any send does.
 #[test]
 fn a_drum_pad_send_waits_with_the_other_paths() {
     let run = |wait: u32, mute: bool| {
         let mut rig = Rig::new(0);
-        let mut kit = default_kit();
-        kit[0].sends[0] = PadSend {
-            bus: 1,
-            level: 0.75,
-        };
-        let machine = DrumMachine::new(kit, std::array::from_fn(|_| None), 48_000.0);
+        let machine = DrumMachine::new(default_kit(), std::array::from_fn(|_| None), 48_000.0);
         let mix = TrackMix {
             mute,
             ..TrackMix::default()
         };
         rig.send(Command::SetSong(Box::new(Song::new(
             vec![],
-            vec![mix, TrackMix::default()],
+            vec![TrackMix::default(), mix, TrackMix::default()],
         ))));
         rig.send(Command::SetTrackSoundFont {
             track: 0,
             player: Some(Box::new(SfPlayer::drum_machine(machine))),
         });
+        let mut channels = [NO_CHANNEL; PADS];
+        channels[0] = 1;
+        rig.send(Command::SetDrumChannels { track: 0, channels });
+        // Only the send is left in the mix: the pad's strip plays into a bus nothing hears.
         rig.route(
             1,
+            Route {
+                output: 3,
+                sends: to_bus(1),
+                ..Route::default()
+            },
+        );
+        rig.route(
+            2,
             Route {
                 bus_in: 1,
                 ..Route::default()
             },
         );
-        // Only the pad's send is left in the mix: the strip plays into a bus nothing hears.
-        rig.route(
-            0,
-            Route {
-                output: 3,
-                ..Route::default()
-            },
-        );
         if wait > 0 {
-            let delays = SendDelays {
-                pads: vec![(1, wait)],
-                ..SendDelays::default()
-            };
-            rig.pdc(0, Pdc::new(0, 0).with_sends(&delays));
+            let mut delays = SendDelays::default();
+            delays.slots[0] = wait;
+            rig.pdc(1, Pdc::new(0, 0).with_sends(&delays));
         }
         rig.send(Command::NoteOn {
             pitch: 36,
@@ -216,7 +214,7 @@ fn a_drum_pad_send_waits_with_the_other_paths() {
     );
     assert_eq!(b, a + 480);
     assert_eq!(dry[a..a + 1000], late[b..b + 1000]);
-    assert_eq!(start(&run(480, true)), None, "a muted track sends nothing");
+    assert_eq!(start(&run(480, true)), None, "a muted pad sends nothing");
 }
 
 /// What the Aux strip hears of a send of a strip panned hard left with its fader at -6 dB.

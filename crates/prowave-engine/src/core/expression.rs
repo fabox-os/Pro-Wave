@@ -181,6 +181,12 @@ impl EngineCore {
             }
             _ => {}
         }
+        if let Some((parent, pad)) = self.pad_target(c.track) {
+            if let Some(Some(player)) = self.sf.get_mut(parent) {
+                player.pad_control(pad, c.number, c.value, song);
+            }
+            return;
+        }
         let for_next_note = matches!(c.number, ARTICULATION_CONTROL | CHANNEL_CONTROL);
         let chan = if for_next_note {
             0

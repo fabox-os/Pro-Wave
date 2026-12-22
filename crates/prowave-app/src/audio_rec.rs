@@ -9,7 +9,7 @@
 
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Region, RegionParams, TrackKind};
-use prowave_engine::{input_devices, AudioFile, Capture, InputInfo, InputSource};
+use prowave_engine::{AudioFile, Capture, InputSource};
 use std::path::PathBuf;
 
 /// How much of a level meter's value is left at the next frame.
@@ -23,6 +23,9 @@ const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 /// How many silent inputs are tried (the chosen one, then the system's default) before the
 /// recorder says the system sends no audio.
 const MAX_STALLS: u8 = 2;
+
+/// How often an input whose server or device went away is tried again.
+const RETRY: web_time::Duration = web_time::Duration::from_secs(2);
 
 /// What to do about an open input.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,69 +48,7 @@ fn stall_action(frames_received: u64, open_for: std::time::Duration, stalls: u8)
     }
 }
 
-/// The audio input device of this computer that Pro Wave records from (Logic: Settings >
-/// Audio > Input Device). It belongs to the computer, not to a project. `default()` never
-/// touches the disk (used by tests); [`InputChoice::load`] is the real, remembered one.
-#[derive(Default)]
-pub struct InputChoice {
-    /// The list as of the last [`InputChoice::refresh`].
-    pub devices: Vec<InputInfo>,
-    /// The chosen device's id; `None` is the system's default input.
-    pub device: Option<String>,
-    changed: bool,
-    file: Option<PathBuf>,
-}
-
-impl InputChoice {
-    pub fn load() -> Self {
-        let file = crate::recent_files::config_dir().map(|d| d.join("audio-input"));
-        let device = file
-            .as_deref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .map(|text| text.trim().to_string())
-            .filter(|id| !id.is_empty());
-        Self {
-            device,
-            file,
-            ..Self::default()
-        }
-    }
-
-    /// Asks the system for the inputs (this can take a moment, so not on every frame).
-    pub fn refresh(&mut self) {
-        self.devices = input_devices();
-    }
-
-    /// Records from `device` from now on, and remembers it. Best effort: a choice that cannot
-    /// be saved is not worth interrupting the user for.
-    pub fn pick(&mut self, device: Option<String>) {
-        if device == self.device {
-            return;
-        }
-        self.device = device;
-        self.changed = true;
-        let Some(file) = &self.file else { return };
-        let result = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(file, self.device.as_deref().unwrap_or_default()));
-        if let Err(e) = result {
-            tracing::warn!("could not save the audio input: {e}");
-        }
-    }
-
-    /// How many inputs the chosen device has, for the track's Input menu.
-    pub fn channels(&self) -> u16 {
-        let chosen = self.devices.iter().find(|d| match &self.device {
-            Some(id) => d.id == *id,
-            None => d.is_default,
-        });
-        chosen
-            .or(self.devices.first())
-            .map_or(2, |d| d.channels)
-            .min(prowave_engine::MAX_INPUT_CHANNELS as u16)
-    }
-}
+pub use crate::input_choice::InputChoice;
 
 /// The name of an input in the channel strip's Input slot. No Input has no name (the slot is
 /// empty), and a bus is named as the send menus name one.
@@ -154,6 +95,8 @@ pub struct AudioRecorder {
     stalls: u8,
     /// Opening the input failed: not tried again until something changes.
     failed: bool,
+    /// The input went away: when it is tried again, without saying so.
+    retry: Option<web_time::Instant>,
     takes: Vec<Take>,
     /// Numbers the files of this session.
     count: u32,
@@ -409,12 +352,34 @@ impl AudioRecorder {
     /// take is being recorded.
     pub fn forget_input(&mut self) {
         if self.takes.is_empty() {
+            self.close();
+        }
+    }
+
+    /// The input's server or device went away: it is tried again every two seconds until it
+    /// is there, without an error each time.
+    pub fn wait_for_input(&mut self) {
+        self.retry = Some(web_time::Instant::now() + RETRY);
+        self.failed = true;
+        if self.takes.is_empty() {
             self.capture = None;
             self.opened_at = None;
-            self.failed = false;
-            self.stalls = 0;
             self.levels.clear();
         }
+    }
+
+    fn close(&mut self) {
+        self.capture = None;
+        self.opened_at = None;
+        self.failed = false;
+        self.retry = None;
+        self.stalls = 0;
+        self.levels.clear();
+    }
+
+    /// The id of the open input.
+    pub fn input_id(&self) -> Option<&str> {
+        self.capture.as_ref().map(Capture::device_id)
     }
 
     /// Whether the input is open (the meters then need redrawing).
@@ -430,18 +395,25 @@ impl AudioRecorder {
         latency_us: u32,
         ctx: &egui::Context,
     ) -> Outcome {
-        let changed = std::mem::take(&mut choice.changed);
+        let changed = choice.take_changed();
         let wanted = needs_input(p);
         // A track now takes a channel past those the input was opened with.
         let needs = channels_needed(p);
         let more =
             needs > self.asked && self.capture.as_ref().is_some_and(|c| c.channels() < needs);
         if self.takes.is_empty() && (changed || !wanted || more) {
-            self.capture = None;
-            self.opened_at = None;
-            self.failed = false;
-            self.stalls = 0;
-            self.levels.clear();
+            self.close();
+        }
+        if self.capture.as_ref().is_some_and(Capture::failed) {
+            // A recording ends with what it has; the input is then looked for again.
+            p.recording &= self.takes.is_empty();
+            if self.takes.is_empty() {
+                self.wait_for_input();
+            }
+        }
+        if let Some(at) = self.retry {
+            self.failed = web_time::Instant::now() < at;
+            ctx.request_repaint_after(RETRY);
         }
         let mut error = None;
         if wanted && self.capture.is_none() && !self.failed {
@@ -449,7 +421,7 @@ impl AudioRecorder {
             let device = if self.stalls > 0 {
                 None
             } else {
-                choice.device.as_deref()
+                choice.effective()
             };
             self.asked = needs;
             match Capture::open_for(device, needs) {
@@ -462,6 +434,11 @@ impl AudioRecorder {
                     );
                     self.capture = Some(capture);
                     self.opened_at = Some(web_time::Instant::now());
+                    self.retry = None;
+                }
+                Err(e) if self.retry.is_some() => {
+                    tracing::debug!("the audio input is not back yet: {e}");
+                    self.wait_for_input();
                 }
                 Err(e) => {
                     self.failed = true;
@@ -773,6 +750,27 @@ mod tests {
     }
 
     #[test]
+    fn an_input_waited_for_is_not_opened_before_its_time() {
+        let mut p = project(&[TrackKind::Audio]);
+        p.tracks[0].rec = true;
+        p.recording = true;
+        let mut rec = AudioRecorder::default();
+        rec.wait_for_input();
+        let ctx = egui::Context::default();
+        let mut choice = InputChoice::default();
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        assert!(
+            !rec.listening() && !p.recording,
+            "Record is refused meanwhile"
+        );
+        rec.forget_input();
+        assert!(
+            rec.retry.is_none() && !rec.failed,
+            "a new engine starts afresh"
+        );
+    }
+
+    #[test]
     fn input_names() {
         assert_eq!(input_label(InputSource::Mono(0)), "Input 1");
         assert_eq!(input_label(InputSource::Stereo(2)), "Input 3-4");
@@ -811,39 +809,6 @@ mod tests {
         assert!(!rec.wants_recording(&p));
         p.counting_in = false;
         assert!(rec.wants_recording(&p));
-    }
-
-    #[test]
-    fn the_channels_of_the_chosen_device_or_of_the_default() {
-        let info = |id: &str, channels, is_default| InputInfo {
-            id: id.into(),
-            name: id.into(),
-            channels,
-            is_default,
-        };
-        let mut c = InputChoice {
-            devices: vec![info("a", 2, true), info("b", 8, false)],
-            ..InputChoice::default()
-        };
-        assert_eq!(c.channels(), 2);
-        c.pick(Some("b".into()));
-        assert_eq!(c.channels(), 8);
-        c.pick(Some("gone".into()));
-        assert_eq!(c.channels(), 2, "a device that left");
-        assert_eq!(
-            InputChoice::default().channels(),
-            2,
-            "before the first look"
-        );
-    }
-
-    #[test]
-    fn a_new_device_reopens_the_input_only_when_it_changed() {
-        let mut c = InputChoice::default();
-        c.pick(None);
-        assert!(!c.changed, "the same choice");
-        c.pick(Some("b".into()));
-        assert!(c.changed);
     }
 
     #[test]

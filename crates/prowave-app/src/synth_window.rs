@@ -46,6 +46,7 @@ pub(crate) fn shown(t: &Track) -> String {
     match current(t) {
         Instrument::Plugin(kind) => kind.name().to_string(),
         Instrument::Hosted(plugin) => crate::hosted_plugins::name(plugin).to_string(),
+        Instrument::Pad => tr("Drum Pad").to_string(),
         _ => tr("None").to_string(),
     }
 }
@@ -111,7 +112,7 @@ pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     }
 }
 
-fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
+fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     let beat = p.playing.then_some(p.position_beats);
     for ti in opened(ctx) {
         let Some(t) = p.tracks.get_mut(ti) else {
@@ -119,6 +120,17 @@ fn show(ctx: &Context, p: &mut Project, _: &mut UiState) {
             continue;
         };
         let now = current(t);
+        if now == Instrument::Pad {
+            // A pad's instrument window is its drum's, in the Drum Machine above.
+            crate::drum_machine_ui::open_pad(p, s, ti);
+            close(ctx, ti);
+            continue;
+        }
+        if now == Instrument::QuickSampler {
+            crate::instruments::open_quick(p, s, ti);
+            close(ctx, ti);
+            continue;
+        }
         if !has_window(now) {
             close(ctx, ti);
             continue;
@@ -174,6 +186,28 @@ mod tests {
         pick(&mut p.tracks[1], Instrument::Synth);
         assert_eq!(shown(&p.tracks[1]), tr("None"));
         close(&ctx, 1);
+        assert!(opened(&ctx).is_empty());
+    }
+
+    #[test]
+    fn the_slot_of_a_quick_sampler_and_of_a_drum_pad_opens_the_window_they_have() {
+        let ctx = Context::default();
+        let (mut p, mut s) = (Project::demo(), UiState::new());
+        p.tracks[1] = Track::new("Keys", TrackKind::Instrument);
+        pick(&mut p.tracks[1], Instrument::QuickSampler);
+        assert!(has_window(current(&p.tracks[1])));
+        open(&ctx, 1);
+        show(&ctx, &mut p, &mut s);
+        assert_eq!(s.instruments.quick, Some(1));
+        assert!(opened(&ctx).is_empty());
+
+        p.tracks[0] = Track::new("Beats", TrackKind::Instrument);
+        pick(&mut p.tracks[0], Instrument::DrumMachine);
+        p.sync_pad_tracks();
+        let kick = p.pad_track(0, 0).expect("a pad track");
+        open(&ctx, kick);
+        show(&ctx, &mut p, &mut s);
+        assert_eq!((s.show_drum_machine, s.drum_pad), (Some(0), 0));
         assert!(opened(&ctx).is_empty());
     }
 }

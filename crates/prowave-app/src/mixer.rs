@@ -812,6 +812,7 @@ fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
                     .then(|| crate::signal_flow::path(p, p.selected_track.min(p.tracks.len() - 1)));
                 (0..p.tracks.len())
                     .filter(|i| strip_visible(p.tracks[*i].kind, &v.filters))
+                    .filter(|&i| !pad_stack::hidden(p, i))
                     .filter(|i| flow.as_ref().is_none_or(|f| f.contains(i)))
                     .map(StripKey::Track)
                     .collect()
@@ -2707,10 +2708,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 
     // Which strips, in order.
     let keys = strip_keys(p, v);
-    let columns = pad_strips::columns(p, &keys, &s.instruments.pad_stacks);
-
     let strip_w = if v.wide { 96.0 } else { 80.0 };
-    let total_w = columns.len() as f32 * (strip_w + GAP);
+    let total_w = keys.len() as f32 * (strip_w + GAP);
     if ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|pt| strips_area.contains(pt))
@@ -2723,7 +2722,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
     let r = rows(
         body.top(),
-        fx_rows_for(p, &keys).max(pad_strips::fx_rows(p, &columns)),
+        fx_rows_for(p, &keys),
         send_rows_for(p, &keys),
         true,
     );
@@ -2754,7 +2753,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     label_at(r.db, 14.0, "dB");
 
     let gs = ui.painter_at(strips_area);
-    for (n, column) in columns.iter().enumerate() {
+    for (n, &key) in keys.iter().enumerate() {
         let x = strips_area.left() + 4.0 + n as f32 * (strip_w + GAP) - s.mixer.scroll_x;
         let strip = Rect::from_min_max(
             pos2(x, body.top() + 2.0),
@@ -2763,17 +2762,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         if strip.right() < strips_area.left() || strip.left() > strips_area.right() {
             continue;
         }
-        match *column {
-            pad_strips::Column::Strip(key) => {
-                let v = &mut s.mixer;
-                let name = NameStyle::Coloured;
-                channel_strip(ui, &gs, strip, key, p, v, meters, &r, "mixer", name);
-                pad_strips::disclosure(ui, &gs, strip, key, p, s, &r);
-            }
-            pad_strips::Column::Pad(t, pad) => {
-                pad_strips::strip(ui, &gs, strip, p, s, (t, pad), &r)
-            }
-        }
+        let v = &mut s.mixer;
+        let name = NameStyle::Coloured;
+        channel_strip(ui, &gs, strip, key, p, v, meters, &r, "mixer", name);
+        pad_stack::disclosure(ui, &gs, strip, key, p, &r);
     }
     if std::mem::take(&mut s.mixer.midi_fx_asked) {
         s.show_midi_fx = true;
@@ -2784,7 +2776,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
 }
 
-mod pad_strips;
+mod pad_stack;
 
 #[cfg(test)]
 mod tests {

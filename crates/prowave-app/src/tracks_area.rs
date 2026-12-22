@@ -4213,9 +4213,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             stroke(TEXT),
             StrokeKind::Middle,
         );
-        if dr.clicked() {
+        if dr.clicked() && !p.duplicate_drum_stack(p.selected_track, true) {
             if let Some(t) = p.tracks.get(p.selected_track).cloned() {
-                p.tracks.insert(p.selected_track + 1, t);
+                p.tracks.insert(p.selected_track + 1, t.without_pad());
                 p.vca_inserted(p.selected_track + 1);
                 // The copy keeps its VCA (the shift above also moved the copy's own entry).
                 let copy = p.selected_track + 1;

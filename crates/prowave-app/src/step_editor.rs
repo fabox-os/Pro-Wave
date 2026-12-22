@@ -1416,7 +1416,6 @@ mod tests {
     #[test]
     fn a_drum_machine_track_is_a_drum_track_and_its_rows_are_named_after_its_pads() {
         use crate::drum_kit::DrumsUse;
-        use prowave_engine::drum_machine::PadKind;
         let mut t = Track::new("Beats", TrackKind::Instrument);
         assert!(!is_drum_track(&t));
         t.drums = Some(DrumsUse::new());
@@ -1424,8 +1423,7 @@ mod tests {
         let mut kit = DrumsUse::new();
         assert_eq!(row_label(36, true, Some(&kit)), "Kick");
         assert_eq!(row_label(46, true, Some(&kit)), "Open Hi-Hat");
-        kit.pads[1].settings = PadKind::Sample.settings();
-        kit.pads[1].sample = Some("/kits/snap.wav".into());
+        kit.pads[1].set_sound(1, std::path::Path::new("/kits/snap.wav"));
         assert_eq!(row_label(37, true, Some(&kit)), "snap.wav");
         // Outside the pads it falls back to the General MIDI name, then the note.
         assert_eq!(row_label(84, true, Some(&kit)), "C5");

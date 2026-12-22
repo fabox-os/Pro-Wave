@@ -245,10 +245,26 @@ pub fn clamp_buffer(n: u32, range: Option<(u32, u32)>) -> u32 {
     }
 }
 
+/// The ids of the outputs and inputs that go through our own JACK and PipeWire clients (Linux),
+/// as the app keeps them.
+pub const JACK_DEVICE: &str = "native:jack";
+pub const PIPEWIRE_DEVICE: &str = "native:pipewire";
+
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::{JACK_DEVICE, PIPEWIRE_DEVICE};
+
+#[cfg(not(target_os = "linux"))]
+impl Engine {
+    /// Our own JACK and PipeWire clients are Linux's.
+    pub fn native_device(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Only an audio server can go away and come back (JACK and PipeWire, on Linux).
+    pub fn is_lost(&self) -> bool {
+        false
+    }
+}
 
 /// The running audio output. Dropping it stops the sound.
 enum Output {

@@ -1,29 +1,79 @@
-//! The Drum Machine's kit as a track keeps it: the settings of its 48 pads, for a sample pad
-//! the file it plays, and each pad's insert effects. Building the engine's drum machine from it
-//! reads the sample files, so it runs on a background thread (see `engine_sync.rs`).
+//! The Drum Machine's kit as a track keeps it: the settings of its 48 pads and, for a sample pad,
+//! its Quick Sampler. A pad's channel strip is its own track (see `drum_tracks.rs`). Building the
+//! engine's drum machine from a kit reads the sample files, so it runs on a background thread
+//! (see `engine_sync/drums.rs`).
 
 use prowave_engine::drum_machine::{
-    default_kit, DrumMachine, PadKind, PadMeters, PadSettings, PADS,
+    default_kit, key_of, DrumMachine, PadKind, PadSampler, PadSettings, PADS,
 };
-use prowave_engine::sample_file::{read_sample, SampleData};
+use prowave_engine::sample_file::read_sample;
+use prowave_engine::sampler::Sampler;
 
-use crate::model::Insert;
-use prowave_engine::FxKind;
-use std::collections::HashMap;
+use crate::instruments::quick::{QuickDef, QuickMode};
+use crate::model::SamplerUse;
+use crate::sampler_load::{SamplerSource, MAX_TOTAL_FRAMES};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// The longest sample a drum pad takes, in seconds (a drum hit, not a loop).
-pub const MAX_PAD_SECONDS: f32 = 20.0;
-/// The most insert effects on one pad's strip (as many as on a track's).
-pub const MAX_PAD_INSERTS: usize = prowave_engine::MAX_INSERTS;
-
-/// One pad: its settings, the sample file of a sample pad, and its strip's insert effects.
+/// One pad: its settings and, for a sample pad, its Quick Sampler.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PadUse {
     pub settings: PadSettings,
-    pub sample: Option<PathBuf>,
-    pub inserts: Vec<Insert>,
+    pub sampler: Option<Box<SamplerUse>>,
+}
+
+impl PadUse {
+    /// The Quick Sampler of a sample pad.
+    pub fn quick(&self) -> Option<&QuickDef> {
+        match &self.sampler.as_ref()?.source {
+            SamplerSource::Quick(q) if self.settings.kind == PadKind::Sample => Some(q),
+            _ => None,
+        }
+    }
+
+    /// The sound file of a sample pad.
+    pub fn sample(&self) -> Option<&Path> {
+        let path = self.quick()?.path.as_path();
+        (!path.as_os_str().is_empty()).then_some(path)
+    }
+
+    /// Gives the pad (number `pad`) the sound at `path`, whole: the pad becomes a sample pad.
+    /// A sample pad keeps how its Quick Sampler plays; the trim, loop and slices start again.
+    pub fn set_sound(&mut self, pad: usize, path: &Path) {
+        if self.settings.kind != PadKind::Sample {
+            self.settings = PadKind::Sample.settings();
+            self.sampler = None;
+        }
+        let sampler = self
+            .sampler
+            .get_or_insert_with(|| Box::new(pad_sampler(pad, PathBuf::new())));
+        if let SamplerSource::Quick(q) = &mut sampler.source {
+            q.path = path.to_path_buf();
+            (q.start, q.end, q.loop_start, q.loop_end) = (0, 0, 0, 0);
+            q.slices.clear();
+            q.reverse = false;
+            q.root = key_of(pad);
+        }
+        sampler.edit = None;
+    }
+}
+
+/// The Quick Sampler a sample pad starts with: the sound once through, at its own pitch on the
+/// pad's key, the first slice there too.
+pub fn pad_sampler(pad: usize, path: PathBuf) -> SamplerUse {
+    let mut q = QuickDef::new(path);
+    q.mode = QuickMode::OneShot;
+    (q.root, q.slice_key) = (key_of(pad), key_of(pad));
+    SamplerUse::new(SamplerSource::Quick(Box::new(q)))
+}
+
+/// The key pad `pad` plays its Quick Sampler at: its own, or the first slice's.
+fn played_key(pad: usize, sampler: &SamplerUse) -> u8 {
+    match &sampler.source {
+        SamplerSource::Quick(q) if q.mode == QuickMode::Slice => q.slice_key.min(127),
+        _ => key_of(pad),
+    }
 }
 
 /// A track's Drum Machine: 48 pads on the keys 36 to 83.
@@ -45,159 +95,93 @@ impl DrumsUse {
         Self {
             pads: std::array::from_fn(|i| PadUse {
                 settings: kit[i],
-                sample: None,
-                inserts: Vec::new(),
+                sampler: None,
             }),
         }
     }
 
     /// The name a pad shows: the sample's file name for a sample pad, else its drum.
     pub fn pad_name(&self, pad: usize) -> String {
-        match self.pads.get(pad) {
-            Some(PadUse {
-                settings,
-                sample: Some(path),
-                ..
-            }) if settings.kind == PadKind::Sample => path.file_name().map_or_else(
-                || PadKind::Sample.name().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            ),
-            Some(p) => p.settings.kind.name().to_string(),
-            None => String::new(),
+        let Some(p) = self.pads.get(pad) else {
+            return String::new();
+        };
+        match p.sample().and_then(Path::file_name) {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => p.settings.kind.name().to_string(),
         }
     }
 
     /// The name a pad shows, translated (a sample pad shows its file's name).
     pub fn pad_label(&self, pad: usize) -> String {
         match self.pads.get(pad) {
-            Some(PadUse {
-                settings,
-                sample: Some(_),
-                ..
-            }) if settings.kind == PadKind::Sample => self.pad_name(pad),
+            Some(p) if p.sample().is_some() => self.pad_name(pad),
             Some(p) => crate::i18n::tr(p.settings.kind.name()).to_string(),
             None => String::new(),
         }
     }
 
-    /// The pads that play a sample, with their files: what has to be read before the kit can be
-    /// swapped in. Two kits with the same list differ only in settings, which move live.
+    /// The sample pads with their files.
     pub fn sample_pads(&self) -> Vec<(usize, PathBuf)> {
         self.pads
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.settings.kind == PadKind::Sample)
-            .filter_map(|(i, p)| p.sample.clone().map(|s| (i, s)))
+            .filter_map(|(i, p)| p.sample().map(|s| (i, s.to_path_buf())))
             .collect()
     }
 
-    /// Which effects sit on which pad, with what a running chain cannot change (the plug-in,
-    /// the impulse response, a bank): two kits with the same list differ only in settings,
-    /// which move live.
-    pub fn insert_shape(&self) -> Vec<(usize, InsertShape)> {
-        self.pads
-            .iter()
-            .enumerate()
-            .flat_map(|(i, p)| {
-                p.inserts.iter().take(MAX_PAD_INSERTS).map(move |x| {
-                    // A Space Designer's response is made while the kit is built.
-                    let reverb = x.kind == FxKind::Reverb;
-                    let ir = x.ir_file.filter(|_| reverb);
-                    let shape = (x.kind, x.plugin, x.hosted, ir, x.bank);
-                    let ir_params = reverb.then(|| {
-                        prowave_engine::IR_PARAMS
-                            .map(|n| x.params[n].to_bits())
-                            .to_vec()
-                    });
-                    (i, (shape, ir_params))
-                })
-            })
-            .collect()
+    /// Whether `other` needs the same engine machine: the same kinds of pads, and Quick Samplers
+    /// that play the same parts of the same sounds. Everything else moves while it plays.
+    pub fn same_machine(&self, other: &DrumsUse) -> bool {
+        self.pads.iter().zip(&other.pads).all(|(a, b)| {
+            let part = |p: &PadUse| p.sampler.as_ref().map(|s| (&s.source, &s.edit)).is_some();
+            a.settings.kind == b.settings.kind
+                && part(a) == part(b)
+                && match (&a.sampler, &b.sampler) {
+                    (Some(a), Some(b)) => a.source == b.source && a.edit == b.edit,
+                    _ => true,
+                }
+        })
     }
-}
-
-/// What makes one pad insert a different running effect (see [`DrumsUse::insert_shape`]).
-pub type InsertShape = (
-    (
-        FxKind,
-        Option<crate::plugins::PluginId>,
-        u32,
-        Option<crate::ir_files::IrFileId>,
-        Option<crate::fx_banks::BankId>,
-    ),
-    Option<Vec<u32>>,
-);
-
-/// The level meters of the pads of the Drum Machine on each track, filled by the engine.
-fn meter_table() -> MutexGuard<'static, HashMap<usize, Arc<PadMeters>>> {
-    static METERS: OnceLock<Mutex<HashMap<usize, Arc<PadMeters>>>> = OnceLock::new();
-    METERS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
-
-/// The meters for the machine now going onto `track`.
-pub fn set_meters(track: usize, meters: Arc<PadMeters>) {
-    meter_table().insert(track, meters);
-}
-
-/// The meters of the machine on `track`, if one was built.
-pub fn meters(track: usize) -> Option<Arc<PadMeters>> {
-    meter_table().get(&track).cloned()
 }
 
 /// The engine's drum machine for `kit`: every sample pad's file is read (a pad whose file cannot
-/// be read is silent, with the reason kept for [`error`]).
+/// be read is silent, with the reason kept for [`error`]). The pads together may hold
+/// [`MAX_TOTAL_FRAMES`] of sound.
 pub fn build_machine(kit: &DrumsUse, sample_rate: f32) -> DrumMachine {
-    let mut samples: [Option<Arc<SampleData>>; PADS] = std::array::from_fn(|_| None);
-    for (pad, path) in kit.sample_pads() {
-        match crate::sampler_load::load_sample(&path, false) {
-            Ok(s) if s.seconds() <= MAX_PAD_SECONDS => {
-                set_error(&path, None);
-                samples[pad] = Some(s);
-            }
-            Ok(_) => set_error(
-                &path,
-                Some(format!(
-                    "{}: longer than {MAX_PAD_SECONDS} seconds",
-                    path.display()
-                )),
-            ),
+    let mut samplers: [Option<PadSampler>; PADS] = std::array::from_fn(|_| None);
+    let mut counted = HashSet::new();
+    let mut frames = 0usize;
+    for (i, pad) in kit.pads.iter().enumerate() {
+        let (Some(used), Some(path)) = (&pad.sampler, pad.sample()) else {
+            continue;
+        };
+        set_error(path, None);
+        let zones = match crate::sampler_load::build_edited(&used.source, used.edit.as_deref()) {
+            Ok(zones) => zones,
             Err(e) => {
                 tracing::warn!("drum machine: {e}");
-                set_error(&path, Some(e));
+                set_error(path, Some(e));
+                continue;
+            }
+        };
+        for z in &zones {
+            if counted.insert(std::sync::Arc::as_ptr(&z.sample)) {
+                frames = frames.saturating_add(z.sample.frames.len());
             }
         }
+        if frames > MAX_TOTAL_FRAMES {
+            set_error(path, Some(format!("{}: too much sound", path.display())));
+            continue;
+        }
+        let mut sampler = Sampler::new(zones, sample_rate, used.params);
+        sampler.set_settings(used.settings);
+        samplers[i] = Some(PadSampler {
+            sampler: Box::new(sampler),
+            key: played_key(i, used),
+        });
     }
     let settings = std::array::from_fn(|i| kit.pads[i].settings);
-    let mut machine = DrumMachine::new(settings, samples, sample_rate);
-    for (i, pad) in kit.pads.iter().enumerate() {
-        if !pad.inserts.is_empty() {
-            let n = pad.inserts.len().min(MAX_PAD_INSERTS);
-            let inserts = &pad.inserts[..n];
-            let mut chain = crate::engine_sync::chain_of(inserts, sample_rate);
-            // A Space Designer with a response of its own: read and made here, as the thread
-            // is not the audio one. (The tracks' are made by the IR jobs.)
-            for (fx, insert) in chain.fx.iter_mut().zip(inserts) {
-                let file = insert.ir_file.filter(|_| {
-                    insert.kind == FxKind::Reverb
-                        && insert.params[prowave_engine::sd::IR_TYPE].round() as i32 == 2
-                });
-                if let Some(id) = file {
-                    let frames = crate::ir_files::resampled(id, sample_rate.round() as u32);
-                    let conv = prowave_engine::Convolver::for_params_with(
-                        &insert.params,
-                        sample_rate,
-                        frames.as_ref().map(|f| f.as_slice()),
-                    );
-                    drop(fx.set_convolver(Box::new(conv)));
-                }
-            }
-            machine.set_chain(i, Some(chain));
-        }
-    }
-    machine
+    DrumMachine::new(settings, samplers, sample_rate)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -228,128 +212,11 @@ pub fn error(path: &Path) -> Option<String> {
     errors().get(path).cloned()
 }
 
-/// Checks that `path` is a sample a pad can take (readable audio, not longer than
-/// [`MAX_PAD_SECONDS`]) and returns why not. Reads the file: call it when the user picks one.
+/// Checks that `path` is a sound a pad can take and returns why not. Reads the file: call it
+/// when the user picks one.
 pub fn check_sample(path: &Path) -> Result<(), String> {
-    let s = read_sample(path)?;
-    if s.seconds() > MAX_PAD_SECONDS {
-        return Err(format!(
-            "{}: longer than {MAX_PAD_SECONDS} seconds",
-            path.display()
-        ));
-    }
-    Ok(())
+    read_sample(path).map(|_| ())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn wav(frames: usize) -> Vec<u8> {
-        let data = frames as u32 * 4;
-        let mut v = b"RIFF".to_vec();
-        v.extend_from_slice(&(36 + data).to_le_bytes());
-        v.extend_from_slice(b"WAVEfmt ");
-        v.extend_from_slice(&16u32.to_le_bytes());
-        v.extend_from_slice(&3u16.to_le_bytes());
-        v.extend_from_slice(&1u16.to_le_bytes());
-        v.extend_from_slice(&48_000u32.to_le_bytes());
-        v.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
-        v.extend_from_slice(&4u16.to_le_bytes());
-        v.extend_from_slice(&32u16.to_le_bytes());
-        v.extend_from_slice(b"data");
-        v.extend_from_slice(&data.to_le_bytes());
-        for i in 0..frames {
-            v.extend_from_slice(&(if i < 300 { 0.7f32 } else { 0.2 }).to_le_bytes());
-        }
-        v
-    }
-
-    #[test]
-    fn the_starting_kit_is_the_general_midi_layout_named_after_its_drums() {
-        let kit = DrumsUse::new();
-        assert_eq!(kit.pads.len(), 48);
-        assert_eq!(kit.pad_name(0), "Kick");
-        assert_eq!(kit.pad_name(6), "Closed Hi-Hat");
-        assert_eq!(kit.pad_name(10), "Open Hi-Hat");
-        assert_eq!(kit.pad_name(99), "");
-        assert!(kit.sample_pads().is_empty());
-        assert_eq!(DrumsUse::default(), kit);
-    }
-
-    #[test]
-    fn a_sample_pad_is_named_after_its_file_and_listed_and_a_kit_with_it_builds_and_plays() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let file = dir.path().join("snap.wav");
-        std::fs::write(&file, wav(9_600)).expect("write");
-        let mut kit = DrumsUse::new();
-        kit.pads[1].settings = PadKind::Sample.settings();
-        kit.pads[1].sample = Some(file.clone());
-        assert_eq!(kit.pad_name(1), "snap.wav");
-        assert_eq!(kit.sample_pads(), vec![(1, file.clone())]);
-        // A sample pad with no file keeps the name of its kind and is not listed.
-        kit.pads[2].settings = PadKind::Sample.settings();
-        assert_eq!(kit.pad_name(2), "Sample");
-        assert_eq!(kit.sample_pads().len(), 1);
-        let mut machine = build_machine(&kit, 48_000.0);
-        machine.note_on(37, 127);
-        let x: Vec<f32> = (0..4_800).map(|_| machine.render().0).collect();
-        assert!(x.iter().any(|v| v.abs() > 0.1), "the sample pad sounds");
-        machine.note_on(38, 127);
-        assert_eq!(
-            machine.active_voices(),
-            1,
-            "a sample pad with no file is silent"
-        );
-        assert!(error(&file).is_none());
-        assert!(check_sample(&file).is_ok());
-    }
-
-    #[test]
-    fn a_kit_is_built_again_only_for_what_a_running_chain_cannot_change() {
-        let mut kit = DrumsUse::new();
-        kit.pads[3].inserts = vec![Insert::new(FxKind::Gate), Insert::new(FxKind::Reverb)];
-        let shape = kit.insert_shape();
-        let mut moved = kit.clone();
-        moved.pads[3].inserts[0].params[0] += 1.0;
-        moved.pads[3].inserts[0].bypass = true;
-        assert_eq!(moved.insert_shape(), shape, "a setting moves live");
-        moved.pads[3].inserts[1].params[prowave_engine::IR_PARAMS[0]] += 1.0;
-        assert_ne!(moved.insert_shape(), shape, "a new response");
-        let mut swapped = kit.clone();
-        swapped.pads[3].inserts[0] = Insert::new(FxKind::Delay);
-        assert_ne!(swapped.insert_shape(), shape);
-        // As many effects on a pad as on a track, and they all run.
-        kit.pads[0].inserts = vec![Insert::new(FxKind::Gate); MAX_PAD_INSERTS + 3];
-        assert_eq!(MAX_PAD_INSERTS, 15);
-        assert_eq!(kit.insert_shape().len(), MAX_PAD_INSERTS + 2);
-        let mut machine = build_machine(&kit, 48_000.0);
-        machine.note_on(36, 127);
-        assert!((0..4_800).any(|_| machine.render().0.abs() > 0.001));
-    }
-
-    #[test]
-    fn a_missing_a_broken_or_a_too_long_sample_is_reported_and_the_pad_is_silent() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let gone = dir.path().join("gone.wav");
-        let junk = dir.path().join("junk.wav");
-        std::fs::write(&junk, b"nope").expect("write");
-        let long = dir.path().join("long.wav");
-        std::fs::write(&long, wav(48_000 * 25)).expect("write");
-        let mut kit = DrumsUse::new();
-        for (i, p) in [&gone, &junk, &long].into_iter().enumerate() {
-            kit.pads[i].settings = PadKind::Sample.settings();
-            kit.pads[i].sample = Some(p.clone());
-        }
-        let mut machine = build_machine(&kit, 48_000.0);
-        for key in [36u8, 37, 38] {
-            machine.note_on(key, 127);
-        }
-        assert_eq!(machine.active_voices(), 0);
-        for p in [&gone, &junk, &long] {
-            assert!(error(p).is_some(), "{}", p.display());
-        }
-        assert!(check_sample(&gone).is_err());
-        assert!(check_sample(&long).unwrap_err().contains("longer"));
-    }
-}
+mod tests;

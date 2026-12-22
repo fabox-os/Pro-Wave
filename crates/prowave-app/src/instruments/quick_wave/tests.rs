@@ -34,23 +34,3 @@ fn handles_move_within_their_bounds_and_trim_silence_finds_the_sound() {
     trim_silence(&mut q, &wave);
     assert_eq!((q.start, q.end), (5_000, 20_000));
 }
-
-#[test]
-fn slices_go_onto_the_pads_of_a_new_drum_machine() {
-    let wave = wave();
-    let mut p = Project::empty();
-    let mut s = UiState::new();
-    let tracks = p.tracks.len();
-    let mut q = QuickDef::new("/a.wav");
-    q.mode = QuickMode::Slice;
-    q.slices = vec![15_000];
-    to_pads(&mut p, &mut s, 0, &q, &wave);
-    assert_eq!(p.tracks.len(), tracks + 1);
-    let new = s.show_drum_machine.expect("its window opens");
-    let kit = p.tracks[new].drums.as_ref().expect("a drum machine");
-    let st = |i: usize| (kit.pads[i].settings.start, kit.pads[i].settings.end);
-    assert_eq!(st(0), (0.0, 0.5));
-    assert_eq!(st(1), (0.5, 1.0));
-    assert_eq!(kit.pads[1].sample.as_deref(), Some(Path::new("/a.wav")));
-    assert_eq!(kit.pads[2].sample, None);
-}

@@ -39,8 +39,10 @@ fn property(key: u32, kind: u32, value: u32) -> [u32; 6] {
     [key, 0, 4, kind, value, 0]
 }
 
-/// Interleaved 32-bit float stereo (front left, front right) at `rate`.
-pub(super) fn stereo_f32(rate: u32) -> Pod {
+/// Interleaved 32-bit float at `rate` with `channels` channels. Two are front left and front
+/// right; any other number has no positions, so that the stream's channel `n` is the device's
+/// channel `n` (nothing is mixed up or down).
+pub(super) fn f32_format(rate: u32, channels: u32) -> Pod {
     let mut words = [0u32; 42];
     let mut at = 0;
     let mut put = |part: &[u32]| {
@@ -49,24 +51,28 @@ pub(super) fn stereo_f32(rate: u32) -> Pod {
             at += 1;
         }
     };
+    let positioned = channels == 2;
     // The object: the size of what follows these two words, its type and its id.
-    put(&[160, TYPE_OBJECT, OBJECT_FORMAT, PARAM_ENUM_FORMAT]);
+    let size = if positioned { 160 } else { 128 };
+    put(&[size, TYPE_OBJECT, OBJECT_FORMAT, PARAM_ENUM_FORMAT]);
     put(&property(MEDIA_TYPE, TYPE_ID, MEDIA_AUDIO));
     put(&property(MEDIA_SUBTYPE, TYPE_ID, SUBTYPE_RAW));
     put(&property(AUDIO_FORMAT, TYPE_ID, F32_LE));
     put(&property(AUDIO_RATE, TYPE_INT, rate));
-    put(&property(AUDIO_CHANNELS, TYPE_INT, 2));
-    // An array: the size and type of one element, then the elements.
-    put(&[
-        AUDIO_POSITION,
-        0,
-        16,
-        TYPE_ARRAY,
-        4,
-        TYPE_ID,
-        FRONT_LEFT,
-        FRONT_RIGHT,
-    ]);
+    put(&property(AUDIO_CHANNELS, TYPE_INT, channels));
+    if positioned {
+        // An array: the size and type of one element, then the elements.
+        put(&[
+            AUDIO_POSITION,
+            0,
+            16,
+            TYPE_ARRAY,
+            4,
+            TYPE_ID,
+            FRONT_LEFT,
+            FRONT_RIGHT,
+        ]);
+    }
     Pod { words }
 }
 
@@ -74,13 +80,19 @@ pub(super) fn stereo_f32(rate: u32) -> Pod {
 mod tests {
     use super::*;
 
-    /// The bytes `spa_format_audio_raw_build` of PipeWire 1.0.5 writes for the same format.
+    /// The words `spa_format_audio_raw_build` of PipeWire 1.0.5 writes for the same formats.
     #[test]
-    fn the_format_is_built_as_the_spa_headers_build_it() {
-        let c = [
+    fn the_formats_are_built_as_the_spa_headers_build_them() {
+        let stereo = [
             160, 15, 262147, 3, 1, 0, 4, 3, 1, 0, 2, 0, 4, 3, 1, 0, 65537, 0, 4, 3, 283, 0, 65539,
             0, 4, 4, 48000, 0, 65540, 0, 4, 4, 2, 0, 65541, 0, 16, 13, 4, 3, 3, 4,
         ];
-        assert_eq!(stereo_f32(48_000).words, c);
+        assert_eq!(f32_format(48_000, 2).words, stereo);
+        // Four unpositioned channels: no positions.
+        let four = [
+            128, 15, 262147, 3, 1, 0, 4, 3, 1, 0, 2, 0, 4, 3, 1, 0, 65537, 0, 4, 3, 283, 0, 65539,
+            0, 4, 4, 48000, 0, 65540, 0, 4, 4, 4, 0,
+        ];
+        assert_eq!(f32_format(48_000, 4).words[..34], four);
     }
 }

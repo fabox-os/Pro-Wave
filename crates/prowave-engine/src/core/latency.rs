@@ -1,4 +1,4 @@
-//! Where the mix's signals are in time: the strips' effects (and instruments) look ahead, so
+//! Where the mix's signals are in time: the strips' effects look ahead, so
 //! what reaches a fader or the Stereo Out is behind the playhead. Plug-in delay compensation
 //! (the app's `Command::SetPdc`) lines the strips up; the metronome and the automation have to
 //! wait as long.
@@ -34,13 +34,11 @@ impl EngineCore {
     /// Measures the delays. Allocation free; made once a block, so a plug-in that changes its
     /// latency is followed.
     pub(super) fn measure_latency(&mut self) {
-        // The strip's instrument and its effects.
+        // The strip's effects.
         let chain = |c: &EngineCore, t: usize| {
-            let instrument = c.sf[t].as_ref().map_or(0, |p| p.latency_samples());
-            (instrument
-                + c.chains[t]
-                    .as_ref()
-                    .map_or(0, |chain| chain.latency_samples())) as u32
+            c.chains[t]
+                .as_ref()
+                .map_or(0, |chain| chain.latency_samples()) as u32
         };
         let pdc = |c: &EngineCore, t: usize| {
             c.pdc[t].as_ref().map_or((0, 0), |p| {
@@ -61,16 +59,10 @@ impl EngineCore {
                 total = total.max(fader.saturating_add(after));
             }
         }
-        // A plain strip can still have an instrument that is late.
+        // A hosted instrument's further outputs leave before the track's strip.
         for k in 0..self.sf_tracks.len() {
             let t = self.sf_tracks[k] as usize;
             self.fill_buses_from_pads(t);
-            if self.strip_kind[t] == 0 {
-                let fader = chain(self, t);
-                self.latency.input[t] = 0;
-                self.latency.fader[t] = fader;
-                total = total.max(fader);
-            }
         }
         let later = self.fed.len() + self.aux.len();
         for k in 0..later {
@@ -154,16 +146,16 @@ impl EngineCore {
         }
     }
 
-    /// The same for the pads of a Drum Machine, which leave before the track's strip.
+    /// The same for the further outputs of a hosted instrument, which leave before the track's
+    /// strip.
     fn fill_buses_from_pads(&mut self, t: usize) {
-        let instrument = self.sf[t].as_ref().map_or(0, |p| p.latency_samples()) as u32;
         let Some(pdc) = self.pdc[t].as_ref() else {
             return;
         };
         for (b, wait) in pdc.pad_lens() {
             let bus = usize::from(b).checked_sub(1);
             if let Some(slot) = bus.and_then(|b| self.latency.bus.get_mut(b)) {
-                *slot = (*slot).max(instrument.saturating_add(wait));
+                *slot = (*slot).max(wait);
             }
         }
     }
@@ -172,7 +164,6 @@ impl EngineCore {
     /// was made that many samples ago.
     pub(super) fn delay_to_effect(&self, t: usize, slot: usize) -> u32 {
         let from_bus = self.latency.input[t];
-        let instrument = self.sf[t].as_ref().map_or(0, |p| p.latency_samples());
         let chain = self.chains[t].as_ref();
         // A strip with a side chain waits ahead of its effects (see `run_strip`).
         let waited = if chain.is_some_and(|c| c.has_side_chain()) {
@@ -180,8 +171,7 @@ impl EngineCore {
         } else {
             0
         };
-        let before: usize = instrument
-            + waited
+        let before: usize = waited
             + chain.map_or(0, |c| {
                 c.fx.iter()
                     .take(slot)

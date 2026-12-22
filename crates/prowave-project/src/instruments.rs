@@ -149,6 +149,11 @@ pub struct DrumsDoc {
 }
 
 /// One drum pad in a project file.
+///
+/// A pad's channel strip is its own track, so the strip fields here (`level_db`, `pan`, `mute`,
+/// `solo`, `sends`, `inserts`) are only written in a library patch, which holds one track, and
+/// read when a file has no track for the pad. The playback fields (`start` to `release_ms`) are
+/// from files made before a pad's sound was a Quick Sampler (`sampler`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct PadDoc {
@@ -182,6 +187,9 @@ pub struct PadDoc {
     pub sends: Vec<PadSendDoc>,
     /// The strip's insert effects.
     pub inserts: Vec<InsertDoc>,
+    /// A `Sample` pad's Quick Sampler.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sampler: Option<Box<SamplerDoc>>,
 }
 
 impl Default for PadDoc {
@@ -211,6 +219,7 @@ impl Default for PadDoc {
             solo: false,
             sends: Vec::new(),
             inserts: Vec::new(),
+            sampler: None,
         }
     }
 }
