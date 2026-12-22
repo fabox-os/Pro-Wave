@@ -86,8 +86,7 @@ pub fn measure(samples: &[f32], rate: u32) -> Measure {
     let (mut peak, mut energy) = (0f32, 0f64);
     for chunk in samples.chunks(2 * block) {
         let mut here = 0f32;
-        for frame in chunk.chunks_exact(2) {
-            let (l, r) = (frame[0], frame[1]);
+        for &[l, r] in chunk.as_chunks::<2>().0 {
             if !(l.is_finite() && r.is_finite()) {
                 continue;
             }
@@ -205,8 +204,8 @@ pub fn process(samples: &[f32], rate: u32, settings: &MasterSettings) -> Vec<f32
             .collect(),
     );
     let mut out = Vec::with_capacity(samples.len());
-    for frame in samples.chunks_exact(2) {
-        let (l, r) = chain.process(frame[0], frame[1]);
+    for &[l, r] in samples.as_chunks::<2>().0 {
+        let (l, r) = chain.process(l, r);
         out.push((l * settings.fader).clamp(-1.0, 1.0));
         out.push((r * settings.fader).clamp(-1.0, 1.0));
     }
