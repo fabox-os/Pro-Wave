@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch įrašytas: {}
 The patch could not be saved: {} = Nepavyko įrašyti patch: {}
 Delete the patch “{}”? = Ištrinti patch „{}“?
 The patch could not be deleted: {} = Nepavyko ištrinti patch: {}
+Cannot save the patch: there is no config folder = Nepavyksta įrašyti pačo: nėra konfigūracijos aplanko
+Cannot load the patch: {} = Nepavyksta įkelti pačo: {}
+Patch deleted: {} = Pačas ištrintas: {}
+Cannot delete the patch: {} = Nepavyksta ištrinti pačo: {}

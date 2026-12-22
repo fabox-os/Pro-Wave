@@ -1,0 +1,154 @@
+//! The user's own patches: `.pwpatch` files in the patch folder of the config folder, listed
+//! under "User Patches" and found by the search.
+use crate::model::{Project, Track, TrackKind};
+use prowave_project::{PatchDoc, ProjectDoc, PATCH_EXTENSION};
+use std::path::{Path, PathBuf};
+
+/// More patch files than this are not listed.
+const MAX_FILES: usize = 2000;
+
+/// One saved patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPatch {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// Where user patches are kept, if there is a config folder.
+pub fn default_dir() -> Option<PathBuf> {
+    crate::recent_files::config_dir().map(|d| d.join("patches"))
+}
+
+/// The patches in `dir`, by name. The file's name is the patch's name.
+pub fn list(dir: &Path) -> Vec<UserPatch> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut patches: Vec<UserPatch> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == PATCH_EXTENSION))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_str()?.to_string();
+            Some(UserPatch { name, path })
+        })
+        .take(MAX_FILES)
+        .collect();
+    patches.sort_by_key(|p| p.name.to_lowercase());
+    patches
+}
+
+/// The file of the patch called `name` in `dir`.
+pub fn path_of(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.{PATCH_EXTENSION}"))
+}
+
+/// Saves the strip of `track` as the patch `name`, replacing one of that name.
+pub fn save(dir: &Path, name: &str, track: &Track) -> Result<PathBuf, String> {
+    let patch = PatchDoc::new(name, crate::project_io::track_doc(track));
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = path_of(dir, name);
+    prowave_project::save_patch(&path, &patch).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// The track (strip only) a patch file describes. Its values are checked as those of a project.
+pub fn load(path: &Path, ctx: &egui::Context) -> Result<Track, String> {
+    let patch = prowave_project::load_patch(path).map_err(|e| e.to_string())?;
+    let doc = ProjectDoc {
+        tracks: vec![patch.track],
+        ..ProjectDoc::default()
+    };
+    let (mut p, _) = crate::project_io::from_doc(&doc, Path::new(""), ctx);
+    if p.tracks.is_empty() {
+        return Err("no strip in the patch".into());
+    }
+    let mut track = p.tracks.remove(0);
+    track.regions.clear();
+    track.name = patch.name;
+    Ok(track)
+}
+
+/// Whether a strip can be saved as a patch: a Folder or VCA track has no channel strip.
+pub fn can_save(p: &Project) -> bool {
+    p.tracks
+        .get(p.selected_track)
+        .is_some_and(|t| !matches!(t.kind, TrackKind::Folder | TrackKind::Vca))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::SendSlot;
+
+    #[test]
+    fn a_saved_strip_lists_and_loads_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut t = Track::new("Keys", TrackKind::Instrument);
+        t.volume_db = -4.5;
+        t.pan = 0.25;
+        t.sends = vec![SendSlot {
+            bus: Some(2),
+            level: 0.5,
+            pre: true,
+        }];
+        t.inserts = crate::model::inserts_from_names(&["Channel EQ", "Chorus"]);
+        crate::library::factory::install(
+            &mut t,
+            &crate::library::factory::voice("Vintage Clav", "Funky Clav"),
+            dir.path(),
+        )
+        .expect("clav");
+        save(dir.path(), "My Clav", &t).expect("save");
+        assert_eq!(
+            list(dir.path())
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["My Clav"]
+        );
+        let got = load(&path_of(dir.path(), "My Clav"), &egui::Context::default()).expect("load");
+        assert_eq!(got.name, "My Clav");
+        assert_eq!(
+            (got.volume_db, got.pan, got.sends.clone()),
+            (-4.5, 0.25, t.sends.clone())
+        );
+        assert_eq!(got.inserts, t.inserts);
+        assert_eq!(got.synth, t.synth);
+        assert!(got.regions.is_empty());
+        std::fs::write(dir.path().join("broken.pwpatch"), b"{").expect("write");
+        assert!(load(
+            &dir.path().join("broken.pwpatch"),
+            &egui::Context::default()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn the_sampler_patches_survive_saving() {
+        let dir = tempfile::tempdir().expect("dir");
+        let ctx = egui::Context::default();
+        for (category, name) in [
+            ("Vintage Mellotron", "Tape Flutes"),
+            ("Quick Sampler", "Sliced Breakbeat"),
+            ("Electronic Drum Kit", "Classic 808 Kit"),
+            ("Drum Kit", "Brushed Jazz Kit"),
+            ("Keyboards", "Suitcase Tremolo"),
+        ] {
+            let mut t = Track::new(name, TrackKind::Instrument);
+            let voice = crate::library::factory::voice(category, name);
+            crate::library::factory::install(&mut t, &voice, dir.path()).expect("install");
+            save(dir.path(), name, &t).expect("save");
+            let got = load(&path_of(dir.path(), name), &ctx).expect("load");
+            assert_eq!(
+                crate::instrument_slot::current(&got),
+                crate::instrument_slot::current(&t),
+                "{name}"
+            );
+            assert_eq!(got.sampler, t.sampler, "{name}");
+            assert_eq!(got.drums, t.drums, "{name}");
+            assert_eq!(got.acoustic, t.acoustic, "{name}");
+            assert_eq!(got.epiano, t.epiano, "{name}");
+        }
+    }
+}

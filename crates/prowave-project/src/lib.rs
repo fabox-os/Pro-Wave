@@ -13,6 +13,8 @@
 use serde::{Deserialize, Serialize};
 mod instruments;
 pub use instruments::*;
+mod patch;
+pub use patch::*;
 
 use std::fs::File;
 use std::io::{Read, Write};

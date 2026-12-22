@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch gesichert: {}
 The patch could not be saved: {} = Der Patch konnte nicht gesichert werden: {}
 Delete the patch “{}”? = Patch „{}“ löschen?
 The patch could not be deleted: {} = Der Patch konnte nicht gelöscht werden: {}
+Cannot save the patch: there is no config folder = Der Patch kann nicht gesichert werden: Es gibt keinen Konfigurationsordner
+Cannot load the patch: {} = Der Patch kann nicht geladen werden: {}
+Patch deleted: {} = Patch gelöscht: {}
+Cannot delete the patch: {} = Der Patch kann nicht gelöscht werden: {}

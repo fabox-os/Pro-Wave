@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch arkivert: {}
 The patch could not be saved: {} = Patchen kunne ikke arkiveres: {}
 Delete the patch “{}”? = Slette patchen «{}»?
 The patch could not be deleted: {} = Patchen kunne ikke slettes: {}
+Cannot save the patch: there is no config folder = Kan ikke arkivere patchen: det finnes ingen konfigurasjonsmappe
+Cannot load the patch: {} = Kan ikke laste inn patchen: {}
+Patch deleted: {} = Patch slettet: {}
+Cannot delete the patch: {} = Kan ikke slette patchen: {}

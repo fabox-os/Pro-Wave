@@ -415,6 +415,16 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
     (doc, media)
 }
 
+/// One track's strip as a file keeps it (for a Library patch); audio regions are left out.
+pub(crate) fn track_doc(t: &crate::model::Track) -> TrackDoc {
+    let mut p = Project::empty();
+    let mut strip = t.clone();
+    strip.regions.clear();
+    p.tracks = vec![strip];
+    let doc = doc_of(&p, &mut Vec::new(), &mut HashMap::new());
+    doc.tracks.into_iter().next().unwrap_or_default()
+}
+
 /// The document of one alternative, adding its audio files to `media`.
 fn doc_of(
     p: &Project,

@@ -1850,3 +1850,7 @@ Patch saved: {} = パッチを保存しました: {}
 The patch could not be saved: {} = パッチを保存できませんでした: {}
 Delete the patch “{}”? = パッチ“{}”を削除しますか？
 The patch could not be deleted: {} = パッチを削除できませんでした: {}
+Cannot save the patch: there is no config folder = パッチを保存できません：設定フォルダがありません
+Cannot load the patch: {} = パッチを読み込めません：{}
+Patch deleted: {} = パッチを削除しました：{}
+Cannot delete the patch: {} = パッチを削除できません：{}

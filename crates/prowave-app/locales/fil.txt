@@ -1850,3 +1850,7 @@ Patch saved: {} = Na-save ang patch: {}
 The patch could not be saved: {} = Hindi ma-save ang patch: {}
 Delete the patch “{}”? = Burahin ang patch na “{}”?
 The patch could not be deleted: {} = Hindi mabura ang patch: {}
+Cannot save the patch: there is no config folder = Hindi ma-save ang patch: walang config folder
+Cannot load the patch: {} = Hindi ma-load ang patch: {}
+Patch deleted: {} = Na-delete ang patch: {}
+Cannot delete the patch: {} = Hindi ma-delete ang patch: {}

@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch tallennettu: {}
 The patch could not be saved: {} = Patchia ei voitu tallentaa: {}
 Delete the patch “{}”? = Poistetaanko patch ”{}”?
 The patch could not be deleted: {} = Patchia ei voitu poistaa: {}
+Cannot save the patch: there is no config folder = Patchia ei voi tallentaa: asetuskansiota ei ole
+Cannot load the patch: {} = Patchia ei voi ladata: {}
+Patch deleted: {} = Patch poistettu: {}
+Cannot delete the patch: {} = Patchia ei voi poistaa: {}

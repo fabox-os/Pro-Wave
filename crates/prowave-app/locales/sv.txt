@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch sparad: {}
 The patch could not be saved: {} = Patchen kunde inte sparas: {}
 Delete the patch “{}”? = Radera patchen ”{}”?
 The patch could not be deleted: {} = Patchen kunde inte raderas: {}
+Cannot save the patch: there is no config folder = Det går inte att spara patchen: det finns ingen konfigurationsmapp
+Cannot load the patch: {} = Det går inte att läsa in patchen: {}
+Patch deleted: {} = Patchen raderades: {}
+Cannot delete the patch: {} = Det går inte att radera patchen: {}

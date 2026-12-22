@@ -1850,3 +1850,7 @@ Patch saved: {} = Патч збережено: {}
 The patch could not be saved: {} = Не вдалося зберегти патч: {}
 Delete the patch “{}”? = Видалити патч «{}»?
 The patch could not be deleted: {} = Не вдалося видалити патч: {}
+Cannot save the patch: there is no config folder = Не вдається зберегти патч: немає теки налаштувань
+Cannot load the patch: {} = Не вдається завантажити патч: {}
+Patch deleted: {} = Патч видалено: {}
+Cannot delete the patch: {} = Не вдається видалити патч: {}

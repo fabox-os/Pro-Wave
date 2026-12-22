@@ -1850,3 +1850,7 @@ Patch saved: {} = पैच सहेजा गया: {}
 The patch could not be saved: {} = पैच सहेजा नहीं जा सका: {}
 Delete the patch “{}”? = पैच “{}” हटाएँ?
 The patch could not be deleted: {} = पैच हटाया नहीं जा सका: {}
+Cannot save the patch: there is no config folder = पैच सहेजा नहीं जा सकता: कोई कॉन्फ़िग फ़ोल्डर नहीं है
+Cannot load the patch: {} = पैच लोड नहीं हो सकता: {}
+Patch deleted: {} = पैच हटाया गया: {}
+Cannot delete the patch: {} = पैच हटाया नहीं जा सकता: {}

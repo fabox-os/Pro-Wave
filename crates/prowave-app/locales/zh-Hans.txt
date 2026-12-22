@@ -1850,3 +1850,7 @@ Patch saved: {} = 已存储音色：{}
 The patch could not be saved: {} = 无法存储音色：{}
 Delete the patch “{}”? = 删除音色“{}”？
 The patch could not be deleted: {} = 无法删除音色：{}
+Cannot save the patch: there is no config folder = 无法存储音色：没有配置文件夹
+Cannot load the patch: {} = 无法载入音色：{}
+Patch deleted: {} = 音色已删除：{}
+Cannot delete the patch: {} = 无法删除音色：{}

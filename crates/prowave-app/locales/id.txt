@@ -1850,3 +1850,7 @@ Patch saved: {} = Patch disimpan: {}
 The patch could not be saved: {} = Patch tidak dapat disimpan: {}
 Delete the patch “{}”? = Hapus patch “{}”?
 The patch could not be deleted: {} = Patch tidak dapat dihapus: {}
+Cannot save the patch: there is no config folder = Patch tidak dapat disimpan: tidak ada folder konfigurasi
+Cannot load the patch: {} = Patch tidak dapat dimuat: {}
+Patch deleted: {} = Patch dihapus: {}
+Cannot delete the patch: {} = Patch tidak dapat dihapus: {}

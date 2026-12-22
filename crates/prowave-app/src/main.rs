@@ -244,7 +244,6 @@ mod undertow;
 mod undo;
 mod undo_history;
 mod updater;
-mod user_patches;
 mod vamp;
 mod view_options;
 mod vortex_ui;
@@ -526,7 +525,7 @@ impl UiState {
             },
             group_watch: groups::GroupWatch::default(),
             inspector: inspector::InspectorView::default(),
-            library: library::LibraryView::standard(),
+            library: Default::default(),
             piano: piano_roll::PianoView::default(),
             steps: step_editor::StepView::default(),
             editors: editor_pane::Windows::default(),
@@ -646,6 +645,7 @@ impl UiState {
         self.editors = editor_pane::Windows::default();
         self.smart = smart_controls::SmartState::default();
         self.movie = movie_view::MovieState::default();
+        self.library.forget_project();
         self.file_menu.close_all();
     }
 }
