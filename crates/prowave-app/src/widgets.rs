@@ -22,6 +22,17 @@ pub fn context_click(resp: &Response) -> bool {
     resp.secondary_clicked() || control_click
 }
 
+/// Selects all of `text` in the text field `id`, so that typing replaces it.
+pub fn select_all_text(ctx: &egui::Context, id: egui::Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::two(
+        CCursor::new(0),
+        CCursor::new(text.chars().count()),
+    )));
+    state.store(ctx, id);
+}
+
 /// Right-click menu at the pointer for `resp` (see [`context_click`]). Closes when an entry is
 /// clicked, the pointer clicks elsewhere or Escape is pressed.
 pub fn context_menu(resp: &Response, add_contents: impl FnOnce(&mut Ui)) {

@@ -610,6 +610,10 @@ pub struct ProjectDoc {
     pub tempo_ramp: bool,
     /// Marker track.
     pub markers: Vec<MarkerDoc>,
+    /// Chord track.
+    pub chords: Vec<ChordDoc>,
+    /// Arrangement track: the sections of the song.
+    pub arrangement: Vec<SectionDoc>,
     /// Signature track: time-signature changes after bar 1 (`sig` is the first bar's).
     pub sig_changes: Vec<SigChangeDoc>,
     /// SMPTE frame rate: "24", "25", "29.97" (non-drop), "29.97df" (drop frame) or "30".
@@ -658,6 +662,30 @@ pub struct MarkerDoc {
     pub color: [u8; 3],
 }
 
+/// A chord of the Chord track, from `beat` for `len` quarter notes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ChordDoc {
+    pub beat: f64,
+    pub len: f64,
+    /// Pitch class of the root, 0 = C.
+    pub root: u8,
+    /// What follows the root in the chord's name: "", "m", "maj7"…
+    pub quality: String,
+    /// Pitch class of another note in the bass.
+    pub bass: Option<u8>,
+}
+
+/// A section of the Arrangement track: whole bars, counted from 0.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SectionDoc {
+    pub start_bar: u32,
+    pub len_bars: u32,
+    pub name: String,
+    pub color: [u8; 3],
+}
+
 /// A tempo change: `bpm` from `beat` (quarter notes from the start) on.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -691,6 +719,8 @@ impl Default for ProjectDoc {
             tempo_changes: Vec::new(),
             tempo_ramp: false,
             markers: Vec::new(),
+            chords: Vec::new(),
+            arrangement: Vec::new(),
             sig_changes: Vec::new(),
             smpte_rate: "25".into(),
             smpte_start: [1, 0, 0, 0],

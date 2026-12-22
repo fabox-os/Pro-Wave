@@ -5,8 +5,8 @@
 //! not one note value tied together.
 //!
 //! The notation is a reading of the notes, not a second copy of them: starts and lengths are
-//! rounded to sixteenths for the drawing only. There are no beams, voices or chord symbols
-//! yet. Click on a staff to add a note (a quarter note at the nearest eighth, spelled in the
+//! rounded to sixteenths for the drawing only. The chords of the Chord track are named above
+//! the staves. There are no beams or voices yet. Click on a staff to add a note (a quarter note at the nearest eighth, spelled in the
 //! key), right-click a note to delete it.
 use crate::i18n::tr;
 use crate::model::{Note, Project};
@@ -664,6 +664,14 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
             TEXT_DIM,
         );
     }
+    crate::chord_track::draw_symbols(
+        &gs,
+        p,
+        origin,
+        len_beats,
+        x_of,
+        lay.treble_bottom - 4.0 * SPACE - 28.0,
+    );
 
     // ---- notes and rests: laid out again only when something changed
     let print = fingerprint(&p.tracks[ti].regions[ri].notes, &bars, fifths);

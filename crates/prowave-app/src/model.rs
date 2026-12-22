@@ -1023,6 +1023,10 @@ pub struct Project {
     pub tempo_changes: Vec<TempoPoint>,
     /// Marker track, sorted by beat (see [`Project::tidy_markers`]).
     pub markers: Vec<Marker>,
+    /// Chord track, sorted by beat, without overlaps (see [`Project::tidy_chords`]).
+    pub chords: Vec<crate::chords::Chord>,
+    /// Arrangement track, sorted by bar, without overlaps (see [`Project::tidy_arrangement`]).
+    pub arrangement: Vec<crate::arrangement::Section>,
     /// The region held with the Solo tool: while it is set only that region is heard (not saved,
     /// not an undo step; see `spotlight.rs`).
     pub spotlight: Option<(usize, usize)>,
@@ -1319,6 +1323,8 @@ impl Project {
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
+            chords: Vec::new(),
+            arrangement: Vec::new(),
             spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,

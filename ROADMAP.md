@@ -320,8 +320,12 @@ positions (fixed, tested), prefetch size now follows the number of clips.
    icons or Automatic), and Configure Track Header (hide the number, icon, name, M S R I buttons,
    volume slider or pan knob), all in `track_dialogs.rs`; Show Master Track adds a Master strip under
    the tracks with the master fader (no automation lane yet). Icons, colours, names, the master strip
-   and hidden header parts are saved in `.prowave`. Not done: Show Chord Track and Show Arrangement
-   Track (new data models).
+   and hidden header parts are saved in `.prowave`.
+
+✅ Done 2026-12-22: Show Chord Track and Show Arrangement Track (chords and sections saved in
+   `.prowave`; moving, copying, swapping and deleting a section takes its content along), Show Track
+   Header, Ruler, Grid, Markers, Global Tracks (G), Advanced Tools, Customize Toolbar, Enter Full
+   Screen, Window > Minimize, Zoom and Bring All to Front, Go to Position and About Pro Wave.
 
 ✅ Done 2026-11-06: multi-region selection. Edit > Select All selects every region; Shift or Command
    click adds or removes a region; dragging a selected region moves the whole selection; Delete, Copy,
@@ -378,7 +382,6 @@ limitations at the end of the section). Still open, in the order the work would 
 - Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS and (from 0.3.4) on Linux/X11 for CLAP and VST3, and its parameters can be automated. Fixed 2026-11-23 (#163): clicking the plug-in search no longer closes the menu, long lists scroll, and VST3 bundles whose library has another name are found. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows.
 - Audio output device and I/O buffer size in Project Settings > Audio (needs an engine stream restart).
 - Convert to New Sampler Track (needs a sampler instrument).
-- Show Chord Track and Show Arrangement Track (new data models).
 - Split and Join on audio, Pattern and Drummer regions (audio needs a start offset into the file).
 - Hardware tests of MIDI output, MIDI clock and SysEx; native-speaker review of the translations.
 - Release 0.2.2 was tested on Ubuntu 26.04.1 LTS only; Windows and macOS builds are not tested for it.

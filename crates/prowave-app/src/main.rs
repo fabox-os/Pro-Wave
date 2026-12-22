@@ -5,9 +5,13 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod about;
 mod apple_loops;
 mod aria_track;
 mod aria_voice;
+mod arrangement;
+mod arrangement_ripple;
+mod arrangement_track;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
@@ -18,12 +22,15 @@ mod bounce;
 mod capstone_ui;
 mod channel_eq_ui;
 mod chartroom;
+mod chord_track;
+mod chords;
 mod chorus_ui;
 mod clock_follow;
 mod clock_in;
 mod compressor_ui;
 mod count_in;
 mod crest;
+mod customize_toolbar;
 mod deepwater_ui;
 mod drag_feedback;
 mod drum_kit;
@@ -37,6 +44,8 @@ mod file_commands;
 mod flex_edit;
 mod fx_ui;
 mod garageband;
+mod global_tracks;
+mod goto_position;
 mod graphics;
 mod groove;
 mod group_editor;
@@ -141,6 +150,7 @@ mod undo;
 mod undo_history;
 mod updater;
 mod vamp;
+mod view_options;
 mod vortex_ui;
 mod waterline;
 
@@ -150,6 +160,7 @@ mod waymarks;
 
 mod widgets;
 mod window_chrome;
+mod window_commands;
 
 use model::Project;
 
@@ -340,6 +351,18 @@ pub struct UiState {
 
     /// View > Show Colors: the colours window (Tinge).
     pub show_colors: bool,
+    /// What the View menu shows of the Tracks area.
+    pub view: view_options::ViewOptions,
+    pub chords: chord_track::ChordTrack,
+    pub arrangement: arrangement_track::ArrangementTrack,
+    /// View > Customize Toolbar….
+    pub toolbar: customize_toolbar::Toolbar,
+    /// A full screen or Window menu entry to carry out.
+    pub window_command: Option<window_commands::WindowCommand>,
+    /// Navigate > Go to Position….
+    pub goto: Option<goto_position::GotoDialog>,
+    /// Help > About Pro Wave.
+    pub show_about: bool,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -457,6 +480,13 @@ impl UiState {
             ripple: ripplegrid::RippleState::default(),
 
             show_colors: false,
+            view: view_options::ViewOptions::default(),
+            chords: chord_track::ChordTrack::default(),
+            arrangement: arrangement_track::ArrangementTrack::default(),
+            toolbar: customize_toolbar::Toolbar::default(),
+            window_command: None,
+            goto: None,
+            show_about: false,
 
             drum_pad: 0,
             drum_held: None,
@@ -1407,6 +1437,7 @@ impl App {
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, ctx);
         }
+        menu_features::show_all(ctx, &mut self.project, &mut self.ui);
         self.handle_close_request(ctx);
         self.show_save_prompt(ctx);
         self.show_recover_prompt(ctx);
@@ -2516,6 +2547,7 @@ fn main() -> eframe::Result {
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();
                 app.ui.ui_scale = ui_scale::load();
+                app.ui.toolbar = customize_toolbar::load();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).

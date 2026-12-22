@@ -399,10 +399,7 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Check for Updates Automatically",
     "Allow Control by Other Programs",
     "Show Toolbar",
-    "Show Track Header",
-    "Show Ruler",
     "Show Colors",
-    "Show Grid",
 ];
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
@@ -763,9 +760,7 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         _ if Lang::from_native_name(label).is_some() => {
             Lang::from_native_name(label) == Some(i18n::current())
         }
-        // Always visible in this app.
         "Show Colors" => s.show_colors,
-        "Show Track Header" | "Show Ruler" | "Show Grid" => true,
         _ => false,
     }
 }
@@ -1427,6 +1422,17 @@ mod tests {
                     s.region_clip.len(),
                     s.tracks.extra.len(),
                     p.show_master_track,
+                    // What the View menu and the global tracks show, and the windows that
+                    // modules' entries open.
+                    (
+                        &s.view,
+                        s.arrangement.shown,
+                        s.chords.shown,
+                        s.toolbar.customizing,
+                        s.window_command,
+                        s.goto.is_some(),
+                        s.show_about,
+                    ),
                     p.header_hidden.len(),
                     s.track_dialog.is_some(),
                     p.tracks.get(p.selected_track).is_some_and(|t| t.rec),

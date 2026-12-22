@@ -3,6 +3,8 @@
 //! Audio regions point at files on disk; saving copies each distinct file into the archive
 //! (`media/…`) and loading extracts them into a per-project folder under the temp directory,
 //! where the disk-streaming engine reads them.
+use crate::arrangement::{Section, MAX_SECTIONS};
+use crate::chords::{Chord, Quality, MAX_CHORDS};
 use crate::import::audio_region;
 use crate::library::CATEGORIES;
 use crate::model::{
@@ -18,9 +20,9 @@ use egui::Color32;
 use prowave_engine::InputSource;
 use prowave_engine::{AudioFile, FadeCurve, SmpteRate};
 use prowave_project::{
-    media_path, CompDoc, ControlDoc, DrummerDoc, MarkerDoc, MediaFile, MidiFxDoc, NoteDoc,
-    PatternDoc, PatternRowDoc, ProjectDoc, RegionDoc, SigChangeDoc, TakeDoc, TempoChangeDoc,
-    TrackDoc, TrackKindDoc,
+    media_path, ChordDoc, CompDoc, ControlDoc, DrummerDoc, MarkerDoc, MediaFile, MidiFxDoc,
+    NoteDoc, PatternDoc, PatternRowDoc, ProjectDoc, RegionDoc, SectionDoc, SigChangeDoc, TakeDoc,
+    TempoChangeDoc, TrackDoc, TrackKindDoc,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -739,6 +741,27 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 color: [m.color.r(), m.color.g(), m.color.b()],
             })
             .collect(),
+        chords: p
+            .chords
+            .iter()
+            .map(|c| ChordDoc {
+                beat: c.beat,
+                len: c.len,
+                root: c.root,
+                quality: c.quality.suffix().into(),
+                bass: c.bass,
+            })
+            .collect(),
+        arrangement: p
+            .arrangement
+            .iter()
+            .map(|s| SectionDoc {
+                start_bar: s.start_bar,
+                len_bars: s.len_bars,
+                name: s.name.clone(),
+                color: [s.color.r(), s.color.g(), s.color.b()],
+            })
+            .collect(),
         ..ProjectDoc::default()
     };
     (doc, media)
@@ -1060,6 +1083,31 @@ pub fn from_doc_by(
         })
         .collect();
     p.tidy_markers();
+    p.chords = doc
+        .chords
+        .iter()
+        .take(MAX_CHORDS)
+        .map(|c| Chord {
+            beat: c.beat.min(f64::from(MAX_BEATS)),
+            len: c.len.min(f64::from(MAX_BEATS)),
+            root: c.root % 12,
+            quality: Quality::from_suffix(&c.quality).unwrap_or(Quality::Major),
+            bass: c.bass.map(|b| b % 12),
+        })
+        .collect();
+    p.tidy_chords();
+    p.arrangement = doc
+        .arrangement
+        .iter()
+        .take(MAX_SECTIONS)
+        .map(|s| Section {
+            start_bar: s.start_bar,
+            len_bars: s.len_bars,
+            name: s.name.chars().take(64).collect(),
+            color: Color32::from_rgb(s.color[0], s.color[1], s.color[2]),
+        })
+        .collect();
+    p.tidy_arrangement();
     p.sig = signature(doc.sig);
     p.sig_changes = doc
         .sig_changes

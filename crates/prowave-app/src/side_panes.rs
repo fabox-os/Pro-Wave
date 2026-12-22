@@ -10,34 +10,25 @@ pub const TOOLBAR_HEIGHT: f32 = 30.0;
 /// The longest note a project keeps, in characters.
 pub const MAX_NOTES: usize = 100_000;
 
-/// What the Toolbar offers: menu entries, so each is greyed out when the menu's is.
-const TOOLBAR: &[&str] = &[
-    "Undo",
-    "Redo",
-    "-",
-    "New",
-    "Create Marker",
-    "Capture Recording",
-    "-",
-    "Zoom In",
-    "Zoom Out",
-    "Zoom to Fit",
-];
-
-/// The Toolbar under the control bar (Logic: View > Show Toolbar).
+/// The Toolbar under the control bar (Logic: View > Show Toolbar), with the entries chosen
+/// in View > Customize Toolbar….
 pub fn toolbar(ui: &mut egui::Ui, p: &mut Project, s: &mut crate::UiState) {
-    ui.horizontal_centered(|ui| {
-        ui.add_space(8.0);
-        for label in TOOLBAR {
-            if *label == "-" {
-                ui.separator();
-                continue;
+    let groups: Vec<_> = s.toolbar.groups().collect();
+    egui::ScrollArea::horizontal().show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(8.0);
+            for (i, group) in groups.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                for label in group {
+                    let on = crate::menus::enabled(label, p, s);
+                    if ui.add_enabled(on, egui::Button::new(tr(label))).clicked() {
+                        crate::menus::apply(label, p, s);
+                    }
+                }
             }
-            let on = crate::menus::enabled(label, p, s);
-            if ui.add_enabled(on, egui::Button::new(tr(label))).clicked() {
-                crate::menus::apply(label, p, s);
-            }
-        }
+        });
     });
 }
 
