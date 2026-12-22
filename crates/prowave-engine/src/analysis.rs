@@ -203,8 +203,24 @@ fn analyze_envelope(envelope: &[f32]) -> Analysis {
     Analysis::from_strength(flux)
 }
 
+/// The transients of an onset strength ([`Analysis::strength`]) with a `sensitivity` from 0
+/// (only the strongest hits) to 1 (every small one); 0.5 finds [`Analysis::onsets`].
+pub fn transients(strength: &[f32], sensitivity: f32) -> Vec<f64> {
+    let s = if sensitivity.is_finite() {
+        sensitivity.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    pick(strength, 2f32.powf((0.5 - s) * 6.0))
+}
+
 /// Peaks of the onset strength over a threshold that follows its surroundings.
 fn pick_onsets(flux: &[f32]) -> Vec<f64> {
+    pick(flux, 1.0)
+}
+
+/// [`pick_onsets`] with the thresholds scaled by `strictness`.
+fn pick(flux: &[f32], strictness: f32) -> Vec<f64> {
     let half = (0.15 * RATE) as usize;
     let gap = (MIN_GAP * RATE) as usize;
     let max = flux.iter().copied().fold(0.0f32, f32::max);
@@ -228,7 +244,8 @@ fn pick_onsets(flux: &[f32]) -> Vec<f64> {
         let mean = (sums[hi] - sums[lo]) / (hi - lo) as f64;
         // Above the surroundings, and above a floor so that hiss does not count.
         // (a rise of the log energy of 0.3 is about a third more sound.)
-        if f64::from(f) < mean * 1.6 + f64::from(max) * 0.08 || f < MIN_RISE {
+        let threshold = (mean * 1.6 + f64::from(max) * 0.08) * f64::from(strictness);
+        if f64::from(f) < threshold || f < MIN_RISE * strictness {
             continue;
         }
         if last.is_some_and(|l| i - l < gap) {
@@ -423,6 +440,27 @@ mod tests {
             let expected = 0.25 + i as f64 * 0.5;
             assert!((t - expected).abs() < 0.03, "{i}: {t} vs {expected}");
         }
+    }
+
+    #[test]
+    fn a_higher_sensitivity_finds_more_transients() {
+        // Loud clicks on the beats, soft ones between.
+        let loud = clicks(120.0, 10.0, 0.25);
+        let soft = clicks(120.0, 10.0, 0.5);
+        let mix: Vec<f32> = loud.iter().zip(&soft).map(|(a, b)| a + b * 0.008).collect();
+        let found = analyze(&mix, SR);
+        let few = transients(&found.strength, 0.1).len();
+        let usual = transients(&found.strength, 0.5);
+        let many = transients(&found.strength, 0.9).len();
+        assert_eq!(usual, found.onsets);
+        assert!(
+            few <= usual.len() && usual.len() < many,
+            "{few} {} {many}",
+            usual.len()
+        );
+        assert!((19..=21).contains(&few), "the loud ones stay: {few}");
+        assert!(many >= 36, "the soft ones appear: {many}");
+        assert!(transients(&[], f32::NAN).is_empty());
     }
 
     #[test]
