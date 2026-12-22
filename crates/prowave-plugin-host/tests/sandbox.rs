@@ -280,6 +280,31 @@ fn a_hung_plug_in_is_ended_and_can_be_started_again() {
 }
 
 #[test]
+fn a_main_thread_stuck_while_nothing_plays_is_noticed_by_its_heartbeat() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    // An answering plug-in is left alone, however long it is idle.
+    let calm = Instant::now();
+    while calm.elapsed() < Duration::from_secs(17) {
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!instance.crashed());
+    // Loading the state 667 never returns: no audio block shows it.
+    assert!(!instance.load_state(&667.0f64.to_ne_bytes()));
+    let started = Instant::now();
+    while !instance.crashed() {
+        assert!(started.elapsed() < Duration::from_secs(30), "never ended");
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    assert_eq!(instance.param_text(0), "loud");
+}
+
+#[test]
 fn a_crash_while_loading_is_an_error_not_a_crash() {
     let Some(good) = option_env!("CLAP_FIXTURE") else {
         return;

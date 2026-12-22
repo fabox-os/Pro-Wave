@@ -7,7 +7,8 @@
  * stop for good: what a broken plug-in does while playing. Its fourth, "Probe", makes it write
  * the transport it was given into its output (see p_process), and its fifth, "Reach", makes it
  * try what a plug-in's process may not do and write what happened (see reach). Loading the
- * state 666 ends the process. On Windows it has a window of its own.
+ * state 666 ends the process, and loading 667 never returns. On Windows it has a window of
+ * its own.
  *
  * "Test Synth", an instrument: each held key is a cosine at its pitch with the note's velocity
  * as its level, times parameter "Level" and MIDI controller 7. Key 0 ends the process.
@@ -398,6 +399,7 @@ static bool state_load(const plugin_t *p, const istream_t *s) {
     double value;
     if (s->read(s, &value, sizeof value) != (int64_t)sizeof value) return false;
     if (value == 666.0) abort();
+    if (value == 667.0) for (;;) STALL();
     self(p)->gain = value;
     return true;
 }

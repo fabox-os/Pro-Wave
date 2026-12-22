@@ -160,6 +160,8 @@ struct Server {
     quiet: HashMap<usize, Instant>,
     last_tick: Instant,
     window: Option<EditorWindow>,
+    /// The shared memory, for the heartbeat.
+    pulse: Map,
 }
 
 impl Server {
@@ -277,6 +279,7 @@ impl Server {
     }
 
     fn tick(&mut self) {
+        self.pulse.get().beats.fetch_add(1, Ordering::Relaxed);
         loop {
             match self.requests.try_recv() {
                 Ok(line) => self.request(&line),
@@ -358,7 +361,11 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
             .unwrap_or_default(),
         instrument: text(8) == "1",
     };
-    let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
+    let (Some(map), Some(pulse), Some(wake)) = (
+        Map::open(&text(4), false),
+        Map::open(&text(4), false),
+        Wake::open(&text(5), false),
+    ) else {
         fail("the shared memory is not there")
     };
     // Before the plug-in's file is loaded, so that its own start runs restricted too.
@@ -421,6 +428,7 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
         quiet: HashMap::new(),
         last_tick: Instant::now(),
         window: None,
+        pulse,
     };
     #[cfg(target_os = "macos")]
     crate::mac::run(Box::new(move || server.tick()));

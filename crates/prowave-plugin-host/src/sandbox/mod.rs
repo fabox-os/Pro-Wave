@@ -21,6 +21,8 @@
 //! its input closes, so it never outlives Pro Wave.
 
 #[cfg(any(unix, windows))]
+mod heartbeat;
+#[cfg(any(unix, windows))]
 mod ipc;
 #[cfg(any(unix, windows))]
 mod launch;
@@ -59,6 +61,9 @@ struct Shared {
     frames: AtomicU32,
     reset: AtomicU32,
     quit: AtomicU32,
+    /// Counted up by the plug-in process's main thread each time it goes round (its
+    /// heartbeat).
+    beats: AtomicU32,
     change_count: AtomicU32,
     event_count: AtomicU32,
     /// The block's parameter moves, in time order: parameter index, position as `f32` bits,

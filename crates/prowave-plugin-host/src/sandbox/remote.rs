@@ -1,6 +1,7 @@
 //! The side of a plug-in's process that runs inside Pro Wave: it starts the process, asks it
 //! things, watches that it still answers, and starts it again when it ends.
 
+use super::heartbeat::Heartbeat;
 use super::ipc::{names, Map, Wake};
 use super::launch::{fail, Launch, Pipes};
 use super::processor::AudioSide;
@@ -68,6 +69,7 @@ pub(crate) struct Remote {
     pub(super) offline: AtomicBool,
     /// The block the watch last saw waiting, and since when.
     waiting: Mutex<Option<(u32, Instant)>>,
+    heartbeat: Mutex<Heartbeat>,
     reviving: AtomicBool,
     /// When the process was restarted lately.
     restarts: Mutex<Vec<Instant>>,
@@ -137,6 +139,7 @@ impl Remote {
             audio: UnsafeCell::new(audio),
             offline: AtomicBool::new(false),
             waiting: Mutex::new(None),
+            heartbeat: Mutex::default(),
             reviving: AtomicBool::new(false),
             restarts: Mutex::default(),
         }))
@@ -225,11 +228,14 @@ impl Remote {
         self.send(&format!("load\t{}", hex(state)), true).as_deref() == Some("ok")
     }
 
-    /// The watch on the audio side: a block unanswered for [`HUNG`] while playing means the
-    /// plug-in is stuck for good, and its process is ended (which [`Remote::revive`] can then
-    /// start again). The plug-in's main-thread work runs in its process.
+    /// The watch on the process, on Pro Wave's main thread: a block unanswered for [`HUNG`]
+    /// while playing, or a heartbeat that stands still while nothing plays (see
+    /// `heartbeat.rs`), means the plug-in is stuck for good, and its process is ended (which
+    /// [`Remote::revive`] can then start again). The plug-in's main-thread work runs in its
+    /// process.
     pub(crate) fn idle(&self) {
         let shared = self.map.get();
+        self.watch_heartbeat(shared.beats.load(Ordering::Relaxed));
         let asked = shared.asked.load(Ordering::Acquire);
         let unanswered = shared.done.load(Ordering::Acquire) != asked;
         let Ok(mut waiting) = self.waiting.lock() else {
@@ -249,6 +255,22 @@ impl Remote {
                 }
             }
             _ => *waiting = Some((asked, Instant::now())),
+        }
+    }
+
+    fn watch_heartbeat(&self, beats: u32) {
+        // A window of the plug-in's own may hold its main thread in a dialog for as long as
+        // the user likes.
+        let excused = self.crashed()
+            || self.reviving.load(Ordering::Acquire)
+            || self.mirror.editor_open.load(Ordering::Relaxed);
+        let Ok(mut heartbeat) = self.heartbeat.lock() else {
+            return;
+        };
+        if heartbeat.stopped(beats, excused, Instant::now()) {
+            if let Ok(mut pipes) = self.pipes.lock() {
+                pipes.end();
+            }
         }
     }
 
