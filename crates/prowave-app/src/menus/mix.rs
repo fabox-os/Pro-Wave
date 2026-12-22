@@ -1,0 +1,27 @@
+//! Logic Pro's Mix menu.
+
+pub(super) const MIX: &[&str] = &[
+    "Show Automation",
+    "Create Automation",
+    "Convert Automation",
+    "Delete Automation",
+    "Automation Quick Access…",
+    "-",
+    "Group",
+    "Edit Groups…",
+    "-",
+    "Pre-Fader Metering",
+    "Mastering",
+    "Create Mastering Track",
+    "Capstone…",
+    "Stem Splitter…",
+    "-",
+    "Dolby Atmos…",
+    "3D Object Panner…",
+    "-",
+    "Space Designer",
+    "-",
+    "Bounce",
+    "Export",
+    "Import",
+];

@@ -14,7 +14,9 @@ use crate::model::{
     MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_REGION_GAIN,
     MIN_TUNING_HZ,
 };
+mod automation_doc;
 mod extras_io;
+use automation_doc::automation_from_doc;
 pub(crate) mod generated;
 use egui::Color32;
 use generated::{drummer_to_doc, generated_from_doc, pattern_to_doc};
@@ -288,75 +290,6 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
     }
     sends
 }
-
-/// The automation of a track in a file, with every point made safe.
-fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automation {
-    use crate::model::{AutoMode, AutoTarget, Automation};
-    let mut a = Automation {
-        trim: t.auto_trim,
-        mode: AutoMode::ALL
-            .into_iter()
-            .find(|m| m.label() == t.auto_mode)
-            .unwrap_or_default(),
-        ..Automation::default()
-    };
-    a.volume = points_from_doc(AutoTarget::Volume, &t.auto_volume);
-    a.pan = points_from_doc(AutoTarget::Pan, &t.auto_pan);
-    for l in t.auto_fx.iter().take(MAX_FX_LANES) {
-        // A hosted plug-in has more parameters than Pro Wave's own effects do.
-        let hosted =
-            t.fx.get(usize::from(l.slot))
-                .is_some_and(|d| d.plugin.as_ref().is_some_and(is_hosted_doc));
-        let known = usize::from(l.slot) < prowave_engine::MAX_INSERTS
-            && (hosted || usize::from(l.param) < prowave_engine::MAX_FX_PARAMS);
-        let target = AutoTarget::Fx {
-            slot: l.slot,
-            param: l.param,
-        };
-        if known && a.lane(target).is_empty() {
-            let points = points_from_doc(target, &l.points);
-            if !points.is_empty() {
-                a.fx.push(crate::model::FxLane {
-                    slot: l.slot,
-                    param: l.param,
-                    points,
-                });
-            }
-        }
-    }
-    for l in t.auto_send.iter().take(crate::model::MAX_SENDS) {
-        let target = AutoTarget::Send { slot: l.slot };
-        if usize::from(l.slot) < crate::model::MAX_SENDS && a.lane(target).is_empty() {
-            let points = points_from_doc(target, &l.points);
-            if !points.is_empty() {
-                a.sends.push(crate::model::SendLane {
-                    slot: l.slot,
-                    points,
-                });
-            }
-        }
-    }
-    for l in t
-        .auto_instrument
-        .iter()
-        .take(crate::instrument_automation::MAX_PARAMS)
-    {
-        let target = AutoTarget::Instrument { param: l.param };
-        if t.instrument_plugin.is_some() && a.lane(target).is_empty() {
-            let points = points_from_doc(target, &l.points);
-            if !points.is_empty() {
-                a.instrument.push(crate::model::InstrumentLane {
-                    param: l.param,
-                    points,
-                });
-            }
-        }
-    }
-    a
-}
-
-/// Most effect lanes of one track a file may have (15 effects, 16 parameters each).
-const MAX_FX_LANES: usize = prowave_engine::MAX_INSERTS * prowave_engine::MAX_FX_PARAMS;
 
 /// Points as the file keeps them: [beat, value, curve].
 pub(crate) fn points_to_doc(points: &[crate::model::AutoPoint]) -> Vec<prowave_project::PointDoc> {
@@ -652,6 +585,7 @@ fn doc_of(
         midi_in_port: p.midi_in_port.clone(),
         midi_clock_out: p.midi_clock_out.clone(),
         midi_clock_in: p.midi_clock_in.clone(),
+        atmos: crate::atmos::to_doc(p),
         show_master_track: p.show_master_track,
         master_smart: p.master_smart.as_ref().map(|l| l.to_doc()),
         movie: p.movie.as_ref().map(crate::movie::MovieRef::to_doc),
@@ -1109,6 +1043,7 @@ fn project_of(
                 flex_mode: prowave_engine::FlexMode::ALL
                     .into_iter()
                     .find(|m| Some(m.name()) == t.flex_mode.as_deref()),
+                spatial: Default::default(),
             },
             sends: sends_from_doc(t),
             auto: automation_from_doc(t),
@@ -1320,6 +1255,7 @@ fn project_of(
     }
     p.extras = extras_io::project_from_doc(doc.extras.as_ref(), resolve);
     p.tracks = tracks;
+    crate::atmos::apply_doc(&mut p, doc.atmos.as_ref());
     pad_docs::build_tracks(&mut p, doc);
     p.playing = false;
     p.recording = false;

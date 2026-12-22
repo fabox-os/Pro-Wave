@@ -3642,6 +3642,7 @@ dependencies = [
  "prowave-fx",
  "prowave-instruments",
  "prowave-live",
+ "prowave-spatial",
  "prowave-stretch",
  "rtrb",
  "rustysynth",

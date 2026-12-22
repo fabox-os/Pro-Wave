@@ -75,6 +75,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::bounce_dialog::FEATURE,
     &crate::export_tracks::FEATURE,
     &crate::adm_export::FEATURE,
+    &crate::atmos::FEATURE,
     &crate::aaf_export::FEATURE,
     // Signing needs real files: greyed out in the browser.
     #[cfg(not(target_arch = "wasm32"))]

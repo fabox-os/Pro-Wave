@@ -15,7 +15,6 @@
 #[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
-
 // A browser has no file dialog that answers at once: see `prowave_wasm::FileDialog`.
 #[cfg(target_arch = "wasm32")]
 extern crate prowave_wasm as rfd;
@@ -33,6 +32,7 @@ mod aria_window;
 mod arrangement;
 mod arrangement_ripple;
 mod arrangement_track;
+mod atmos;
 mod audio_editor;
 mod audio_editor_pitch;
 mod audio_editor_wave;

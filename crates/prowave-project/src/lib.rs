@@ -26,7 +26,11 @@ mod live;
 pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
 pub use patch::*;
+mod atmos;
+mod automation;
 pub mod signature;
+pub use atmos::*;
+pub use automation::*;
 
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -627,32 +631,6 @@ pub struct InstrumentDoc {
     pub sample: String,
 }
 
-/// The automation lane of one effect parameter.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct AutoFxDoc {
-    pub slot: u8,
-    pub param: u8,
-    pub points: Vec<PointDoc>,
-}
-
-/// The automation lane of one parameter of a hosted instrument.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct AutoInstrumentDoc {
-    pub param: u8,
-    pub points: Vec<PointDoc>,
-}
-
-/// The automation lane of one send level.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct AutoSendDoc {
-    /// The send slot, 0 to `MAX_SENDS - 1`.
-    pub slot: u8,
-    pub points: Vec<PointDoc>,
-}
-
 /// A mix group: tracks whose faders, pans, Mute and Solo move together as the flags say.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -879,6 +857,9 @@ pub struct ProjectDoc {
     pub midi_clock_out: Option<String>,
     /// MIDI input port (by name) whose clock the song follows (start, stop, position, tempo).
     pub midi_clock_in: Option<String>,
+    /// Dolby Atmos (absent: never used).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atmos: Option<AtmosDoc>,
     /// Track > Show Master Track: the master strip under the tracks.
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
@@ -942,6 +923,7 @@ impl Default for ProjectDoc {
             midi_in_port: None,
             midi_clock_out: None,
             midi_clock_in: None,
+            atmos: None,
             show_master_track: false,
             header_hidden: Vec::new(),
             master_smart: None,

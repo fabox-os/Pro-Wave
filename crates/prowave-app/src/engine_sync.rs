@@ -35,10 +35,13 @@ struct Mix {
     pan: f32,
 }
 
+mod automation;
+use automation::{automation_lanes, automation_unchanged};
 mod drums;
 mod forget;
 mod hosted;
 mod kit;
+mod spatial;
 
 use drums::DrumJob;
 use forget::Playing;
@@ -110,6 +113,8 @@ pub struct EngineSync {
     /// The Stereo Pan widths the engine has, by track.
     stereo: Vec<Option<f32>>,
     automation: Vec<AutoLane>,
+    /// The Dolby Atmos settings the engine has.
+    spatial: prowave_engine::spatial::Setup,
     /// A command was rejected during the last `sync`.
     retry: bool,
     /// The plug-in revision the chains were last built for (see `plugins::revision`): when a
@@ -292,59 +297,6 @@ pub(crate) fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
         _ => 0.0,
     };
     vca + trim
-}
-
-/// The lanes the engine should have for the project's automation.
-fn automation_lanes(p: &Project) -> Vec<AutoLane> {
-    let mut lanes = Vec::new();
-    for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
-        for (target, points, follow) in crate::region_automation::lanes_of(p, t) {
-            lanes.push(
-                AutoLane {
-                    track: i as u16,
-                    target,
-                    follow,
-                    offset: lane_offset(p, i, target),
-                    points: points.into_owned(),
-                }
-                .sanitized(),
-            );
-        }
-    }
-    lanes
-}
-
-/// Whether `sent` is what [`automation_lanes`] would make, without copying the tracks' own
-/// lanes (it runs every frame, and a long recording has many points).
-fn automation_unchanged(p: &Project, sent: &[AutoLane]) -> bool {
-    let mut it = sent.iter();
-    for (i, t) in p.tracks.iter().enumerate().take(MAX_TRACKS) {
-        for (target, points, follow) in crate::region_automation::lanes_of(p, t) {
-            let Some(lane) = it.next() else {
-                return false;
-            };
-            let (lo, hi) = crate::model::Automation::range(target);
-            let (lo, hi) = match target {
-                AutoTarget::Volume => (-96.0f32.max(lo), hi),
-                _ => (lo, hi),
-            };
-            if lane.track as usize != i
-                || lane.target != target
-                || lane.follow != follow
-                || lane.offset != lane_offset(p, i, target)
-                || lane.points.len() != points.len().min(prowave_engine::MAX_AUTO_POINTS)
-                || !lane.points.iter().zip(points.iter()).all(|(a, b)| {
-                    a.beat == b.beat
-                        && a.value == b.value.clamp(lo, hi)
-                        && a.curve == b.curve
-                        && a.handles == b.handles.map(prowave_engine::Handles::sanitized)
-                })
-            {
-                return false;
-            }
-        }
-    }
-    it.next().is_none()
 }
 
 /// Engine track number for UI track `i`. Tracks past the engine's `MAX_TRACKS` have none:
@@ -787,6 +739,7 @@ impl EngineSync {
             pdc: Vec::new(),
             stereo: Vec::new(),
             automation: Vec::new(),
+            spatial: Default::default(),
             retry: false,
             plugin_rev: crate::hosted_plugins::revision(),
         };
@@ -1091,6 +1044,7 @@ impl EngineSync {
         }
         self.sync_drum_channels(p);
         self.sync_strips(p);
+        self.sync_spatial(p);
         // Mixer moves. Until a song is accepted, its `SetSong` carries the mix instead.
         if self.layout.is_some() {
             for i in 0..p.tracks.len().min(MAX_TRACKS) {

@@ -8,7 +8,6 @@
 //! instrument's parameters move as its notes are played.
 
 use super::{EngineCore, AUTO_BLOCK, MAX_TRACKS};
-use crate::pan::pan_gains;
 use crate::routing::{AutoTarget, MAX_SENDS};
 
 /// The most a gain or a send level moves in one sample: a jump takes 32 samples at unity.
@@ -165,6 +164,7 @@ impl EngineCore {
                         }
                     }
                 }
+                AutoTarget::Position { axis } => self.spatial.move_to(t, axis, v),
                 AutoTarget::Instrument { param } => {
                     let v = v.clamp(0.0, 1.0);
                     if self.parameter_due(k, v, block) {
@@ -189,7 +189,7 @@ impl EngineCore {
             if self.auto_state.key[t] != key {
                 self.auto_state.key[t] = key;
                 let gain = 10f32.powf(gain_db / 20.0);
-                self.auto_state.aim[t] = pan_gains(gain, pan, width);
+                self.auto_state.aim[t] = self.strip_law(t, gain, pan);
             }
             let aim = self.auto_state.aim[t];
             self.track_gain_l[t] = toward(self.track_gain_l[t], aim[0]);
