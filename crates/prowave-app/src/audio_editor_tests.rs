@@ -259,7 +259,7 @@ fn a_vocal_is_put_on_a_scale_and_on_a_groove() {
         );
     }
     let stereo = a.file.read_stereo().unwrap();
-    let mono: Vec<f32> = stereo.chunks_exact(2).map(|f| f[0]).collect();
+    let mono: Vec<f32> = stereo.as_chunks::<2>().0.iter().map(|f| f[0]).collect();
     let track = prowave_engine::pitch_track(&mono, a.file.sample_rate);
     for (at, want) in [(0.5, 60.0), (1.04, 64.0), (1.5, 62.0), (2.04, 67.0)] {
         // The median pitch in the middle of the note (100 frames a second).

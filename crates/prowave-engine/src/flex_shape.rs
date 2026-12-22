@@ -299,9 +299,11 @@ fn resynthesize(
     let pad = (0.05 * sr) as usize;
     let (pa, pb) = (a.saturating_sub(pad), (b + pad).min(frames));
     let mono: Vec<f32> = input[2 * pa..2 * pb]
-        .chunks_exact(2)
-        .map(|c| {
-            let m = (c[0] + c[1]) * 0.5;
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[l, r]| {
+            let m = (l + r) * 0.5;
             if m.is_finite() {
                 m
             } else {

@@ -298,15 +298,15 @@ impl Instrument for Alchemy {
             let note = f32::from(v.note) + t.pitch;
             let hz = note_hz(note + a_semi, self.clock.tuning_hz);
             let (mut al, mut ar) = (0.0, 0.0);
-            for u in 0..unison {
+            for (u, phase) in v.phase.iter_mut().take(unison).enumerate() {
                 let spread = if unison == 1 {
                     0.0
                 } else {
                     u as f32 / (unison - 1) as f32 * 2.0 - 1.0
                 };
                 let dt = (hz * (spread * t.detune / 1200.0).exp2() / self.sr).min(0.45);
-                v.phase[u] = wrap(v.phase[u] + dt);
-                let x = wave(kind, v.phase[u], dt);
+                *phase = wrap(*phase + dt);
+                let x = wave(kind, *phase, dt);
                 // Unison copies spread across the stereo field.
                 al += x * (1.0 - spread.max(0.0) * 0.7);
                 ar += x * (1.0 + spread.min(0.0) * 0.7);
