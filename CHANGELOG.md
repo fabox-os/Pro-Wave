@@ -7,6 +7,12 @@ being released into the GitHub Release notes, so keep one `## <version>` heading
 
 ### New
 
+✅ **Drum Machine pads with a Quick Sampler and a mixer strip each:** a sample pad has a **Quick Sampler** window of its own (**Quick Sampler…** in the Drum Machine window, or the pad strip's instrument slot): start, end and loop handles, Classic or One Shot, reverse, trim, load, drop, record and **Slice to Pads**. Pads take every effect and plug-in a track takes (up to 15), with their windows, and a triangle on the Drum Machine track's Mixer strip opens a strip per pad: inserts, sends, pan, fader, meter, mute and solo, summing into the track's strip. Not done: pad strips have no automation, groups or outputs of their own, and pads have no subtracks in the Tracks area.
+
+✅ **Sampler imports more of EXS and SFZ:** EXS instruments saved by Logic now open, with their groups' volume, pan and switching, filter, envelopes, LFOs and modulation matrix; SFZ pitch and filter envelopes and LFOs are read, and `<global>` settings reach their regions. The Sampler gained a third LFO, a third envelope and zones switched by a controller. Not done: the values of EXS knobs have not been compared with Logic, and release triggers and articulation switching are not imported.
+
+✅ **Quick Sampler recordings are kept:** a recording is now saved inside the project (before, saving did not keep it and it was removed when Pro Wave closed).
+
 ✅ **MIDI 2.0, MPE and Articulation IDs:** File > Import and Export read and write MIDI 2.0 Clip Files (`.midi2`) as well as Standard MIDI Files, with all controllers, lyrics, key signatures and MPE. **Record menu > MPE Input** takes an MPE controller's member channels; notes keep their channel and Articulation ID, which the Piano Roll can set. Not done: per-note expression is stored and sent to External MIDI, but does not sound on Pro Wave's own instruments, and hardware input and output are MIDI 1.0.
 
 ✅ **Piano Roll tools:** Brush (B) and Velocity (V) tools, MIDI Draw of any controller in the lane under the notes, Time Handles to stretch selected notes, Q-Flam, Note Repeat, Note Colors (by velocity, pitch, region, channel or articulation) and the notes as MIDI FX change them, drawn as outlines.
