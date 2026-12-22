@@ -6,7 +6,7 @@
 const $ = (id) => document.getElementById(id);
 const text = {
   code: "Pairing code", connect: "Connect", to_start: "Go to beginning", back: "Rewind",
-  stop: "Stop", play: "Play", forward: "Forward", cycle: "Cycle", master: "Master",
+  stop: "Stop", play: "Play", forward: "Forward", cycle: "Cycle", master: "Stereo Out",
   wrong_code: "That is not the code shown on the computer.",
   locked: "Too many wrong codes. Wait, then use the new code.",
   full: "Too many devices are connected.", closed: "The connection ended.",

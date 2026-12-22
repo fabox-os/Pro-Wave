@@ -59,7 +59,7 @@ fn strings() -> String {
         "play": tr("Play"),
         "forward": tr("Forward"),
         "cycle": tr("Cycle"),
-        "master": tr("Master"),
+        "master": tr("Stereo Out"),
         "wrong_code": tr("That is not the code shown on the computer."),
         "locked": tr("Too many wrong codes. Wait, then use the new code."),
         "full": tr("Too many devices are connected."),

@@ -34,7 +34,7 @@ header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justif
 .sends .sendlist { display: block; }
 .send { display: block; font-size: .75rem; color: #ccc; }
 .send span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.send input { width: 100%; }
+.send input { width: 100%; margin: .2rem 0; }
 .send.pre span { color: #8fd18f; }
 .strip .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
 .strip .buttons button { width: 2.3rem; height: 2rem; }
