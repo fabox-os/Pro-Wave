@@ -21,7 +21,6 @@ use crate::vortex_pulse::VortexState;
 use crate::whitecap::WhitecapState;
 use std::f32::consts::{PI, TAU};
 
-use prowave_fx::dsp::Halfband;
 pub(crate) use prowave_fx::dsp::{Biquad, Line, Shape};
 pub use prowave_fx::ParamInfo;
 use prowave_fx::{p, pl, Processor};

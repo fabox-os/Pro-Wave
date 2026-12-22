@@ -1,24 +1,29 @@
 //! The Channel EQ's own window (Logic: the Channel EQ): a glass title, the effect's name with
-//! Bypass and Reset, the response over 20 Hz to 20 kHz with a node for each band that can be
-//! dragged, and the five knobs (Low, Mid, Mid Freq, Mid Q, High).
+//! Bypass and Reset, the analyzer and the response over 20 Hz to 20 kHz with a node for each
+//! band that can be dragged, a column for each of the eight bands, and the output settings.
 //!
 //! Everything is laid out on the 2000 x 1077 grid of the design and scaled to the window. Every
 //! knob is automatable like the other effect windows' (its lane's value shows while one plays),
 //! turns by dragging up and down (Shift for fine steps) or with the mouse wheel, and goes back to
 //! its default with a double-click.
 
+use crate::fx_tap::Tap;
 use crate::fx_ui::Edit;
-use crate::model::{AutoTarget, Insert, Track};
+use crate::fxp_common::Ctl;
+use crate::model::{Insert, Track};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
-use prowave_engine::{FxKind, ParamInfo};
+use prowave_fx::channel_eq::{
+    index, BandKind, BANDS, COUPLE, FREQ, GAIN, KINDS, ON, OUTPUT, PROCESSING, Q,
+};
+use prowave_fx::dsp::Fft;
 
 /// Points per design unit: the window is 1000 points wide.
 const S: f32 = 0.5;
 const DESIGN_W: f32 = 2000.0;
-const DESIGN_H: f32 = 1077.0;
+const DESIGN_H: f32 = 1300.0;
 
 const BODY: Color32 = Color32::from_rgb(0x06, 0x0f, 0x16);
 const WELL: Color32 = Color32::from_rgb(0x07, 0x14, 0x1c);
@@ -34,16 +39,37 @@ const RATE: f32 = 48_000.0;
 
 /// The graph's frame in design units.
 const GRAPH: (f32, f32, f32, f32) = (57.0, 262.0, 1943.0, 704.0);
+/// The gain at the top and bottom of the graph, in dB.
+const GRAPH_DB: f32 = 24.0;
+/// The level at the bottom of the analyzer, in dB under full scale.
+const FLOOR_DB: f32 = -90.0;
 
-/// The knobs: the parameter, its label and its centre.
-const KNOBS: [(usize, &str, f32); 5] = [
-    (0, "Low", 204.0),
-    (1, "Mid", 508.0),
-    (2, "Mid Freq", 805.0),
-    (3, "Mid Q", 1103.0),
-    (4, "High", 1399.0),
+/// The columns of the bands: the left edge of the first and the width of each.
+const COLUMN_X: f32 = 57.0;
+const COLUMN_W: f32 = 235.75;
+
+/// The colour of each band's node and switch.
+const BAND_COLOURS: [Color32; BANDS] = [
+    Color32::from_rgb(0xe8, 0x6a, 0x6a),
+    Color32::from_rgb(0xe8, 0x9e, 0x4a),
+    Color32::from_rgb(0xe0, 0xd0, 0x50),
+    Color32::from_rgb(0x78, 0xd0, 0x6a),
+    Color32::from_rgb(0x4f, 0xd0, 0xc4),
+    Color32::from_rgb(0x4f, 0xa8, 0xf2),
+    Color32::from_rgb(0x8f, 0x8c, 0xf5),
+    Color32::from_rgb(0xc8, 0x7c, 0xe8),
 ];
-const KNOB_Y: f32 = 848.0;
+
+/// What the analyzer shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Analyzer {
+    #[default]
+    Off,
+    /// The sound coming into the EQ.
+    Pre,
+    /// The sound leaving it.
+    Post,
+}
 
 fn at(o: Pos2, x: f32, y: f32) -> Pos2 {
     o + vec2(x * S, y * S)
@@ -77,84 +103,129 @@ fn gradient(g: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
     g.add(Shape::mesh(mesh));
 }
 
-/// The Channel EQ's window for the insert in `slot` of `track`. `title` is the glass title.
+/// The Channel EQ's window for the insert in `slot` of the strip `ti`. `title` is the glass
+/// title.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn window(
     ctx: &egui::Context,
     insert: &Insert,
     track: &Track,
+    ti: usize,
     slot: usize,
     beat: f64,
-    id: egui::Id,
     title: &str,
     name: &str,
+    tap: &mut Tap,
 ) -> Outcome {
-    let mut edited = *insert;
-    let mut edits: Vec<Edit> = Vec::new();
+    let id = egui::Id::unique(("channel_eq_window", ti, slot));
+    let mut ctl = Ctl::new(insert, track, slot, beat, CYAN);
     let mut open = true;
+    let mut analyzer: Analyzer = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     egui::Window::new("channel_eq")
         .id(id)
         .title_bar(false)
         .resizable(false)
-        .default_pos(pos2(60.0, 90.0))
+        .default_pos(pos2(60.0, 40.0))
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(size(), Sense::hover());
             let o = rect.min;
             paint_body(ui, rect, title);
-            if header(ui, o, id, &mut edited, name, &mut open) {
+            if header(ui, o, id, &mut ctl.insert, name, &mut open) {
                 open = false;
             }
-            let params = edited.kind.clamp_params(edited.params);
-            graph(ui, o, id, track, slot, beat, &edited, &mut edits);
-            // The knobs' well.
-            let g = ui.painter();
-            let well = span(o, 55.0, 730.0, 1945.0, 967.0);
-            g.rect_filled(
-                well,
-                CornerRadius::same(10),
-                Color32::from_rgb(0x08, 0x13, 0x1a),
-            );
-            g.rect_stroke(
-                well,
-                CornerRadius::same(10),
-                Stroke::new(1.0, GRID),
-                StrokeKind::Inside,
-            );
-            for (i, (param, label, x)) in KNOBS.iter().enumerate() {
-                let info = &FxKind::ChannelEq.params()[*param];
-                let target = AutoTarget::Fx {
-                    slot: slot as u8,
-                    param: *param as u8,
-                };
-                let played = track.auto.played(target, beat);
-                let value = played.map(|n| info.from_norm(n)).unwrap_or(params[*param]);
-                let locked = played.is_some() || !crate::automation::editable(track, target);
-                let automated = !track.auto.lane(target).is_empty();
-                if let Some((value, ended)) = knob_widget(
-                    ui,
-                    id.with(("knob", i)),
-                    at(o, *x, KNOB_Y),
-                    label,
-                    info,
-                    value,
-                    locked,
-                    automated,
-                ) {
-                    edits.push(Edit {
-                        param: *param,
-                        value,
-                        ended,
-                    });
-                }
+            if analyzer != Analyzer::Off {
+                tap.listen(ti, slot);
+                ui.ctx().request_repaint();
             }
+            analyzer_buttons(ui, o, id, &mut analyzer);
+            graph(ui, o, id, &mut ctl, tap, analyzer);
+            for band in 0..BANDS {
+                column(ui, o, id, &mut ctl, band);
+            }
+            bottom_row(ui, o, id, &mut ctl);
             footer(ui, o);
         });
+    ctx.data_mut(|d| d.insert_temp(id, analyzer));
     Outcome {
-        edited,
-        edits,
+        edited: ctl.insert,
+        edits: ctl.edits,
         open,
     }
+}
+
+/// Analyzer Off, Pre and Post, on the name row.
+fn analyzer_buttons(ui: &mut Ui, o: Pos2, id: egui::Id, analyzer: &mut Analyzer) {
+    let choices = [
+        (Analyzer::Off, crate::i18n::tr("Off")),
+        (Analyzer::Pre, "Pre"),
+        (Analyzer::Post, "Post"),
+    ];
+    ui.painter().text(
+        at(o, 1140.0, 150.0),
+        Align2::RIGHT_CENTER,
+        crate::i18n::tr("Analyzer"),
+        FontId::proportional(15.0),
+        SOFT,
+    );
+    for (i, (choice, label)) in choices.iter().enumerate() {
+        let x = 1160.0 + i as f32 * 130.0;
+        let r = span(o, x, 120.0, x + 120.0, 180.0);
+        let response = ui.interact(r, id.with(("analyzer", i)), Sense::click());
+        let on = *analyzer == *choice;
+        button(
+            ui.painter(),
+            r,
+            if on {
+                Color32::from_rgb(0x1a, 0x5a, 0x70)
+            } else {
+                Color32::from_rgb(0x0e, 0x1b, 0x26)
+            },
+            if on || response.hovered() { CYAN } else { EDGE },
+        );
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(14.0),
+            TEXT,
+        );
+        if response.clicked() {
+            *analyzer = *choice;
+        }
+    }
+}
+
+/// The level in dB of the sound at each of `n` points from 20 Hz to 20 kHz (equal steps of
+/// pitch), from the last samples.
+pub(crate) fn spectrum(samples: &[f32], rate: f32, n: usize) -> Vec<f32> {
+    const SIZE: usize = 4_096;
+    if samples.len() < SIZE || rate <= 0.0 {
+        return vec![FLOOR_DB; n];
+    }
+    let fft = Fft::new(SIZE);
+    let mut re: Vec<f32> = samples[samples.len() - SIZE..]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| x * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos()))
+        .collect();
+    let mut im = vec![0.0; SIZE];
+    fft.process(&mut re, &mut im, false);
+    let bin_of = |hz: f32| (hz * SIZE as f32 / rate) as usize;
+    let step = 1000f32.powf(1.0 / (n.max(2) - 1) as f32);
+    (0..n)
+        .map(|k| {
+            let hz = 20.0 * step.powi(k as i32);
+            let lo = bin_of(hz / step.sqrt()).clamp(1, SIZE / 2 - 1);
+            let hi = bin_of(hz * step.sqrt()).clamp(lo, SIZE / 2 - 1);
+            let peak = (lo..=hi)
+                .map(|b| re[b] * re[b] + im[b] * im[b])
+                .fold(0.0, f32::max);
+            // A full-scale sine reads 0 dB through a Hann window.
+            let amplitude = peak.sqrt() * 4.0 / SIZE as f32;
+            (20.0 * amplitude.max(1e-6).log10()).max(FLOOR_DB)
+        })
+        .collect()
 }
 
 /// The ground, the glass title bar with its name, and the steel edge.
@@ -350,30 +421,38 @@ fn footer(ui: &Ui, o: Pos2) {
     g.text(
         at(o, 113.0, 1002.0),
         Align2::LEFT_CENTER,
-        "Drag a knob to adjust · Double-click to reset",
+        "Drag a value or a node to adjust · Double-click to reset",
         FontId::proportional(13.0),
         SOFT,
     );
 }
 
-/// The response graph with a node for each band; the nodes can be dragged (up and down for the
-/// gain, the middle one also along for its frequency).
-#[allow(clippy::too_many_arguments)]
-fn graph(
-    ui: &mut Ui,
-    o: Pos2,
-    id: egui::Id,
-    track: &Track,
-    slot: usize,
-    beat: f64,
-    edited: &Insert,
-    edits: &mut Vec<Edit>,
-) {
+/// Where a band's node sits: its frequency, and its gain (the pass filters sit on the zero).
+fn node_of(ctl: &Ctl, band: usize) -> (f32, f32) {
+    let hz = ctl.value(index(band, FREQ));
+    let db = match KINDS[band] {
+        BandKind::HighPass | BandKind::LowPass => 0.0,
+        _ => ctl.value(index(band, GAIN)),
+    };
+    (hz, db)
+}
+
+fn x_of(rect: Rect, hz: f32) -> f32 {
+    rect.left() + (hz / 20.0).log10() / 3.0 * rect.width()
+}
+
+fn y_of(rect: Rect, db: f32) -> f32 {
+    rect.center().y - db.clamp(-GRAPH_DB, GRAPH_DB) / GRAPH_DB * rect.height() / 2.0
+}
+
+/// The analyzer, the response and a node for each band that is on; a node drags along for its
+/// frequency and up and down for its gain, and the wheel turns its Q.
+fn graph(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl, tap: &Tap, analyzer: Analyzer) {
     let rect = span(o, GRAPH.0, GRAPH.1, GRAPH.2, GRAPH.3);
-    let x_of = |hz: f32| rect.left() + (hz / 20.0).log10() / 3.0 * rect.width();
-    let hz_of = |x: f32| 20.0 * 10f32.powf((x - rect.left()) / rect.width() * 3.0);
-    let y_of = |db: f32| rect.center().y - db / 18.0 * rect.height() / 2.0;
-    let db_of = |y: f32| (rect.center().y - y) / (rect.height() / 2.0) * 18.0;
+    let params = ctl.insert.kind.clamp_params(ctl.insert.params);
+    let shown: Vec<f32> = (0..ctl.insert.kind.params().len())
+        .map(|i| ctl.value(i))
+        .collect();
     {
         let g = ui.painter();
         gradient(
@@ -383,30 +462,59 @@ fn graph(
             Color32::from_rgb(0x07, 0x14, 0x1c),
         );
         let g = g.with_clip_rect(rect);
-        // The grid: the design's vertical lines, five horizontal ones.
-        for x in [317.0, 509.0, 696.0, 948.0, 1135.0, 1320.0, 1563.0, 1748.0] {
+        for hz in [
+            50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0,
+        ] {
+            let x = x_of(rect, hz);
             g.line_segment(
-                [at(o, x, GRAPH.1), at(o, x, GRAPH.3)],
+                [pos2(x, rect.top()), pos2(x, rect.bottom())],
                 Stroke::new(1.0, GRID),
             );
         }
-        for y in [335.0, 408.0, 556.0, 630.0] {
+        for db in [-12.0, 0.0, 12.0] {
+            let y = y_of(rect, db);
             g.line_segment(
-                [at(o, GRAPH.0, y), at(o, GRAPH.2, y)],
+                [pos2(rect.left(), y), pos2(rect.right(), y)],
                 Stroke::new(1.0, GRID),
             );
         }
-        // The response itself: a wide glow, a soft one and the line.
-        let params = edited.kind.clamp_params(edited.params);
-        let n = 200;
-        let freqs: Vec<f32> = (0..=n)
-            .map(|i| 20.0 * 1000f32.powf(i as f32 / n as f32))
+        if analyzer != Analyzer::Off {
+            let source = if analyzer == Analyzer::Pre {
+                tap.input()
+            } else {
+                tap.other()
+            };
+            let samples: Vec<f32> = source.iter().copied().collect();
+            let levels = spectrum(&samples, tap.rate(), 240);
+            let points: Vec<Pos2> = levels
+                .iter()
+                .enumerate()
+                .map(|(i, db)| {
+                    let x = rect.left() + rect.width() * i as f32 / 239.0;
+                    let y = rect.bottom() - (db - FLOOR_DB) / -FLOOR_DB * rect.height();
+                    pos2(x, y)
+                })
+                .collect();
+            for p in &points {
+                g.line_segment(
+                    [pos2(p.x, rect.bottom()), *p],
+                    Stroke::new(2.5, Color32::from_rgba_unmultiplied(0x4f, 0xd0, 0xf2, 40)),
+                );
+            }
+            g.add(Shape::line(
+                points,
+                Stroke::new(1.0, Color32::from_rgb(0x2a, 0x90, 0xb0)),
+            ));
+        }
+        let freqs: Vec<f32> = (0..=200)
+            .map(|i| 20.0 * 1000f32.powf(i as f32 / 200.0))
             .collect();
-        let curve = prowave_engine::response_db(edited.kind, params, &freqs, RATE);
         let pts: Vec<Pos2> = freqs
             .iter()
-            .zip(&curve)
-            .map(|(f, db)| pos2(x_of(*f), y_of(db.clamp(-18.0, 18.0))))
+            .map(|f| {
+                let db = prowave_fx::channel_eq::response_db(&shown, *f, RATE);
+                pos2(x_of(rect, *f), y_of(rect, db))
+            })
             .collect();
         for (w, a) in [(9.0, 22), (5.0, 50)] {
             g.add(Shape::line(
@@ -419,105 +527,67 @@ fn graph(
             Stroke::new(2.6, Color32::from_rgb(0x6c, 0xd8, 0xf6)),
         ));
     }
-    // The three nodes: Low shelf, Mid bell, High shelf.
-    let nodes = [
-        (0usize, None::<usize>, 70.0f32),
-        (1, Some(2), 0.0),
-        (4, None, 11_000.0),
-    ];
-    let params = edited.kind.clamp_params(edited.params);
-    for (i, (gain_param, freq_param, fixed_hz)) in nodes.iter().enumerate() {
-        let hz = freq_param.map_or(*fixed_hz, |p| params[p]);
-        let infos = FxKind::ChannelEq.params();
-        let gi = &infos[*gain_param];
-        let gtarget = AutoTarget::Fx {
-            slot: slot as u8,
-            param: *gain_param as u8,
-        };
-        let played = track.auto.played(gtarget, beat);
-        let locked = played.is_some() || !crate::automation::editable(track, gtarget);
-        let gain = played
-            .map(|n| gi.from_norm(n))
-            .unwrap_or(params[*gain_param]);
-        let c = pos2(x_of(hz), y_of(gain.clamp(-18.0, 18.0)));
-        let hit = Rect::from_center_size(c, vec2(30.0, 30.0));
-        let r = ui.interact(hit, id.with(("node", i)), Sense::drag());
-        if !locked && (r.dragged() || r.drag_stopped()) {
-            let ended = r.drag_stopped();
+    let lit: Vec<usize> = (0..BANDS)
+        .filter(|b| ctl.value(index(*b, ON)) >= 0.5)
+        .collect();
+    for band in lit {
+        let (hz, db) = node_of(ctl, band);
+        let c = pos2(x_of(rect, hz), y_of(rect, db));
+        let hit = Rect::from_center_size(c, vec2(26.0, 26.0));
+        let r = ui.interact(hit, id.with(("node", band)), Sense::drag());
+        let has_gain = !matches!(KINDS[band], BandKind::HighPass | BandKind::LowPass);
+        let (fp, gp, qp) = (index(band, FREQ), index(band, GAIN), index(band, Q));
+        if ctl.free(fp) {
             if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged()) {
-                let v = db_of(p.y).clamp(gi.min, gi.max);
-                edits.push(Edit {
-                    param: *gain_param,
-                    value: v,
-                    ended: false,
-                });
-                if let Some(fp) = freq_param {
-                    let fi = &infos[*fp];
-                    edits.push(Edit {
-                        param: *fp,
-                        value: hz_of(p.x).clamp(fi.min, fi.max),
-                        ended: false,
-                    });
+                let hz = 20.0 * 10f32.powf((p.x - rect.left()) / rect.width() * 3.0);
+                ctl.set(fp, hz, false);
+                if has_gain && ctl.free(gp) {
+                    let db = (rect.center().y - p.y) / (rect.height() / 2.0) * GRAPH_DB;
+                    ctl.set(gp, db, false);
                 }
-            } else if ended {
-                edits.push(Edit {
-                    param: *gain_param,
-                    value: gain,
-                    ended: true,
-                });
-                if let Some(fp) = freq_param {
-                    edits.push(Edit {
-                        param: *fp,
-                        value: params[*fp],
-                        ended: true,
-                    });
+            }
+            if r.drag_stopped() {
+                ctl.set(fp, params[fp], true);
+                if has_gain {
+                    ctl.set(gp, params[gp], true);
                 }
+            }
+        }
+        if r.hovered() && ctl.free(qp) {
+            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+            if wheel != 0.0 {
+                let info = ctl.info(qp);
+                let norm = info.to_norm(ctl.value(qp)) + wheel.signum() * 0.02;
+                ctl.set(qp, info.from_norm(norm), true);
             }
         }
         let lit = r.hovered() || r.dragged();
         let g = ui.painter();
-        for (rad, a) in [(20.0, 26), (14.0, 60)] {
-            g.circle_filled(
-                c,
-                rad * S * 1.4,
-                Color32::from_rgba_unmultiplied(0x4f, 0xd0, 0xf2, a),
-            );
-        }
         g.circle_filled(c, 9.0, Color32::from_rgb(0x07, 0x18, 0x22));
         g.circle_stroke(
             c,
             9.0,
-            Stroke::new(
-                2.0,
-                if lit {
-                    ICE
-                } else {
-                    Color32::from_rgb(0x9a, 0xe4, 0xf8)
-                },
-            ),
+            Stroke::new(if lit { 3.0 } else { 2.0 }, BAND_COLOURS[band]),
         );
-        g.circle_stroke(c, 5.0, Stroke::new(1.4, CYAN));
-        g.circle_filled(c, 2.0, ICE);
+        g.text(
+            c,
+            Align2::CENTER_CENTER,
+            format!("{}", band + 1),
+            FontId::proportional(10.0),
+            ICE,
+        );
     }
     let g = ui.painter();
+    for (x, align, label) in [
+        (78.0, Align2::LEFT_CENTER, "20 Hz"),
+        (1922.0, Align2::RIGHT_CENTER, "20 kHz"),
+    ] {
+        g.text(at(o, x, 290.0), align, label, FontId::monospace(13.0), SOFT);
+    }
     g.text(
-        at(o, 78.0, 300.0),
-        Align2::LEFT_CENTER,
-        "20 Hz",
-        FontId::monospace(13.0),
-        SOFT,
-    );
-    g.text(
-        at(o, 1922.0, 300.0),
+        at(o, 1922.0, 680.0),
         Align2::RIGHT_CENTER,
-        "20 kHz",
-        FontId::monospace(13.0),
-        SOFT,
-    );
-    g.text(
-        at(o, 1922.0, 669.0),
-        Align2::RIGHT_CENTER,
-        "±18 dB",
+        "±24 dB",
         FontId::monospace(13.0),
         SOFT,
     );
@@ -527,7 +597,6 @@ fn graph(
         Stroke::new(1.4, Color32::from_rgb(0x2a, 0x78, 0x92)),
         StrokeKind::Inside,
     );
-    // WELL is the graph's inner shade at the edges.
     g.rect_stroke(
         rect.shrink(2.0),
         CornerRadius::same(8),
@@ -536,159 +605,185 @@ fn graph(
     );
 }
 
-/// One knob with its label above and its value below. Returns the new value and whether the
-/// gesture ended.
-#[allow(clippy::too_many_arguments)]
-fn knob_widget(
-    ui: &mut Ui,
-    id: egui::Id,
-    c: Pos2,
-    label: &str,
-    info: &ParamInfo,
-    value: f32,
-    locked: bool,
-    automated: bool,
-) -> Option<(f32, bool)> {
-    let hit = Rect::from_center_size(c, vec2(64.0, 64.0));
-    let response = ui.interact(hit, id, Sense::click_and_drag());
-    let mut change = None;
-    if !locked {
-        let norm = info.to_norm(value);
+/// The wording of a band's value.
+fn value_of(ctl: &Ctl, param: usize, v: f32) -> String {
+    let info = ctl.info(param);
+    if info.unit == "Hz" {
+        return if v >= 1_000.0 {
+            format!("{:.2} kHz", v / 1_000.0)
+        } else {
+            format!("{v:.0} Hz")
+        };
+    }
+    if info.unit == "dB" {
+        return format!("{v:+.1} dB");
+    }
+    crate::fxp_common::value_text(ctl.insert.kind, info, v).unwrap_or_else(|| format!("{v:.2}"))
+}
+
+/// A value box: drag it up and down (Shift for fine steps), turn the wheel over it, or
+/// double-click it for the default.
+fn field(ui: &mut Ui, id: egui::Id, rect: Rect, ctl: &mut Ctl, param: usize) {
+    let info = ctl.info(param);
+    let free = ctl.free(param);
+    let mut value = ctl.value(param);
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    if free {
         let raw_id = id.with("raw");
         if response.drag_started() {
-            ui.data_mut(|d| d.insert_temp(raw_id, norm));
+            ui.data_mut(|d| d.insert_temp(raw_id, info.to_norm(value)));
         }
         if response.dragged() {
             let fine = ui.input(|i| i.modifiers.shift);
             let per_point = if fine { 0.0012 } else { 0.006 };
-            let raw = ui.data(|d| d.get_temp::<f32>(raw_id)).unwrap_or(norm);
+            let raw = ui
+                .data(|d| d.get_temp::<f32>(raw_id))
+                .unwrap_or_else(|| info.to_norm(value));
             let raw = (raw - response.drag_delta().y * per_point).clamp(0.0, 1.0);
             ui.data_mut(|d| d.insert_temp(raw_id, raw));
-            change = Some((info.from_norm(raw), false));
+            value = info.from_norm(raw);
+            ctl.set(param, value, false);
         } else if response.drag_stopped() {
-            change = Some((value, true));
+            ctl.set(param, value, true);
         } else if response.double_clicked() {
-            change = Some((info.default, true));
+            value = info.default;
+            ctl.set(param, value, true);
         } else if response.hovered() {
             let wheel = ui.input(|i| i.smooth_scroll_delta.y);
             if wheel != 0.0 {
-                let v =
-                    info.from_norm((info.to_norm(value) + wheel.signum() * 0.01).clamp(0.0, 1.0));
-                change = Some((v, true));
+                value = info.from_norm(info.to_norm(value) + wheel.signum() * 0.01);
+                ctl.set(param, value, true);
             }
         }
     }
-    let shown = change.map_or(value, |(v, _)| v);
     let g = ui.painter();
-    g.text(
-        c + vec2(0.0, -42.0),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(15.0),
-        if locked { FAINT } else { TEXT },
-    );
-    paint_knob(
+    button(
         g,
-        c,
-        info.to_norm(shown),
-        response.hovered() || response.dragged(),
-        locked,
+        rect,
+        Color32::from_rgb(0x0a, 0x18, 0x22),
+        if response.hovered() { CYAN } else { EDGE },
     );
-    if automated {
-        g.circle_filled(
-            c + vec2(-30.0, -28.0),
-            2.6,
-            Color32::from_rgb(0xf5, 0xd0, 0x5e),
-        );
-    }
     g.text(
-        c + vec2(0.0, 43.0),
+        rect.center(),
         Align2::CENTER_CENTER,
-        crate::fx_ui::param_text(FxKind::ChannelEq, info, shown),
-        FontId::monospace(17.0),
-        if locked { FAINT } else { ICE },
+        value_of(ctl, param, value),
+        FontId::monospace(14.0),
+        if free { ICE } else { FAINT },
     );
-    change
 }
 
-/// A steel knob inside a ring that is blue where the value has turned and bronze beyond.
-fn paint_knob(g: &egui::Painter, c: Pos2, norm: f32, lit: bool, locked: bool) {
-    let dim = |col: Color32| if locked { col.gamma_multiply(0.5) } else { col };
-    let r_face = 25.0;
-    let r_ring = 30.0;
-    g.circle_filled(
-        c + vec2(0.0, 3.0),
-        r_ring + 4.0,
-        Color32::from_black_alpha(140),
+/// One band's column: its switch, frequency, gain (or slope) and Q.
+fn column(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl, band: usize) {
+    let x = COLUMN_X + band as f32 * COLUMN_W;
+    let id = id.with(("band", band));
+    let names = [
+        "Low Cut",
+        "Low Shelf",
+        "Peak 1",
+        "Peak 2",
+        "Peak 3",
+        "Peak 4",
+        "High Shelf",
+        "High Cut",
+    ];
+    let on_param = index(band, ON);
+    let on = ctl.value(on_param) >= 0.5;
+    let switch = span(o, x + 6.0, 730.0, x + COLUMN_W - 6.0, 790.0);
+    let response = ui.interact(switch, id.with("on"), Sense::click());
+    let colour = BAND_COLOURS[band];
+    button(
+        ui.painter(),
+        switch,
+        if on {
+            colour.gamma_multiply(0.35)
+        } else {
+            Color32::from_rgb(0x0e, 0x1b, 0x26)
+        },
+        if on || response.hovered() {
+            colour
+        } else {
+            EDGE
+        },
     );
-    let from = -225f32.to_radians();
-    let sweep = 270f32.to_radians();
-    let to = from + sweep * norm.clamp(0.0, 1.0);
-    let arc = |a: f32, b: f32, w: f32, col: Color32| {
-        let n = 48;
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|k| {
-                let t = a + (b - a) * k as f32 / n as f32;
-                c + vec2(t.cos(), t.sin()) * r_ring
-            })
-            .collect();
-        g.add(Shape::line(pts, Stroke::new(w, col)));
-    };
-    arc(
-        from,
-        from + sweep,
-        4.0,
-        dim(Color32::from_rgb(0x7a, 0x66, 0x50)),
+    ui.painter().text(
+        switch.center(),
+        Align2::CENTER_CENTER,
+        format!("{} {}", band + 1, names[band]),
+        FontId::proportional(12.5),
+        if on { TEXT } else { FAINT },
     );
-    if norm > 0.002 {
-        arc(
-            from,
-            to,
-            8.0,
-            dim(Color32::from_rgb(0x2a, 0x9c, 0xf0)).gamma_multiply(0.2),
-        );
-        arc(from, to, 4.0, dim(Color32::from_rgb(0x34, 0xb4, 0xf4)));
+    if response.clicked() && ctl.free(on_param) {
+        ctl.set(on_param, if on { 0.0 } else { 1.0 }, true);
     }
-    // The face: brushed steel, light at the top left, with a dark rim.
-    g.circle_filled(c, r_face + 2.0, Color32::from_rgb(0x10, 0x16, 0x1a));
-    let steps = 14;
-    for k in 0..steps {
-        let t = k as f32 / (steps - 1) as f32;
-        let col = Color32::from_rgb(0x4a, 0x52, 0x58)
-            .lerp_to_gamma(Color32::from_rgb(0xd8, 0xde, 0xe2), t);
-        g.circle_filled(
-            c + vec2(-1.0, -1.5) * t * 6.0,
-            r_face * (1.0 - t * 0.72),
-            dim(col),
-        );
+    for (row, offset) in [(0.0, FREQ), (1.0, GAIN), (2.0, Q)] {
+        let y = 806.0 + row * 72.0;
+        let r = span(o, x + 14.0, y, x + COLUMN_W - 14.0, y + 56.0);
+        field(ui, id.with(offset), r, ctl, index(band, offset));
     }
-    for k in 0..32 {
-        let a = k as f32 * std::f32::consts::TAU / 32.0;
-        g.line_segment(
-            [
-                c + vec2(a.cos(), a.sin()) * 4.0,
-                c + vec2(a.cos(), a.sin()) * (r_face - 2.0),
-            ],
-            Stroke::new(0.5, Color32::from_rgba_unmultiplied(0x20, 0x28, 0x2e, 40)),
+}
+
+/// The output gain, the Gain-Q couple and the processing mode.
+fn bottom_row(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl) {
+    for (label, param, x) in [
+        ("Output Gain", OUTPUT, 640.0),
+        ("Gain-Q Couple", COUPLE, 1010.0),
+        ("Processing", PROCESSING, 1380.0),
+    ] {
+        ui.painter().text(
+            at(o, x + 130.0, 1052.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(13.0),
+            SOFT,
         );
-    }
-    g.circle_stroke(
-        c,
-        r_face,
-        Stroke::new(
-            1.2,
-            if lit {
-                ICE
+        let r = span(o, x, 1076.0, x + 260.0, 1138.0);
+        if param == OUTPUT {
+            field(ui, id.with("output"), r, ctl, param);
+            continue;
+        }
+        let info = ctl.info(param);
+        let value = ctl.value(param);
+        let response = ui.interact(r, id.with(("list", param)), Sense::click());
+        button(
+            ui.painter(),
+            r,
+            Color32::from_rgb(0x0a, 0x18, 0x22),
+            if response.hovered() { CYAN } else { EDGE },
+        );
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            value_of(ctl, param, value),
+            FontId::monospace(14.0),
+            ICE,
+        );
+        if response.clicked() && ctl.free(param) {
+            let next = if value + 1.0 > info.max {
+                info.min
             } else {
-                Color32::from_rgb(0x2a, 0x34, 0x3a)
-            },
-        ),
-    );
-    // The pointer.
-    let tip = c + vec2(to.cos(), to.sin()) * (r_face - 3.0);
-    let base = c + vec2(to.cos(), to.sin()) * (r_face - 11.0);
-    g.line_segment(
-        [base, tip],
-        Stroke::new(2.4, dim(Color32::from_rgb(0x0e, 0x14, 0x18))),
-    );
+                value + 1.0
+            };
+            ctl.set(param, next.round(), true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_analyzer_finds_a_tone() {
+        let samples: Vec<f32> = (0..8_192)
+            .map(|i| (std::f32::consts::TAU * 1_000.0 * i as f32 / 48_000.0).sin())
+            .collect();
+        let levels = spectrum(&samples, 48_000.0, 240);
+        let loudest = (0..240)
+            .max_by(|a, b| levels[*a].total_cmp(&levels[*b]))
+            .unwrap();
+        let hz = 20.0 * 1000f32.powf(loudest as f32 / 239.0);
+        assert!((hz / 1_000.0).log2().abs() < 0.15, "{hz}");
+        assert!(levels[loudest].abs() < 1.5, "{}", levels[loudest]);
+        assert!(spectrum(&[], 48_000.0, 10).iter().all(|v| *v == FLOOR_DB));
+    }
 }

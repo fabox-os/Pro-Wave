@@ -57,7 +57,16 @@ mod file_commands;
 mod file_menu;
 mod flex_doc;
 mod flex_edit;
+mod fx_banks;
+mod fx_tap;
 mod fx_ui;
+mod fx_upgrade;
+mod fxp_chromaverb;
+mod fxp_common;
+mod fxp_delay_designer;
+mod fxp_match_eq;
+mod fxp_panel;
+mod fxp_pedalboard;
 mod garageband;
 mod global_tracks;
 mod goto_position;
@@ -225,6 +234,8 @@ pub enum Bottom {
 }
 
 pub struct UiState {
+    /// Listens to the effect whose window shows an analyzer.
+    pub(crate) fx_tap: fx_tap::Tap,
     pub show_mixer: bool,
     pub show_library: bool,
     pub show_inspector: bool,
@@ -541,6 +552,7 @@ impl UiState {
             show_plugin_manager: false,
             lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
+            fx_tap: Default::default(),
             chartroom: chartroom::Chartroom::default(),
 
             skimmer: skimmer_ui::Skimmer::default(),
@@ -1728,6 +1740,7 @@ impl eframe::App for App {
             .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
         mixer_window::show(&ctx, p, s, &meters);
+        s.fx_tap.update(self.sync.as_mut());
         plugin_manager::show(&ctx, p, s);
         lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
@@ -2090,10 +2103,12 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     }
     // A broad boost low and high, a notch in the middle.
     let mut eq = Insert::new(FxKind::ChannelEq);
-    eq.params[..5].copy_from_slice(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+    let old = prowave_fx::channel_eq::from_three_band(&[4.0, -3.5, 600.0, 1.4, 5.0]);
+    eq.params[..old.len()].copy_from_slice(&old);
     p.tracks[piano].inserts = vec![Insert::new(FxKind::Delay), eq];
     let mut eq2 = Insert::new(FxKind::ChannelEq);
-    eq2.params[..5].copy_from_slice(&[-2.0, 5.0, 2500.0, 0.9, 1.0]);
+    let old = prowave_fx::channel_eq::from_three_band(&[-2.0, 5.0, 2500.0, 0.9, 1.0]);
+    eq2.params[..old.len()].copy_from_slice(&old);
     let mut comp = Insert::new(FxKind::Compressor);
     comp.params[0] = -34.0;
     comp.params[1] = 6.0;

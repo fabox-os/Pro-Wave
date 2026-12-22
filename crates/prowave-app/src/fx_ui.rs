@@ -63,9 +63,11 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
     match kind {
         // A plug-in has its own window (a LADSPA one `plugin_rack`, a hosted one `plugin_window`).
         FxKind::Plugin => (Family::Filter, "Plug-in", FILTER_TEAL),
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
-            (Family::Eq, "EQ", EQ_BLUE)
-        }
+        FxKind::ChannelEq
+        | FxKind::MultiEq
+        | FxKind::PultEq
+        | FxKind::KestrelEq
+        | FxKind::MatchEq => (Family::Eq, "EQ", EQ_BLUE),
         FxKind::Compressor
         | FxKind::MultiComp
         | FxKind::Gate
@@ -73,15 +75,31 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::FetComp
         | FxKind::Transient
         | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
-        FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => {
-            (Family::Time, "Time", TIME_BLUE)
-        }
-        FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => {
-            (Family::Drive, "Drive", DRIVE_RUST)
-        }
-        FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
-        FxKind::Plumbline | FxKind::FreqShift => (Family::Pitch, "Pitch", PITCH_GREEN),
+        FxKind::Reverb | FxKind::ChromaVerb => (Family::Space, "Space", SPACE_VIOLET),
+        FxKind::Delay
+        | FxKind::Chorus
+        | FxKind::Phaser
+        | FxKind::AutoPan
+        | FxKind::Ensemble
+        | FxKind::Flanger
+        | FxKind::Tremolo
+        | FxKind::Echo
+        | FxKind::DelayDesigner => (Family::Time, "Time", TIME_BLUE),
+        FxKind::Overdrive
+        | FxKind::Amp
+        | FxKind::Decimator
+        | FxKind::LoFi
+        | FxKind::SoftClip
+        | FxKind::Distortion2
+        | FxKind::Bitcrusher
+        | FxKind::Exciter
+        | FxKind::Pedalboard => (Family::Drive, "Drive", DRIVE_RUST),
+        FxKind::Filter | FxKind::AutoFilter => (Family::Filter, "Filter", FILTER_TEAL),
+        FxKind::Plumbline
+        | FxKind::FreqShift
+        | FxKind::Ringshifter
+        | FxKind::SubBass
+        | FxKind::VoiceTransformer => (Family::Pitch, "Pitch", PITCH_GREEN),
     }
 }
 
@@ -265,8 +283,6 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     }
     if insert.kind == FxKind::ChannelEq {
         // The Channel EQ has its own face.
-        #[allow(deprecated)]
-        let id = egui::Id::new(("channel_eq_window", ti, slot));
         let title = if master {
             format!("{} · {}", tr("Stereo Out"), insert.label())
         } else {
@@ -276,12 +292,34 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             ctx,
             &insert,
             track,
+            ti,
             slot,
             p.position_beats,
-            id,
             &title,
             &insert.label(),
+            &mut s.fx_tap,
         );
+        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        return;
+    }
+    if insert.kind.ext().is_some() && insert.kind != FxKind::Amp {
+        // The effects of the effects crate have faces of their own.
+        let title = if master {
+            format!("{} · {}", tr("Stereo Out"), insert.label())
+        } else {
+            format!("{} · {}", p.tracks[ti].name, insert.label())
+        };
+        let (_, family_name, accent) = family(insert.kind);
+        let face = crate::fxp_panel::Face {
+            track,
+            ti,
+            slot,
+            beat: p.position_beats,
+            title: &title,
+            family: family_name,
+            accent,
+        };
+        let out = crate::fxp_panel::window(ctx, &insert, &face, &mut s.fx_tap);
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
@@ -714,7 +752,7 @@ fn plugin_controls(
 }
 
 /// The title strip: the effect's family, Bypass and Reset.
-fn header(
+pub(crate) fn header(
     ui: &mut Ui,
     edited: &mut Insert,
     _edits: &mut [Edit],
@@ -738,6 +776,7 @@ fn header(
                         .clicked()
                     {
                         edited.params = edited.kind.defaults();
+                        edited.bank = None;
                     }
                     let mut bypass = edited.bypass;
                     let response = ui.add(
@@ -794,6 +833,22 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         | FxKind::FreqShift
         | FxKind::SoftClip
         | FxKind::Transient => {}
+        // The effects of the effects crate have faces of their own (`fxp_panel`).
+        FxKind::Ensemble
+        | FxKind::Flanger
+        | FxKind::Tremolo
+        | FxKind::AutoFilter
+        | FxKind::Ringshifter
+        | FxKind::Distortion2
+        | FxKind::Bitcrusher
+        | FxKind::Exciter
+        | FxKind::SubBass
+        | FxKind::VoiceTransformer
+        | FxKind::Echo
+        | FxKind::ChromaVerb
+        | FxKind::DelayDesigner
+        | FxKind::Pedalboard
+        | FxKind::MatchEq => {}
     }
 }
 
@@ -929,7 +984,7 @@ fn plugin_rack(
 
 /// One knob cell: label, knob, value. Returns a change when the user moves it.
 #[allow(clippy::too_many_arguments)]
-fn param_knob(
+pub(crate) fn param_knob(
     ui: &mut Ui,
     info: &ParamInfo,
     value: f32,
@@ -995,6 +1050,9 @@ fn param_knob(
 
 /// A parameter's value with the units the effect uses (and names for mode switches).
 pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
+    if let Some(text) = crate::fxp_common::value_text(kind, info, v) {
+        return text;
+    }
     if kind == FxKind::Filter && info.name == "Mode" {
         return ["Low Pass", "High Pass", "Band Pass"][(v.round() as usize).min(2)].to_string();
     }
@@ -1045,9 +1103,6 @@ pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
         } else {
             format!("{v:.0} Hz")
         };
-    }
-    if matches!(info.name, "Amp" | "Cabinet") {
-        return format!("{:.0}", v + 1.0);
     }
     if info.name == "Reverse" {
         return if v >= 0.5 { "On".into() } else { "Off".into() };
@@ -1259,8 +1314,12 @@ fn amp_faceplate(
     beat: f64,
     edits: &mut Vec<Edit>,
 ) {
-    let model = shown(insert, track, slot, 0, beat).round().clamp(0.0, 4.0) as usize;
-    let cab = shown(insert, track, slot, 7, beat).round().clamp(0.0, 3.0) as usize;
+    let model = shown(insert, track, slot, 0, beat)
+        .round()
+        .clamp(0.0, (AMP_MODELS.len() - 1) as f32) as usize;
+    let cab = shown(insert, track, slot, 7, beat)
+        .round()
+        .clamp(0.0, (AMP_CABS.len() - 1) as f32) as usize;
 
     // The amplifier itself: dark tolex, a cream piping and a speaker grille on the right.
     let (rect, _) = ui.allocate_exact_size(vec2(AMP_W, AMP_H), Sense::hover());
@@ -1459,6 +1518,15 @@ fn amp_faceplate(
         }
         resp.on_hover_text(tr("From the edge of the cone to its centre"));
     });
+    ui.horizontal(|ui| {
+        let mut ctl = crate::fxp_common::Ctl::new(insert, track, slot, beat, DRIVE_RUST);
+        ui.label(tr("Mic Type"));
+        ctl.choice(ui, prowave_fx::amp::idx::MIC_TYPE);
+        ui.add_space(10.0);
+        ui.label(tr("Distance"));
+        ctl.slider(ui, prowave_fx::amp::idx::MIC_DISTANCE);
+        edits.append(&mut ctl.edits);
+    });
 }
 
 /// The EQ's gain over 20 Hz to 20 kHz, ±18 dB, with a node for each band.
@@ -1517,17 +1585,8 @@ fn eq_curve(
             ));
         }
         g.add(Shape::line(pts, Stroke::new(1.8, accent)));
-        let (low, mid, high) = if kind == FxKind::ChannelEq {
-            (params[0], params[1], params[4])
-        } else {
-            (params[0], params[6], params[12])
-        };
-        let mid_f = if kind == FxKind::ChannelEq {
-            params[2]
-        } else {
-            1_000.0
-        };
-        for (hz, db) in [(70.0, low), (mid_f, mid), (11_000.0, high)] {
+        let (low, mid, high) = (params[0], params[6], params[12]);
+        for (hz, db) in [(70.0, low), (1_000.0, mid), (11_000.0, high)] {
             let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
             g.circle_filled(c, 4.5, accent);
             g.circle_stroke(c, 4.5, Stroke::new(1.2, Color32::from_black_alpha(180)));

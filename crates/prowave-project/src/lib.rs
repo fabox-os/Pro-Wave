@@ -503,6 +503,10 @@ pub struct InsertDoc {
     pub params: Vec<f32>,
     /// A Space Designer's impulse-response file (its path), when it plays one.
     pub ir_file: Option<String>,
+    /// Settings that are not automatable parameters: Delay Designer's taps, the Pedalboard's
+    /// pedals, Match EQ's curves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bank: Vec<f32>,
     /// A hosted plug-in (LADSPA, CLAP, VST3, Audio Unit) instead of one of Pro Wave's effects;
     /// `kind` is then its name. A LADSPA effect's settings are the insert's `params`; the other
     /// formats keep theirs in `PluginDoc::state`.

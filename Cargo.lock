@@ -3554,6 +3554,7 @@ dependencies = [
  "prowave-cantor",
  "prowave-engine",
  "prowave-exs",
+ "prowave-fx",
  "prowave-garageband-import",
  "prowave-guitarpro",
  "prowave-hydrogen-import",
