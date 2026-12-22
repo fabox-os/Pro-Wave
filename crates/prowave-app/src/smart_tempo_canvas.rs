@@ -6,11 +6,24 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 /// How near the pointer has to be to take hold of a beat, in points.
 const GRAB: f32 = 5.0;
 
+/// Where the picture is scrolled and what is selected in it.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub(crate) struct CanvasView {
+    /// The time at the left edge, in seconds into the file.
+    pub(crate) left: f64,
+    /// How many seconds the picture showed when it was last drawn.
+    pub(crate) visible: f64,
+    /// The stretch the selection commands chose.
+    pub(crate) selection: Option<(f64, f64)>,
+    /// The beat being dragged.
+    drag: Option<usize>,
+}
+
 /// The picture with the beats over it (every bar's first beat lit) and the tempo curve.
 pub(crate) fn canvas(
     ui: &mut Ui,
     beats: &mut Beats,
-    drag: &mut Option<usize>,
+    view: &mut CanvasView,
     zoom: f32,
     secs: f64,
     num: usize,
@@ -24,8 +37,12 @@ pub(crate) fn canvas(
     } else {
         visible
     };
-    egui::ScrollArea::horizontal()
+    view.visible = secs * f64::from((visible / width).min(1.0));
+    view.left = view.left.clamp(0.0, (secs - view.visible).max(0.0));
+    let offset = (view.left / secs) as f32 * width;
+    let shown = egui::ScrollArea::horizontal()
         .id_salt("tempo_canvas")
+        .horizontal_scroll_offset(offset)
         .show(ui, |ui| {
             let (rect, resp) =
                 ui.allocate_exact_size(vec2(width, WAVE_H + CURVE_H), Sense::click_and_drag());
@@ -42,16 +59,17 @@ pub(crate) fn canvas(
                     .map(|(i, _)| i)
             };
             if resp.drag_started() {
-                *drag = ui
+                view.drag = ui
                     .input(|i| i.pointer.press_origin())
                     .and_then(|pt| hit(beats, pt.x));
             }
-            if let (Some(i), Some(pt), true) = (*drag, resp.interact_pointer_pos(), resp.dragged())
+            if let (Some(i), Some(pt), true) =
+                (view.drag, resp.interact_pointer_pos(), resp.dragged())
             {
                 beats.move_to(i, t_of(pt.x));
             }
             if resp.drag_stopped() {
-                *drag = None;
+                view.drag = None;
             }
             if let Some(pt) = resp.interact_pointer_pos() {
                 let at = hit(beats, pt.x);
@@ -60,6 +78,7 @@ pub(crate) fn canvas(
                         beats.set_downbeat(i, num);
                     }
                 } else if resp.clicked() && at.is_none() {
+                    view.selection = None;
                     beats.add(t_of(pt.x));
                 } else if resp.secondary_clicked() {
                     if let Some(i) = at {
@@ -68,7 +87,14 @@ pub(crate) fn canvas(
                 }
             }
             paint(ui, rect, WAVE_H, beats, secs, num, picture);
+            if let Some((from, to)) = view.selection {
+                let span = x_of(from)..=x_of(to);
+                let chosen = Rect::from_x_y_ranges(span, rect.y_range());
+                let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
+                painter.rect_filled(chosen, 0.0, Color32::from_white_alpha(45));
+            }
         });
+    view.left = f64::from(shown.state.clamped_offset().x / width) * secs;
 }
 
 fn paint(
@@ -162,10 +188,10 @@ mod tests {
     #[test]
     fn clicking_the_editor_adds_a_beat() {
         let mut beats = Beats::new(vec![0.5, 1.0, 1.5]);
-        let mut drag = None;
         let mut h = crate::ui_test::Harness::new(600.0, 200.0);
         let picture = |_: f32| None;
-        let mut draw = |ui: &mut Ui| canvas(ui, &mut beats, &mut drag, 0.0, 3.0, 4, &picture);
+        let mut view = CanvasView::default();
+        let mut draw = |ui: &mut Ui| canvas(ui, &mut beats, &mut view, 0.0, 3.0, 4, &picture);
         h.settle(&mut draw);
         h.click(pos2(450.0, 50.0), &mut draw);
         assert_eq!(beats.beats.len(), 4);

@@ -7,8 +7,7 @@ fn n(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
         len,
         pitch,
         vel,
-        art: 0,
-        chan: 0,
+        ..Default::default()
     }
 }
 

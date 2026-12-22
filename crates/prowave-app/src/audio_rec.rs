@@ -8,7 +8,7 @@
 //! into it.
 
 use crate::i18n::{tr, trf};
-use crate::model::{Project, Region, RegionParams, TrackKind};
+use crate::model::{Project, Region, TrackKind};
 use prowave_engine::{AudioFile, Capture, InputSource};
 use std::path::PathBuf;
 
@@ -242,7 +242,7 @@ fn cycle_takes(
     let len_bars = p.beats_to_bar(end) as f32 - start_bar;
     let region = &mut p.tracks[take.track].regions[take.region];
     region.name = name;
-    region.start_bar = start_bar + 1.0;
+    region.place_recorded(start_bar + 1.0);
     region.len_bars = len_bars;
     let mut folder = crate::audio_takes::folder(files, (end - start) as f32);
     region.audio = folder.takes.last().and_then(|t| t.audio.clone());
@@ -294,7 +294,7 @@ fn apply_punch(
     let name = p.tracks[take.track].name.clone();
     let region = &mut p.tracks[take.track].regions[take.region];
     region.name = name;
-    region.start_bar = start_bar + 1.0;
+    region.place_recorded(start_bar + 1.0);
     region.len_bars = len_bars;
     let mut audio = crate::import::audio_region(file, ctx);
     audio.start_frame = first;
@@ -532,12 +532,7 @@ impl AudioRecorder {
                         len_bars: 0.01,
                         notes: Vec::new(),
                         controls: Vec::new(),
-                        folder: None,
-                        generated: None,
-                        aria: None,
-                        auto: Default::default(),
-                        audio: None,
-                        params: RegionParams::default(),
+                        ..Default::default()
                     });
                     self.takes.push(Take {
                         track: t,
@@ -826,12 +821,7 @@ mod tests {
             len_bars: 0.01,
             notes: Vec::new(),
             controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: None,
-            params: RegionParams::default(),
+            ..Default::default()
         });
         let rev = p.song_rev;
         assert!(is_open(&p, 0, 0));
@@ -860,12 +850,7 @@ mod tests {
             len_bars: 0.01,
             notes: Vec::new(),
             controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: None,
-            params: RegionParams::default(),
+            ..Default::default()
         });
         let take = Take {
             track: 0,
@@ -918,12 +903,7 @@ mod tests {
             len_bars: 0.01,
             notes: Vec::new(),
             controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: None,
-            params: RegionParams::default(),
+            ..Default::default()
         });
         let mut take = Take {
             track: 0,
@@ -970,12 +950,7 @@ mod tests {
             len_bars: 0.01,
             notes: Vec::new(),
             controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: None,
-            params: RegionParams::default(),
+            ..Default::default()
         });
         let file = AudioFile::open(&path).unwrap();
         let frames = file.frames;

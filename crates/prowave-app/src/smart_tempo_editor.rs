@@ -6,12 +6,14 @@ use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::smart_tempo::{self, audio_of, fit_tempo};
 use crate::smart_tempo_beats::Beats;
-use crate::smart_tempo_canvas::canvas;
+use crate::smart_tempo_canvas::{canvas, CanvasView};
 use crate::UiState;
 use egui::{vec2, Ui};
 use prowave_engine::{Analysis, STRENGTH_RATE};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
+
+pub(crate) mod ops;
 
 /// The multitrack analysis: tracks heard together.
 #[derive(Default)]
@@ -42,11 +44,20 @@ pub struct Editor {
     pub(crate) multi: Multi,
     /// Points per second; 0 fits everything.
     pub(crate) zoom: f32,
-    /// The beat being dragged.
-    pub(crate) drag: Option<usize>,
+    /// Where the picture is scrolled and what is selected in it.
+    pub(crate) view: CanvasView,
 }
 
 impl Editor {
+    /// The beats on show: the region's, or those of the tracks heard together.
+    pub(crate) fn beats_mut(&mut self) -> &mut Beats {
+        if self.multitrack {
+            &mut self.multi.beats
+        } else {
+            &mut self.found
+        }
+    }
+
     /// Whether the editor shows region `region` of track `track`, playing the file at `path`.
     pub fn shows(&self, track: usize, region: usize, path: &std::path::Path) -> bool {
         self.target
@@ -187,16 +198,14 @@ fn beat_tools(ui: &mut Ui, beats: &mut Beats, ready: bool) {
                 .on_hover_text(tr("Twice the tempo"))
                 .clicked()
             {
-                beats.scale = if beats.scale == -2 { 1 } else { 2 };
-                beats.downbeat = 0;
+                beats.double();
             }
             if ui
                 .button("÷2")
                 .on_hover_text(tr("Half the tempo"))
                 .clicked()
             {
-                beats.scale = if beats.scale == 2 { 1 } else { -2 };
-                beats.downbeat = 0;
+                beats.halve();
             }
             ui.separator();
             ui.label(tr("Downbeat:"));
@@ -244,7 +253,7 @@ fn region_view(
         // `x` is the fraction of the way through the file.
         peaks.get((x * peaks.len() as f32) as usize).copied()
     };
-    canvas(ui, &mut e.found, &mut e.drag, e.zoom, secs, num, &picture);
+    canvas(ui, &mut e.found, &mut e.view, e.zoom, secs, num, &picture);
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         let ready = ready && e.found.edited().len() >= 2;
@@ -361,7 +370,7 @@ fn multitrack_view(ui: &mut Ui, p: &mut Project, s: &mut UiState) -> Option<Acti
     canvas(
         ui,
         &mut e.multi.beats,
-        &mut e.drag,
+        &mut e.view,
         e.zoom,
         secs,
         num,

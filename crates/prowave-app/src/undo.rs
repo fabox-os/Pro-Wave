@@ -3,9 +3,10 @@
 //! state (by the same comparison that tells whether there are unsaved changes), that state is
 //! kept for Undo. Everything that is saved can be undone (tracks, regions, notes, mixer, tempo,
 //! signature, locators); the playhead and the selection are not, as in Logic.
-use crate::file_commands::content;
 use crate::model::Project;
+mod view_state;
 use prowave_project::ProjectDoc;
+use view_state::{edited, keep_view};
 
 /// Undo steps kept; the oldest go first.
 const LIMIT: usize = 100;
@@ -33,7 +34,7 @@ impl History {
             undo: Vec::new(),
             redo: Vec::new(),
             base: p.clone(),
-            base_doc: content(p),
+            base_doc: edited(p),
         }
     }
 
@@ -52,7 +53,7 @@ impl History {
 
     /// Keeps the last recorded state for Undo if `p` has changed since. Returns whether it had.
     pub fn record(&mut self, p: &Project) -> bool {
-        let doc = content(p);
+        let doc = edited(p);
         if doc == self.base_doc {
             return false;
         }
@@ -122,6 +123,7 @@ impl History {
     /// Puts `state` in place of `p`, keeping what is not part of an edit (playhead, transport)
     /// and making the engine rebuild its song.
     fn restore(&mut self, p: &mut Project, mut state: Project) {
+        keep_view(&mut state, p);
         state.position_beats = p.position_beats;
         state.playing = p.playing;
         state.recording = p.recording;
@@ -131,7 +133,7 @@ impl History {
             .min(state.tracks.len().saturating_sub(1));
         *p = state;
         self.base = p.clone();
-        self.base_doc = content(p);
+        self.base_doc = edited(p);
     }
 }
 

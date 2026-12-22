@@ -130,6 +130,7 @@ mod tests {
             vel: 90,
             art,
             chan,
+            score: Default::default(),
         }
     }
 

@@ -317,8 +317,7 @@ mod tests {
             len,
             pitch,
             vel: 100,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 
@@ -340,6 +339,7 @@ mod tests {
             auto: Default::default(),
             audio: None,
             params: RegionParams::default(),
+            extra: Default::default(),
         });
         project
     }

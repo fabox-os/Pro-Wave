@@ -5,26 +5,37 @@ use crate::UiState;
 use egui::{Key, Modifiers};
 
 mod audio;
+mod audio_file;
 mod automation;
 mod common;
+mod drum_pads;
 mod events;
 mod live;
 pub(crate) mod markers;
 pub(crate) mod memory;
 mod mixer;
 pub(crate) mod naming;
+pub(crate) mod navigate;
 pub(crate) mod nudge;
 mod piano;
+mod project_audio;
+mod region_edits;
 mod regions;
 mod score;
+mod score_notation;
 pub(crate) mod screensets;
 mod select;
+mod smart_tempo;
 pub(crate) mod step_input;
+mod step_lanes;
+mod step_rows;
 mod step_values;
 mod steps;
 mod takes;
 mod tools;
+mod track_views;
 mod tracks;
+mod transform;
 mod transport;
 mod views;
 
@@ -63,6 +74,17 @@ impl<'a> Reg<'a> {
     /// A command.
     pub fn cmd(&mut self, id: &'static str, title: &'static str, run: Run) -> &mut Self {
         self.push(id, title, Action::Run(run))
+    }
+
+    /// A command that runs with `arg`, for a family with a title of its own for each.
+    pub fn arg(
+        &mut self,
+        id: &'static str,
+        title: &'static str,
+        run: fn(&mut Project, &mut UiState, u16),
+        arg: u16,
+    ) -> &mut Self {
+        self.push(id, title, Action::Arg(run, arg))
     }
 
     /// The commands `<prefix><n>` for each `n`, named by `title` with `{}` filled by `label(n)`.
@@ -140,6 +162,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     regions::add(out);
     takes::add(out);
     tracks::add(out);
+    track_views::add(out);
     select::add(out);
     mixer::add(out);
     automation::add(out);
@@ -149,7 +172,16 @@ pub(super) fn all(out: &mut Vec<Command>) {
     events::add(out);
     steps::add(out);
     score::add(out);
+    score_notation::add(out);
     audio::add(out);
+    audio_file::add(out);
+    project_audio::add(out);
+    transform::add(out);
+    drum_pads::add(out);
+    smart_tempo::add(out);
+    navigate::add(out);
+    region_edits::add(out);
+    step_lanes::add(out);
     step_input::add(out);
     live::add(out);
     screensets::add(out);

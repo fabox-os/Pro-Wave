@@ -67,6 +67,7 @@ pub fn region_at(
         auto: Default::default(),
         audio: Some(audio_region(file, ctx)),
         params: RegionParams::default(),
+        extra: Default::default(),
     }
 }
 
@@ -127,6 +128,7 @@ pub fn import_audio(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result
         summing_stack: false,
         pad: None,
         smart: None,
+        extra: Default::default(),
     });
     p.selected_track = p.tracks.len() - 1;
     p.song_rev += 1;

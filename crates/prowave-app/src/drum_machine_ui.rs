@@ -52,6 +52,7 @@ pub fn open_pad(p: &crate::model::Project, s: &mut UiState, ti: usize) {
 
 /// The window, while `UiState::show_drum_machine` names a track that has a Drum Machine.
 pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState) {
+    crate::drum_kit::ops::end_preview(ctx, s);
     let Some(ti) = s.show_drum_machine else {
         return;
     };

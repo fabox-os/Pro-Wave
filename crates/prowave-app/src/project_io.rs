@@ -9,21 +9,20 @@ use crate::import::audio_region;
 use crate::instruments::pad_docs;
 use crate::library::CATEGORIES;
 use crate::model::{
-    CompSegment, Control, Generated, Generator, HeaderPart, Marker, Note, Project, Region,
-    RegionParams, SendSlot, SigChange, Take, TakeFolder, TempoPoint, Track, TrackKind, TrackParams,
-    DEFAULT_CLICK_DB, MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB,
-    MIN_REGION_GAIN, MIN_TUNING_HZ,
+    CompSegment, Control, Generator, HeaderPart, Marker, Project, Region, RegionParams, SendSlot,
+    SigChange, Take, TakeFolder, TempoPoint, Track, TrackKind, TrackParams, DEFAULT_CLICK_DB,
+    MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_REGION_GAIN,
+    MIN_TUNING_HZ,
 };
-use crate::pattern::{
-    Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate, MAX_ROWS, MAX_STEPS,
-};
+mod extras_io;
+pub(crate) mod generated;
 use egui::Color32;
+use generated::{drummer_to_doc, generated_from_doc, pattern_to_doc};
 use prowave_engine::InputSource;
 use prowave_engine::{AudioFile, FadeCurve, SmpteRate};
 use prowave_project::{
-    media_path, ChordDoc, CompDoc, ControlDoc, DrummerDoc, MarkerDoc, MediaFile, MidiFxDoc,
-    NoteDoc, PatternDoc, PatternRowDoc, ProjectDoc, RegionDoc, SectionDoc, SigChangeDoc, TakeDoc,
-    TempoChangeDoc, TrackDoc, TrackKindDoc,
+    ChordDoc, CompDoc, ControlDoc, MarkerDoc, MediaFile, MidiFxDoc, ProjectDoc, RegionDoc,
+    SectionDoc, SigChangeDoc, TakeDoc, TempoChangeDoc, TrackDoc, TrackKindDoc,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -597,10 +596,12 @@ fn doc_of(
                 .map(|r| region_doc(r, media, by_source))
                 .collect(),
             live: crate::live::doc::cells_to_doc(&t.live, media, by_source),
+            extra: extras_io::track_to_doc(&t.extra, media, by_source),
         })
         .collect();
     ProjectDoc {
         page_setup: p.page.to_doc(),
+        extras: extras_io::project_to_doc(p, media, by_source),
         name: p.name.clone(),
         tempo: p.tempo,
         sig: p.sig,
@@ -714,18 +715,7 @@ pub(crate) fn region_doc(
         name: r.name.clone(),
         start_bar: r.start_bar,
         len_bars: r.len_bars,
-        notes: r
-            .notes
-            .iter()
-            .map(|n| NoteDoc {
-                start: n.start,
-                len: n.len,
-                pitch: n.pitch,
-                vel: n.vel,
-                art: n.art,
-                chan: n.chan,
-            })
-            .collect(),
+        notes: r.notes.iter().map(extras_io::note_to_doc).collect(),
         controls: r
             .controls
             .iter()
@@ -740,18 +730,7 @@ pub(crate) fn region_doc(
             f.takes
                 .iter()
                 .map(|t| TakeDoc {
-                    notes: t
-                        .notes
-                        .iter()
-                        .map(|n| NoteDoc {
-                            start: n.start,
-                            len: n.len,
-                            pitch: n.pitch,
-                            vel: n.vel,
-                            art: n.art,
-                            chan: n.chan,
-                        })
-                        .collect(),
+                    notes: t.notes.iter().map(extras_io::note_to_doc).collect(),
                     controls: t
                         .controls
                         .iter()
@@ -762,19 +741,10 @@ pub(crate) fn region_doc(
                             chan: c.chan,
                         })
                         .collect(),
-                    audio: t.audio.as_ref().map(|a| {
-                        by_source
-                            .entry(a.file.path.clone())
-                            .or_insert_with(|| {
-                                let zip_path = media_path(media.len(), &a.file.path);
-                                media.push(MediaFile {
-                                    zip_path: zip_path.clone(),
-                                    source: a.file.path.clone(),
-                                });
-                                zip_path
-                            })
-                            .clone()
-                    }),
+                    audio: t
+                        .audio
+                        .as_ref()
+                        .map(|a| extras_io::media_of(&a.file.path, media, by_source)),
                 })
                 .collect()
         }),
@@ -798,17 +768,7 @@ pub(crate) fn region_doc(
                 .flex
                 .as_ref()
                 .map_or(crate::loops::link::saved(a).0, |f| &f.original);
-            by_source
-                .entry(file.path.clone())
-                .or_insert_with(|| {
-                    let zip_path = media_path(media.len(), &file.path);
-                    media.push(MediaFile {
-                        zip_path: zip_path.clone(),
-                        source: file.path.clone(),
-                    });
-                    zip_path
-                })
-                .clone()
+            extras_io::media_of(&file.path, media, by_source)
         }),
         flex: r
             .audio
@@ -850,6 +810,7 @@ pub(crate) fn region_doc(
             Some(Generator::Drummer(d)) => Some(drummer_to_doc(d)),
             _ => None,
         },
+        extra: extras_io::region_to_doc(&r.extra, media, by_source),
     }
 }
 
@@ -868,18 +829,7 @@ fn folder_from_doc(
         .takes
         .iter()
         .map(|t| Take {
-            notes: t
-                .notes
-                .iter()
-                .map(|n| Note {
-                    start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
-                    len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
-                    pitch: n.pitch.min(127),
-                    vel: n.vel.clamp(1, 127),
-                    art: n.art.min(prowave_midi::MAX_ARTICULATION),
-                    chan: n.chan.min(15),
-                })
-                .collect(),
+            notes: t.notes.iter().map(extras_io::note_from_doc).collect(),
             controls: t
                 .controls
                 .iter()
@@ -1047,18 +997,7 @@ fn region_of(
         name: r.name.clone(),
         start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
         len_bars: finite_in(r.len_bars, 1.0 / 64.0, MAX_BARS, 1.0),
-        notes: r
-            .notes
-            .iter()
-            .map(|n| Note {
-                start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
-                len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
-                pitch: n.pitch.min(127),
-                vel: n.vel.clamp(1, 127),
-                art: n.art.min(prowave_midi::MAX_ARTICULATION),
-                chan: n.chan.min(15),
-            })
-            .collect(),
+        notes: r.notes.iter().map(extras_io::note_from_doc).collect(),
         controls: r
             .controls
             .iter()
@@ -1098,6 +1037,7 @@ fn region_of(
             midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
             ..RegionParams::default()
         },
+        extra: extras_io::region_from_doc(r.extra.as_ref(), resolve),
     };
     if let Some(d) = &r.apple_loop {
         crate::loops::doc::from_doc(d, region.audio.as_mut(), &mut region.params);
@@ -1235,6 +1175,9 @@ fn project_of(
                     })
                 })
                 .collect(),
+            extra: extras_io::track_from_doc(t.extra.as_ref(), |r| {
+                region_of(r, resolve, ctx, &mut opened, &mut warnings)
+            }),
         });
     }
     let mut p = Project::empty();
@@ -1375,6 +1318,7 @@ fn project_of(
             kinds.get(v) == Some(&TrackKind::Vca) && v != i && t.kind != TrackKind::Vca
         });
     }
+    p.extras = extras_io::project_from_doc(doc.extras.as_ref(), resolve);
     p.tracks = tracks;
     pad_docs::build_tracks(&mut p, doc);
     p.playing = false;
@@ -1401,96 +1345,6 @@ fn curve_from_name(name: &str) -> FadeCurve {
         "s_curve" => FadeCurve::SCurve,
         _ => FadeCurve::EqualPower,
     }
-}
-
-fn pattern_to_doc(p: &PatternParams) -> PatternDoc {
-    PatternDoc {
-        steps: p.steps,
-        rate: p.rate.name().into(),
-        swing: p.swing,
-        gate: p.gate,
-        rows: p
-            .rows
-            .iter()
-            .map(|r| PatternRowDoc {
-                pitch: r.pitch,
-                // Trailing steps that are as a new step is are not written.
-                steps: trimmed(&r.steps, 0),
-                chance: trimmed(&r.chance, 100),
-                tie: trimmed(&r.tie, false),
-                repeat: trimmed(&r.repeat, 1),
-            })
-            .collect(),
-        direction: p.direction.name().into(),
-        seed: p.seed,
-    }
-}
-
-/// `list` without the values at its end that are `default`.
-fn trimmed<T: PartialEq + Copy>(list: &[T], default: T) -> Vec<T> {
-    let end = list
-        .iter()
-        .rposition(|v| *v != default)
-        .map_or(0, |i| i + 1);
-    list[..end].to_vec()
-}
-
-fn drummer_to_doc(d: &DrummerParams) -> DrummerDoc {
-    DrummerDoc {
-        style: d.style.name().into(),
-        complexity: d.complexity,
-        loudness: d.loudness,
-        swing: d.swing,
-        fills: d.fills,
-        parts: d.parts,
-        seed: d.seed,
-        drummer: d.drummer,
-        follow: d.follow.clone(),
-    }
-}
-
-/// The settings a region document holds for a Pattern or Drummer region, repaired. The key of
-/// the notes is set once the whole project is built (`Project::stamp_generated`).
-fn generated_from_doc(r: &RegionDoc) -> Option<Generated> {
-    if let Some(d) = &r.pattern {
-        let mut p = PatternParams {
-            steps: d.steps,
-            rate: StepRate::from_name(&d.rate),
-            swing: d.swing,
-            gate: d.gate,
-            rows: d
-                .rows
-                .iter()
-                .take(MAX_ROWS)
-                .map(|row| PatternRow {
-                    pitch: row.pitch,
-                    steps: row.steps.iter().copied().take(MAX_STEPS).collect(),
-                    chance: row.chance.iter().copied().take(MAX_STEPS).collect(),
-                    tie: row.tie.iter().copied().take(MAX_STEPS).collect(),
-                    repeat: row.repeat.iter().copied().take(MAX_STEPS).collect(),
-                })
-                .collect(),
-            direction: Direction::from_name(&d.direction),
-            seed: d.seed,
-        };
-        p.tidy();
-        return Some(Generated::new(Generator::Pattern(p)));
-    }
-    r.drummer.as_ref().map(|d| {
-        let mut p = DrummerParams {
-            style: DrumStyle::from_name(&d.style),
-            complexity: d.complexity,
-            loudness: d.loudness,
-            swing: d.swing,
-            fills: d.fills,
-            parts: d.parts,
-            seed: d.seed,
-            drummer: d.drummer,
-            follow: d.follow.clone(),
-        };
-        p.tidy();
-        Generated::new(Generator::Drummer(p))
-    })
 }
 
 /// How a SMPTE frame rate is written in the project file.
@@ -2010,8 +1864,7 @@ pub(crate) mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 90,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }],
             controls: Vec::new(),
             folder: None,
@@ -2029,6 +1882,7 @@ pub(crate) mod tests {
                 // The sound was made; it is not saved, and made again.
                 rendered: 77,
             }),
+            extra: Default::default(),
         });
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.tracks[ti].kind, prowave_project::TrackKindDoc::Aria);
@@ -2264,16 +2118,16 @@ pub(crate) mod tests {
             swing: f32::NAN,
             gate: -4.0,
             direction: "sideways".into(),
-            seed: 3,
             rows: (0..40)
                 .map(|_| prowave_project::PatternRowDoc {
                     pitch: 200,
                     steps: vec![255; 500],
                     chance: vec![255; 500],
                     tie: vec![true; 500],
-                    repeat: vec![0; 500],
+                    ..Default::default()
                 })
                 .collect(),
+            ..Default::default()
         });
         bad.tracks[drums].regions[d].drummer = Some(prowave_project::DrummerDoc {
             style: "polka".into(),
@@ -2885,13 +2739,12 @@ pub(crate) mod tests {
                         start_bar: f32::INFINITY,
                         len_bars: 0.0,
                         quantize: Some(0.0),
-                        notes: vec![NoteDoc {
+                        notes: vec![prowave_project::NoteDoc {
                             start: -4.0,
                             len: 0.0,
                             pitch: 255,
                             vel: 0,
-                            art: 0,
-                            chan: 0,
+                            ..Default::default()
                         }],
                         ..RegionDoc::default()
                     },
@@ -2953,13 +2806,12 @@ pub(crate) mod tests {
     fn a_take_folder_and_its_sustain_events_survive_saving() {
         use crate::model::{Control, Take, TakeFolder};
         let mut p = Project::demo();
-        let note = |start: f32, pitch: u8| Note {
+        let note = |start: f32, pitch: u8| crate::model::Note {
             start,
             len: 0.5,
             pitch,
             vel: 90,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         };
         let pedal = |val: u8| Control {
             start: 0.0,

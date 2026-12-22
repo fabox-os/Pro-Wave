@@ -219,8 +219,7 @@ pub(crate) mod tests {
                 len: 1.0,
                 pitch,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }],
             controls: Vec::new(),
             folder: None,
@@ -229,6 +228,7 @@ pub(crate) mod tests {
             auto: Default::default(),
             generated: None,
             aria: None,
+            extra: Default::default(),
         };
         p.tracks[0].regions = vec![region(60)];
         let t = p.add_track(TrackKind::Instrument);

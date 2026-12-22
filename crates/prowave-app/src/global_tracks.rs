@@ -36,6 +36,19 @@ pub(crate) fn set_shown(
     s.tracks.show_tempo = tempo;
 }
 
+/// Show Single Global Track: only the first shown one stays, or the others come back.
+pub(crate) fn toggle_single(s: &mut UiState) {
+    if let Some(all) = s.view.single_global.take() {
+        set_shown(s, all);
+        return;
+    }
+    let now = shown(s);
+    let all = if now.contains(&true) { now } else { FIRST };
+    let first = all.iter().position(|&on| on).unwrap_or(0);
+    s.view.single_global = Some(all);
+    set_shown(s, std::array::from_fn(|i| i == first));
+}
+
 /// Whether any global track is shown.
 pub(crate) fn any(s: &UiState) -> bool {
     shown(s).contains(&true)

@@ -90,6 +90,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::quick_access::FEATURE,
     &crate::punch::FEATURE,
     &crate::web_remote::FEATURE,
+    &crate::project_audio::FEATURE,
 ];
 
 /// The module that runs `label`.

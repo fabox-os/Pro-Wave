@@ -2,7 +2,9 @@
 use super::steps::edit;
 use super::Reg;
 use crate::model::Project;
-use crate::pattern::{PatternRow, MAX_STEPS};
+use crate::pattern::MAX_STEPS;
+use crate::step_editor::grid::selected;
+use crate::step_editor::values::{faster, rotate_values as rotate_row_values, RATES};
 use crate::step_editor::EditMode;
 use crate::UiState;
 use egui::{Key, Modifiers};
@@ -49,6 +51,48 @@ pub(super) fn add(reg: &mut Reg) {
         },
     )
     .mac_key(CTRL_ALT, Key::C);
+    reg.cmd(
+        "steps.mode_on_off",
+        "Set Global Edit Mode to Steps On/Off",
+        |_, s| mode(s, EditMode::OnOff),
+    )
+    .mac_key(CTRL_ALT, Key::S);
+    reg.cmd("steps.mode_gate", "Set Global Edit Mode to Gate", |_, s| {
+        mode(s, EditMode::Gate)
+    })
+    .mac_key(CTRL_ALT, Key::G);
+    reg.cmd("steps.mode_note", "Set Global Edit Mode to Note", |_, s| {
+        mode(s, EditMode::Note)
+    })
+    .mac_key(CTRL_ALT, Key::N);
+    reg.cmd(
+        "steps.mode_octave",
+        "Set Global Edit Mode to Octave",
+        |_, s| mode(s, EditMode::Octave),
+    )
+    .mac_key(CTRL_ALT, Key::O);
+    reg.cmd(
+        "steps.mode_loop",
+        "Set Global Edit Mode to Loop Start/End",
+        |_, s| mode(s, EditMode::Loop),
+    )
+    .mac_key(CTRL_ALT, Key::L);
+    reg.cmd(
+        "steps.mode_offset",
+        "Set Global Edit Mode to Start Offset",
+        |_, s| mode(s, EditMode::Offset),
+    )
+    .mac_key(CTRL_ALT, Key::F);
+    reg.cmd(
+        "steps.mode_rate",
+        "Set Global Edit Mode to Step Rate",
+        |_, s| mode(s, EditMode::Rate),
+    )
+    .mac_key(CTRL_ALT, Key::A);
+    reg.cmd("steps.mode_skip", "Set Global Edit Mode to Skip", |_, s| {
+        mode(s, EditMode::Skip)
+    })
+    .mac_key(CTRL_ALT, Key::K);
     reg.cmd("steps.value_up", "Increase Step Value", |p, s| {
         value(p, s, 1)
     })
@@ -62,7 +106,11 @@ pub(super) fn add(reg: &mut Reg) {
         "Clear Current Edit Mode Values for Row",
         |p, s| {
             let mode = s.steps.mode;
-            edit(p, s, move |pat, c| reset(&mut pat.rows[c.row], mode));
+            let rows = selected(s).0;
+            edit(p, s, move |pat, _| {
+                let chosen = pat.rows.iter_mut().take(rows.1 + 1).skip(rows.0);
+                chosen.for_each(|r| mode.reset(r));
+            });
         },
     )
     .key(ALT_CMD, Key::Delete)
@@ -73,7 +121,7 @@ pub(super) fn add(reg: &mut Reg) {
         |p, s| {
             let mode = s.steps.mode;
             edit(p, s, move |pat, _| {
-                pat.rows.iter_mut().for_each(|r| reset(r, mode));
+                pat.rows.iter_mut().for_each(|r| mode.reset(r));
             });
         },
     )
@@ -100,14 +148,14 @@ pub(super) fn add(reg: &mut Reg) {
     reg.cmd(
         "steps.values_left",
         "Rotate Values for Current Edit Mode Left",
-        |p, s| rotate_values(p, s, false),
+        |p, s| rotate(p, s, false),
     )
     .key(ALT_SHIFT, Key::ArrowLeft)
     .repeats();
     reg.cmd(
         "steps.values_right",
         "Rotate Values for Current Edit Mode Right",
-        |p, s| rotate_values(p, s, true),
+        |p, s| rotate(p, s, true),
     )
     .key(ALT_SHIFT, Key::ArrowRight)
     .repeats();
@@ -117,58 +165,33 @@ fn mode(s: &mut UiState, mode: EditMode) {
     s.steps.mode = mode;
 }
 
-/// One step of the edit mode's value up or down on the step under the cursor.
+/// One step of the edit mode's value up or down on the selected steps (or rows).
 fn value(p: &mut Project, s: &mut UiState, by: i32) {
     let mode = s.steps.mode;
-    edit(p, s, move |pat, c| {
-        let row = &mut pat.rows[c.row];
-        let k = c.step;
-        let add = |v: u8, step: i32, low: i32, high: i32| {
-            (i32::from(v) + by * step).clamp(low, high) as u8
-        };
-        match mode {
-            EditMode::Velocity => row.steps[k] = add(row.steps[k], 8, 0, 127),
-            EditMode::Chance => row.chance[k] = add(row.chance[k], 5, 0, 100),
-            EditMode::Repeat => row.repeat[k] = add(row.repeat[k], 1, 1, 4),
-            EditMode::Tie => row.tie[k] = by > 0,
-        }
-    });
-}
-
-/// Puts the edit mode's values of a row back to their defaults.
-fn reset(row: &mut PatternRow, mode: EditMode) {
-    match mode {
-        EditMode::Velocity => {
-            row.steps
-                .iter_mut()
-                .filter(|v| **v > 0)
-                .for_each(|v| *v = 100);
-        }
-        EditMode::Chance => row.chance.fill(100),
-        EditMode::Repeat => row.repeat.fill(1),
-        EditMode::Tie => row.tie.fill(false),
-    }
-}
-
-fn rotate_values(p: &mut Project, s: &mut UiState, right: bool) {
-    let mode = s.steps.mode;
-    edit(p, s, move |pat, c| {
-        let steps = pat.steps.clamp(1, MAX_STEPS);
-        let row = &mut pat.rows[c.row];
-        macro_rules! turn {
-            ($list:expr) => {
-                if right {
-                    $list[..steps].rotate_right(1);
-                } else {
-                    $list[..steps].rotate_left(1);
+    let (rows, steps) = selected(s);
+    edit(p, s, move |pat, _| {
+        let (rate, len) = (pat.rate, pat.steps);
+        for row in pat.rows.iter_mut().take(rows.1 + 1).skip(rows.0) {
+            match mode {
+                EditMode::Rate => {
+                    row.opts.rate = Some(faster(row.opts.rate.unwrap_or(rate), by > 0));
                 }
-            };
-        }
-        match mode {
-            EditMode::Velocity => turn!(row.steps),
-            EditMode::Chance => turn!(row.chance),
-            EditMode::Repeat => turn!(row.repeat),
-            EditMode::Tie => turn!(row.tie),
+                EditMode::Offset => {
+                    let round = row.opts.loop_range(len).len() as i32;
+                    row.opts.offset = (row.opts.offset as i32 + by).rem_euclid(round) as usize;
+                }
+                EditMode::Loop => {
+                    let range = row.opts.loop_range(len);
+                    let end = (range.end as i32 + by).clamp(range.start as i32 + 1, len as i32);
+                    row.opts.loop_end = end as usize;
+                }
+                _ => {
+                    for k in steps.0..=steps.1.min(MAX_STEPS - 1) {
+                        let v = mode.get(row, k) + by * mode.increment();
+                        mode.set(row, k, v);
+                    }
+                }
+            }
         }
     });
 }
@@ -184,31 +207,53 @@ fn randomize(p: &mut Project, s: &mut UiState, what: What) {
     let mode = s.steps.mode;
     let turn = s.key_commands.memory.random.wrapping_add(1);
     s.key_commands.memory.random = turn;
-    edit(p, s, move |pat, c| {
+    let (rows, selection) = selected(s);
+    edit(p, s, move |pat, _| {
         let mut state = u64::from(turn).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut next = move |low: u8, high: u8| {
+        let mut next = move |low: i32, high: i32| {
             // xorshift
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            low + (state % u64::from(high - low + 1)) as u8
+            low + (state % (high - low + 1) as u64) as i32
         };
         let steps = pat.steps.clamp(1, MAX_STEPS);
         for (r, row) in pat.rows.iter_mut().enumerate() {
-            if r != c.row && !matches!(what, What::All) {
+            if (r < rows.0 || r > rows.1) && !matches!(what, What::All) {
                 continue;
             }
-            for k in 0..steps {
-                if k != c.step && matches!(what, What::Step) {
-                    continue;
+            match mode {
+                EditMode::Offset => row.opts.offset = next(0, steps as i32 - 1) as usize,
+                EditMode::Loop => {
+                    row.opts.loop_start = next(0, steps as i32 - 1) as usize;
+                    row.opts.loop_end = next(row.opts.loop_start as i32 + 1, steps as i32) as usize;
                 }
-                match mode {
-                    EditMode::Velocity => row.steps[k] = next(1, 127),
-                    EditMode::Chance => row.chance[k] = next(10, 100),
-                    EditMode::Repeat => row.repeat[k] = next(1, 4),
-                    EditMode::Tie => row.tie[k] = next(0, 1) == 1,
+                EditMode::Rate => row.opts.rate = Some(RATES[next(0, 5) as usize]),
+                _ => {
+                    let (low, high) = match mode {
+                        EditMode::Velocity => (1, 127),
+                        EditMode::Chance | EditMode::Gate => (10, 100),
+                        _ => mode.range(),
+                    };
+                    for k in 0..steps {
+                        let chosen = (selection.0..=selection.1).contains(&k);
+                        if chosen || !matches!(what, What::Step) {
+                            mode.set(row, k, next(low, high));
+                        }
+                    }
                 }
             }
         }
+    });
+}
+
+/// Turns the edit mode's values of the selected rows one step round.
+fn rotate(p: &mut Project, s: &mut UiState, right: bool) {
+    let mode = s.steps.mode;
+    let rows = selected(s).0;
+    edit(p, s, move |pat, _| {
+        let steps = pat.steps;
+        let chosen = pat.rows.iter_mut().take(rows.1 + 1).skip(rows.0);
+        chosen.for_each(|r| rotate_row_values(r, mode, steps, right));
     });
 }

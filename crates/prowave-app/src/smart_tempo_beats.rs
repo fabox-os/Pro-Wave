@@ -43,6 +43,18 @@ impl Beats {
         }
     }
 
+    /// Reads the tempo as twice as fast.
+    pub(crate) fn double(&mut self) {
+        self.scale = if self.scale == -2 { 1 } else { 2 };
+        self.downbeat = 0;
+    }
+
+    /// Reads the tempo as half as fast.
+    pub(crate) fn halve(&mut self) {
+        self.scale = if self.scale == 2 { 1 } else { -2 };
+        self.downbeat = 0;
+    }
+
     /// The beats as edited: doubled or halved, from the downbeat on.
     pub fn edited(&self) -> Vec<f64> {
         self.scaled().into_iter().skip(self.downbeat).collect()

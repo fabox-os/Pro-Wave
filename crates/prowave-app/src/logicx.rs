@@ -447,8 +447,7 @@ fn midi_regions(p: &Project, strip: &logic::Track, tpq: u32, unread: &mut Unread
                     len: beats_of(n.length_ticks, tpq).max(1.0 / f64::from(tpq)) as f32,
                     pitch: n.pitch.min(127),
                     vel: n.velocity.clamp(1, 127),
-                    art: 0,
-                    chan: 0,
+                    ..Default::default()
                 })
                 .collect();
             notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
@@ -478,7 +477,7 @@ fn midi_regions(p: &Project, strip: &logic::Track, tpq: u32, unread: &mut Unread
                 params: RegionParams::default(),
                 generated: None,
                 aria: None,
-                auto: Default::default(),
+                ..Default::default()
             }
         })
         .collect()
@@ -540,7 +539,7 @@ fn audio_region_of(
         params: RegionParams::default(),
         generated: None,
         aria: None,
-        auto: Default::default(),
+        ..Default::default()
     }
 }
 

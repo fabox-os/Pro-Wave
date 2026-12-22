@@ -35,6 +35,7 @@ pub(super) fn add(out: &mut Vec<Command>) {
     cursor(&mut reg);
     rows(&mut reg);
     super::step_values::add(&mut reg);
+    super::step_rows::add(&mut reg);
     pattern(&mut reg);
 }
 
@@ -53,17 +54,40 @@ fn cursor(reg: &mut Reg) {
     reg.cmd("steps.right", "Select Next Step", |p, s| step(p, s, 0, 1))
         .key(PLAIN, Key::ArrowRight)
         .repeats();
-    reg.cmd("steps.toggle", "Toggle Selected Step", |p, s| {
-        edit(p, s, |pat, c| {
-            let step = &mut pat.rows[c.row].steps[c.step];
-            *step = if *step == 0 { 100 } else { 0 };
+    reg.cmd("steps.toggle", "Toggle Selected Step", toggle)
+        .key(PLAIN, Key::Quote);
+    reg.cmd("steps.clear_step", "Clear Step", |p, s| {
+        let (rows, steps) = crate::step_editor::grid::selected(s);
+        edit(p, s, move |pat, _| {
+            for row in pat.rows.iter_mut().take(rows.1 + 1).skip(rows.0) {
+                row.steps[steps.0..=steps.1.min(MAX_STEPS - 1)].fill(0);
+            }
         });
     })
-    .key(PLAIN, Key::Quote);
-    reg.cmd("steps.clear_step", "Clear Step", |p, s| {
-        edit(p, s, |pat, c| pat.rows[c.row].steps[c.step] = 0);
-    })
     .mac_key(CTRL, Key::Delete);
+}
+
+/// Switches the selected steps on if any is off, else off.
+fn toggle(p: &mut Project, s: &mut UiState) {
+    let (rows, steps) = crate::step_editor::grid::selected(s);
+    edit(p, s, move |pat, _| {
+        let steps = steps.0..=steps.1.min(MAX_STEPS - 1);
+        let rows = rows.0..=rows.1.min(pat.rows.len() - 1);
+        let any_off = pat.rows[rows.clone()]
+            .iter()
+            .any(|r| r.steps[steps.clone()].contains(&0));
+        for r in rows {
+            for k in steps.clone() {
+                let v = &mut pat.rows[r].steps[k];
+                if any_off && *v == 0 {
+                    *v = crate::pattern::DEFAULT_VELOCITY;
+                    pat.keep_mono(r, k);
+                } else if !any_off {
+                    *v = 0;
+                }
+            }
+        }
+    });
 }
 
 fn rows(reg: &mut Reg) {
@@ -155,12 +179,18 @@ fn rows(reg: &mut Reg) {
     .key(ALT_SHIFT, Key::ArrowDown)
     .repeats();
     reg.cmd("steps.row_left", "Rotate Row Left", |p, s| {
-        edit(p, s, |pat, c| rotate_row(pat, c.row, false));
+        edit(p, s, |pat, c| {
+            let steps = pat.steps;
+            pat.rows[c.row].rotate(steps, false)
+        });
     })
     .key(ALT_CMD, Key::ArrowLeft)
     .repeats();
     reg.cmd("steps.row_right", "Rotate Row Right", |p, s| {
-        edit(p, s, |pat, c| rotate_row(pat, c.row, true));
+        edit(p, s, |pat, c| {
+            let steps = pat.steps;
+            pat.rows[c.row].rotate(steps, true)
+        });
     })
     .key(ALT_CMD, Key::ArrowRight)
     .repeats();
@@ -169,14 +199,16 @@ fn rows(reg: &mut Reg) {
 fn pattern(reg: &mut Reg) {
     reg.cmd("steps.pattern_left", "Rotate Pattern Left", |p, s| {
         edit(p, s, |pat, _| {
-            (0..pat.rows.len()).for_each(|r| rotate_row(pat, r, false));
+            let steps = pat.steps;
+            pat.rows.iter_mut().for_each(|r| r.rotate(steps, false));
         });
     })
     .mac_key(CTRL_ALT_CMD, Key::ArrowLeft)
     .repeats();
     reg.cmd("steps.pattern_right", "Rotate Pattern Right", |p, s| {
         edit(p, s, |pat, _| {
-            (0..pat.rows.len()).for_each(|r| rotate_row(pat, r, true));
+            let steps = pat.steps;
+            pat.rows.iter_mut().for_each(|r| r.rotate(steps, true));
         });
     })
     .mac_key(CTRL_ALT_CMD, Key::ArrowRight)
@@ -251,15 +283,10 @@ fn pattern(reg: &mut Reg) {
 
 /// The Pattern region the Step Sequencer shows.
 pub(super) fn region(p: &Project, s: &UiState) -> Option<(usize, usize)> {
-    crate::editor_pane::region_for(p, s, |r| {
-        matches!(
-            r.generated.as_ref().map(|g| &g.source),
-            Some(Generator::Pattern(_))
-        )
-    })
+    crate::step_editor::pattern_region(p, s)
 }
 
-fn pattern_of(p: &Project, (t, r): (usize, usize)) -> Option<PatternParams> {
+pub(super) fn pattern_of(p: &Project, (t, r): (usize, usize)) -> Option<PatternParams> {
     match p.tracks[t].regions[r].generated.as_ref().map(|g| &g.source) {
         Some(Generator::Pattern(pat)) => Some(pat.clone()),
         _ => None,
@@ -267,7 +294,7 @@ fn pattern_of(p: &Project, (t, r): (usize, usize)) -> Option<PatternParams> {
 }
 
 /// The cursor, kept inside the pattern.
-fn clamped(pat: &PatternParams, c: StepCursor) -> StepCursor {
+pub(super) fn clamped(pat: &PatternParams, c: StepCursor) -> StepCursor {
     StepCursor {
         row: c.row.min(pat.rows.len().saturating_sub(1)),
         step: c.step.min(pat.steps.clamp(1, MAX_STEPS) - 1),
@@ -300,6 +327,7 @@ pub(super) fn edit(
 }
 
 fn step(p: &mut Project, s: &mut UiState, rows: isize, steps: isize) {
+    s.key_commands.memory.step_anchor = None;
     let Some(pat) = region(p, s).and_then(|at| pattern_of(p, at)) else {
         return;
     };
@@ -313,8 +341,13 @@ fn step(p: &mut Project, s: &mut UiState, rows: isize, steps: isize) {
     );
 }
 
+/// Empties a row's steps and their values; its settings stay.
 fn clear(row: &mut PatternRow) {
-    *row = PatternRow::new(row.pitch);
+    let mut blank = PatternRow::new(row.pitch);
+    blank.opts = std::mem::take(&mut row.opts);
+    let o = &mut blank.opts;
+    (o.gate, o.note, o.octave, o.skip) = Default::default();
+    *row = blank;
 }
 
 fn insert_row(pat: &mut PatternParams, row: PatternRow) {
@@ -344,23 +377,6 @@ fn transpose(p: &mut Project, s: &mut UiState, by: i32) {
         let pitch = &mut pat.rows[c.row].pitch;
         *pitch = (i32::from(*pitch) + by).clamp(0, 127) as u8;
     });
-}
-
-/// Moves a row's steps one along, round the end of the pattern.
-fn rotate_row(pat: &mut PatternParams, r: usize, right: bool) {
-    let steps = pat.steps.clamp(1, MAX_STEPS);
-    let row = &mut pat.rows[r];
-    if right {
-        row.steps[..steps].rotate_right(1);
-        row.chance[..steps].rotate_right(1);
-        row.tie[..steps].rotate_right(1);
-        row.repeat[..steps].rotate_right(1);
-    } else {
-        row.steps[..steps].rotate_left(1);
-        row.chance[..steps].rotate_left(1);
-        row.tie[..steps].rotate_left(1);
-        row.repeat[..steps].rotate_left(1);
-    }
 }
 
 fn rate(p: &mut Project, s: &mut UiState, up: bool) {

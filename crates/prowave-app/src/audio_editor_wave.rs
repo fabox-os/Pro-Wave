@@ -22,6 +22,9 @@ pub enum Drag {
     TrimEnd,
     Marker(usize),
     Transient(usize),
+    Anchor,
+    /// A new selection, from where the drag started.
+    Select,
 }
 
 /// Makes region `(t, r)` play its file from `from` to `to` seconds (kept inside the file),
@@ -200,6 +203,7 @@ pub(crate) fn canvas(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r:
             let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
             let view = Scale { rect, pps };
             paint(ui, p, (t, r), &view, &list, flex_view);
+            paint_marks(ui, p, s, (t, r), &view);
             interact(ui, p, s, (t, r), &view, &list, &resp);
         });
 }
@@ -332,6 +336,34 @@ fn paint(
     }
 }
 
+/// The selection and the anchor, over the waveform.
+fn paint_marks(ui: &Ui, p: &Project, s: &UiState, at: (usize, usize), view: &Scale) {
+    let Some(a) = flex_edit::audio_of(p, at.0, at.1) else {
+        return;
+    };
+    let rect = view.rect;
+    let g = ui.painter_at(rect.intersect(ui.clip_rect()));
+    if let Some((from, to)) = s.audio_editor.selection_of(a) {
+        let x = view.x(from)..=view.x(to).max(view.x(from) + 1.0);
+        g.rect_filled(
+            Rect::from_x_y_ranges(x, rect.top() + RULER_H..=rect.bottom()),
+            0.0,
+            Color32::from_white_alpha(45),
+        );
+    }
+    let x = view.x(crate::audio_editor::file_ops::anchor(p, at));
+    let bottom = rect.bottom();
+    g.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(x, bottom - 9.0),
+            pos2(x + 6.0, bottom),
+            pos2(x - 6.0, bottom),
+        ],
+        Color32::from_rgb(0xff, 0xd0, 0x40),
+        Stroke::NONE,
+    ));
+}
+
 /// What is under the pointer at `pt`.
 fn hit(
     p: &Project,
@@ -359,6 +391,12 @@ fn hit(
         if let Some(i) = closest(&mut markers.iter().map(|m| m.dst).enumerate()) {
             return Some(Drag::Marker(i));
         }
+    }
+    // The anchor's handle is at the foot of the waveform.
+    if pt.y > view.rect.bottom() - 10.0
+        && near(crate::audio_editor::file_ops::anchor(p, (t, r))) <= GRAB
+    {
+        return Some(Drag::Anchor);
     }
     let (start, len) = a.part();
     let sr = f64::from(a.file.sample_rate.max(1));
@@ -389,6 +427,12 @@ fn interact(
     if resp.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());
         s.audio_editor.drag = origin.and_then(|pt| hit(p, s, at, view, list, pt));
+        if s.audio_editor.drag.is_none() {
+            if let Some(pt) = origin.filter(|pt| pt.y > view.rect.top() + RULER_H) {
+                s.audio_editor.drag = Some(Drag::Select);
+                s.audio_editor.select_from = view.secs(pt.x);
+            }
+        }
     }
     let Some(pt) = resp.interact_pointer_pos() else {
         return;
@@ -396,8 +440,21 @@ fn interact(
     let secs = view.secs(pt.x);
     if let Some(drag) = s.audio_editor.drag {
         if resp.dragged() {
-            s.flex.editor_dragging = true;
-            apply_drag(p, at, list, drag, secs);
+            match drag {
+                Drag::Select => {
+                    let from = s.audio_editor.select_from;
+                    let (from, to) = (from.min(secs), from.max(secs));
+                    crate::audio_editor::file_ops::select(p, s, at, from, to);
+                }
+                Drag::Anchor => {
+                    let locked = s.audio_editor.lock_position;
+                    crate::audio_editor::file_ops::move_anchor(p, at, secs, locked);
+                }
+                _ => {
+                    s.flex.editor_dragging = true;
+                    apply_drag(p, at, list, drag, secs);
+                }
+            }
         }
         if resp.drag_stopped() {
             s.audio_editor.drag = None;
@@ -435,6 +492,7 @@ fn interact(
                 s.status = Some(tr("Flex: marker added").into());
             }
         }
+        None if resp.clicked() => s.audio_editor.selection = None,
         _ => {}
     }
 }
@@ -447,6 +505,7 @@ fn apply_drag(p: &mut Project, (t, r): (usize, usize), list: &[(f64, f64)], drag
     let (start, len) = a.part();
     let (from, to) = (start as f64 / sr, (start + len) as f64 / sr);
     match drag {
+        Drag::Anchor | Drag::Select => {}
         Drag::TrimStart => trim(p, (t, r), secs.min(to - MIN_LENGTH), to),
         Drag::TrimEnd => trim(p, (t, r), from, secs.max(from + MIN_LENGTH)),
         Drag::Marker(i) => {

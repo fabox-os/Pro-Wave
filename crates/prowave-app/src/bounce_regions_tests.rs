@@ -9,8 +9,7 @@ fn note(pitch: u8) -> Note {
         len: 1.0,
         pitch,
         vel: 100,
-        art: 0,
-        chan: 0,
+        ..Default::default()
     }
 }
 
@@ -27,6 +26,7 @@ fn region(name: &str, start_bar: f32, pitch: u8) -> Region {
         auto: Default::default(),
         generated: None,
         aria: None,
+        extra: Default::default(),
     }
 }
 

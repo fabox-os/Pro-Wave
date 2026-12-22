@@ -218,8 +218,7 @@ mod tests {
                 len: 1.0,
                 pitch: 60 + i as u8,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }];
             let beat = f64::from(bar) * 4.0;
             p.add_marker(beat);
@@ -362,16 +361,14 @@ mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             },
             Note {
                 start: 5.0,
                 len: 1.0,
                 pitch: 62,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             },
         ];
         // The region runs over A's and B's boundary; B goes to the end.

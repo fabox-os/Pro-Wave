@@ -268,6 +268,7 @@ fn import_track(p: &mut Project, ft: &FileTrack, ppq: f64) {
             vel: n.vel.clamp(1, 127),
             art: n.art,
             chan: member(n.chan),
+            score: Default::default(),
         })
         .collect();
     // The MPE Configuration Message has done its work.
@@ -304,7 +305,7 @@ fn import_track(p: &mut Project, ft: &FileTrack, ppq: f64) {
         params: RegionParams::default(),
         generated: None,
         aria,
-        auto: Default::default(),
+        ..Default::default()
     });
 }
 
@@ -1141,8 +1142,7 @@ mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }],
             controls: Vec::new(),
             folder: None,
@@ -1150,7 +1150,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         let out = write(&export(&q, None));
         let again = parse(&out).expect("the exported file reads");

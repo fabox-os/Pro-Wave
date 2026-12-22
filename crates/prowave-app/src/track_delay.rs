@@ -59,8 +59,7 @@ mod tests {
             len: 1.0,
             pitch: 60,
             vel: 100,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         };
         // Bar 2.
         p.tracks[t].regions = vec![Region {
@@ -74,7 +73,7 @@ mod tests {
             params: Default::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         }];
         p.tracks[t].params.delay_ms = delay_ms;
         p

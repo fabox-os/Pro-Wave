@@ -51,8 +51,7 @@ pub fn read(file: &MidiFile, tags: &LoopTags) -> Option<LoopNotes> {
                 len: len.max(1.0 / 960.0) as f32,
                 pitch: n.pitch.min(127),
                 vel: n.vel.clamp(1, 127),
-                art: 0,
-                chan: 0,
+                ..Default::default()
             })
         })
         .take(MAX_NOTES)
@@ -116,7 +115,7 @@ pub fn region(
         },
         generated: None,
         aria: None,
-        auto: Default::default(),
+        ..Default::default()
     }
 }
 

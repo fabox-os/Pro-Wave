@@ -369,8 +369,7 @@ mod tests {
             len,
             pitch,
             vel: 100,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         };
         p.tracks[0].regions = vec![Region {
             name: "r".into(),
@@ -390,6 +389,7 @@ mod tests {
             auto: Default::default(),
             generated: None,
             aria: None,
+            extra: Default::default(),
         }];
         p
     }

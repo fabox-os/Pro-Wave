@@ -1,8 +1,11 @@
-//! Logic's screensets: the window layouts kept under the number keys. They last as long as the
-//! app runs.
+//! Logic's screensets: window layouts kept under numbers 1 to 99, saved with the project.
+//! Numbers 1 to 9 are a key each; the "Recall Screenset 1x" to "9x" commands take the next
+//! number key as the second digit.
 use super::Reg;
+use crate::editor_pane::Pane;
 use crate::i18n::{tr, trf};
 use crate::keys::command::{Command, Scope};
+use crate::model::{Layout, Project};
 use crate::{Bottom, UiState};
 use egui::{Key, Modifiers};
 
@@ -19,63 +22,87 @@ const NUMBERS: [Key; 9] = [
     Key::Num9,
 ];
 
-/// Which windows and panes are open.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Layout {
-    mixer: bool,
-    library: bool,
-    inspector: bool,
-    lists: bool,
-    toolbar: bool,
-    bottom: Bottom,
-    score: bool,
-    steps: bool,
-    audio: bool,
-    mixer_window: bool,
-    step_input: bool,
+/// The panes of the bottom panel, numbered for the project file (new ones go at the end).
+const BOTTOMS: [Bottom; 10] = [
+    Bottom::Mixer,
+    Bottom::PianoRoll,
+    Bottom::Pane(Pane::SmartControls),
+    Bottom::Pane(Pane::Score),
+    Bottom::Pane(Pane::Steps),
+    Bottom::Pane(Pane::Session),
+    Bottom::Pane(Pane::Performers),
+    Bottom::Pane(Pane::SmartTempo),
+    Bottom::Pane(Pane::Movie),
+    Bottom::Pane(Pane::AudioEditor),
+];
+
+/// The windows and panes a layout holds, one bit each in the order of [`flags`].
+const FLAGS: usize = 10;
+
+/// The "shown" switches of the interface that a screenset keeps.
+fn flags(s: &mut UiState) -> [&mut bool; FLAGS] {
+    [
+        &mut s.show_mixer,
+        &mut s.show_library,
+        &mut s.show_inspector,
+        &mut s.show_lists,
+        &mut s.show_toolbar,
+        &mut s.editors.score,
+        &mut s.editors.steps,
+        &mut s.editors.audio,
+        &mut s.mixer_window.open,
+        &mut s.key_commands.memory.step_input.open,
+    ]
 }
 
-/// The screensets and which one is on show.
-#[derive(Default)]
-pub(crate) struct Screensets {
-    /// As last recalled from or saved to each number.
-    pub slots: [Option<Layout>; 9],
-    pub current: usize,
-    /// A locked screenset keeps its layout however the windows are moved.
-    pub locked: [bool; 9],
-    pub copied: Option<Layout>,
+/// The layout on show.
+pub(crate) fn layout_of(s: &mut UiState) -> Layout {
+    let bottom = BOTTOMS.iter().position(|b| *b == s.bottom).unwrap_or(0) as u8;
+    let open = flags(s)
+        .iter()
+        .enumerate()
+        .fold(0, |open, (i, on)| open | u32::from(**on) << i);
+    Layout { open, bottom }
 }
 
-impl Layout {
-    pub(crate) fn of(s: &UiState) -> Self {
-        Self {
-            mixer: s.show_mixer,
-            library: s.show_library,
-            inspector: s.show_inspector,
-            lists: s.show_lists,
-            toolbar: s.show_toolbar,
-            bottom: s.bottom,
-            score: s.editors.score,
-            steps: s.editors.steps,
-            audio: s.editors.audio,
-            mixer_window: s.mixer_window.open,
-            step_input: s.key_commands.memory.step_input.open,
-        }
+pub(crate) fn apply(layout: Layout, s: &mut UiState) {
+    for (i, on) in flags(s).into_iter().enumerate() {
+        *on = layout.open & (1 << i) != 0;
     }
+    if let Some(bottom) = BOTTOMS.get(usize::from(layout.bottom)) {
+        s.bottom = *bottom;
+    }
+}
 
-    fn apply(self, s: &mut UiState) {
-        s.show_mixer = self.mixer;
-        s.show_library = self.library;
-        s.show_inspector = self.inspector;
-        s.show_lists = self.lists;
-        s.show_toolbar = self.toolbar;
-        s.bottom = self.bottom;
-        s.editors.score = self.score;
-        s.editors.steps = self.steps;
-        s.editors.audio = self.audio;
-        s.mixer_window.open = self.mixer_window;
-        s.key_commands.memory.step_input.open = self.step_input;
+/// Shows the current screenset of a project just opened.
+pub(crate) fn opened(p: &Project, s: &mut UiState) {
+    let sets = &p.extras.screensets;
+    if let Some(layout) = sets.slots.get(&sets.current) {
+        apply(*layout, s);
     }
+}
+
+/// Leaves the current screenset as it is shown (unless it is locked) and shows screenset `n`.
+/// A number used for the first time takes over the layout on show.
+pub(crate) fn recall(p: &mut Project, s: &mut UiState, n: u8) {
+    let layout = layout_of(s);
+    let sets = &mut p.extras.screensets;
+    if !sets.locked.contains(&sets.current) {
+        sets.slots.insert(sets.current, layout);
+    }
+    sets.current = n;
+    let next = *sets.slots.entry(n).or_insert(layout);
+    apply(next, s);
+    s.status = Some(trf("Screenset {}", &[&n]));
+}
+
+/// A number key: the second digit after a "1x" to "9x" command, else screenset `n`.
+fn digit(p: &mut Project, s: &mut UiState, n: u8) {
+    let n = match s.key_commands.memory.screenset_tens.take() {
+        Some(tens) => tens * 10 + n,
+        None => n,
+    };
+    recall(p, s, n);
 }
 
 pub(super) fn add(out: &mut Vec<Command>) {
@@ -85,66 +112,53 @@ pub(super) fn add(out: &mut Vec<Command>) {
         "Recall Screenset {}",
         1..=9,
         |n| n.to_string(),
-        |_, s, n| recall(s, usize::from(n) - 1),
+        |p, s, n| digit(p, s, n as u8),
     )
     .keys_for_last(&NUMBERS.map(|k| (Modifiers::NONE, k)));
-    reg.cmd("screenset.lock", "Lock Screenset", |_, s| {
-        let sets = &mut s.key_commands.memory.screensets;
+    reg.numbered(
+        "screenset.tens_",
+        "Recall Screenset {}x",
+        1..=9,
+        |n| n.to_string(),
+        |_, s, n| {
+            s.key_commands.memory.screenset_tens = Some(n as u8);
+            s.status = Some(trf("Screenset {}: press a number key", &[&n]));
+        },
+    );
+    reg.cmd("screenset.lock", "Lock Screenset", |p, s| {
+        let layout = layout_of(s);
+        let sets = &mut p.extras.screensets;
         let now = sets.current;
-        sets.locked[now] = !sets.locked[now];
-        let locked = sets.locked[now];
-        let layout = Layout::of(s);
-        let sets = &mut s.key_commands.memory.screensets;
-        if locked {
-            sets.slots[now] = Some(layout);
-        }
-        s.status = Some(if locked {
-            trf("Screenset {} is locked", &[&(now + 1)])
+        if sets.locked.remove(&now) {
+            s.status = Some(trf("Screenset {} is unlocked", &[&now]));
         } else {
-            trf("Screenset {} is unlocked", &[&(now + 1)])
-        });
-    });
-    reg.cmd("screenset.revert", "Revert Screenset", |_, s| {
-        let sets = &s.key_commands.memory.screensets;
-        if let Some(saved) = sets.slots[sets.current] {
-            saved.apply(s);
+            sets.locked.insert(now);
+            sets.slots.insert(now, layout);
+            s.status = Some(trf("Screenset {} is locked", &[&now]));
         }
+    });
+    reg.cmd("screenset.revert", "Revert Screenset", |p, s| {
+        opened(p, s);
     });
     reg.cmd("screenset.copy", "Copy Screenset", |_, s| {
-        let layout = Layout::of(s);
-        s.key_commands.memory.screensets.copied = Some(layout);
+        let layout = layout_of(s);
+        s.key_commands.memory.copied_screenset = Some(layout);
     });
-    reg.cmd("screenset.paste", "Paste Screenset", |_, s| {
-        let sets = &mut s.key_commands.memory.screensets;
-        let now = sets.current;
-        let Some(layout) = sets.copied else {
+    reg.cmd("screenset.paste", "Paste Screenset", |p, s| {
+        let sets = &mut p.extras.screensets;
+        let Some(layout) = s.key_commands.memory.copied_screenset else {
             return;
         };
-        if sets.locked[now] {
+        if sets.locked.contains(&sets.current) {
             s.status = Some(tr("This screenset is locked").into());
             return;
         }
-        sets.slots[now] = Some(layout);
-        layout.apply(s);
+        sets.slots.insert(sets.current, layout);
+        apply(layout, s);
     });
-    reg.cmd("screenset.delete", "Delete Screenset", |_, s| {
-        let sets = &mut s.key_commands.memory.screensets;
-        let now = sets.current;
-        sets.slots[now] = None;
-        sets.locked[now] = false;
+    reg.cmd("screenset.delete", "Delete Screenset", |p, _| {
+        let sets = &mut p.extras.screensets;
+        sets.slots.remove(&sets.current);
+        sets.locked.remove(&sets.current);
     });
-}
-
-/// Leaves the current screenset as it is shown (unless it is locked) and shows screenset `n`.
-/// A number used for the first time takes over the layout on show.
-fn recall(s: &mut UiState, n: usize) {
-    let layout = Layout::of(s);
-    let sets = &mut s.key_commands.memory.screensets;
-    if !sets.locked[sets.current] {
-        sets.slots[sets.current] = Some(layout);
-    }
-    sets.current = n;
-    let next = *sets.slots[n].get_or_insert(layout);
-    next.apply(s);
-    s.status = Some(trf("Screenset {}", &[&(n + 1)]));
 }

@@ -1,6 +1,7 @@
 //! How the Score's written notes are engraved: the notes of a chord on one stem, two voices on
 //! a staff where notes overlap, and beams over the eighths and sixteenths of a beat. The result
 //! is a list of simple shapes that the editor and File > Print draw.
+use crate::model::{Beaming, Forced};
 use crate::score::{Item, NoteItem, Staff};
 
 const EPS: f32 = 1e-3;
@@ -62,6 +63,19 @@ fn flags(value: f32) -> u8 {
 /// Which of the sorted stretches starting at `starts` holds `at`.
 fn holding(starts: &[f32], at: f32) -> usize {
     starts.partition_point(|s| *s <= at + EPS).saturating_sub(1)
+}
+
+/// The stem direction the user forced on one of the chord's notes.
+fn forced_stem(c: &Chord) -> Option<bool> {
+    c.notes.iter().find_map(|n| match n.score.stem {
+        Forced::Up => Some(true),
+        Forced::Down => Some(false),
+        Forced::Auto => None,
+    })
+}
+
+fn beaming(c: &Chord, wanted: Beaming) -> bool {
+    c.notes.iter().any(|n| n.score.beam == wanted)
 }
 
 /// Groups the written notes into chords, voices and beams. `bars` are the bar lines and
@@ -138,18 +152,20 @@ pub fn engrave(items: &[Item], bars: &[f32], groups: &[f32]) -> Engraving {
                 if c.staff != staff || c.voice != voice {
                     continue;
                 }
+                let unbeamed = beaming(c, Beaming::Unbeamed);
                 let joins = run.last().is_some_and(|&last: &usize| {
                     let p: &Chord = &chords[last];
                     (p.at + p.value - c.at).abs() < EPS
-                        && holding(groups, p.at) == holding(groups, c.at)
+                        && (beaming(c, Beaming::Beamed)
+                            || holding(groups, p.at) == holding(groups, c.at))
                 });
-                if !joins || flags(c.value) == 0 {
+                if !joins || unbeamed || flags(c.value) == 0 {
                     if run.len() > 1 {
                         beams.push(std::mem::take(&mut run));
                     }
                     run.clear();
                 }
-                if flags(c.value) > 0 {
+                if flags(c.value) > 0 && !unbeamed {
                     run.push(i);
                 }
             }
@@ -174,8 +190,17 @@ pub fn engrave(items: &[Item], bars: &[f32], groups: &[f32]) -> Engraving {
         } else {
             sum < 0
         };
+        let up = beam
+            .iter()
+            .find_map(|&i| forced_stem(&chords[i]))
+            .unwrap_or(up);
         for &i in beam {
             chords[i].stem_up = up;
+        }
+    }
+    for (i, c) in chords.iter_mut().enumerate() {
+        if let Some(up) = forced_stem(c).filter(|_| !beams.iter().any(|b| b.contains(&i))) {
+            c.stem_up = up;
         }
     }
     Engraving { chords, beams }
@@ -264,7 +289,7 @@ pub fn shapes(
             let aside = previous.is_some_and(|(step, aside)| (n.step - step).abs() == 1 && !aside);
             previous = Some((n.step, aside));
             let shift = if aside { 2.0 * stem_dx } else { 0.0 };
-            let hx = if c.stem_up { x + shift } else { x - shift };
+            let hx = if c.stem_up { x + shift } else { x - shift } + f32::from(n.score.dx);
             let below = (n.step..bottom).filter(|s| (bottom - s) % 2 == 0);
             let above = (bottom + 9..=n.step).filter(|s| (s - bottom - 8) % 2 == 0);
             for step in below.chain(above) {
@@ -274,7 +299,7 @@ pub fn shapes(
                     to: (hx + space, y),
                 });
             }
-            let y = y_of(c.staff, n.step);
+            let y = y_of(c.staff, n.step) - f32::from(n.score.dy);
             out.push(Prim::Head {
                 at: (hx, y),
                 filled: c.value < 2.0,
@@ -289,7 +314,17 @@ pub fn shapes(
             stems.push(None);
             continue;
         }
-        let ys = c.notes.iter().map(|n| y_of(c.staff, n.step));
+        let ys = c
+            .notes
+            .iter()
+            .map(|n| y_of(c.staff, n.step) - f32::from(n.score.dy));
+        let x = x + c.notes.first().map_or(0.0, |n| f32::from(n.score.dx));
+        let longer = c
+            .notes
+            .iter()
+            .map(|n| n.score.stem_len)
+            .max_by_key(|l| l.unsigned_abs())
+            .map_or(0.0, f32::from);
         let (highest, lowest) = ys.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
         let middle = y_of(c.staff, bottom + 4);
         stems.push(Some(if c.stem_up {
@@ -297,13 +332,13 @@ pub fn shapes(
                 x: x + stem_dx,
                 from: lowest,
                 // Long enough to reach the middle line from notes far below it.
-                end: (highest - 3.4 * space).min(middle),
+                end: ((highest - 3.4 * space).min(middle) - longer).min(lowest - space),
             }
         } else {
             Stem {
                 x: x - stem_dx,
                 from: highest,
-                end: (lowest + 3.4 * space).max(middle),
+                end: ((lowest + 3.4 * space).max(middle) + longer).max(highest + space),
             }
         }));
     }
@@ -486,5 +521,41 @@ mod tests {
         let items = crate::score::layout(&notes, &bars, 0);
         let e = engrave(&items, &bars, &beat_groups(&bars, |_| (6, 8)));
         assert_eq!(e.beams, [vec![0, 1, 2], vec![3, 4, 5]]);
+    }
+}
+
+#[cfg(test)]
+mod forced_tests {
+    use super::*;
+    use crate::model::Note;
+
+    fn engraved(notes: &[Note]) -> Engraving {
+        let bars = [0.0, 4.0];
+        let items = crate::score::layout(notes, &bars, 0);
+        engrave(&items, &bars, &beat_groups(&bars, |_| (4, 4)))
+    }
+
+    #[test]
+    fn forced_stems_and_beams_are_drawn_as_asked() {
+        let mut notes: Vec<Note> = (0..4)
+            .map(|i| Note {
+                start: i as f32 * 0.5,
+                len: 0.5,
+                pitch: 72,
+                vel: 90,
+                ..Default::default()
+            })
+            .collect();
+        let auto = engraved(&notes);
+        assert_eq!(auto.beams.len(), 2);
+        assert!(!auto.chords[0].stem_up);
+        notes[0].score.stem = Forced::Up;
+        let forced = engraved(&notes);
+        assert!(forced.chords[0].stem_up && forced.chords[1].stem_up);
+        // Beamed joins the third eighth to the second, across the beat.
+        notes[2].score.beam = Beaming::Beamed;
+        assert_eq!(engraved(&notes).beams, [vec![0, 1, 2, 3]]);
+        notes[2].score.beam = Beaming::Unbeamed;
+        assert_eq!(engraved(&notes).beams, [vec![0, 1]]);
     }
 }

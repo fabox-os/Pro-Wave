@@ -143,6 +143,8 @@ fn notes(reg: &mut Reg) {
     })
     .key(PLAIN, Key::ArrowRight)
     .repeats();
+    reg.cmd("step.sustain", "Sustain Inserted Notes", sustain)
+        .repeats();
     reg.cmd("step.delete", "Delete - Step Input", delete)
         .mac_key(Modifiers::CTRL, Key::Delete);
 }
@@ -278,8 +280,7 @@ fn note(p: &mut Project, s: &mut UiState, semitone: i32) {
         len: step as f32,
         pitch,
         vel: st.velocity,
-        art: 0,
-        chan: 0,
+        ..Default::default()
     });
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
     p.song_rev += 1;
@@ -289,6 +290,36 @@ fn note(p: &mut Project, s: &mut UiState, semitone: i32) {
     let st = settings_of(s);
     st.accidental = 0;
     st.sound = Some(pitch);
+}
+
+/// Lengthens the notes that end at the playhead by one step, and moves past it.
+fn sustain(p: &mut Project, s: &mut UiState) {
+    let by = settings_of(s).step_beats();
+    let t = p.selected_track;
+    let end = p.position_beats;
+    let Some(r) = p.tracks.get(t).and_then(|track| {
+        track.regions.iter().position(|r| {
+            let start = p.region_start_beats(r);
+            r.notes
+                .iter()
+                .any(|n| (start + f64::from(n.start + n.len) - end).abs() < 1e-3)
+        })
+    }) else {
+        return;
+    };
+    let start = p.region_start_beats(&p.tracks[t].regions[r]);
+    // The region grows to hold the longer notes, to the next bar line.
+    if end + by > p.region_end_beats(&p.tracks[t].regions[r]) + 1e-6 {
+        let bar = p.next_bar_start(end + by - 1e-3);
+        p.tracks[t].regions[r].len_bars = (p.beats_to_bar(bar) - p.beats_to_bar(start)) as f32;
+    }
+    for n in &mut p.tracks[t].regions[r].notes {
+        if (start + f64::from(n.start + n.len) - end).abs() < 1e-3 {
+            n.len += by as f32;
+        }
+    }
+    p.position_beats += by;
+    p.song_rev += 1;
 }
 
 /// Steps back and removes the notes that start there.

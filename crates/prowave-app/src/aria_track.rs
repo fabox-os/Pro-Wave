@@ -350,8 +350,7 @@ mod tests {
                     len,
                     pitch,
                     vel: 90,
-                    art: 0,
-                    chan: 0,
+                    ..Default::default()
                 })
                 .collect(),
             controls: Vec::new(),
@@ -364,6 +363,7 @@ mod tests {
                 lyrics: lyrics.into(),
                 ..AriaPart::default()
             }),
+            extra: Default::default(),
         }
     }
 

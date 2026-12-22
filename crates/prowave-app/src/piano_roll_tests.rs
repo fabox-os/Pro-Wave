@@ -30,7 +30,7 @@ impl Editor {
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         p.tracks = vec![track];
         p.selected_track = 0;

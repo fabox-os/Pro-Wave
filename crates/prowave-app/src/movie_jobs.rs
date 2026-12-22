@@ -468,8 +468,7 @@ mod tests {
                 len: 4.0,
                 pitch: 69,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }],
             controls: Vec::new(),
             folder: None,
@@ -477,7 +476,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         }];
         let mut s = UiState::new();
         let out = dir.path().join("with song.avi");

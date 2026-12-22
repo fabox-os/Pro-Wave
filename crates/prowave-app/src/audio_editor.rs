@@ -6,7 +6,7 @@ use crate::editor_pane::{self, Pane};
 use crate::flex_edit::{self, Command};
 use crate::i18n::tr;
 use crate::menu_features::Feature;
-use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
+use crate::model::{AudioRegion, Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::scales::{self, Scale};
 use crate::UiState;
 use egui::Ui;
@@ -39,6 +39,8 @@ pub(crate) const FEATURE: Feature = Feature {
     ..Feature::NONE
 };
 
+pub(crate) mod file_ops;
+
 /// What the editor shows.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum View {
@@ -67,6 +69,12 @@ pub struct AudioEditorState {
     pub scale: Scale,
     /// How far Scale Quantize moves a note, in percent.
     pub amount: u8,
+    /// The stretch selected in a recording: its file and two seconds of it.
+    pub(crate) selection: Option<(PathBuf, f64, f64)>,
+    /// Moving the anchor leaves the region where it is in the song.
+    pub(crate) lock_position: bool,
+    /// Where a selection being dragged started.
+    pub(crate) select_from: f64,
     /// The project key `root` and `scale` were last taken from.
     key: Option<&'static str>,
     strength: Option<Strength>,
@@ -83,6 +91,9 @@ impl Default for AudioEditorState {
             root: 0,
             scale: Scale::Major,
             amount: 100,
+            selection: None,
+            lock_position: false,
+            select_from: 0.0,
             key: None,
             strength: None,
         }
@@ -90,6 +101,12 @@ impl Default for AudioEditorState {
 }
 
 impl AudioEditorState {
+    /// The seconds selected in the recording of `a`.
+    pub(crate) fn selection_of(&self, a: &AudioRegion) -> Option<(f64, f64)> {
+        let (path, from, to) = self.selection.as_ref()?;
+        (*path == a.file.path).then_some((*from, *to))
+    }
+
     /// The loudness curve of the recording at `path`, read in the background.
     pub(crate) fn strength(&mut self, ctx: &egui::Context, file: &Path) -> Option<&[f32]> {
         if self.strength.as_ref().is_none_or(|s| s.path != file) {

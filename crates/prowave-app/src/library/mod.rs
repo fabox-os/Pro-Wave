@@ -51,6 +51,8 @@ enum Dialog {
 pub struct LibraryView {
     pub category: Option<usize>,
     pub search: String,
+    /// The search field takes the keyboard when it is next drawn.
+    pub(crate) focus_search: bool,
     /// (category, patch) last loaded from the factory patches.
     pub loaded: Option<(usize, usize)>,
     /// The user patch last loaded or saved.
@@ -348,7 +350,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         pos2(search_r.left() + 22.0, search_r.top() + 2.0),
         pos2(search_r.right() - 6.0, search_r.bottom() - 2.0),
     );
-    ui.put(
+    let field = ui.put(
         edit_r,
         egui::TextEdit::singleline(&mut s.library.search)
             .hint_text(tr("Search Sounds"))
@@ -356,6 +358,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             .text_color(TEXT)
             .font(FontId::proportional(12.5)),
     );
+    if std::mem::take(&mut s.library.focus_search) {
+        field.request_focus();
+    }
 
     // Columns.
     let footer_h = 34.0;

@@ -37,9 +37,24 @@ pub struct State {
     pub auto_zoom: bool,
     /// Waveform Zoom: waveforms are drawn taller.
     pub wave_zoom: bool,
+    /// Waveform Vertical Zoom In and Out: steps from the usual height.
+    pub(crate) wave_level: i8,
     zoom_from: Option<Pos2>,
     /// The views a Zoom tool drag left: bar width, row height and scroll.
     zoom_back: Vec<[f32; 4]>,
+}
+
+impl State {
+    /// How much taller than usual waveforms are drawn, `zoomed` being Waveform Zoom's factor.
+    pub(crate) fn wave_factor(&self, zoomed: f32) -> f32 {
+        let zoom = if self.wave_zoom { zoomed } else { 1.0 };
+        zoom * 2f32.powi(i32::from(self.wave_level))
+    }
+
+    pub(crate) fn step_wave(&mut self, up: bool) {
+        let by = if up { 1 } else { -1 };
+        self.wave_level = (self.wave_level + by).clamp(-3, 4);
+    }
 }
 
 struct GainDrag {

@@ -10,6 +10,14 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind,
 const NAME_WIDTH: f32 = 128.0;
 const CELL: egui::Vec2 = vec2(92.0, 40.0);
 
+fn cell_width(s: &UiState) -> f32 {
+    if s.live.wide {
+        CELL.x * 2.0
+    } else {
+        CELL.x
+    }
+}
+
 pub(super) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     add::poll(p, s, ctx);
     if !s.live.open {
@@ -106,8 +114,9 @@ fn grid(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         ui.allocate_exact_size(vec2(NAME_WIDTH, 22.0), Sense::hover());
         for scene in 0..scenes {
             let label = trf("Scene {}", &[&(u32::from(scene) + 1)]);
-            let button = egui::Button::new(format!("▶ {label}"));
-            if ui.add_sized(vec2(CELL.x, 22.0), button).clicked() {
+            let button = egui::Button::new(format!("▶ {label}")).selected(scene == s.live.focus);
+            if ui.add_sized(vec2(cell_width(s), 22.0), button).clicked() {
+                s.live.focus = scene;
                 s.live.start_scene(p, scene);
             }
         }
@@ -151,7 +160,8 @@ fn name(ui: &mut Ui, p: &Project, s: &mut UiState, track: usize) {
 
 /// One cell of the grid.
 fn slot(ui: &mut Ui, p: &mut Project, s: &mut UiState, track: usize, scene: u8) {
-    let (rect, response) = ui.allocate_exact_size(CELL, Sense::click_and_drag());
+    let size = vec2(cell_width(s), CELL.y);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     // A tap can go down and up within one frame: `clicked` catches it then.
     let pressed = (response.is_pointer_button_down_on() || response.clicked())
         && ui.input(|i| i.pointer.primary_pressed());
@@ -162,6 +172,11 @@ fn slot(ui: &mut Ui, p: &mut Project, s: &mut UiState, track: usize, scene: u8) 
         add::add_file(p, s, track, scene, &dragged.path);
     }
     paint(ui, p, s, rect, track, scene);
+    if scene == s.live.focus && track == p.selected_track {
+        let stroke = Stroke::new(1.5, Color32::WHITE);
+        ui.painter()
+            .rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
+    }
     menu(&response, p, s, track, scene);
 }
 

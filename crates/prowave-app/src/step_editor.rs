@@ -16,15 +16,22 @@ use crate::i18n::{tr, trf};
 use crate::model::{Generator, Project, Track, TrackKind};
 use crate::pattern::{
     drums, parts, Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate,
-    DEFAULT_VELOCITY, MAX_ROWS,
+    MAX_ROWS,
 };
-use crate::piano_roll::{velocity_color, Audition};
-use crate::widgets::{context_menu, BLUE, TEXT, TEXT_DIM};
+use crate::piano_roll::velocity_color;
+use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
+pub(crate) mod grid;
+pub(crate) mod library;
+mod live;
+mod pointer;
+pub(crate) mod values;
 use egui::{
     pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui,
     UiBuilder,
 };
+pub(crate) use live::{hear, pattern_region};
+pub(crate) use values::EditMode;
 
 const BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
 const STRIP_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
@@ -33,38 +40,8 @@ const ROW_H: f32 = 24.0;
 const LABEL_W: f32 = 124.0;
 /// Width of the Drummer's controls.
 const PANEL_W: f32 = 330.0;
-
-/// What a click or drag in the pattern grid sets on a step.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum EditMode {
-    /// Whether the step is on, and how hard.
-    #[default]
-    Velocity,
-    /// The chance (percent) it plays.
-    Chance,
-    /// How many times it repeats within its time (click to count up, right-click to reset).
-    Repeat,
-    /// Whether it carries on the note before it.
-    Tie,
-}
-
-impl EditMode {
-    const ALL: [EditMode; 4] = [Self::Velocity, Self::Chance, Self::Repeat, Self::Tie];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Velocity => tr("Velocity"),
-            Self::Chance => tr("Chance"),
-            Self::Repeat => tr("Repeat"),
-            Self::Tie => tr("Tie"),
-        }
-    }
-}
-
-/// The chance (percent) the height of the pointer in a step stands for.
-fn chance_at(y: f32, cell: Rect) -> u8 {
-    (((cell.bottom() - y) / cell.height()).clamp(0.0, 1.0) * 100.0).round() as u8
-}
+/// Width of the Pattern Browser.
+const BROWSER_W: f32 = 170.0;
 
 fn direction_name(d: Direction) -> &'static str {
     match d {
@@ -72,6 +49,9 @@ fn direction_name(d: Direction) -> &'static str {
         Direction::Backward => tr("Backward"),
         Direction::PingPong => tr("Ping-Pong"),
         Direction::Random => tr("Random"),
+        Direction::Shuffle => tr("Shuffle"),
+        Direction::Pendulum => tr("Pendulum"),
+        Direction::Wander => tr("Wander"),
     }
 }
 
@@ -79,27 +59,19 @@ fn direction_name(d: Direction) -> &'static str {
 #[derive(Default)]
 pub struct StepView {
     pub(crate) mode: EditMode,
-    gesture: Option<Gesture>,
+    /// Learn (Add): notes played add rows.
+    pub(crate) learn: bool,
+    /// Live Record: notes played while the song plays switch steps on.
+    pub(crate) live: bool,
+    /// The Pattern Browser is open.
+    pub(crate) browser: bool,
+    pub(crate) library: library::Library,
+    gesture: Option<grid::Gesture>,
     /// The pitch sounding because a row's name is held.
     held: Option<u8>,
     /// How far a row's name has been dragged towards its next pitch.
     pitch_drag: f32,
     scroll_y: f32,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Gesture {
-    /// Switching steps on as the pointer crosses them.
-    Paint,
-    /// Switching steps off.
-    Erase,
-    /// Pressed on a step that is on: a drag sets its velocity, a click switches it off.
-    Velocity {
-        row: usize,
-        step: usize,
-        from_y: f32,
-        moved: bool,
-    },
 }
 
 /// Whether a track plays a drum kit (so its pattern rows are named after the drums).
@@ -282,13 +254,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         return;
     };
     let strip = strip(ui, body);
-    let (origin, len_beats) = {
-        let r = &p.tracks[ti].regions[ri];
-        (p.region_start_beats(r), p.region_len_beats(r))
-    };
-    let bar_len = p.bar_len_at(origin);
     let drums = is_drum_track(&p.tracks[ti]);
-    let kit = p.tracks[ti].drums.clone();
     let mut changed = false;
     let mut convert = false;
     let mut mode = s.steps.mode;
@@ -352,7 +318,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         ui.label(tr("Edit:"));
         egui::ComboBox::from_id_salt("pattern_mode")
             .selected_text(mode.name())
-            .width(84.0)
+            .width(110.0)
             .show_ui(ui, |ui| {
                 for m in EditMode::ALL {
                     if ui.selectable_label(mode == m, m.name()).clicked() {
@@ -360,8 +326,25 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
                     }
                 }
             });
+        for (on, label) in [
+            (&mut s.steps.browser, tr("Browser")),
+            (&mut s.steps.learn, tr("Learn")),
+            (&mut s.steps.live, tr("Live Record")),
+        ] {
+            if ui.selectable_label(*on, label).clicked() {
+                *on = !*on;
+            }
+        }
+        if ui.selectable_label(pat.mono, tr("Mono")).clicked() {
+            pat.mono = !pat.mono;
+            pat.make_mono();
+            changed = true;
+        }
         let random = pat.rows.iter().any(|r| r.chance.iter().any(|c| *c < 100))
-            || pat.direction == Direction::Random;
+            || matches!(
+                pat.direction,
+                Direction::Random | Direction::Shuffle | Direction::Wander
+            );
         if random && ui.button(tr("New Variation")).clicked() {
             pat.seed = pat.seed.wrapping_add(1);
             changed = true;
@@ -384,318 +367,16 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
 
     s.steps.mode = mode;
 
-    // ---- grid
-    let area = Rect::from_min_max(pos2(body.left(), strip.bottom()), body.max);
-    let grid = Rect::from_min_max(pos2(area.left() + LABEL_W, area.top()), area.max);
-    let steps = pat.steps.clamp(1, crate::pattern::MAX_STEPS);
-    let cw = ((grid.width() - 12.0) / steps as f32).clamp(10.0, 64.0);
-    let v = &mut s.steps;
-    let overflow = (pat.rows.len() as f32 * ROW_H - area.height() + 8.0).max(0.0);
-    if ui
-        .input(|i| i.pointer.hover_pos())
-        .is_some_and(|pt| area.contains(pt))
-    {
-        v.scroll_y -= ui.input(|i| i.smooth_scroll_delta.y);
-    }
-    v.scroll_y = v.scroll_y.clamp(0.0, overflow);
-    let top = area.top() + 4.0 - v.scroll_y;
-    let cell = |r: usize, k: usize| {
-        Rect::from_min_size(
-            pos2(grid.left() + k as f32 * cw, top + r as f32 * ROW_H),
-            vec2(cw, ROW_H),
-        )
-    };
-    let g = ui.painter_at(area);
-    let per_beat = pat.rate.per_beat().max(1);
-    let step_len = pat.rate.beats();
-    let now = p.position_beats - origin;
-    let current = (now >= 0.0 && now < len_beats).then(|| pat.step_at(now));
-    for (r, row) in pat.rows.iter().enumerate() {
-        let y = top + r as f32 * ROW_H;
-        if y + ROW_H < area.top() || y > area.bottom() {
-            continue;
-        }
-        let label = Rect::from_min_size(pos2(area.left(), y), vec2(LABEL_W - 4.0, ROW_H - 1.0));
-        g.rect_filled(label, 3.0, Color32::from_gray(0x44));
-        g.text(
-            label.left_center() + vec2(8.0, 0.0),
-            Align2::LEFT_CENTER,
-            row_label(row.pitch, drums, kit.as_ref()),
-            FontId::proportional(12.0),
-            TEXT,
-        );
-        for k in 0..steps {
-            let c = cell(r, k).shrink(1.0);
-            let shade = if (k / per_beat) % 2 == 0 { 0x38 } else { 0x30 };
-            g.rect_filled(c, 2.0, Color32::from_gray(shade));
-            let vel = row.steps[k];
-            if vel > 0 {
-                let (level, color) = match mode {
-                    EditMode::Chance => (
-                        row.chance[k] as f32 / 100.0,
-                        Color32::from_rgb(0x3c, 0xa8, 0xd8),
-                    ),
-                    _ => (vel as f32 / 127.0, velocity_color(vel)),
-                };
-                let h = (c.height() * level).max(3.0);
-                let bar = Rect::from_min_max(pos2(c.left(), c.bottom() - h), c.max);
-                g.rect_filled(bar, 2.0, color);
-                // What the step also does, in every mode: a bar at the left for a tie, the
-                // repeat count, a stripe on top when it does not always play.
-                if row.tie[k] {
-                    let join = Rect::from_min_max(
-                        pos2(c.left() - 2.0, c.top() + 3.0),
-                        pos2(c.left() + 3.0, c.bottom() - 3.0),
-                    );
-                    g.rect_filled(join, 1.0, Color32::WHITE);
-                }
-                if row.repeat[k] > 1 {
-                    g.text(
-                        c.right_top() + vec2(-3.0, 1.0),
-                        Align2::RIGHT_TOP,
-                        format!("×{}", row.repeat[k]),
-                        FontId::proportional(10.0),
-                        Color32::WHITE,
-                    );
-                }
-                if row.chance[k] < 100 {
-                    let w = c.width() * row.chance[k] as f32 / 100.0;
-                    g.rect_filled(
-                        Rect::from_min_size(c.min, vec2(w, 3.0)),
-                        0.0,
-                        Color32::from_rgb(0x3c, 0xd8, 0xe8),
-                    );
-                }
-            }
-        }
-    }
-    // Beat lines, stronger at the bars.
-    for k in 0..=steps {
-        let x = grid.left() + k as f32 * cw;
-        let at = k as f64 * step_len / bar_len.max(1e-9);
-        let bar_line = (at - at.round()).abs() < 1e-6;
-        if bar_line || k % per_beat == 0 {
-            let (a, b) = if bar_line { (0xa0, 1.5) } else { (0x58, 1.0) };
-            g.line_segment(
-                [pos2(x, area.top()), pos2(x, area.bottom())],
-                Stroke::new(b, Color32::from_gray(a)),
-            );
-        }
-    }
-    let at = s.key_commands.memory.step;
-    if s.key_commands.memory.focus == Some(crate::keys::command::Scope::Steps)
-        && at.row < pat.rows.len()
-        && at.step < steps
-    {
-        let ring = Stroke::new(1.5, Color32::WHITE);
-        g.rect_stroke(cell(at.row, at.step), 2.0, ring, egui::StrokeKind::Inside);
-    }
-    if let Some(k) = current {
-        let x = grid.left() + k as f32 * cw;
-        g.rect_filled(
-            Rect::from_min_max(pos2(x, area.top()), pos2(x + cw, area.bottom())),
-            0.0,
-            Color32::from_white_alpha(22),
-        );
-    }
-
-    // ---- painting steps
-    let resp = ui.interact(
-        grid,
-        ui.scope_id().with(("pattern_grid", ti, ri)),
-        Sense::click_and_drag(),
-    );
-    let (pressed, down, sec_pressed, sec_down) = ui.input(|i| {
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.pointer.secondary_pressed(),
-            i.pointer.secondary_down(),
-        )
-    });
-    let pointer = ui.input(|i| i.pointer.interact_pos());
-    let row_count = pat.rows.len();
-    let cell_at = |pt: egui::Pos2| -> Option<(usize, usize)> {
-        let (kx, ry) = (
-            ((pt.x - grid.left()) / cw).floor(),
-            ((pt.y - top) / ROW_H).floor(),
-        );
-        (kx >= 0.0 && ry >= 0.0 && (kx as usize) < steps && (ry as usize) < row_count)
-            .then_some((ry as usize, kx as usize))
-    };
-    if let Some(pt) = pointer {
-        if let Some(Gesture::Velocity {
-            row,
-            step,
-            from_y,
-            moved,
-        }) = v.gesture
-        {
-            if down {
-                let moved = moved || (pt.y - from_y).abs() > 3.0;
-                if moved {
-                    let c = cell(row, step);
-                    let r = &mut pat.rows[row];
-                    if mode == EditMode::Chance {
-                        let chance = chance_at(pt.y, c);
-                        if r.chance[step] != chance {
-                            r.chance[step] = chance;
-                            changed = true;
-                        }
-                    } else {
-                        let vel = velocity_at(pt.y, c);
-                        if r.steps[step] != vel {
-                            r.steps[step] = vel;
-                            changed = true;
-                        }
-                    }
-                }
-                v.gesture = Some(Gesture::Velocity {
-                    row,
-                    step,
-                    from_y,
-                    moved,
-                });
-            }
-        } else if let Some((r, k)) = cell_at(pt) {
-            let now_vel = pat.rows[r].steps[k];
-            if mode != EditMode::Velocity {
-                // The other properties belong to steps that are on.
-                if resp.hovered() && now_vel > 0 {
-                    let row = &mut pat.rows[r];
-                    match mode {
-                        EditMode::Chance if pressed => {
-                            v.gesture = Some(Gesture::Velocity {
-                                row: r,
-                                step: k,
-                                from_y: pt.y,
-                                moved: false,
-                            });
-                        }
-                        EditMode::Repeat if pressed => {
-                            row.repeat[k] = row.repeat[k] % 4 + 1;
-                            changed = true;
-                        }
-                        EditMode::Repeat if sec_pressed && row.repeat[k] != 1 => {
-                            row.repeat[k] = 1;
-                            changed = true;
-                        }
-                        EditMode::Tie if pressed => {
-                            row.tie[k] = !row.tie[k];
-                            changed = true;
-                        }
-                        _ => {}
-                    }
-                }
-            } else if resp.hovered() && pressed {
-                if now_vel == 0 {
-                    pat.rows[r].steps[k] = velocity_at(pt.y, cell(r, k));
-                    v.gesture = Some(Gesture::Paint);
-                    changed = true;
-                } else {
-                    v.gesture = Some(Gesture::Velocity {
-                        row: r,
-                        step: k,
-                        from_y: pt.y,
-                        moved: false,
-                    });
-                }
-            } else if resp.hovered() && sec_pressed {
-                v.gesture = Some(Gesture::Erase);
-                if now_vel != 0 {
-                    pat.rows[r].steps[k] = 0;
-                    changed = true;
-                }
-            } else if v.gesture == Some(Gesture::Paint) && down && now_vel == 0 {
-                pat.rows[r].steps[k] = velocity_at(pt.y, cell(r, k));
-                changed = true;
-            } else if v.gesture == Some(Gesture::Erase) && sec_down && now_vel != 0 {
-                pat.rows[r].steps[k] = 0;
-                changed = true;
-            }
-        }
-    }
-    if !down && !sec_down {
-        // Let go: a click on a step that was on, without moving, switches it off.
-        if let Some(Gesture::Velocity {
-            row,
-            step,
-            moved: false,
-            ..
-        }) = v.gesture
-        {
-            if mode == EditMode::Velocity
-                && row < pat.rows.len()
-                && step < pat.rows[row].steps.len()
-            {
-                pat.rows[row].steps[step] = 0;
-                changed = true;
-            }
-        }
-        v.gesture = None;
-    }
-
-    // ---- the rows' names
-    let mut sounding = None;
-    let mut delete = None;
-    for r in 0..pat.rows.len() {
-        let y = top + r as f32 * ROW_H;
-        if y + ROW_H < area.top() || y > area.bottom() {
-            continue;
-        }
-        let label = Rect::from_min_size(pos2(area.left(), y), vec2(LABEL_W - 4.0, ROW_H - 1.0))
-            .intersect(area);
-        let resp = ui
-            .interact(
-                label,
-                ui.scope_id().with(("pattern_row", ti, ri, r)),
-                Sense::click_and_drag(),
-            )
-            .on_hover_text(tr(
-                "Drag to change the pitch; right-click to delete the row",
-            ));
-        if resp.drag_started() {
-            v.pitch_drag = 0.0;
-        }
-        if resp.dragged() {
-            v.pitch_drag -= resp.drag_delta().y;
-            let steps = (v.pitch_drag / 8.0).trunc();
-            if steps != 0.0 {
-                v.pitch_drag -= steps * 8.0;
-                let pitch = (pat.rows[r].pitch as i32 + steps as i32).clamp(0, 127) as u8;
-                pat.rows[r].pitch = pitch;
-                changed = true;
-            }
-        }
-        if resp.is_pointer_button_down_on() {
-            sounding = Some(pat.rows[r].pitch);
-        }
-        context_menu(&resp, |ui| {
-            if ui.button(tr("Delete Row")).clicked() {
-                delete = Some(r);
-                ui.close();
-            }
-        });
-    }
-    if sounding != v.held {
-        if let Some(old) = v.held {
-            s.audition.push(Audition::Off { pitch: old });
-        }
-        if let Some(pitch) = sounding {
-            s.audition.push(Audition::On {
-                pitch,
-                vel: DEFAULT_VELOCITY,
-                track: ti.min(usize::from(u16::MAX)) as u16,
-            });
-        }
-        v.held = sounding;
-    }
-    if let Some(r) = delete {
-        if r < pat.rows.len() {
-            pat.rows.remove(r);
+    let mut area = Rect::from_min_max(pos2(body.left(), strip.bottom()), body.max);
+    if s.steps.browser {
+        let side = Rect::from_min_max(area.min, pos2(area.left() + BROWSER_W, area.bottom()));
+        area.min.x = side.right();
+        if let Some(chosen) = library::show(ui, &mut s.steps.library, side) {
+            pat = chosen;
             changed = true;
         }
     }
+    changed |= grid::show(ui, p, s, (ti, ri), area, &mut pat);
 
     if changed {
         pat.tidy();
@@ -1014,6 +695,7 @@ fn xy_pad(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::piano_roll::Audition;
 
     #[test]
     fn rows_are_named_after_drums_or_notes() {
@@ -1428,5 +1110,39 @@ mod tests {
         // Outside the pads it falls back to the General MIDI name, then the note.
         assert_eq!(row_label(84, true, Some(&kit)), "C5");
         assert_eq!(row_label(36, true, None), "Kick");
+    }
+
+    #[test]
+    fn value_modes_are_set_with_the_pointer_in_the_grid() {
+        let mut rig = Rig::pattern();
+        // A melodic pattern starts with a note to work on.
+        rig.click(pattern_cell(16, 0, 1).center());
+        let steps = rig.pattern_params().steps;
+        rig.s.steps.mode = EditMode::Loop;
+        rig.click(pattern_cell(steps, 0, 7).center());
+        assert_eq!(rig.pattern_params().rows[0].opts.loop_range(steps), 0..8);
+        rig.right_click(pattern_cell(steps, 0, 2).center());
+        assert_eq!(rig.pattern_params().rows[0].opts.loop_range(steps), 2..8);
+
+        rig.s.steps.mode = EditMode::Note;
+        let on = rig.pattern_params().rows[0]
+            .steps
+            .iter()
+            .position(|&v| v > 0)
+            .unwrap();
+        let cell = pattern_cell(steps, 0, on);
+        rig.click(pos2(cell.center().x, cell.top() + 0.5));
+        assert_eq!(rig.pattern_params().rows[0].opts.note_at(on), 12);
+
+        // The value lanes under a row set their own value in any mode.
+        if let Some(g) = rig.p.tracks[rig.t].regions[rig.r].generated.as_mut() {
+            if let Generator::Pattern(pat) = &mut g.source {
+                pat.rows[0].opts.subrows = true;
+            }
+        }
+        let lane = cell.bottom() + 1.5 * grid::SUB_H;
+        rig.click(pos2(cell.center().x, lane));
+        let gate = rig.pattern_params().rows[0].opts.gate_at(on);
+        assert!((30..=70).contains(&gate), "{gate}");
     }
 }

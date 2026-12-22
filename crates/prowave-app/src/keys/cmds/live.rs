@@ -1,7 +1,7 @@
 //! Live Loops commands: scenes, the selected track's cells and the start grid.
 use super::Reg;
 use crate::keys::command::{Command, Scope};
-use crate::live::Quantize;
+use crate::live::{cells, Quantize};
 use egui::{Key, Modifiers};
 
 const GROUP: &str = "Live Loops";
@@ -34,6 +34,51 @@ pub(super) fn add(out: &mut Vec<Command>) {
     reg.cmd("live.back_to_tracks", "Back to Tracks", |p, s| {
         s.live.back_to_tracks(p);
     });
+    reg.cmd("live.previous_scene", "Select Previous Scene", |p, s| {
+        cells::step_scene(p, s, false);
+    });
+    reg.cmd("live.next_scene", "Select Next Scene", |p, s| {
+        cells::step_scene(p, s, true);
+    });
+    reg.cmd(
+        "live.trigger_cell",
+        "Trigger Focused Cell",
+        cells::trigger_cell,
+    );
+    reg.cmd(
+        "live.trigger_scene",
+        "Trigger Focused Scene",
+        cells::trigger_scene,
+    );
+    reg.cmd(
+        "live.insert_scene",
+        "Insert Empty Scene",
+        cells::insert_scene,
+    );
+    reg.cmd(
+        "live.copy_playing",
+        "Copy Playing Cells Here",
+        cells::copy_playing,
+    );
+    reg.cmd(
+        "live.select_playing",
+        "Select Playing Cells",
+        cells::select_playing,
+    );
+    reg.cmd(
+        "live.record",
+        "Enable Performance Recording On/Off",
+        cells::toggle_recording,
+    );
+    reg.cmd("live.grid_zoom", "Toggle Grid Horizontal Zoom", |_, s| {
+        s.live.open = true;
+        s.live.wide = !s.live.wide;
+    });
+    reg.cmd(
+        "live.copy_regions",
+        "Copy to Live Loops Scene",
+        cells::copy_regions,
+    );
     reg.cmd("live.quantize_off", "Cell Start Quantize: Off", |p, _| {
         p.live.quantize = Quantize::Off;
     });

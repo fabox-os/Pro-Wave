@@ -10,11 +10,6 @@ const GROUP: &str = "Score Editor";
 const ALT: Modifiers = Modifiers::ALT;
 const PLAIN: Modifiers = Modifiers::NONE;
 const ALT_SHIFT: Modifiers = Modifiers { shift: true, ..ALT };
-const CTRL_ALT_CMD: Modifiers = Modifiers {
-    alt: true,
-    ctrl: true,
-    ..Modifiers::COMMAND
-};
 
 pub(super) fn add(out: &mut Vec<Command>) {
     let mut reg = Reg::new(out, GROUP, Scope::Score);
@@ -58,12 +53,12 @@ pub(super) fn add(out: &mut Vec<Command>) {
     reg.cmd("score.left", "Nudge Score Note Position Left", |p, s| {
         position(p, s, -1.0);
     })
-    .mac_key(CTRL_ALT_CMD, Key::ArrowLeft)
+    .key(ALT, Key::ArrowLeft)
     .repeats();
     reg.cmd("score.right", "Nudge Score Note Position Right", |p, s| {
         position(p, s, 1.0);
     })
-    .mac_key(CTRL_ALT_CMD, Key::ArrowRight)
+    .key(ALT, Key::ArrowRight)
     .repeats();
     reg.numbered(
         "score.length_",
@@ -115,14 +110,23 @@ fn region(p: &Project, s: &UiState) -> Option<(usize, usize)> {
     .filter(|&(t, _)| p.tracks[t].kind != TrackKind::Audio)
 }
 
-/// The region and its selected note.
+/// The selected note and its region: the region on show, or one a lane beside it shows.
 fn selected(p: &Project, s: &UiState) -> Option<((usize, usize), usize)> {
     let at = region(p, s)?;
     let (of, i) = s.score.selected?;
-    (of == at && i < p.tracks[at.0].regions[at.1].notes.len()).then_some((at, i))
+    let shown = of == at
+        || crate::score::lanes(p, at.0, at.1)
+            .iter()
+            .any(|l| (l.ti, l.ri) == of);
+    let there = shown && i < p.tracks.get(of.0)?.regions.get(of.1)?.notes.len();
+    there.then_some((of, i))
 }
 
-fn change(p: &mut Project, s: &mut UiState, edit: impl FnOnce(&mut Note)) {
+pub(super) fn selected_note(p: &Project, s: &UiState) -> Option<Note> {
+    selected(p, s).map(|((t, r), i)| p.tracks[t].regions[r].notes[i])
+}
+
+pub(super) fn change(p: &mut Project, s: &mut UiState, edit: impl FnOnce(&mut Note)) {
     if let Some((at, i)) = selected(p, s) {
         edit(&mut p.tracks[at.0].regions[at.1].notes[i]);
         p.song_rev += 1;
