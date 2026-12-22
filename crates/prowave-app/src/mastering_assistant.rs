@@ -23,6 +23,9 @@ pub(crate) const FEATURE: Feature = Feature {
 const LABELS: &[&str] = &["Create Mastering Track", "Mastering"];
 
 /// The effects the assistant owns on the Stereo Out, in the order they play.
+/// The gains of the Channel EQ's shelves.
+const LOW_GAIN: usize = prowave_fx::channel_eq::index(1, prowave_fx::channel_eq::GAIN);
+const HIGH_GAIN: usize = prowave_fx::channel_eq::index(6, prowave_fx::channel_eq::GAIN);
 const MASTERING: [FxKind; 3] = [FxKind::ChannelEq, FxKind::Compressor, FxKind::Limiter];
 /// The rate the mix is rendered at for analysis.
 const RATE: u32 = 48_000;
@@ -230,8 +233,8 @@ fn report(ui: &mut egui::Ui, done: &Mastered) {
     ui.label(trf(
         "EQ: low {} dB, high {} dB. Compressor: {} dB, {}:1. Limiter: +{} dB.",
         &[
-            &format!("{:+.1}", s.eq[0]),
-            &format!("{:+.1}", s.eq[4]),
+            &format!("{:+.1}", s.eq[LOW_GAIN]),
+            &format!("{:+.1}", s.eq[HIGH_GAIN]),
             &format!("{:.1}", s.comp[0]),
             &format!("{:.0}", s.comp[1]),
             &format!("{:.1}", s.limiter[0]),

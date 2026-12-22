@@ -140,7 +140,7 @@ impl DustState {
 
     pub(crate) fn reset(&mut self) {
         for l in self.lines.iter_mut() {
-            l.buf.fill(0.0);
+            l.clear();
         }
         self.sat = [Sat::at_rest(); 2];
         for b in self.hpf.iter_mut().chain(self.lpf.iter_mut()) {

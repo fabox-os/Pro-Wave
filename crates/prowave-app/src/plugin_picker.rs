@@ -58,9 +58,14 @@ const FORMATS: [Format; 4] = [Format::AudioUnit, Format::Clap, Format::Vst3, For
 /// The category Logic files `kind` under.
 pub fn category(kind: FxKind) -> &'static str {
     match kind {
-        FxKind::Amp => "Amps and Pedals",
-        FxKind::Delay => "Delay",
-        FxKind::Overdrive | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => "Distortion",
+        FxKind::Amp | FxKind::Pedalboard => "Amps and Pedals",
+        FxKind::Delay | FxKind::Echo | FxKind::DelayDesigner => "Delay",
+        FxKind::Overdrive
+        | FxKind::Decimator
+        | FxKind::LoFi
+        | FxKind::SoftClip
+        | FxKind::Distortion2
+        | FxKind::Bitcrusher => "Distortion",
         FxKind::Compressor
         | FxKind::MultiComp
         | FxKind::Gate
@@ -68,12 +73,22 @@ pub fn category(kind: FxKind) -> &'static str {
         | FxKind::FetComp
         | FxKind::Transient
         | FxKind::VortexPulse => "Dynamics",
-        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => "EQ",
-        FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => "Modulation",
-        FxKind::Reverb => "Reverb",
-        FxKind::Plugin => "Specialized",
-        FxKind::Plumbline | FxKind::FreqShift => "Pitch",
+        FxKind::ChannelEq
+        | FxKind::MultiEq
+        | FxKind::PultEq
+        | FxKind::KestrelEq
+        | FxKind::MatchEq => "EQ",
+        FxKind::Filter | FxKind::AutoFilter => "Filter",
+        FxKind::Chorus
+        | FxKind::Phaser
+        | FxKind::AutoPan
+        | FxKind::Ensemble
+        | FxKind::Flanger
+        | FxKind::Tremolo
+        | FxKind::Ringshifter => "Modulation",
+        FxKind::Reverb | FxKind::ChromaVerb => "Reverb",
+        FxKind::Plugin | FxKind::Exciter | FxKind::SubBass => "Specialized",
+        FxKind::Plumbline | FxKind::FreqShift | FxKind::VoiceTransformer => "Pitch",
     }
 }
 

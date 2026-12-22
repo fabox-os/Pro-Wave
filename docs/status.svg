@@ -5,7 +5,7 @@
 <text x="129.4" y="33.0" font-size="12" font-weight="600" fill="#fff">100.00%</text>
 <rect x="190.4" y="16" width="68.4" height="24" fill="#555b63"/><rect x="258.8" y="16" width="62" height="24" fill="#b08a1e"/>
 <text x="199.4" y="33.0" font-size="12" font-weight="600" fill="#fff">roadmap</text>
-<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">51.95%</text>
+<text x="267.8" y="33.0" font-size="12" font-weight="600" fill="#fff">54.55%</text>
 <text x="16.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Menu entries: 100.0% (220/220)</text>
 <rect x="16.0" y="84.0" width="28.5" height="31.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="44.5" y="84.0" width="28.5" height="31.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -245,7 +245,7 @@
 <rect x="504.6" y="433.0" width="17.4" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="487.1" y="326.9" width="34.9" height="159.1" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="492.1" y="340.9" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">He…</text>
-<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 51.9% (40/77)</text>
+<text x="538.0" y="74.0" font-size="14" font-weight="500" fill="#e6edf3">Roadmap items: 54.5% (42/77)</text>
 <rect x="538.0" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="585.4" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="632.8" y="84.0" width="47.4" height="51.1" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -303,7 +303,7 @@
 <rect x="938.2" y="84.0" width="43.6" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="807.4" y="137.0" width="58.1" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="865.5" y="137.0" width="58.1" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
-<rect x="923.6" y="137.0" width="58.1" height="53.0" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
+<rect x="923.6" y="137.0" width="58.1" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="807.4" y="84.0" width="174.3" height="106.1" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="812.4" y="98.0" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">6 Instruments</text>
 <rect x="807.4" y="190.1" width="43.6" height="53.0" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
@@ -335,7 +335,7 @@
 <rect x="807.4" y="443.8" width="125.2" height="42.2" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="807.4" y="401.6" width="125.2" height="84.4" fill="none" stroke="#10141a" stroke-width="2"/>
 <text x="812.4" y="415.6" font-size="12" font-weight="600" fill="#fff" stroke="#000" stroke-width="2.5" paint-order="stroke">0 Foundation</text>
-<rect x="932.7" y="296.2" width="37.1" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
+<rect x="932.7" y="296.2" width="37.1" height="47.5" fill="#2ea043" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="969.8" y="296.2" width="37.1" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="1006.9" y="296.2" width="37.1" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>
 <rect x="932.7" y="343.6" width="111.3" height="47.5" fill="#b08a1e" stroke="#1f7a33" stroke-opacity=".55" stroke-width=".6"/>

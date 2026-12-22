@@ -196,6 +196,10 @@ pub(crate) fn insert_doc(s: &crate::model::Insert) -> prowave_project::InsertDoc
         bypass: s.bypass,
         params: s.params[..s.kind.params().len()].to_vec(),
         ir_file: s.ir_file.and_then(crate::ir_files::to_doc),
+        bank: s
+            .bank
+            .map(|b| crate::fx_banks::get(b).to_vec())
+            .unwrap_or_default(),
         plugin: hosted.or_else(|| s.plugin.and_then(crate::plugins::to_doc)),
     }
 }
@@ -229,7 +233,9 @@ fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate
 /// The effects of a detailed list in a file (a track's or the master bus's).
 pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::model::Insert> {
     fx.iter()
+        .map(crate::fx_upgrade::insert)
         .filter_map(|d| {
+            let d = &*d;
             if let Some(plugin) = d.plugin.as_ref().filter(|p| is_hosted_doc(p)) {
                 return hosted_from_doc(plugin, d.bypass);
             }
@@ -268,6 +274,7 @@ pub(crate) fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<cra
                     .and_then(crate::ir_files::from_doc),
                 plugin,
                 hosted: 0,
+                bank: crate::fx_banks::from_doc(kind, &d.bank),
             })
         })
         .take(prowave_engine::MAX_INSERTS)
@@ -900,6 +907,7 @@ fn project_of(
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
     for t in &doc.tracks {
+        let t = &*crate::fx_upgrade::track(t);
         let mut regions = Vec::new();
         for r in &t.regions {
             let audio = match &r.audio {
@@ -2309,7 +2317,9 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let mut p = Project::demo();
         let mut eq = Insert::new(FxKind::ChannelEq);
-        eq.params[1] = 7.5;
+        eq.params[14] = 7.5; // Peak 2 gain
+        let mut taps = Insert::new(FxKind::DelayDesigner);
+        taps.bank = Some(crate::fx_banks::intern(&[375.0; 8]));
         let mut delay = Insert::new(FxKind::Delay);
         delay.bypass = true;
         delay.params[0] = 250.0;
@@ -2318,7 +2328,7 @@ pub(crate) mod tests {
         amp.params[1] = 28.0;
         amp.params[7] = 1.0; // 4x12 British
         amp.params[8] = 0.8;
-        p.tracks[1].inserts = vec![eq, delay, amp];
+        p.tracks[1].inserts = vec![eq, delay, amp, taps];
         p.tracks[1].sends = vec![
             SendSlot {
                 bus: Some(2),
@@ -2388,7 +2398,7 @@ pub(crate) mod tests {
         let old = from_doc(&doc, dir.path(), &ctx).0;
         assert_eq!(
             old.tracks[1].inserts.len(),
-            3,
+            4,
             "{:?}",
             doc.tracks[1].inserts
         );
@@ -2396,6 +2406,31 @@ pub(crate) mod tests {
         assert_eq!(old.tracks[1].inserts[2], Insert::new(FxKind::Amp));
         assert_eq!(old.tracks[1].sends.len(), 1);
         assert_eq!(old.tracks[1].sends[0].bus, Some(4));
+
+        // A three-band Channel EQ of an earlier version, with a lane on its Mid gain.
+        let mut doc = to_doc(&p).0;
+        doc.tracks[1].fx = vec![prowave_project::InsertDoc {
+            kind: "Channel EQ".into(),
+            params: vec![3.0, -6.0, 640.0, 2.0, 4.5],
+            ..Default::default()
+        }];
+        doc.tracks[1].auto_fx = vec![prowave_project::AutoFxDoc {
+            slot: 0,
+            param: 1,
+            points: vec![[0.0, 0.5, 0.0]],
+        }];
+        let old = from_doc(&doc, dir.path(), &ctx).0;
+        let eq = old.tracks[1].inserts[0];
+        assert_eq!(
+            (eq.params[6], eq.params[14], eq.params[13]),
+            (3.0, -6.0, 640.0)
+        );
+        assert_eq!((eq.params[15], eq.params[26]), (2.0, 4.5));
+        // The middle of the old range (0 dB) is the middle of the new one.
+        let lane = old.tracks[1]
+            .auto
+            .lane(AutoTarget::Fx { slot: 0, param: 14 });
+        assert!((lane[0].value - 0.5).abs() < 1e-4, "{lane:?}");
 
         // Damaged: unknown effects, wild numbers, too many of everything.
         let mut doc = to_doc(&p).0;

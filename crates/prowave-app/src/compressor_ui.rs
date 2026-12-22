@@ -1,7 +1,8 @@
 //! The Compressor's own window (Logic: Compressor): a gold title on graphite, the effect's name
 //! with Bypass and Reset, the transfer curve (what comes out for what goes in, with the
 //! threshold marked and the unity line faint) next to a meter of the gain reduction, and the
-//! five knobs (Threshold, Ratio, Attack, Release, Make-up).
+//! five knobs (Threshold, Ratio, Attack, Release, Make-up), then the model (Platinum Digital,
+//! Studio and Vintage VCA and FET, Vintage Opto) with the settings that go with it.
 //!
 //! Everything is laid out on the 1296 x 800 grid of the design and scaled to the window. Every
 //! knob is automatable like the other effect windows' (its lane's value shows while one plays),
@@ -9,17 +10,19 @@
 //! its default with a double-click.
 
 use crate::fx_ui::Edit;
+use crate::fxp_common::Ctl;
 use crate::model::{AutoTarget, Insert, Track};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
 use prowave_engine::{FxKind, ParamInfo};
+use prowave_fx::compressor::{auto_gain_db, idx, knee_db, reduction_for, MODELS};
 
 /// Points per design unit: the window is about 1000 points wide.
 const S: f32 = 0.77;
 const DESIGN_W: f32 = 1296.0;
-const DESIGN_H: f32 = 800.0;
+const DESIGN_H: f32 = 1090.0;
 
 const GOLD: Color32 = Color32::from_rgb(0xf0, 0xb8, 0x4a);
 const GOLD_TITLE: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x84);
@@ -135,8 +138,9 @@ pub(crate) fn window(
                     });
                 }
             }
+            extra_controls(ui, o, id, track, slot, beat, &mut edited, &mut edits);
             ui.painter().text(
-                at(o, 67.0, 741.0),
+                at(o, 67.0, 1030.0),
                 Align2::LEFT_CENTER,
                 "Drag a knob to adjust · double-click to reset",
                 FontId::proportional(15.0),
@@ -150,12 +154,102 @@ pub(crate) fn window(
     }
 }
 
+/// The second row of settings: the model, the knee, mix, side-chain filter and limiter
+/// threshold, and the lists (auto gain, detector, distortion, side chain) and the limiter.
+#[allow(clippy::too_many_arguments)]
+fn extra_controls(
+    ui: &mut Ui,
+    o: Pos2,
+    id: egui::Id,
+    track: &Track,
+    slot: usize,
+    beat: f64,
+    edited: &mut Insert,
+    edits: &mut Vec<Edit>,
+) {
+    let mut ctl = Ctl::new(edited, track, slot, beat, GOLD);
+    let model = ctl.value(idx::MODEL).round().max(0.0) as usize;
+    for (i, name) in MODELS.iter().enumerate() {
+        let x = 60.0 + i as f32 * 196.0;
+        let r = span(o, x, 722.0, x + 186.0, 778.0);
+        let response = ui.interact(r, id.with(("model", i)), Sense::click());
+        let on = i == model.min(MODELS.len() - 1);
+        button(
+            ui.painter(),
+            r,
+            if on {
+                Color32::from_rgb(0x5a, 0x48, 0x20)
+            } else {
+                Color32::from_rgb(0x24, 0x24, 0x24)
+            },
+            if on || response.hovered() {
+                GOLD
+            } else {
+                Color32::from_rgb(0x68, 0x66, 0x62)
+            },
+        );
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            *name,
+            FontId::proportional(13.0),
+            TEXT,
+        );
+        if response.clicked() && !on && ctl.free(idx::MODEL) {
+            ctl.set(idx::MODEL, i as f32, true);
+        }
+    }
+    let knobs = [
+        (idx::KNEE, "Knee", 170.0),
+        (idx::MIX, "Mix", 385.0),
+        (idx::SIDE_FILTER, "Side Chain Filter", 598.0),
+        (idx::LIMITER_THRESHOLD, "Limiter Threshold", 815.0),
+    ];
+    for (param, label, x) in knobs {
+        let info = &FxKind::Compressor.params()[param];
+        let target = AutoTarget::Fx {
+            slot: slot as u8,
+            param: param as u8,
+        };
+        let automated = !track.auto.lane(target).is_empty();
+        if let Some((value, ended)) = knob_widget(
+            ui,
+            id.with(("knob", param)),
+            at(o, x, 892.0),
+            label,
+            info,
+            ctl.value(param),
+            !ctl.free(param),
+            automated,
+        ) {
+            ctl.set(param, value, ended);
+        }
+    }
+    let area = span(o, 930.0, 808.0, 1236.0, 1010.0);
+    let mut side = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    side.visuals_mut().override_text_color = Some(SOFT);
+    side.spacing_mut().item_spacing.y = 4.0;
+    ctl.toggle(&mut side, idx::LIMITER);
+    for (param, label) in [
+        (idx::AUTO_GAIN, crate::i18n::tr("Auto Gain")),
+        (idx::DETECTOR, crate::i18n::tr("Detector")),
+        (idx::DISTORTION, crate::i18n::tr("Distortion")),
+        (idx::SIDE_CHAIN, crate::i18n::tr("Side Chain")),
+    ] {
+        side.horizontal(|ui| {
+            ui.label(label);
+            ctl.choice(ui, param);
+        });
+    }
+    edits.append(&mut ctl.edits);
+}
+
 /// The ground, the title bar and the carbon band under the name row. Only rounded fills touch
 /// the corners.
 fn paint_body(ui: &Ui, rect: Rect, title: &str) {
     let g = ui.painter();
     let o = rect.min;
-    let frame = span(o, 28.0, 28.0, 1266.0, 775.0);
+    let frame = span(o, 28.0, 28.0, 1266.0, 1065.0);
     let round = CornerRadius::same(14);
     g.rect_filled(frame, round, Color32::from_rgb(0x12, 0x12, 0x14));
     let bar = span(o, 28.0, 28.0, 1266.0, 88.0);
@@ -361,7 +455,9 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     let db_x = |x: f32| plot.left() + ((x.clamp(-SPAN_DB, 0.0) + SPAN_DB) / SPAN_DB) * plot.width();
     let db_y =
         |y: f32| plot.bottom() - ((y.clamp(-SPAN_DB, 0.0) + SPAN_DB) / SPAN_DB) * plot.height();
-    let (threshold, ratio, makeup) = (params[0], params[1].max(1.0), params[4]);
+    let (threshold, ratio) = (params[idx::THRESHOLD], params[idx::RATIO].max(1.0));
+    let knee = knee_db(params);
+    let makeup = params[idx::MAKE_UP] + auto_gain_db(params);
     // The threshold line, with its value.
     let tx = db_x(threshold);
     g.line_segment(
@@ -378,11 +474,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     let curve: Vec<Pos2> = (0..=120)
         .map(|i| {
             let x = -SPAN_DB + SPAN_DB * i as f32 / 120.0;
-            let y = if x <= threshold {
-                x
-            } else {
-                threshold + (x - threshold) / ratio
-            };
+            let y = x - reduction_for(x, threshold, ratio, knee);
             pos2(db_x(x), db_y(y + makeup))
         })
         .collect();

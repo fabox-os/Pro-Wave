@@ -231,6 +231,15 @@ pub(crate) fn route_of(p: &Project, i: usize) -> Route {
     route.sanitized()
 }
 
+/// The new bank of the effect in `slot` of `track`.
+fn bank_command(track: u16, slot: usize, insert: &Insert) -> Command {
+    Command::SetFxBank {
+        track,
+        slot: slot as u8,
+        bank: crate::fx_banks::of(insert.kind, insert.bank).into_boxed_slice(),
+    }
+}
+
 /// The effects as a chain the audio thread can run (made here, off that thread).
 pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
     Box::new(Chain::new(
@@ -241,6 +250,9 @@ pub(crate) fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
                     crate::hosted_plugins::fx(i.hosted, i.bypass, sample_rate)
                 } else {
                     let mut fx = Fx::new(i.kind, i.params, i.bypass, sample_rate);
+                    if i.bank.is_some() {
+                        fx.set_bank(&crate::fx_banks::of(i.kind, i.bank));
+                    }
                     // A LADSPA plug-in is started here, off the audio thread. One that cannot
                     // start leaves its slot passing the sound through (with the same delay).
                     if let Some(id) = i.plugin {
@@ -1145,6 +1157,10 @@ impl EngineSync {
                         self.retry = true;
                         return;
                     }
+                    if have.bank != w.bank && !self.engine.send(bank_command(i as u16, slot, w)) {
+                        self.retry = true;
+                        return;
+                    }
                     if w.kind == prowave_engine::FxKind::Reverb && ir_key(have) != ir_key(w) {
                         let job = self.irs.entry((i, slot)).or_insert(IrJob {
                             running: None,
@@ -1238,6 +1254,14 @@ impl EngineSync {
                 bypass: w.bypass,
             };
             if !self.engine.send(cmd) {
+                self.retry = true;
+                return false;
+            }
+            if have.bank != w.bank
+                && !self
+                    .engine
+                    .send(bank_command(prowave_engine::MASTER_TRACK, slot, w))
+            {
                 self.retry = true;
                 return false;
             }

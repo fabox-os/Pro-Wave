@@ -290,6 +290,9 @@ pub struct Insert {
     /// A hosted CLAP, VST3 or Audio Unit plug-in: its number in `crate::hosted_plugins`, or 0 for
     /// anything else. The plug-in keeps its own settings; `params` is unused.
     pub hosted: u32,
+    /// The settings that do not fit in `params` (see [`crate::fx_banks`]); `None` for an
+    /// effect without any, or one that has the settings it started with.
+    pub bank: Option<crate::fx_banks::BankId>,
 }
 
 impl Insert {
@@ -302,6 +305,7 @@ impl Insert {
             ir_file: None,
             plugin: None,
             hosted: 0,
+            bank: None,
         }
     }
 
@@ -314,6 +318,7 @@ impl Insert {
             ir_file: None,
             plugin: Some(plugin),
             hosted: 0,
+            bank: None,
         }
     }
 

@@ -10,6 +10,11 @@
 
 use crate::fx::{Chain, Fx, FxKind, MAX_FX_PARAMS};
 use crate::lookout::Fft;
+use prowave_fx::channel_eq::{index, FREQ, GAIN};
+
+/// The Channel EQ's two shelves.
+const LOW_GAIN: usize = index(1, GAIN);
+const HIGH_GAIN: usize = index(6, GAIN);
 use crate::tidegauge::Tidegauge;
 
 /// The loudness Logic's Mastering Assistant aims at by default, in LUFS.
@@ -168,12 +173,11 @@ fn settings_for(m: &Measure, eq_amount: f32) -> MasterSettings {
     let towards =
         |target: f32, have: f32| ((target - have) * 0.5).clamp(-MAX_EQ_DB, MAX_EQ_DB) * amount;
     let mut eq = FxKind::ChannelEq.defaults();
-    eq[0] = towards(TARGET_LOW, m.low_db);
-    eq[4] = towards(TARGET_HIGH, m.high_db);
+    eq[LOW_GAIN] = towards(TARGET_LOW, m.low_db);
+    eq[HIGH_GAIN] = towards(TARGET_HIGH, m.high_db);
     let mud = (m.low_mid_db - 3.0).max(0.0);
-    eq[1] = -(mud * 0.5).min(3.0) * amount;
-    eq[2] = 320.0;
-    eq[3] = 1.0;
+    eq[index(3, GAIN)] = -(mud * 0.5).min(3.0) * amount;
+    eq[index(3, FREQ)] = 320.0;
     let mut comp = FxKind::Compressor.defaults();
     comp[0] = (m.loud_peak_db - 4.0).clamp(-40.0, 0.0);
     // A dense mix (little crest) is left as it is.
@@ -309,10 +313,10 @@ mod tests {
     fn a_dull_mix_gets_its_highs_lifted_and_a_boomy_one_its_lows_cut() {
         let dull = tones(&[(100.0, 0.3), (1000.0, 0.1), (8000.0, 0.002)], 3.0);
         let done = settings_for(&measure(&dull, RATE), 1.0);
-        assert!(done.eq[4] > 1.0, "high {}", done.eq[4]);
-        assert!(done.eq[0] < -1.0, "low {}", done.eq[0]);
+        assert!(done.eq[HIGH_GAIN] > 1.0, "high {}", done.eq[HIGH_GAIN]);
+        assert!(done.eq[LOW_GAIN] < -1.0, "low {}", done.eq[LOW_GAIN]);
         let none = settings_for(&measure(&dull, RATE), 0.0);
-        assert_eq!((none.eq[0], none.eq[4]), (0.0, 0.0));
+        assert_eq!((none.eq[LOW_GAIN], none.eq[HIGH_GAIN]), (0.0, 0.0));
     }
 
     #[test]

@@ -24,6 +24,8 @@ prowave-instruments = { version = "0.1.0", path = "../prowave-instruments" }
 prowave-stretch = { version = "0.1.0", path = "../prowave-stretch" }
 # Drum Kit Designer: synthesized acoustic kits with several microphones.
 prowave-drumkit = { version = "0.1.0", path = "../prowave-drumkit" }
+# Pro Wave's effects in their own crate, and the DSP primitives it shares with the engine.
+prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 
 # Memory-mapped PCM sources (not in the browser build).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
