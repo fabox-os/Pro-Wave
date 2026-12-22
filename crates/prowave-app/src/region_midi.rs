@@ -97,7 +97,7 @@ pub const TICK_RANGE: (i32, i32) = (-960, 960);
 impl MidiParams {
     /// The values as the project file writes them (none when all are at their defaults).
     pub fn to_doc(self) -> Option<prowave_project::RegionMidiDoc> {
-        (self != Self::default()).then(|| prowave_project::RegionMidiDoc {
+        (self != Self::default()).then_some(prowave_project::RegionMidiDoc {
             q_swing: self.q_swing,
             q_strength: self.q_strength,
             q_range: self.q_range,
@@ -304,6 +304,7 @@ pub(crate) fn swing_row(
 }
 
 /// A pick-one row.
+#[allow(clippy::too_many_arguments)]
 fn choice<T: Copy + PartialEq>(
     ui: &Ui,
     g: &Painter,

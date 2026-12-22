@@ -189,6 +189,7 @@ fn every_one_of_the_48_pads_of_the_starting_kit_is_named_and_empty_pads_are_sile
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
 fn a_look_ahead_insert_on_one_pad_delays_the_others_to_match() {
     use crate::fx::{Fx, FxKind};
     let first = |m: &mut DrumMachine, key: u8| {

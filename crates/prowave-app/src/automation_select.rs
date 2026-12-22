@@ -83,6 +83,7 @@ fn moved(
 /// What a drag, a click or the Delete key did to a lane's points with the Select or the Curve
 /// tool: the new points, when they changed. `read` gives the lane beat and value under a
 /// screen position.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn edit(
     state: &mut State,
     tool: LaneTool,
