@@ -1801,3 +1801,5 @@ The list is kept in {} = Listen lagres i {}
 Use = Bruk
 Instrument = Instrument
 The plug-in stopped working. The track is silent. = Pluginen sluttet å virke. Sporet er stille.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Skift-dra en rombe for to kurvehåndtak

@@ -1801,3 +1801,5 @@ The list is kept in {} = リストの保存先: {}
 Use = 使用
 Instrument = 音源
 The plug-in stopped working. The track is silent. = プラグインが動作を停止しました。このトラックは無音です。
+Trim = トリム
+Shift-drag a diamond for two curve handles = ひし形を Shift ドラッグするとカーブハンドルが 2 つになります

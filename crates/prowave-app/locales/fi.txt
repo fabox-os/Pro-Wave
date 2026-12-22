@@ -1801,3 +1801,5 @@ The list is kept in {} = Luettelo säilytetään kohteessa {}
 Use = Käytössä
 Instrument = Soitin
 The plug-in stopped working. The track is silent. = Liitännäinen lakkasi toimimasta. Raita on hiljaa.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Vaihto-raahaus vinoneliöstä tekee kaksi käyräkahvaa

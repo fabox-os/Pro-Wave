@@ -1801,3 +1801,5 @@ The list is kept in {} = सूची {} में रखी जाती है
 Use = उपयोग
 Instrument = इंस्ट्रूमेंट
 The plug-in stopped working. The track is silent. = प्लग-इन ने काम करना बंद कर दिया। ट्रैक मौन है।
+Trim = ट्रिम
+Shift-drag a diamond for two curve handles = दो वक्र हैंडल के लिए हीरे को Shift के साथ खींचें

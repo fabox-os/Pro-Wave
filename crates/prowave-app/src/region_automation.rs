@@ -309,8 +309,12 @@ pub(crate) fn lanes_of<'a>(p: &'a Project, t: &'a Track) -> impl Iterator<Item =
     let own = t.auto.lanes().filter(|(_, points)| !points.is_empty());
     own.chain(only_in_regions.into_iter().map(|target| (target, &[][..])))
         .map(move |(target, points)| {
+            // A Trim pass plays the lane as it was when it started, plus its offset.
+            let trimmed = crate::trim::offset(t, target).map(|(_, original)| original);
+            let points = trimmed.unwrap_or(points);
+            let follows = trimmed.is_some() || t.auto.follows(target);
             if !in_regions.contains(&target) {
-                return (target, Cow::Borrowed(points), t.auto.follows(target));
+                return (target, Cow::Borrowed(points), follows);
             }
             let off = t.auto.mode == AutoMode::Off;
             let points = if off { &[][..] } else { points };
@@ -318,7 +322,7 @@ pub(crate) fn lanes_of<'a>(p: &'a Project, t: &'a Track) -> impl Iterator<Item =
             (
                 target,
                 Cow::Owned(merged(p, t, target, points, base, |_| true)),
-                off || t.auto.follows(target),
+                off || follows,
             )
         })
 }

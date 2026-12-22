@@ -280,6 +280,7 @@ fn sends_from_doc(t: &prowave_project::TrackDoc) -> Vec<SendSlot> {
 fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automation {
     use crate::model::{AutoMode, AutoTarget, Automation};
     let mut a = Automation {
+        trim: t.auto_trim,
         mode: AutoMode::ALL
             .into_iter()
             .find(|m| m.label() == t.auto_mode)
@@ -445,6 +446,7 @@ fn doc_of(
                 })
                 .collect(),
             auto_mode: t.auto.mode.label().into(),
+            auto_trim: t.auto.trim,
             auto_volume: points_to_doc(&t.auto.volume),
             auto_pan: points_to_doc(&t.auto.pan),
             auto_fx: t
@@ -2352,6 +2354,7 @@ pub(crate) mod tests {
             },
         ];
         p.tracks[1].auto.mode = AutoMode::Touch;
+        p.tracks[1].auto.trim = true;
         p.tracks[1].auto.set_point(AutoTarget::Volume, 4.0, -12.0);
         p.tracks[1].auto.set_point(AutoTarget::Volume, 1.0, -3.0);
         p.tracks[1].auto.set_point(AutoTarget::Pan, 2.0, 0.5);
@@ -2373,6 +2376,7 @@ pub(crate) mod tests {
         assert_eq!(t.inserts, p.tracks[1].inserts);
         assert_eq!(t.sends, p.tracks[1].sends);
         assert_eq!(t.auto.mode, AutoMode::Touch);
+        assert!(t.auto.trim);
         assert_eq!(t.auto.volume.len(), 2);
         assert_eq!(
             (

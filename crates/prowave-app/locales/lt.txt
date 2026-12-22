@@ -1801,3 +1801,5 @@ The list is kept in {} = Sąrašas laikomas {}
 Use = Naudoti
 Instrument = Instrumentas
 The plug-in stopped working. The track is silent. = Papildinys nustojo veikti. Takelis tyli.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Shift ir vilkimas už rombo sukuria dvi kreivės rankenėles

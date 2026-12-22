@@ -19,6 +19,8 @@ enum Drag {
     Point(usize),
     /// The handle in the middle of the stretch that starts at a point (it bends it).
     Curve(usize),
+    /// A Bezier handle of the stretch that starts at a point: 0 by it, 1 by the next.
+    Bezier(usize, u8),
 }
 
 /// The editor window's state.
@@ -86,10 +88,21 @@ pub fn tick(p: &mut Project) {
             AutoMode::Off | AutoMode::Read => None,
         };
         if let Some(target) = target {
+            if trims(t, target) {
+                crate::trim::write(t, target, beat);
+                continue;
+            }
             let value = current(t, target);
             t.auto.write(target, beat, value, false);
         }
     }
+}
+
+/// Whether holding `target`'s control trims its lane rather than replacing it.
+fn trims(t: &Track, target: AutoTarget) -> bool {
+    t.auto.trim
+        && matches!(t.auto.mode, AutoMode::Touch | AutoMode::Latch)
+        && !t.auto.lane(target).is_empty()
 }
 
 /// Whether the user can move the control: not while the strip plays its lane in Read mode.
@@ -143,7 +156,9 @@ fn set_control(t: &mut Track, target: AutoTarget, value: f32) {
 /// Latch keeps writing until playback stops.
 pub fn released(t: &mut Track, target: AutoTarget, beat: f64, playing: bool) {
     if t.auto.mode == AutoMode::Touch && t.auto.held == Some(target) {
-        if playing {
+        if playing && trims(t, target) {
+            crate::trim::write(t, target, beat);
+        } else if playing {
             let value = current(t, target);
             t.auto.write(target, beat, value, true);
         }
@@ -411,7 +426,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             p.tracks[ti].auto.shown = target;
             canvas(ui, p, &mut s.mixer.auto_editor, ti, target);
             let n = p.tracks[ti].auto.lane(target).len();
-            ui.label(trf("{} points", &[&n]));
+            ui.horizontal(|ui| {
+                ui.label(trf("{} points", &[&n]));
+                ui.weak(tr("Shift-drag a diamond for two curve handles"));
+            });
         });
     if !open {
         s.mixer.auto_editor.track = None;
@@ -485,10 +503,10 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         for (i, a) in points.iter().enumerate() {
             line.push(to_pos(a.beat, a.value));
             if let Some(b) = points.get(i + 1) {
-                if a.curve != 0.0 {
-                    for k in 1..16 {
-                        let t = k as f32 / 16.0;
-                        let v = a.value + (b.value - a.value) * curve_shape(t, a.curve);
+                if a.curve != 0.0 || a.handles.is_some() {
+                    for k in 1..32 {
+                        let t = k as f32 / 32.0;
+                        let v = a.value + (b.value - a.value) * a.shape(t);
                         line.push(to_pos(a.beat + (b.beat - a.beat) * t as f64, v));
                     }
                 }
@@ -499,6 +517,15 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         g.add(Shape::line(line, Stroke::new(1.6, colour)));
         for i in 0..points.len().saturating_sub(1) {
             if points[i].value == points[i + 1].value {
+                continue;
+            }
+            if points[i].handles.is_some() {
+                let held = match ed.drag {
+                    Some(Drag::Bezier(k, which)) if k == i => Some(which),
+                    _ => None,
+                };
+                let (a, b) = (&points[i], &points[i + 1]);
+                crate::automation_bezier::draw(&g, a, b, &to_pos, colour, held);
                 continue;
             }
             let c = handle_pos(i);
@@ -571,27 +598,51 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     };
     let near_handle = |pos: egui::Pos2| {
         (0..points.len().saturating_sub(1)).find(|i| {
-            points[*i].value != points[*i + 1].value && handle_pos(*i).distance(pos) <= GRAB
+            points[*i].handles.is_none()
+                && points[*i].value != points[*i + 1].value
+                && handle_pos(*i).distance(pos) <= GRAB
         })
     };
+    let near_bezier = |pos: egui::Pos2| {
+        (0..points.len().saturating_sub(1)).find_map(|i| {
+            let (a, b) = (&points[i], &points[i + 1]);
+            crate::automation_bezier::near(a, b, &to_pos, pos, GRAB).map(|which| (i, which))
+        })
+    };
+    let shift = ui.input(|i| i.modifiers.shift);
     if resp.drag_started() {
-        ed.drag = resp.interact_pointer_pos().and_then(|pos| {
-            if let Some(i) = near_point(pos) {
-                Some(Drag::Point(i))
-            } else if let Some(i) = near_handle(pos) {
-                Some(Drag::Curve(i))
-            } else {
-                // Dragging from empty space adds a point and moves it.
-                let (b, v) = beat_value_at(rect, from, span, target, pos);
-                p.tracks[ti].auto.set_point(target, b, v);
-                p.tracks[ti]
-                    .auto
-                    .lane(target)
-                    .iter()
-                    .position(|pt| (pt.beat - b).abs() < 1e-9)
-                    .map(Drag::Point)
-            }
-        });
+        // What was grabbed is under where the button went down: by the time a drag starts
+        // the pointer has moved off it.
+        let origin = ui.input(|i| i.pointer.press_origin());
+        ed.drag = origin
+            .or_else(|| resp.interact_pointer_pos())
+            .and_then(|pos| {
+                if let Some(i) = near_point(pos) {
+                    Some(Drag::Point(i))
+                } else if let Some((i, which)) = near_bezier(pos) {
+                    Some(Drag::Bezier(i, which))
+                } else if let Some(i) = near_handle(pos) {
+                    // Shift gives the stretch two handles, starting from its bend.
+                    if shift {
+                        let lane = p.tracks[ti].auto.lane_mut(target);
+                        lane[i].handles = Some(crate::automation_bezier::from_bend(&lane[i]));
+                        lane[i].curve = 0.0;
+                        Some(Drag::Bezier(i, 0))
+                    } else {
+                        Some(Drag::Curve(i))
+                    }
+                } else {
+                    // Dragging from empty space adds a point and moves it.
+                    let (b, v) = beat_value_at(rect, from, span, target, pos);
+                    p.tracks[ti].auto.set_point(target, b, v);
+                    p.tracks[ti]
+                        .auto
+                        .lane(target)
+                        .iter()
+                        .position(|pt| (pt.beat - b).abs() < 1e-9)
+                        .map(Drag::Point)
+                }
+            });
     }
     if let (Some(drag), Some(pos), true) = (ed.drag, resp.interact_pointer_pos(), resp.dragged()) {
         let (b, v) = beat_value_at(rect, from, span, target, pos);
@@ -603,6 +654,10 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
                 let hi = lane.get(i + 1).map_or(f64::MAX, |n| n.beat - 1e-4);
                 lane[i].beat = b.clamp(lo, hi.max(lo));
                 lane[i].value = v;
+            }
+            Drag::Bezier(i, which) if i + 1 < lane.len() => {
+                let next = lane[i + 1];
+                crate::automation_bezier::move_to(&mut lane[i], &next, which, b, v);
             }
             Drag::Curve(i) if i + 1 < lane.len() => {
                 let (a, c) = (lane[i], lane[i + 1]);
@@ -618,7 +673,8 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     }
     if resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            if near_point(pos).is_none() && near_handle(pos).is_none() {
+            if near_point(pos).is_none() && near_handle(pos).is_none() && near_bezier(pos).is_none()
+            {
                 let (b, v) = beat_value_at(rect, from, span, target, pos);
                 p.tracks[ti].auto.set_point(target, b, v);
             }
@@ -630,6 +686,10 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
             if let Some(i) = near_point(pos) {
                 if i < lane.len() {
                     lane.remove(i);
+                }
+            } else if let Some((i, _)) = near_bezier(pos) {
+                if i < lane.len() {
+                    lane[i].handles = None;
                 }
             } else if let Some(i) = near_handle(pos) {
                 // A double click on a handle makes the stretch straight again.
@@ -661,6 +721,40 @@ mod tests {
         let mut p = Project::empty();
         p.tracks[0].auto.mode = AutoMode::Touch;
         p
+    }
+
+    #[test]
+    fn a_shift_drag_on_a_diamond_gives_the_stretch_two_handles() {
+        let mut p = project();
+        p.tracks[0].auto.volume = vec![AutoPoint::new(0.0, -20.0), AutoPoint::new(8.0, 0.0)];
+        let mut ed = AutoEditor {
+            track: Some(0),
+            from: 0.0,
+            span: 8.0,
+            drag: None,
+        };
+        let mut h = crate::ui_test::Harness::new(400.0, 300.0);
+        // The canvas starts at the window's top left; find it from what it draws.
+        let rect = std::cell::Cell::new(Rect::NOTHING);
+        let draw = |ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor| {
+            let size = vec2(ui.available_width().max(200.0), CANVAS_H);
+            rect.set(Rect::from_min_size(ui.cursor().min, size));
+            canvas(ui, p, ed, 0, AutoTarget::Volume);
+        };
+        h.settle(|ui| draw(ui, &mut p, &mut ed));
+        let rect = rect.get();
+        let at = point_pos(rect, 0.0, 8.0, AutoTarget::Volume, 4.0, -10.0);
+        h.modifiers = egui::Modifiers::SHIFT;
+        let up = at + vec2(0.0, -30.0);
+        h.drag(
+            &[at, at + vec2(0.0, -15.0), up],
+            egui::PointerButton::Primary,
+            |ui| draw(ui, &mut p, &mut ed),
+        );
+        let first = p.tracks[0].auto.volume[0];
+        let handles = first.handles.expect("two handles");
+        assert_eq!(first.curve, 0.0);
+        assert!(handles.y1 > 0.34, "the dragged handle went up: {handles:?}");
     }
 
     #[test]

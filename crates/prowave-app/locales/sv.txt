@@ -1801,3 +1801,5 @@ The list is kept in {} = Listan sparas i {}
 Use = Använd
 Instrument = Instrument
 The plug-in stopped working. The track is silent. = Insticksprogrammet slutade fungera. Spåret är tyst.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Skift-dra en romb för två kurvhandtag

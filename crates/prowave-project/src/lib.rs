@@ -406,6 +406,9 @@ pub struct TrackDoc {
     /// Automation: "Off", "Read", "Touch", "Latch" or "Write", and the points (beat, value)
     /// of the fader (dB) and pan lanes.
     pub auto_mode: String,
+    /// The Trim switch of Touch and Latch.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_trim: bool,
     /// Points as [beat, value, curve].
     pub auto_volume: Vec<PointDoc>,
     pub auto_pan: Vec<PointDoc>,
@@ -683,6 +686,7 @@ impl Default for TrackDoc {
             fx: Vec::new(),
             sends: Vec::new(),
             auto_mode: "Read".into(),
+            auto_trim: false,
             auto_volume: Vec::new(),
             auto_pan: Vec::new(),
             auto_fx: Vec::new(),

@@ -1801,3 +1801,5 @@ The list is kept in {} = 列表保存在 {}
 Use = 启用
 Instrument = 乐器
 The plug-in stopped working. The track is silent. = 插件已停止工作。此轨道没有声音。
+Trim = 微调
+Shift-drag a diamond for two curve handles = 按住 Shift 拖动菱形可生成两个曲线手柄

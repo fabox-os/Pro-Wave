@@ -21,6 +21,7 @@ mod audio_editor_wave;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
+mod automation_bezier;
 mod automation_lanes;
 mod automation_menu;
 mod bench;
@@ -222,6 +223,7 @@ mod transform;
 mod transform_presets;
 mod transform_ui;
 mod transport;
+mod trim;
 mod ui_scale;
 #[cfg(test)]
 mod ui_test;

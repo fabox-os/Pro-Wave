@@ -1359,21 +1359,28 @@ fn automation_slot(
         );
     }
     let resp = ui.interact(r, uid, Sense::click());
-    let mut picked = None;
-    let mut open_editor = false;
-    // `None` is Show Automation; the modes are the other lines.
+    #[derive(Clone, Copy)]
+    enum Pick {
+        Mode(AutoMode),
+        Trim,
+        Show,
+    }
+    let trim = p.tracks[i].auto.trim;
     let choice = crate::native_popup::menu(&resp, || {
-        let mut items: Vec<Item<Option<AutoMode>>> = AutoMode::ALL
+        let mut items: Vec<Item<Pick>> = AutoMode::ALL
             .into_iter()
-            .map(|m| Item::checked(tr(m.label()), m == mode, Some(m)))
+            .map(|m| Item::checked(tr(m.label()), m == mode, Pick::Mode(m)))
             .collect();
         items.push(Item::Separator);
-        items.push(Item::action(tr("Show Automation"), None));
+        items.push(Item::checked(tr("Trim"), trim, Pick::Trim));
+        items.push(Item::action(tr("Show Automation"), Pick::Show));
         items
     });
+    let (mut picked, mut open_editor) = (None, false);
     match choice {
-        Some(Some(m)) => picked = Some(m),
-        Some(None) => open_editor = true,
+        Some(Pick::Mode(m)) => picked = Some(m),
+        Some(Pick::Trim) => p.tracks[i].auto.trim = !trim,
+        Some(Pick::Show) => open_editor = true,
         None => {}
     }
     if let Some(m) = picked {

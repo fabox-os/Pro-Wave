@@ -445,6 +445,10 @@ pub struct Automation {
     /// The beat and value last written in this pass, so the next write replaces what lies
     /// between. Not saved.
     pub last: Option<(f64, f32)>,
+    /// Trim: in Touch and Latch a held control moves its lane instead of replacing it.
+    pub trim: bool,
+    /// The Trim pass in progress. Not saved.
+    pub trim_pass: Option<crate::trim::TrimPass>,
 }
 
 /// Points closer than this (in beats) are written as one unless the value moves.
@@ -617,6 +621,7 @@ impl Automation {
     /// Ends the pass: the next write starts a new one.
     pub fn end_pass(&mut self) {
         self.last = None;
+        self.trim_pass = None;
     }
 
     /// Removes every point of every lane.

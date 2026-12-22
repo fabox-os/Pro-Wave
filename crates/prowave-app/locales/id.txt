@@ -1801,3 +1801,5 @@ The list is kept in {} = Daftar disimpan di {}
 Use = Pakai
 Instrument = Instrumen
 The plug-in stopped working. The track is silent. = Plug-in berhenti bekerja. Trek ini tidak bersuara.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Shift-seret berlian untuk dua pegangan kurva

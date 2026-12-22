@@ -1801,3 +1801,5 @@ The list is kept in {} = Список зберігається в {}
 Use = Вмик.
 Instrument = Інструмент
 The plug-in stopped working. The track is silent. = Плагін перестав працювати. Доріжка мовчить.
+Trim = Підстроювання
+Shift-drag a diamond for two curve handles = Перетягніть ромб із Shift, щоб отримати два маркери кривої

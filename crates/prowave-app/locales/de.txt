@@ -1801,3 +1801,5 @@ The list is kept in {} = Die Liste liegt in {}
 Use = Aktiv
 Instrument = Instrument
 The plug-in stopped working. The track is silent. = Das Plug-in funktioniert nicht mehr. Die Spur ist stumm.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Umschalt-Ziehen an einer Raute erzeugt zwei Kurvenanfasser

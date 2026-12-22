@@ -1801,3 +1801,5 @@ The list is kept in {} = La lista se guarda en {}
 Use = Usar
 Instrument = Instrumento
 The plug-in stopped working. The track is silent. = El módulo ha dejado de funcionar. La pista no suena.
+Trim = Trim
+Shift-drag a diamond for two curve handles = Mayús-arrastrar un rombo crea dos tiradores de curva

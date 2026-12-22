@@ -1801,3 +1801,5 @@ The list is kept in {} = Nakatago ang listahan sa {}
 Use = Gamitin
 Instrument = Instrumento
 The plug-in stopped working. The track is silent. = Huminto sa paggana ang plug-in. Walang tunog ang track.
+Trim = Trim
+Shift-drag a diamond for two curve handles = I-Shift-drag ang diamante para sa dalawang hawakan ng kurba
