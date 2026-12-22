@@ -24,9 +24,11 @@ pub(crate) use crate::bounce_output::Output;
 use crate::i18n::tr;
 use crate::model::{Control, Note, Project, Region, RegionParams, Track};
 
+mod master;
 mod offline;
 mod realtime;
 mod render;
+pub(crate) use master::capture_master;
 pub use offline::Offline;
 #[cfg(test)]
 use realtime::collect;

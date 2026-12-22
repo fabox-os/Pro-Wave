@@ -1,6 +1,6 @@
 //! What leaves Pro Wave as files: the level stage of a bounce (Normalize), the reduction to
-//! 16 or 24 bits (dither), the PCM containers (WAVE, AIFF, CAF), the ADM Broadcast Wave file of
-//! an object-based mix (ITU-R BS.2076) and the AAF file of an arrangement.
+//! 16 or 24 bits (dither), the PCM containers (WAVE, AIFF, CAF), the Dolby Atmos master ADM
+//! BWF file (ITU-R BS.2076) and the AAF file of an arrangement.
 //!
 //! Nothing here runs on the audio thread. Writers write next to the file's final name first and
 //! rename, so a failed export never leaves half a file under that name.

@@ -1,16 +1,19 @@
-//! File > Export > Project as ADM BWF…: an ADM Broadcast Wave file (ITU-R BS.2076) of the song.
-//! Pro Wave mixes in stereo, so the file holds either a stereo bed (the mix) or one stationary
-//! object for each side of each track; see `prowave_export::adm` for what it is not.
+//! File > Export > Project as ADM BWF…: the Dolby Atmos master of the song, a 7.1.2 bed and
+//! the objects with their positions, as `prowave_export::adm` writes it.
+
+use crate::atmos::ObjectSource;
 use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
-use crate::export_tracks;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::render_queue;
 use crate::UiState;
-use prowave_export::adm::{self, Item, Programme, Samples};
-use prowave_export::{pcm, Dither, Resolution};
+use prowave_engine::spatial::{Role, BED_CHANNELS, MAX_OBJECTS};
+use prowave_engine::{SpatialCapture, CAPTURE_PER_OBJECT};
+use prowave_export::adm::{self, Move, Object, Programme, Report};
+use prowave_export::Dither;
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 const LABELS: &[&str] = &["Project as ADM BWF…"];
@@ -32,28 +35,14 @@ impl State {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Content {
-    /// The mix as a stereo bed.
-    Bed,
-    /// Two objects for each track, left and right.
-    Objects,
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
-    content: Content,
     rate: u32,
-    resolution: Resolution,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self {
-            content: Content::Bed,
-            rate: 48_000,
-            resolution: Resolution::Int24,
-        }
+        Self { rate: 48_000 }
     }
 }
 
@@ -63,7 +52,7 @@ fn end_beat(p: &Project) -> f64 {
     p.bar_to_beats((p.beats_to_bar(end) - 1e-6).ceil() + 1.0)
 }
 
-/// Folder for the object channels while the file is put together; removed with it.
+/// Folder for the samples while the file is put together; removed with it.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -82,127 +71,165 @@ impl Drop for Scratch {
     }
 }
 
-/// Renders and writes; runs on the export's thread.
-fn export(
-    p: &Project,
-    options: Options,
-    tracks: &[usize],
-    path: &Path,
-    progress: &Progress,
-) -> Result<Option<usize>, String> {
-    let end = end_beat(p);
-    let tempo = p.tempo_map();
-    let frames = (tempo.seconds_at(end) * f64::from(options.rate)).round() as u64;
-    // Frames of the renders before the current one, for the progress bar.
-    let mut before = 0;
-    let mut mix = |project: Project| -> Result<Option<Vec<f32>>, String> {
-        let rendered = std::sync::atomic::AtomicU64::new(0);
-        let cancel = &progress.cancel;
-        let mix = std::thread::scope(|scope| {
-            let render = scope
-                .spawn(|| bounce::offline_mix(project, 0.0, end, options.rate, &rendered, cancel));
-            while !render.is_finished() {
-                let done = rendered.load(std::sync::atomic::Ordering::Relaxed);
-                progress
-                    .rendered
-                    .store(before + done, std::sync::atomic::Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            render
-                .join()
-                .unwrap_or_else(|_| Err("the render stopped unexpectedly".into()))
-        });
-        before += frames;
-        mix
-    };
-
-    let mut items = Vec::new();
-    let scratch;
-    match options.content {
-        Content::Bed => {
-            let Some(stereo) = mix(p.clone())? else {
-                return Ok(None);
-            };
-            items.push(Item::Bed {
-                name: p.name.clone(),
-                left: Samples::Memory(pcm::channel(&stereo, 2, 0)),
-                right: Samples::Memory(pcm::channel(&stereo, 2, 1)),
-            });
+/// The copy that is rendered: a muted track takes no object.
+fn master_copy(p: &Project) -> Project {
+    let mut copy = p.clone();
+    for i in 0..copy.tracks.len() {
+        if p.is_muted(i) {
+            copy.tracks[i].params.spatial.role = Role::Stereo;
         }
-        Content::Objects => {
-            scratch = Scratch::new(path).map_err(|e| e.to_string())?;
-            for &track in tracks {
-                let alone = export_tracks::alone(p, track, export_tracks::Options::default());
-                let Some(stereo) = mix(alone)? else {
-                    return Ok(None);
-                };
-                let name = &p.tracks[track].name;
-                for (side, (letter, azimuth)) in [("L", 30.0), ("R", -30.0)].into_iter().enumerate()
+    }
+    copy
+}
+
+fn object_name(p: &Project, source: ObjectSource) -> String {
+    let name = &p.tracks[source.track].name;
+    match (source.paired, source.side) {
+        (false, _) => name.clone(),
+        (true, 0) => format!("{name} L"),
+        (true, _) => format!("{name} R"),
+    }
+}
+
+/// The frames of the capture, sorted into a file of samples and the objects' moves.
+struct Master {
+    samples: BufWriter<std::fs::File>,
+    moves: Vec<Vec<Move>>,
+    frame: u64,
+    /// Positions are read this often: every 10 ms, under the profile's 20.
+    every: u64,
+}
+
+impl Master {
+    fn take(&mut self, block: &[f32]) -> std::io::Result<()> {
+        for frame in block.chunks_exact(SpatialCapture::width(self.moves.len())) {
+            let (bed, objects) = frame.split_at(BED_CHANNELS);
+            for v in bed {
+                self.samples.write_all(&v.to_le_bytes())?;
+            }
+            let at = self.frame;
+            for (o, moves) in objects
+                .chunks_exact(CAPTURE_PER_OBJECT)
+                .zip(&mut self.moves)
+            {
+                self.samples.write_all(&o[0].to_le_bytes())?;
+                let position = [o[1], o[2], o[3]];
+                if at.is_multiple_of(self.every)
+                    && moves.last().is_none_or(|m| m.position != position)
                 {
-                    let file = scratch.0.join(format!("{track}.{letter}.f32"));
-                    let bytes: Vec<u8> = pcm::channel(&stereo, 2, side)
-                        .iter()
-                        .flat_map(|s| s.to_le_bytes())
-                        .collect();
-                    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-                    items.push(Item::Object {
-                        name: format!("{name} {letter}"),
-                        azimuth,
-                        samples: Samples::File(file),
+                    moves.push(Move {
+                        frame: at,
+                        position,
                     });
                 }
             }
+            self.frame += 1;
         }
+        Ok(())
     }
-    let channels = match options.content {
-        Content::Bed => 2,
-        Content::Objects => items.len(),
-    };
-    let programme = Programme {
-        title: p.name.clone(),
-        sample_rate: options.rate,
-        frames,
-        items,
-    };
-    adm::write(path, &programme, options.resolution, Dither::Tpdf).map_err(|e| e.to_string())?;
-    Ok(Some(channels))
 }
 
-/// A bed file and an objects file of `p` in `dir`, for `export_samples_tests`.
-#[cfg(test)]
-pub(crate) fn samples(p: &Project, dir: &Path) -> Result<(), String> {
-    for (name, content) in [
-        ("adm_bed.wav", Content::Bed),
-        ("adm_objects.wav", Content::Objects),
-    ] {
-        let options = Options {
-            content,
-            ..Options::default()
-        };
-        let tracks = export_tracks::tracks(p);
-        export(p, options, &tracks, &dir.join(name), &Progress::default())?;
+/// Renders and writes; runs on the export's thread. Returns the channels of the file and what
+/// the writer found, or `None` when cancelled.
+fn export(
+    p: &Project,
+    options: Options,
+    path: &Path,
+    progress: &Progress,
+) -> Result<Option<(usize, Report)>, String> {
+    if !p.atmos.on {
+        return Err(tr("Dolby Atmos is off: the track plays in stereo.").into());
     }
+    let copy = master_copy(p);
+    let sources = crate::atmos::objects(&copy);
+    debug_assert!(sources.len() <= MAX_OBJECTS);
+    let scratch = Scratch::new(path).map_err(|e| e.to_string())?;
+    let raw = scratch.0.join("samples.f32");
+    let mut master = Master {
+        samples: BufWriter::new(std::fs::File::create(&raw).map_err(|e| e.to_string())?),
+        moves: vec![Vec::new(); sources.len()],
+        frame: 0,
+        every: u64::from(options.rate / 100),
+    };
+    let frames = bounce::capture_master(
+        copy,
+        end_beat(p),
+        options.rate,
+        sources.len(),
+        &mut |block| master.take(block).map_err(|e| e.to_string()),
+        &progress.rendered,
+        &progress.cancel,
+    )?;
+    let Some(frames) = frames else {
+        return Ok(None);
+    };
+    master.samples.flush().map_err(|e| e.to_string())?;
+    let objects = sources
+        .iter()
+        .zip(std::mem::take(&mut master.moves))
+        .map(|(&source, moves)| Object {
+            name: object_name(p, source),
+            size: p.tracks[source.track].params.spatial.size,
+            moves,
+        })
+        .collect();
+    let programme = Programme {
+        sample_rate: options.rate,
+        frames,
+        objects,
+        created: web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    };
+    let mut samples = BufReader::new(std::fs::File::open(&raw).map_err(|e| e.to_string())?);
+    let mut bytes = Vec::new();
+    let report = adm::write(
+        path,
+        &programme,
+        &mut |out| {
+            bytes.resize(out.len() * 4, 0);
+            samples.read_exact(&mut bytes)?;
+            for (v, b) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *v = f32::from_le_bytes(*b);
+            }
+            Ok(())
+        },
+        Dither::Tpdf,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Some((programme.channels(), report)))
+}
+
+/// What the status line says of a written file.
+fn done_message(channels: usize, report: Report, path: &Path) -> String {
+    let mut message = trf(
+        "exported ADM BWF with {} channels to {}",
+        &[&channels, &path.display()],
+    );
+    if report.clipped > 0 {
+        message.push_str(". ");
+        message.push_str(&trf(
+            "{} samples past full scale were cut",
+            &[&report.clipped],
+        ));
+    }
+    message
+}
+
+/// A master of `p`, with Dolby Atmos on, in `dir`, for `export_samples_tests`.
+#[cfg(test)]
+pub(crate) fn samples(p: &Project, dir: &Path, name: &str) -> Result<(), String> {
+    export(p, Options::default(), &dir.join(name), &Progress::default())?;
     Ok(())
 }
 
 fn start(p: &Project, s: &mut UiState, options: Options, path: PathBuf) {
-    let tracks = export_tracks::tracks(p);
-    let renders = match options.content {
-        Content::Bed => 1,
-        Content::Objects => tracks.len() as u64,
-    };
     let seconds = p.tempo_map().seconds_at(end_beat(p));
-    let total = (seconds * f64::from(options.rate)) as u64 * renders;
+    let total = (seconds * f64::from(options.rate)) as u64;
     let project = p.clone();
     let job = ExportJob::spawn(total, move |progress| {
-        export(&project, options, &tracks, &path, progress).map(|done| {
-            done.map(|channels| {
-                trf(
-                    "exported ADM BWF with {} channels to {}",
-                    &[&channels, &path.display()],
-                )
-            })
-        })
+        export(&project, options, &path, progress)
+            .map(|done| done.map(|(channels, report)| done_message(channels, report, &path)))
     });
     match job {
         Ok(job) => s.file_menu.adm.job = Some(job),
@@ -227,50 +254,57 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
+/// The dialog's body. Returns whether Export and whether Cancel were clicked.
+fn dialog(ui: &mut egui::Ui, p: &mut Project, o: &mut Options) -> (bool, bool) {
+    ui.set_width(440.0);
+    ui.heading(tr("Project as ADM BWF"));
+    ui.add_space(6.0);
+    if p.atmos.on {
+        let used = crate::atmos::objects(&master_copy(p)).len();
+        ui.label(trf("7.1.2 bed, {} of {} objects", &[&used, &MAX_OBJECTS]));
+    } else {
+        ui.label(tr(
+            "Dolby Atmos is off. A master is made of the room's bed and objects.",
+        ));
+        p.atmos.on |= ui.button(tr("Turn On Dolby Atmos")).clicked();
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(tr("Sample Rate"));
+        ui.radio_value(&mut o.rate, 48_000, "48000 Hz");
+        ui.radio_value(&mut o.rate, 96_000, "96000 Hz");
+        ui.label(tr("24-bit"));
+    });
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(tr(
+            "The file follows the Dolby Atmos Master ADM Profile. Dolby's own Atmos metadata (in the dbmd chunk) is not publicly documented and is not written, and no Dolby tool has checked the file.",
+        ))
+        .weak(),
+    );
+    ui.label(
+        egui::RichText::new(tr(
+            "The Stereo Out's effects and fader are heard in the monitoring, but are not in the ADM BWF file.",
+        ))
+        .weak(),
+    );
+    ui.add_space(10.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let export = egui::Button::new(tr("Export…"));
+        let go = ui.add_enabled(p.atmos.on, export).clicked();
+        (go, ui.button(tr("Cancel")).clicked())
+    })
+    .inner
+}
+
 fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.adm.dialog else {
         return;
     };
-    let tracks = export_tracks::tracks(p).len();
-    let fits = tracks * 2 <= adm::MAX_CHANNELS;
-    let (mut go, mut cancel) = (false, false);
-    let modal = egui::Modal::new(egui::Id::unique("export-adm")).show(ctx, |ui| {
-        ui.set_width(440.0);
-        ui.heading(tr("Project as ADM BWF"));
-        ui.add_space(6.0);
-        ui.radio_value(&mut o.content, Content::Bed, tr("Stereo bed (the mix)"));
-        ui.add_enabled_ui(fits && tracks > 0, |ui| {
-            ui.radio_value(
-                &mut o.content,
-                Content::Objects,
-                trf("One object per side of each track ({} objects)", &[&(tracks * 2)]),
-            );
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(tr("Sample Rate"));
-            ui.radio_value(&mut o.rate, 48_000, "48000 Hz");
-            ui.radio_value(&mut o.rate, 96_000, "96000 Hz");
-        });
-        ui.horizontal(|ui| {
-            ui.label(tr("Resolution"));
-            ui.radio_value(&mut o.resolution, Resolution::Int16, tr("16-bit"));
-            ui.radio_value(&mut o.resolution, Resolution::Int24, tr("24-bit"));
-        });
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(tr(
-                "Pro Wave mixes in stereo: the file has no surround or height channels and no moving objects, and it is not a Dolby Atmos master file. Objects are rendered without the master channel strip.",
-            ))
-            .weak(),
-        );
-        ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            go = ui.button(tr("Export…")).clicked();
-            cancel = ui.button(tr("Cancel")).clicked();
-        });
-    });
+    let modal =
+        egui::Modal::new(egui::Id::unique("export-adm")).show(ctx, |ui| dialog(ui, p, &mut o));
+    let (go, cancel) = modal.inner;
     s.file_menu.adm.dialog = Some(o);
     if cancel || modal.should_close() {
         s.file_menu.adm.dialog = None;
@@ -295,40 +329,4 @@ pub(crate) const FEATURE: Feature = Feature {
 };
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use crate::export_tracks::tests::two_tracks;
-
-    #[test]
-    fn a_bed_and_objects_are_written_with_their_channels() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut p = two_tracks();
-        let mut s = UiState::new();
-        crate::menus::apply("Project as ADM BWF…", &mut p, &mut s);
-        assert!(s.file_menu.adm.is_open());
-        let mut h = crate::ui_test::Harness::new(900.0, 700.0);
-        h.settle(|ui| show(&ui.ctx().clone(), &mut p, &mut s));
-        s.file_menu.adm.dialog = None;
-
-        for (content, channels) in [(Content::Bed, 2u16), (Content::Objects, 4)] {
-            let path = dir.path().join(format!("{content:?}.wav"));
-            let options = Options {
-                content,
-                ..Options::default()
-            };
-            start(&p, &mut s, options, path.clone());
-            let outcome = s.file_menu.adm.job.take().unwrap().wait();
-            assert!(outcome.unwrap().is_some());
-            let bytes = std::fs::read(&path).unwrap();
-            assert_eq!(&bytes[..4], b"RIFF");
-            assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), channels);
-            // Two bars at 120 bpm: 4 s of 24-bit samples, and the metadata.
-            let audio = 4 * 48_000 * usize::from(channels) * 3;
-            assert!(bytes.len() > audio && bytes.len() < audio + 8_000);
-            assert!(bytes.windows(4).any(|w| w == b"axml"));
-        }
-        // The scratch files are gone.
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-    }
-}
+mod tests;

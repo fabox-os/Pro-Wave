@@ -3656,6 +3656,7 @@ dependencies = [
 name = "prowave-export"
 version = "0.1.0"
 dependencies = [
+ "roxmltree",
  "tempfile",
 ]
 

@@ -102,11 +102,6 @@ fn write_header(
     out.write_all(&declared.to_le_bytes())
 }
 
-/// [`write_header`] with the limit of the 32-bit form.
-pub(crate) fn header(out: &mut impl Write, layout: &Layout, chunks: &[Chunk]) -> io::Result<()> {
-    write_header(out, layout, chunks, RIFF_LIMIT)
-}
-
 /// Writes `audio` to `path` with the extra `chunks`.
 pub fn write(
     path: &Path,

@@ -8,12 +8,36 @@
 //! `mix.wav` is the reference: the other audio files hold the same mix.
 use crate::bounce_output::{FileKind, Output};
 use crate::model::{AudioRegion, Project, Region, TrackKind};
+use prowave_engine::spatial::Role;
 use prowave_engine::{AutoPoint, AutoTarget};
 use prowave_export::{Dither, Normalize, Resolution};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 const RATE: u32 = 48_000;
+
+/// The demo song in the room: its first track a mono object crossing from left to right, the
+/// second a surround, the others stereo in the bed.
+fn atmos_song(p: &Project) -> Project {
+    let mut p = p.clone();
+    p.atmos.on = true;
+    let spatial = &mut p.tracks[0].params.spatial;
+    spatial.role = Role::Object;
+    spatial.stereo = false;
+    p.tracks[1].params.spatial.role = Role::Surround;
+    p.tracks[1].params.spatial.position = [0.0, -1.0, 0.0];
+    let end = p.bar_to_beats(3.0);
+    *p.tracks[0].auto.lane_mut(AutoTarget::Position { axis: 0 }) =
+        vec![AutoPoint::new(0.0, -1.0), AutoPoint::new(end, 1.0)];
+    p
+}
+
+/// The moving object of [`atmos_song`] alone.
+fn moving_song(p: &Project) -> Project {
+    let mut p = atmos_song(p);
+    p.tracks.iter_mut().skip(1).for_each(|t| t.mute = true);
+    p
+}
 
 fn song() -> Project {
     let mut p = Project::demo();
@@ -158,7 +182,8 @@ fn writes_files_for_outside_readers() {
         };
         output.write(&dir.join(name), mix.clone(), RATE).unwrap();
     }
-    crate::adm_export::samples(&p, &dir).unwrap();
+    crate::adm_export::samples(&atmos_song(&p), &dir, "adm_master.wav").unwrap();
+    crate::adm_export::samples(&moving_song(&p), &dir, "adm_moving.wav").unwrap();
     crate::aaf_export::samples(&audio_song(&p, &dir), &dir).unwrap();
     crate::midi_file::export_path(&p, None, &dir.join("song.mid")).unwrap();
     crate::midi_file::export_path(&p, None, &dir.join("song.midi2")).unwrap();

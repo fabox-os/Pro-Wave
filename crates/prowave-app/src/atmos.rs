@@ -12,7 +12,7 @@ mod window;
 pub(crate) use file::{apply_doc, to_doc};
 pub(crate) use lanes::{axis_label, axis_text, lane_choices, set_axis, write_position};
 pub(crate) use panner::knob;
-pub(crate) use sync::setup;
+pub(crate) use sync::{objects, setup, ObjectSource};
 pub(crate) use window::{State, FEATURE};
 
 use prowave_engine::spatial::Monitor;
