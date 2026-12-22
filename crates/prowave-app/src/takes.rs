@@ -150,6 +150,39 @@ impl TakeFolder {
         })
     }
 
+    /// The take the comp plays at `beat` from the folder's start.
+    pub fn take_at(&self, beat: f32) -> Option<usize> {
+        self.comp
+            .iter()
+            .find(|c| beat >= c.start - EPS && beat < c.end - EPS)
+            .map(|c| c.take)
+    }
+
+    /// Delete Take: removes take `i`. The stretches that played it play the take before it
+    /// (the next one for the first take), and neighbouring stretches of one take join up.
+    pub fn remove_take(&mut self, i: usize) {
+        if i >= self.takes.len() {
+            return;
+        }
+        self.takes.remove(i);
+        let stand_in = i.saturating_sub(1);
+        let mut comp: Vec<CompSegment> = Vec::with_capacity(self.comp.len());
+        for seg in &self.comp {
+            let take = match seg.take.cmp(&i) {
+                std::cmp::Ordering::Less => seg.take,
+                std::cmp::Ordering::Equal => stand_in,
+                std::cmp::Ordering::Greater => seg.take - 1,
+            };
+            match comp.last_mut() {
+                Some(prev) if prev.take == take && (seg.start - prev.end).abs() < EPS => {
+                    prev.end = seg.end;
+                }
+                _ => comp.push(CompSegment { take, ..*seg }),
+            }
+        }
+        self.comp = comp;
+    }
+
     /// Logic's swipe on a take: the stretch `a..b` (beats) now plays `take`. The rest of the
     /// comp keeps what it had, and neighbouring stretches of the same take join up.
     pub fn swipe(&mut self, take: usize, a: f32, b: f32) {

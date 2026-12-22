@@ -42,6 +42,7 @@ pub(crate) const FEATURES: &[&Feature] = &[
     &crate::automation_menu::FEATURE,
     &crate::mix_group::FEATURE,
     &crate::pre_fader::FEATURE,
+    &crate::take_menu::FEATURE,
 ];
 
 /// The module that runs `label`.

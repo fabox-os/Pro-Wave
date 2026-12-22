@@ -116,6 +116,7 @@ mod step_editor;
 mod swell;
 mod sync_menu;
 mod sysex;
+mod take_menu;
 mod takes;
 mod tape_delay_ui;
 mod tempo_track;
@@ -1292,7 +1293,7 @@ impl App {
             });
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
-        let midi = if s.rec.active() || !audio_rec::takes_over(p) {
+        let midi = if s.rec.active() || s.rec.takes_a_new_take() || !audio_rec::takes_over(p) {
             recorder::update(&mut s.rec, p, &input)
         } else {
             recorder::Outcome::Nothing
