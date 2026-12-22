@@ -132,7 +132,7 @@ mod tests {
         let bin = 48_000.0 / SIZE as f64;
         let (a, b) = ((low / bin) as usize, (high / bin) as usize);
         let mut total = 0.0;
-        for block in x.chunks_exact(SIZE).take(32) {
+        for block in x.as_chunks::<SIZE>().0.iter().take(32) {
             for k in a..b {
                 let (mut re, mut im) = (0.0, 0.0);
                 for (i, v) in block.iter().enumerate() {
