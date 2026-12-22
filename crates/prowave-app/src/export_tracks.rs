@@ -114,6 +114,7 @@ fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
                 project: alone(p, i, options),
                 start_beat: 0.0,
                 end_beat,
+                tail: false,
                 output: options.output,
                 path,
             }

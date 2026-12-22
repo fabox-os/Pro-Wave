@@ -59,6 +59,7 @@ fn job(p: &Project, path: PathBuf) -> Job {
         project: p.clone(),
         start_beat: 0.0,
         end_beat: p.bar_to_beats((p.beats_to_bar(end) - 1e-6).ceil() + 1.0),
+        tail: false,
         output: crate::bounce_output::Output::for_path(&path),
         path,
     }

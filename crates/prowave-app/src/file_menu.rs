@@ -15,6 +15,7 @@ pub(crate) struct FileMenu {
     pub bounce: crate::bounce_dialog::State,
     pub export: crate::export_tracks::State,
     pub in_place: crate::bounce_tracks::State,
+    pub in_regions: crate::bounce_regions::State,
     pub share: crate::share_song::State,
     pub signing: crate::signing::State,
     pub page: crate::page_setup::State,
@@ -31,6 +32,7 @@ impl FileMenu {
     pub(crate) fn rendering(&self) -> bool {
         self.export.running()
             || self.in_place.running()
+            || self.in_regions.running()
             || self.share.running()
             || self.adm.running()
             || self.aaf.running()
@@ -51,6 +53,7 @@ impl FileMenu {
             self.bounce.is_open(),
             self.export.is_open(),
             self.in_place.is_open(),
+            self.in_regions.is_open(),
             self.share.is_open(),
             self.signing.is_open(),
             self.page.is_open(),

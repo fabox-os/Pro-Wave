@@ -156,8 +156,7 @@ impl RealTime {
                 "the bounce lost {lost} frames while the app was busy, so no file was written; bounce again"
             ));
         }
-        let placeable = self.target.still_there(project);
-        if matches!(self.target, Target::Track { .. }) && !placeable {
+        if !self.target.still_there(project) {
             return Err(
                 "the track changed during the bounce, so no file was written; bounce again"
                     .to_string(),
@@ -168,7 +167,6 @@ impl RealTime {
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
         Ok(Some(Finished {
             path: self.output.paths(&self.path).swap_remove(0),
-            placeable,
         }))
     }
 }

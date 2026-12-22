@@ -5,8 +5,10 @@ use crate::export_tracks;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Project, Region, Track, TrackKind};
+use crate::output_ui::normalize_name;
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
+use prowave_export::Normalize;
 use std::path::{Path, PathBuf};
 
 const LABELS: &[&str] = &["Tracks in Place…"];
@@ -43,8 +45,9 @@ pub(crate) struct Options {
     pub source: Source,
     pub bypass_effects: bool,
     pub automation: bool,
-    /// Render on to the end of the next bar, for what rings on after the last region.
+    /// Render on until what rings after the last region has died away.
     pub tail: bool,
+    pub normalize: Normalize,
 }
 
 struct Plan {
@@ -58,7 +61,6 @@ struct Planned {
     /// What the track held, to see at the end that it still does.
     regions: Vec<crate::bounce::RegionContent>,
     start_beat: f64,
-    end_beat: f64,
 }
 
 /// The selected tracks that can be rendered.
@@ -92,10 +94,11 @@ fn options_for(p: &Project, tracks: &[usize]) -> Options {
         bypass_effects: false,
         automation: true,
         tail: true,
+        normalize: Normalize::Off,
     }
 }
 
-fn span(p: &Project, t: &Track, tail: bool) -> (f64, f64) {
+fn span(p: &Project, t: &Track) -> (f64, f64) {
     let start = t
         .regions
         .iter()
@@ -106,11 +109,6 @@ fn span(p: &Project, t: &Track, tail: bool) -> (f64, f64) {
         .iter()
         .map(|r| p.region_end_beats(r))
         .fold(0.0, f64::max);
-    let end = if tail {
-        p.bar_to_beats((p.beats_to_bar(end) - 1e-6).ceil() + 1.0)
-    } else {
-        end
-    };
     (start, end)
 }
 
@@ -150,15 +148,18 @@ fn start(p: &Project, s: &mut UiState, options: Options, folder: &Path) {
     let (mut jobs, mut tracks) = (Vec::new(), Vec::new());
     for i in selected(p, s) {
         let t = &p.tracks[i];
-        let (start_beat, end_beat) = span(p, t, options.tail);
+        let (start_beat, end_beat) = span(p, t);
         let stem = format!("{}_bip", render_queue::file_stem(&t.name));
         let path = render_queue::free_file(folder, &stem, "wav", &taken);
         taken.push(path.clone());
+        let mut output = crate::bounce_output::Output::for_path(&path);
+        output.normalize = options.normalize;
         jobs.push(Job {
             project: printed(p, i, &options),
             start_beat,
             end_beat,
-            output: crate::bounce_output::Output::for_path(&path),
+            tail: options.tail,
+            output,
             path,
         });
         tracks.push(Planned {
@@ -170,7 +171,6 @@ fn start(p: &Project, s: &mut UiState, options: Options, folder: &Path) {
                 .map(crate::bounce::RegionContent::of)
                 .collect(),
             start_beat,
-            end_beat,
         });
     }
     if jobs.is_empty() {
@@ -192,7 +192,7 @@ fn unchanged(p: &Project, planned: &Planned) -> bool {
 }
 
 /// The audio track that stands in for `source`, playing `region`.
-fn new_track(source: &Track, name: String, region: Region, options: &Options) -> Track {
+pub(crate) fn new_track(source: &Track, name: String, region: Region, options: &Options) -> Track {
     let mut t = Track::new(name, TrackKind::Audio);
     t.color = source.color;
     t.output = source.output;
@@ -213,6 +213,18 @@ fn new_track(source: &Track, name: String, region: Region, options: &Options) ->
     t
 }
 
+/// Puts `track` under track `i`, in the same VCA.
+pub(crate) fn insert_below(p: &mut Project, i: usize, track: Track) {
+    let vca = track.vca;
+    p.tracks.insert(i + 1, track);
+    p.vca_inserted(i + 1);
+    // The shift above moved the new track's own entry too.
+    p.tracks[i + 1].vca = match vca {
+        Some(_) => p.tracks[i].vca,
+        None => None,
+    };
+}
+
 /// Puts the rendered files on new tracks. All or nothing.
 fn place(
     p: &mut Project,
@@ -228,7 +240,7 @@ fn place(
         let audio = prowave_engine::AudioFile::open(file).map_err(|e| e.to_string())?;
         let audio = crate::import::audio_region(audio, ctx);
         let start_bar = p.beats_to_bar(planned.start_beat);
-        let len_bars = (p.beats_to_bar(planned.end_beat) - start_bar).max(1.0 / 64.0);
+        let len_bars = crate::bounce_regions::bars_of(p, planned.start_beat, &audio.file);
         let name = file
             .file_stem()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -250,11 +262,7 @@ fn place(
             format!("{}_bip", planned.name)
         };
         let track = new_track(&p.tracks[i], name, region, &plan.options);
-        p.tracks.insert(i + 1, track);
-        p.vca_inserted(i + 1);
-        // The new track keeps its VCA (the shift above moved its entry too).
-        let vca = p.tracks[i].vca;
-        p.tracks[i + 1].vca = vca;
+        insert_below(p, i, track);
         for a in &mut added {
             *a += 1;
         }
@@ -338,6 +346,10 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         ui.checkbox(&mut o.bypass_effects, tr("Bypass effect plug-ins"));
         ui.checkbox(&mut o.automation, tr("Include volume/pan automation"));
         ui.checkbox(&mut o.tail, tr("Include audio tail"));
+        ui.horizontal(|ui| {
+            ui.label(tr("Normalize"));
+            normalize_combo(ui, &mut o.normalize);
+        });
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             go = ui
@@ -353,6 +365,17 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         s.file_menu.in_place.dialog = None;
         start(p, s, o, &crate::project_io::bounces_dir());
     }
+}
+
+/// The Normalize pop-up menu of the in-place windows.
+pub(crate) fn normalize_combo(ui: &mut egui::Ui, normalize: &mut Normalize) {
+    egui::ComboBox::from_id_salt("in-place-normalize")
+        .selected_text(normalize_name(*normalize))
+        .show_ui(ui, |ui| {
+            for one in [Normalize::Off, Normalize::OverloadProtection, Normalize::On] {
+                ui.selectable_value(normalize, one, normalize_name(one));
+            }
+        });
 }
 
 pub(crate) const FEATURE: Feature = Feature {
@@ -434,7 +457,11 @@ mod tests {
         assert!(p.tracks[0].mute && p.selected_track == 1);
         let region = &new.regions[0];
         assert_eq!(region.start_bar, 2.0, "where the original region was");
-        assert_eq!(region.len_bars, 2.0, "with a bar of tail");
+        assert!(
+            region.len_bars > 0.25 && region.len_bars < 2.0,
+            "the region and its release: {}",
+            region.len_bars
+        );
         let audio = region.audio.as_ref().unwrap();
         assert!(audio.file.path.starts_with(dir.path()));
         let peak = audio
@@ -456,13 +483,21 @@ mod tests {
         options.source = Source::Delete;
         options.automation = false;
         options.tail = false;
+        options.normalize = Normalize::On;
         bounce(&mut p, &mut s, options, dir.path());
 
         assert_eq!(p.tracks.len(), 2, "{:?}", s.status);
         assert!(p.tracks.iter().all(|t| t.kind == TrackKind::Audio));
         assert_eq!(p.tracks[0].name, "Keys_bip");
         assert_eq!((p.tracks[0].volume_db, p.tracks[0].pan), (-6.0, 0.5));
-        assert_eq!(p.tracks[0].regions[0].len_bars, 1.0);
+        assert_eq!(
+            p.tracks[0].regions[0].len_bars, 1.0,
+            "cut at the region's end"
+        );
+        let audio = p.tracks[0].regions[0].audio.as_ref().unwrap();
+        let samples = audio.file.read_stereo().unwrap();
+        let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 1.0).abs() < 1e-3, "normalized: {peak}");
         assert_eq!(s.tracks.selected_tracks(&p), [0, 1]);
     }
 
@@ -476,7 +511,6 @@ mod tests {
                 name: "Keys".into(),
                 regions: Vec::new(),
                 start_beat: 0.0,
-                end_beat: 4.0,
             }],
         };
         assert_eq!(selected(&p, &s), [0]);

@@ -1148,17 +1148,13 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
             crate::region_edit::quantize_selected(p, v);
             ui.close();
         }
-        // Bounce in Place renders a MIDI region, as under the Record menu.
-        let bounce = !s.bouncing
-            && v.selected.is_some_and(|(t, r)| {
-                let region = p.tracks.get(t).and_then(|t| t.regions.get(r));
-                region.is_some_and(|r| r.audio.is_none() && !r.notes.is_empty())
-            });
+        // Opens the window File > Bounce > Regions in Place… does.
+        let bounce = !s.bouncing && !crate::bounce_regions::targets(p, v).is_empty();
         if ui
             .add_enabled(bounce, egui::Button::new(tr("Bounce in Place…")))
             .clicked()
         {
-            s.bounce_region_cmd = true;
+            s.file_menu.in_regions.asked = true;
             ui.close();
         }
         let convert = egui::Button::new(tr("Convert to New Sampler Track…"));
