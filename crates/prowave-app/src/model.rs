@@ -137,6 +137,7 @@ impl Region {
             aria: None,
             audio: Some(audio),
             params: RegionParams::default(),
+            auto: Default::default(),
         }
     }
 }

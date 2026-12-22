@@ -725,32 +725,10 @@ click never silently does nothing. The controls that looked active and did nothi
 on 2026-10-30: Count-in, Capture Recording, Quick Help, Toolbar, Note Pad, Loop Browser, All
 Files, R on instrument tracks, I on audio tracks, and the mixer's Setting and Output slots.
 
-- File: Close, Save as Template, Alternatives, Page Setup,
-  Print, Export of audio (Selection as MIDI File, Score as MusicXML and Track as Audio File
-  work), Share, Open in Sound Library Manager, Project Alternatives (done since 0.2.2: Import
-  Audio File, Other Projects for GarageBand audio, Bounce, Show in File Manager, Rename Project;
-  since 0.3.0: Import of MusicXML, Guitar Pro, Hydrogen Song, REX Loop and Logic Pro `.logicx`
-  projects, File > Open of a `.logicx`, Bounce to FLAC; after 0.3.3: Close, Save as Template,
-  Alternatives and Project Alternatives, Clean Up, Consolidate, Rename Project, Page Setup, Print,
-  All Tracks as Audio Files, Bounce Tracks in Place, Share, Open in Sound Library Manager)
-- Track: Show Chord / Arrangement Track (both need new data: chord events and sections)
-  (done since 0.3.0: Create Track Stack and Release Track Stack, which need two or more selected
-  tracks)
-- Navigate: Go to Position
-- Record: all done (since 0.2.2: Record / Record Repeat, Record Toggle, Record Enable, Bounce In
-  Place, Record Project Settings; next release: New Take, Delete Take)
-- Mix: all of the automation, group, metering and mastering entries are done (next release:
-  Create / Convert Automation, Group, Pre-Fader Metering, Create Mastering Track, Mastering, Stem
-  Splitter with classic signal processing; since 0.2.2: Show and Delete Automation, Edit Groups,
-  Space Designer and the master-bus effects for mastering)
-- View: Advanced Tools, Smart Controls, Score Editor, Step Sequencer,
-  Session Player, Flex Editor, Performers, Movie, Customize Toolbar, Track Header, Ruler, Global
-  Tracks, Colors, Markers, Grid, Smart Tempo, Enter Full Screen
-- Window: Minimize, Zoom, Score Editor, Step Sequencer, Smart Tempo, Video, Bring All to Front
-  (done since 0.3.0: Plugin Manager, Show Musical Typing)
-- Help: Key Commands, About Pro Wave
-- Tracks area: Functions (Convert to New Sampler Track), View (Show Global Tracks,
-  every tool except Pointer, Fade and Pencil (Pencil is done since 0.3.0), waveform zoom buttons
+- Menus: every entry of the menu bar works (since 2026-12-22; `cargo xtask status` counts them
+  and a test in `menus.rs` checks that none is left without an action)
+- Tracks area: Functions (Convert to New Sampler Track), every tool except Pointer, Fade and
+  Pencil (Pencil is done since 0.3.0), waveform zoom buttons
 - Piano Roll: Note Repeat, Note Colors; tabs Step Sequencer, Drummer Editor, Smart Tempo
 - Mixer: Select Audio Channel Strips, Create New Output Channel Strip, Show Signal Flow
 - Inspector: Channel, Freeze Mode, Q-Reference, Flex Mode, MIDI In Port and Channel, and the

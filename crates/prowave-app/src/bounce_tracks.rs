@@ -384,6 +384,7 @@ mod tests {
             folder: None,
             audio: None,
             params: Default::default(),
+            auto: Default::default(),
             generated: None,
             aria: None,
         };

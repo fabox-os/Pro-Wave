@@ -57,8 +57,8 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 128 | 0 | 208 | 61.54% |
-| Roadmap items | 25 | 15 | 77 | 32.47% |
+| Menu entries | 218 | 0 | 218 | 100.00% |
+| Roadmap items | 27 | 16 | 77 | 35.06% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.

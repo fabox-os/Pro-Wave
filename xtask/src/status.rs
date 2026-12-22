@@ -83,12 +83,18 @@ fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
     let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
     let works = |label: &str| quoted(enabled).contains(&label) || quoted(handled).contains(&label);
     let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
+    // A submenu's entries are written in place or named by a constant list.
     let children = |title: &str| -> Option<Vec<&str>> {
-        submenus
+        let entry = submenus
             .split("\n    (")
-            .map(quoted)
-            .find(|q| q.first() == Some(&title) && q.len() > 1)
-            .map(|q| q[1..].to_vec())
+            .find(|e| quoted(e).first() == Some(&title))?;
+        let inline = quoted(entry);
+        if inline.len() > 1 {
+            return Some(inline[1..].to_vec());
+        }
+        let name = entry.split_once(", ")?.1.split(')').next()?.trim();
+        let list = quoted(between(menus, &format!("const {name}: &[&str]"), "\n];"));
+        (!list.is_empty()).then_some(list)
     };
     let table = between(menus, "pub(crate) const MENUS", "];");
     let mut groups = Vec::new();
@@ -512,6 +518,25 @@ pub fn pressed()
             [State::Todo],
             "the language list is left out"
         );
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn every_menu_entry_of_the_app_works() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the workspace");
+        let menus = std::fs::read_to_string(root.join("crates/prowave-app/src/menus.rs"))
+            .expect("menus.rs");
+        let handled = handled_sources(root).expect("the sources");
+        for group in menu_groups(&menus, &handled) {
+            assert_eq!(
+                group.count(State::Todo),
+                0,
+                "{} has entries with no action",
+                group.name
+            );
+        }
     }
 
     #[test]

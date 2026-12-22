@@ -207,6 +207,7 @@ mod tests {
             folder: None,
             audio: None,
             params: RegionParams::default(),
+            auto: Default::default(),
             generated: None,
             aria: None,
         };
