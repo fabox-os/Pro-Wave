@@ -23,7 +23,7 @@ use prowave_fx::dsp::Fft;
 /// Points per design unit: the window is 1000 points wide.
 const S: f32 = 0.5;
 const DESIGN_W: f32 = 2000.0;
-const DESIGN_H: f32 = 1300.0;
+const DESIGN_H: f32 = 1210.0;
 
 const BODY: Color32 = Color32::from_rgb(0x06, 0x0f, 0x16);
 const WELL: Color32 = Color32::from_rgb(0x07, 0x14, 0x1c);
@@ -409,7 +409,7 @@ fn header(
 fn footer(ui: &Ui, o: Pos2) {
     let g = ui.painter();
     // A small hand.
-    let h = at(o, 78.0, 1002.0);
+    let h = at(o, 78.0, 1172.0);
     let stroke = Stroke::new(1.3, SOFT);
     g.line_segment([h + vec2(-3.0, -7.0), h + vec2(-3.0, 1.0)], stroke);
     g.line_segment([h + vec2(0.0, -4.0), h + vec2(0.0, 1.0)], stroke);
@@ -419,7 +419,7 @@ fn footer(ui: &Ui, o: Pos2) {
     g.line_segment([h + vec2(-3.0, 6.0), h + vec2(4.0, 6.0)], stroke);
     g.line_segment([h + vec2(4.0, 6.0), h + vec2(6.0, -2.0)], stroke);
     g.text(
-        at(o, 113.0, 1002.0),
+        at(o, 113.0, 1172.0),
         Align2::LEFT_CENTER,
         "Drag a value or a node to adjust · Double-click to reset",
         FontId::proportional(13.0),

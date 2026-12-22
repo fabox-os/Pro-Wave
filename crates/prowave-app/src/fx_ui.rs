@@ -866,6 +866,16 @@ fn knob_rack(
     ui.horizontal_wrapped(|ui| {
         for k in 0..cells {
             let info = &insert.kind.params()[k];
+            // A side chain is a bus, chosen from a list.
+            if info.name == "Side Chain" {
+                let mut ctl = crate::fxp_common::Ctl::new(insert, track, slot, beat, accent);
+                ui.vertical(|ui| {
+                    ui.label(tr("Side Chain"));
+                    ctl.choice(ui, k);
+                });
+                edits.append(&mut ctl.edits);
+                continue;
+            }
             let target = AutoTarget::Fx {
                 slot: slot as u8,
                 param: k as u8,

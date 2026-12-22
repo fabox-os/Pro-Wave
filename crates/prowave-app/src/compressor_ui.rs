@@ -22,7 +22,7 @@ use prowave_fx::compressor::{auto_gain_db, idx, knee_db, reduction_for, MODELS};
 /// Points per design unit: the window is about 1000 points wide.
 const S: f32 = 0.77;
 const DESIGN_W: f32 = 1296.0;
-const DESIGN_H: f32 = 1190.0;
+const DESIGN_H: f32 = 1090.0;
 
 const GOLD: Color32 = Color32::from_rgb(0xf0, 0xb8, 0x4a);
 const GOLD_TITLE: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x84);
@@ -140,7 +140,7 @@ pub(crate) fn window(
             }
             extra_controls(ui, o, id, track, slot, beat, &mut edited, &mut edits);
             ui.painter().text(
-                at(o, 67.0, 1130.0),
+                at(o, 67.0, 1030.0),
                 Align2::LEFT_CENTER,
                 "Drag a knob to adjust · double-click to reset",
                 FontId::proportional(15.0),
@@ -249,7 +249,7 @@ fn extra_controls(
 fn paint_body(ui: &Ui, rect: Rect, title: &str) {
     let g = ui.painter();
     let o = rect.min;
-    let frame = span(o, 28.0, 28.0, 1266.0, 1165.0);
+    let frame = span(o, 28.0, 28.0, 1266.0, 1065.0);
     let round = CornerRadius::same(14);
     g.rect_filled(frame, round, Color32::from_rgb(0x12, 0x12, 0x14));
     let bar = span(o, 28.0, 28.0, 1266.0, 88.0);

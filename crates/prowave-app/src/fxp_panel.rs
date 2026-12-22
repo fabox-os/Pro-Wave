@@ -136,6 +136,7 @@ pub(crate) fn window(ctx: &egui::Context, insert: &Insert, face: &Face, tap: &mu
         .id(egui::Id::unique("fx_window"))
         .open(&mut open)
         .resizable(false)
+        .default_pos(egui::pos2(60.0, 60.0))
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(width + 24.0);
@@ -145,9 +146,11 @@ pub(crate) fn window(ctx: &egui::Context, insert: &Insert, face: &Face, tap: &mu
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width(width);
-                    let room = ctx.content_rect().height() - 150.0;
+                    let room = (ctx.content_rect().height() - 180.0).max(240.0);
                     egui::ScrollArea::vertical()
-                        .max_height(room.max(240.0))
+                        .max_height(room)
+                        // Else the window keeps its first height and cuts the controls off.
+                        .min_scrolled_height(room)
                         .show(ui, |ui| match ctl.insert.kind {
                             FxKind::DelayDesigner => crate::fxp_delay_designer::body(ui, &mut ctl),
                             FxKind::Pedalboard => crate::fxp_pedalboard::body(ui, &mut ctl),
