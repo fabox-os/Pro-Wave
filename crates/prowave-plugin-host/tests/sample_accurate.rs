@@ -6,8 +6,10 @@ use prowave_plugin_host::{
 };
 use std::path::Path;
 
+mod common;
+
 fn fixture(instrument: bool) -> Option<PluginInfo> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let found = scan_file(Format::Clap, Path::new(path)).expect("the test plug-ins scan");
     found.into_iter().find(|i| i.instrument == instrument)
 }

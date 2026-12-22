@@ -4,9 +4,11 @@
 use prowave_plugin_host::{load, load_sandboxed, scan_file, Format, Instance};
 use std::path::Path;
 
+mod common;
+
 /// The effect loaded here and in its own process.
 fn both() -> Vec<(&'static str, Instance)> {
-    let Some(path) = option_env!("CLAP_FIXTURE") else {
+    let Some(path) = common::fixture_path() else {
         return Vec::new();
     };
     let info = scan_file(Format::Clap, Path::new(path))

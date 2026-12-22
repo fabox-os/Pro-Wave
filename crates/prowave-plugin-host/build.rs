@@ -29,15 +29,7 @@ fn main() {
     } else {
         "so"
     };
-    let compiler = std::env::var("CC").unwrap_or_else(|_| {
-        if mingw {
-            "x86_64-w64-mingw32-gcc".to_string()
-        } else if os == "windows" && env == "msvc" {
-            "cl".to_string()
-        } else {
-            "cc".to_string()
-        }
-    });
+    let msvc = os == "windows" && env == "msvc";
     // The plug-ins, and two broken builds of them that crash or hang as they are loaded.
     for (variable, name, define) in [
         ("CLAP_FIXTURE", "clap_fixture", None),
@@ -53,8 +45,8 @@ fn main() {
         ),
     ] {
         let library = out.join(format!("lib{name}.{extension}"));
-        let mut command = Command::new(&compiler);
-        if os == "windows" && env == "msvc" {
+        let mut command = compiler(msvc, mingw);
+        if msvc {
             command.arg("/nologo").arg("/LD").arg("/O2");
             command.arg(format!("/Fo{}", out.join(format!("{name}.obj")).display()));
             command.arg(format!("/Fe{}", library.display()));
@@ -83,6 +75,23 @@ fn main() {
         }
         println!("cargo:rustc-env={variable}={}", library.display());
     }
+}
+
+/// The C compiler. MSVC's `cl` is not on the path outside a developer prompt (a CI runner has
+/// none): `cc` finds the installed one and gives it its include and library folders.
+fn compiler(msvc: bool, mingw: bool) -> Command {
+    if let Some(named) = std::env::var_os("CC") {
+        return Command::new(named);
+    }
+    if msvc {
+        let found = cc::Build::new().cargo_metadata(false).try_get_compiler();
+        return found.map_or_else(|_| Command::new("cl"), |tool| tool.to_command());
+    }
+    Command::new(if mingw {
+        "x86_64-w64-mingw32-gcc"
+    } else {
+        "cc"
+    })
 }
 
 /// Runs the compiler; false when there is none (the tests that need the fixture skip).

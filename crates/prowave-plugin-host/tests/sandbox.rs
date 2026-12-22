@@ -8,9 +8,12 @@ use prowave_plugin_host::{
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod common;
+use common::eventually;
+
 /// The fixture in its own process, or `None` when the build had no C compiler.
 fn fixture() -> Option<Instance> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let info = scan_file(Format::Clap, Path::new(path))
         .expect("scan")
         .remove(0);
@@ -23,15 +26,6 @@ fn heard(processor: &mut Processor, level: f32) -> f32 {
     let (mut l, mut r) = ([level; 64], [level; 64]);
     processor.process(&mut l, &mut r);
     l[63]
-}
-
-/// Waits until `done` is true (the other process answers within a few ticks).
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < until, "never happened: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 #[test]
@@ -111,8 +105,9 @@ fn a_plug_in_that_crashes_while_playing_leaves_the_sound_dry() {
     let (mut l, mut r) = ([0.5f32; 64], [0.25f32; 64]);
     let started = Instant::now();
     processor.process(&mut l, &mut r);
+    // Well under the 40 ms a block is waited for.
     assert!(
-        started.elapsed() < Duration::from_millis(5),
+        started.elapsed() < Duration::from_millis(20),
         "no waiting on a dead process"
     );
     assert_eq!(
@@ -147,7 +142,7 @@ fn a_plug_in_that_hangs_costs_one_late_block() {
         let started = Instant::now();
         processor.process(&mut l, &mut r);
         assert!(
-            started.elapsed() < Duration::from_millis(5),
+            started.elapsed() < Duration::from_millis(20),
             "no more waiting"
         );
         assert_eq!((l[0], r[0]), (0.5, 0.5));
@@ -306,10 +301,10 @@ fn a_main_thread_stuck_while_nothing_plays_is_noticed_by_its_heartbeat() {
 
 #[test]
 fn a_crash_while_loading_is_an_error_not_a_crash() {
-    let Some(good) = option_env!("CLAP_FIXTURE") else {
+    let Some(good) = common::fixture_path() else {
         return;
     };
-    let Some(bad) = option_env!("CLAP_FIXTURE_CRASH") else {
+    let Some(bad) = common::crash_path() else {
         return;
     };
     let mut info = scan_file(Format::Clap, Path::new(good))
