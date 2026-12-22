@@ -41,6 +41,14 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+/* A shared library on macOS has no `environ` of its own to link to. */
+#include <crt_externs.h>
+#define ENVIRONMENT (*_NSGetEnviron())
+#else
+extern char **environ;
+#define ENVIRONMENT environ
+#endif
 #define EXPORT __attribute__((visibility("default")))
 #define STALL() usleep(100000)
 #endif
@@ -243,10 +251,9 @@ static float starts_a_program(float *error) {
     CloseHandle(made.hThread);
     return 1.0f;
 #else
-    extern char **environ;
     char *const arguments[] = {"sh", "-c", "exit 0", NULL};
     pid_t child;
-    int code = posix_spawn(&child, "/bin/sh", NULL, NULL, arguments, environ);
+    int code = posix_spawn(&child, "/bin/sh", NULL, NULL, arguments, ENVIRONMENT);
     *error = (float)code;
     if (code != 0) return -1.0f;
     int status = 0;
