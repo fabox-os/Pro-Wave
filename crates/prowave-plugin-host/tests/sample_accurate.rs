@@ -2,7 +2,7 @@
 //! of its own. The C fixture follows its events to the frame, as CLAP asks.
 
 use prowave_plugin_host::{
-    load, load_sandboxed, scan_file, Format, Instance, MidiEvent, PluginInfo,
+    load, load_sandboxed, scan_file, Format, Instance, MidiEvent, PluginInfo, Processor,
 };
 use std::path::Path;
 
@@ -29,10 +29,18 @@ fn both(instrument: bool) -> Vec<(&'static str, Instance)> {
     ]
 }
 
+/// A processor that waits for each block: the test looks at frames, and a busy machine may
+/// answer later than the audio thread's deadline, which passes the block dry.
+fn waiting(instance: &Instance) -> Processor {
+    let mut processor = instance.processor();
+    processor.set_offline(true);
+    processor
+}
+
 #[test]
 fn an_effects_parameter_moves_at_its_frame() {
     for (place, instance) in both(false) {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         assert!(processor.sample_accurate(), "{place}: CLAP says when");
         // Out of order on purpose: the plug-in gets them by frame. "Gain" at half is 1.
         processor.set_param_at(96, 0, 1.0);
@@ -63,7 +71,7 @@ fn an_effects_parameter_moves_at_its_frame() {
 #[test]
 fn an_instruments_parameter_moves_at_its_frame_among_its_notes() {
     for (place, instance) in both(true) {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         // A note on A 440 at frame 16, "Level" down to a quarter at frame 64.
         processor.send_midi(MidiEvent::note_on(16, 0, 69, 127));
         processor.set_param_at(64, 0, 0.25);

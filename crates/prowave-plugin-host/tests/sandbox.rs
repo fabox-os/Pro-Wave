@@ -41,6 +41,8 @@ fn a_plug_in_in_its_own_process_answers_like_one_in_ours() {
     assert!(!instance.crashed());
 
     let mut processor = instance.processor();
+    // The exact values below need every block answered, however busy the machine.
+    processor.set_offline(true);
     let (mut left, mut right) = ([0.5f32; 64], [-0.25f32; 64]);
     processor.process(&mut left, &mut right);
     assert_eq!((left[0], right[63]), (0.5, -0.25), "the default gain is 1");

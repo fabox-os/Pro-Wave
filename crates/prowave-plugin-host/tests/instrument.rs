@@ -2,7 +2,7 @@
 //! this process and in a process of its own.
 
 use prowave_plugin_host::{
-    load, load_sandboxed, scan_file, Format, Instance, MidiEvent, PluginInfo,
+    load, load_sandboxed, scan_file, Format, Instance, MidiEvent, PluginInfo, Processor,
 };
 use std::path::Path;
 
@@ -34,6 +34,14 @@ fn both() -> Vec<(&'static str, Instance)> {
     ]
 }
 
+/// A processor that waits for each block: these tests look at frames, and a busy machine may
+/// answer later than the audio thread's deadline, which passes the block dry.
+fn waiting(instance: &Instance) -> Processor {
+    let mut processor = instance.processor();
+    processor.set_offline(true);
+    processor
+}
+
 /// The first frame that is not silent.
 fn onset(block: &[f32]) -> Option<usize> {
     block.iter().position(|s| s.abs() > 1e-6)
@@ -42,7 +50,7 @@ fn onset(block: &[f32]) -> Option<usize> {
 #[test]
 fn a_note_sounds_from_its_frame_and_stops_at_its_end() {
     for (place, instance) in both() {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
         processor.process(&mut l, &mut r);
         assert_eq!(onset(&l), None, "{place}: nothing is held");
@@ -64,7 +72,7 @@ fn a_note_sounds_from_its_frame_and_stops_at_its_end() {
 #[test]
 fn a_held_note_has_its_pitch() {
     for (place, instance) in both() {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         processor.send_midi(MidiEvent::note_on(0, 0, 69, 100));
         // One second of A 440: its sign changes 880 times.
         let mut last = 0.0f32;
@@ -86,7 +94,7 @@ fn a_held_note_has_its_pitch() {
 #[test]
 fn controllers_reach_the_instrument() {
     for (place, instance) in both() {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         processor.send_midi(MidiEvent::control(0, 0, 7, 0));
         processor.send_midi(MidiEvent::note_on(0, 0, 69, 127));
         let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
@@ -102,7 +110,7 @@ fn controllers_reach_the_instrument() {
 fn an_instrument_keeps_its_parameters_and_state() {
     for (place, instance) in both() {
         assert_eq!(instance.params()[0].name, "Level", "{place}");
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         processor.set_param_norm(0, 0.5);
         processor.send_midi(MidiEvent::note_on(0, 0, 69, 127));
         let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
@@ -119,7 +127,7 @@ fn a_note_that_crashes_the_instrument_costs_only_its_sound() {
         return;
     };
     let instance = load_sandboxed(&info, 48_000.0, 128, program()).expect("starts");
-    let mut processor = instance.processor();
+    let mut processor = waiting(&instance);
     // Key 0 makes the fixture abort in its process callback.
     processor.send_midi(MidiEvent::note_on(0, 0, 0, 100));
     let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
@@ -134,7 +142,7 @@ fn a_note_that_crashes_the_instrument_costs_only_its_sound() {
 }
 
 /// How often the left channel changes its sign in a second of blocks, and its peak.
-fn second(processor: &mut prowave_plugin_host::Processor) -> (usize, f32) {
+fn second(processor: &mut Processor) -> (usize, f32) {
     let (mut last, mut changes, mut peak) = (0.0f32, 0, 0.0f32);
     for _ in 0..375 {
         let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
@@ -153,7 +161,7 @@ fn second(processor: &mut prowave_plugin_host::Processor) -> (usize, f32) {
 #[test]
 fn a_member_channels_bend_and_pressure_reach_its_note_alone() {
     for (place, instance) in both() {
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         // MPE channel 2: bent an octave up (12 of 48 semitones) before the note starts.
         processor.send_midi(MidiEvent::new(0, [0xE1, 0, 80]));
         processor.send_midi(MidiEvent::note_on(0, 1, 69, 127));
@@ -176,7 +184,7 @@ fn a_member_channels_bend_and_pressure_reach_its_note_alone() {
 fn a_further_output_pair_is_read_beside_the_main_one() {
     for (place, instance) in both() {
         assert_eq!(instance.extra_outputs(), 1, "{place}");
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         assert_eq!(processor.extra_outputs(), 1, "{place}");
         processor.send_midi(MidiEvent::note_on(40, 0, 69, 127));
         let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
