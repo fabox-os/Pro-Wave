@@ -2,6 +2,7 @@
 //! GarageBand show in their Loop Browsers, read from a loop's `.caf` or `.aif` file.
 mod aiff;
 mod caf;
+mod midi;
 
 use std::fs::File;
 use std::io::BufReader;
@@ -29,6 +30,8 @@ pub struct LoopTags {
     /// Beats per minute (quarter notes), from the beat count and the duration, when both are
     /// known.
     pub tempo: Option<f32>,
+    /// A software-instrument loop (green): the file holds the notes as MIDI too.
+    pub midi: bool,
 }
 
 impl LoopTags {
@@ -94,9 +97,19 @@ pub fn read_file(path: &Path) -> Option<LoopTags> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("caf"));
     let mut r = BufReader::new(File::open(path).ok()?);
-    if caf {
+    let mut tags = if caf {
         caf::read_tags(&mut r)
     } else {
         aiff::read_tags(&mut r)
+    }?;
+    tags.midi = midi::locate(&mut r).is_some();
+    Some(tags)
+}
+
+/// The MIDI file inside the software-instrument loop at `path`, if it has one.
+pub fn read_midi(path: &Path) -> Option<Vec<u8>> {
+    if !may_be_loop(path) {
+        return None;
     }
+    midi::read(&mut BufReader::new(File::open(path).ok()?))
 }

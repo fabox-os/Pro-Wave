@@ -758,7 +758,11 @@ pub(crate) fn region_doc(
         // An Aria region's sound is made from its notes and words, so only those
         // are saved.
         audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
-            let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
+            // A loop that follows the project is saved as the loop itself.
+            let file = a
+                .flex
+                .as_ref()
+                .map_or(crate::loops::link::saved(a).0, |f| &f.original);
             by_source
                 .entry(file.path.clone())
                 .or_insert_with(|| {
@@ -778,8 +782,15 @@ pub(crate) fn region_doc(
             .map(crate::flex_doc::to_doc),
         aria: r.aria.as_ref().map(aria_to_doc),
         automation: r.auto.to_doc(),
-        audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
-        audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
+        audio_start: r
+            .audio
+            .as_ref()
+            .map_or(0, |a| crate::loops::link::saved(a).1),
+        audio_frames: r
+            .audio
+            .as_ref()
+            .and_then(|a| crate::loops::link::saved(a).2),
+        apple_loop: crate::loops::doc::to_doc(r),
         mute: r.params.mute,
         quantize: r.params.quantize,
         transpose: r.params.transpose,
@@ -1048,8 +1059,12 @@ fn region_of(
 
             loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
             midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
+            ..RegionParams::default()
         },
     };
+    if let Some(d) = &r.apple_loop {
+        crate::loops::doc::from_doc(d, region.audio.as_mut(), &mut region.params);
+    }
     // A take folder's notes are what its comp plays.
     if let Some(folder) = folder {
         folder.apply(&mut region.notes, &mut region.controls);

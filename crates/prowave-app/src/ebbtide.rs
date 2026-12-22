@@ -118,6 +118,7 @@ mod tests {
                     file: file.clone(),
                     peaks: Default::default(),
                     flex: None,
+                    follow: None,
                     start_frame: 0,
                     len_frames: None,
                 }),

@@ -418,7 +418,8 @@ pub(crate) fn region_notes_with_source(
     let played = rp.midi.play(&r.notes, rp.quantize, grooves);
     played.into_iter().filter_map(move |n| {
         let start = n.start;
-        let pitch = n.pitch as i32 + rp.transpose as i32 + tp.transpose as i32;
+        let pitch =
+            n.pitch as i32 + rp.transpose as i32 + rp.loop_shift as i32 + tp.transpose as i32;
         let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
         let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
         let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);

@@ -1845,6 +1845,8 @@ impl eframe::App for App {
             self.sync.as_mut().map(|s| &mut s.engine),
         );
         let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
+        let engine = self.sync.as_mut().map(|s| &mut s.engine);
+        loops::preview::drive(&self.project, &mut self.ui, engine);
         if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
             self.history.record(&self.project);
         }

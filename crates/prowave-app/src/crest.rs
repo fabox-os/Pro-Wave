@@ -484,6 +484,7 @@ mod tests {
                 file,
                 peaks: Default::default(),
                 flex: None,
+                follow: None,
                 start_frame: 0,
                 len_frames: None,
             }),

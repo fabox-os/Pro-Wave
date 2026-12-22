@@ -1,5 +1,6 @@
 //! The loops Pro Wave comes with: drums, basses, chords and an arpeggio that it synthesizes
-//! and writes as Apple Loops, so that the Loop Browser has something to show and match.
+//! and writes as Apple Loops, so that the Loop Browser has something to show and match. The
+//! pitched ones carry their notes: they are software-instrument (green) loops.
 use crate::apple_loops::LOOP_UUID;
 use std::path::{Path, PathBuf};
 
@@ -243,7 +244,44 @@ fn chunk(file: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     file.extend_from_slice(body);
 }
 
-/// An Apple Loop: a 16-bit mono CAF file with the metadata chunk.
+/// Ticks of a sixteenth note in the MIDI of a loop (480 to the quarter note).
+const STEP_TICKS: usize = 120;
+
+/// A MIDI variable-length quantity.
+fn quantity(out: &mut Vec<u8>, value: usize) {
+    let bytes = [value >> 21, value >> 14, value >> 7, value];
+    let from = bytes.iter().position(|&b| b & 0x7f != 0).unwrap_or(3);
+    for (i, &b) in bytes.iter().enumerate().skip(from) {
+        out.push((b & 0x7f) as u8 | if i < 3 { 0x80 } else { 0 });
+    }
+}
+
+/// The notes of a loop as a Standard MIDI File of one track.
+fn midi(l: &Loop) -> Vec<u8> {
+    let mut events: Vec<(usize, u8, u8)> = Vec::new();
+    for (_, at, len, note) in (l.notes)() {
+        events.push((at * STEP_TICKS, 0x90, note));
+        events.push(((at + len) * STEP_TICKS, 0x80, note));
+    }
+    // Note-offs before note-ons at the same time.
+    events.sort_unstable();
+    let mut track = Vec::new();
+    let mut last = 0;
+    for (tick, status, note) in events {
+        quantity(&mut track, tick - last);
+        last = tick;
+        track.extend_from_slice(&[status, note, if status == 0x90 { 100 } else { 0 }]);
+    }
+    track.extend_from_slice(&[0, 0xff, 0x2f, 0]);
+    // Header: 6 bytes, format 0, one track, 480 ticks to the quarter note.
+    let mut file = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk".to_vec();
+    file.extend_from_slice(&(track.len() as u32).to_be_bytes());
+    file.extend_from_slice(&track);
+    file
+}
+
+/// An Apple Loop: a 16-bit mono CAF file with the metadata chunk, and the notes of a
+/// pitched loop.
 fn caf(l: &Loop) -> Vec<u8> {
     let mut desc = f64::from(RATE).to_be_bytes().to_vec();
     desc.extend_from_slice(b"lpcm");
@@ -278,6 +316,9 @@ fn caf(l: &Loop) -> Vec<u8> {
     chunk(&mut file, b"desc", &desc);
     chunk(&mut file, b"data", &data);
     chunk(&mut file, b"uuid", &tags);
+    if !l.key.is_empty() {
+        chunk(&mut file, b"midi", &midi(l));
+    }
     file
 }
 
@@ -295,7 +336,7 @@ pub fn write_all(folder: &Path) -> std::io::Result<PathBuf> {
 
 /// The folder of Pro Wave's own loops, written on first use.
 pub fn ensure() -> Option<PathBuf> {
-    let folder = crate::recent_files::config_dir()?.join("factory-loops");
+    let folder = crate::recent_files::config_dir()?.join("factory-loops-2");
     write_all(&folder)
         .map_err(|e| tracing::warn!("cannot write the factory loops: {e}"))
         .ok()
@@ -324,6 +365,13 @@ mod tests {
             let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
             assert!((0.2..1.0).contains(&peak), "{}: peak {peak}", l.name);
             assert_eq!(audio.frames as usize, sound(l).len(), "{}", l.name);
+            assert_eq!(tags.midi, !l.key.is_empty(), "{}", l.name);
+            if let Some(bytes) = crate::apple_loops::read_midi(&path) {
+                let file = prowave_midi::smf::parse(&bytes).unwrap();
+                let notes = super::super::notes::read(&file, &tags).unwrap();
+                assert_eq!(notes.notes.len(), (l.notes)().len(), "{}", l.name);
+                assert_eq!(notes.beats, f64::from(l.bars * 4));
+            }
         }
     }
 }

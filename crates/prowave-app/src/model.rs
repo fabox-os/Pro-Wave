@@ -240,6 +240,11 @@ pub struct RegionParams {
 
     /// MIDI regions: the Region Inspector's playback parameters (see `region_midi.rs`).
     pub midi: crate::region_midi::MidiParams,
+
+    /// A software-instrument loop: the key it was made in, so that its notes follow the
+    /// project's, and the semitones that takes now (kept up to date by `loops`, not saved).
+    pub loop_key: Option<crate::loops::LoopKey>,
+    pub loop_shift: i8,
 }
 
 /// Project Settings > Metronome: the click's level range in dB, and where it starts (the
@@ -749,6 +754,9 @@ pub struct AudioRegion {
     pub peaks: Arc<OnceLock<Vec<(f32, f32)>>>,
     /// Flex Time and Flex Pitch: when set, `file` is the sound made from this edit.
     pub flex: Option<crate::flex_edit::FlexEdit>,
+    /// An Apple Loop region: `file` is the copy made for the project's tempo and key, and
+    /// is made again when they change.
+    pub follow: Option<crate::loops::link::LoopLink>,
     /// Where the region's sound starts in `file`, in the file's own frames: 0 for a region
     /// that plays its file from the start. Split puts the right-hand piece further in.
     pub start_frame: u64,
@@ -782,6 +790,7 @@ impl AudioRegion {
             file,
             peaks,
             flex: None,
+            follow: None,
             start_frame: 0,
             len_frames: None,
         }

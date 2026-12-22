@@ -113,6 +113,19 @@ pub struct ControlDoc {
     pub chan: u8,
 }
 
+/// What a region keeps of the Apple Loop it comes from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AppleLoopDoc {
+    /// Quarter notes in the whole loop (none: its time is not changed).
+    pub beats: Option<f64>,
+    /// The pitch class of the root of the loop's key, 0 (C) to 11 (B); none: never moved.
+    pub key: Option<u8>,
+    pub minor: bool,
+    /// Drums and percussion keep their attacks when stretched.
+    pub percussive: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct RegionDoc {
@@ -164,6 +177,10 @@ pub struct RegionDoc {
     pub drummer: Option<DrummerDoc>,
     /// Flex Time and Flex Pitch edits of an audio region (`audio` is then the recording).
     pub flex: Option<FlexDoc>,
+    /// The region comes from an Apple Loop and follows the project's tempo and key (`audio`
+    /// is then the loop itself).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apple_loop: Option<AppleLoopDoc>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<AriaDoc>,
     /// Automation kept in the region (older files have none).

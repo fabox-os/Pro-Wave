@@ -16,6 +16,7 @@ pub(crate) mod samples;
 pub(crate) mod user;
 
 pub use catalog::CATEGORIES;
+pub(crate) use load::factory_patch;
 
 use crate::i18n::{tr, trf};
 use crate::model::Project;
@@ -78,7 +79,7 @@ impl LibraryView {
         self.patch_dir.clone().or_else(user::default_dir)
     }
 
-    fn sound_dir(&self) -> PathBuf {
+    pub(crate) fn sound_dir(&self) -> PathBuf {
         self.sound_dir.clone().unwrap_or_else(samples::default_dir)
     }
 
