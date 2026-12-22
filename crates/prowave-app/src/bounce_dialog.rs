@@ -10,6 +10,7 @@ use crate::UiState;
 use prowave_export::{Dither, Normalize, Resolution};
 use std::path::PathBuf;
 
+#[cfg(test)]
 const PROJECT: &str = "Project or Section…";
 const TRACK: &str = "Track as Audio File…";
 const LABELS: &[&str] = &["Project or Section…", "Track as Audio File…"];
