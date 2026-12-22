@@ -13,8 +13,10 @@ mod events;
 mod live;
 pub(crate) mod markers;
 mod marquee;
+mod marquee_ops;
 pub(crate) mod memory;
 mod mixer;
+mod mixer_parts;
 pub(crate) mod naming;
 pub(crate) mod navigate;
 pub(crate) mod nudge;
@@ -169,6 +171,7 @@ pub(super) fn all(out: &mut Vec<Command>) {
     track_views::add(out);
     select::add(out);
     mixer::add(out);
+    mixer_parts::add(out);
     automation::add(out);
     views::add(out);
     tools::add(out);

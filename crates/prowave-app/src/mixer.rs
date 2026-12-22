@@ -91,6 +91,8 @@ pub struct MixerView {
     /// View > Show Signal Flow Channel Strips: only the strips the selected one's signal goes
     /// through, and the ones that feed it.
     pub signal_flow: bool,
+    /// View > Channel Strip Components: the rows left out.
+    pub hidden: components::Hidden,
     /// The tracks selected besides the selected one (Edit > Select Audio Channel Strips, or
     /// Shift and Command clicks on the track headers).
     pub also_selected: Vec<usize>,
@@ -168,6 +170,7 @@ impl MixerView {
             filters: [true; 8],
             wide: false,
             signal_flow: false,
+            hidden: Default::default(),
             also_selected: Vec::new(),
             scroll_x: 0.0,
             peak_hold: HashMap::new(),
@@ -710,69 +713,6 @@ fn fader_and_meter(
     out
 }
 
-/// Vertical positions of the strip rows (shared by every strip so rows line up).
-pub struct Rows {
-    setting: f32,
-    gain_red: f32,
-    eq: f32,
-    midi_fx: f32,
-    input: f32,
-    fx: f32,
-    fx_rows: usize,
-    sends: f32,
-    send_rows: usize,
-    output: f32,
-    group: f32,
-    automation: f32,
-    /// The track icon's row (24 points), or None when the strips have no icon (the Inspector).
-    icon: Option<f32>,
-    pan: f32,
-    db: f32,
-    fader_top: f32,
-}
-
-/// The rows of a strip from `top` down. `icon` gives the track icon row between Automation and
-/// Pan (the Mixer has it; Logic's Inspector strip does not).
-pub fn rows(top: f32, fx_rows: usize, send_rows: usize, icon: bool) -> Rows {
-    let fx_rows = fx_rows.max(2);
-    let send_rows = send_rows.clamp(1, MAX_SENDS);
-    let setting = top + 6.0;
-    let gain_red = setting + 20.0;
-    let eq = gain_red + 12.0;
-    let midi_fx = eq + 28.0;
-    let input = midi_fx + 22.0;
-    let fx = input + 22.0;
-    let sends = fx + fx_rows as f32 * 17.0 + 4.0;
-    let output = sends + send_rows as f32 * 17.0 + 3.0;
-    let group = output + 20.0;
-    let automation = group + 20.0;
-    let icon_top = automation + 22.0;
-    let pan = if icon {
-        icon_top + 30.0
-    } else {
-        automation + 22.0
-    };
-    let db = pan + 30.0;
-    Rows {
-        setting,
-        gain_red,
-        eq,
-        midi_fx,
-        input,
-        fx,
-        fx_rows,
-        sends,
-        send_rows,
-        output,
-        group,
-        automation,
-        icon: icon.then_some(icon_top),
-        pan,
-        db,
-        fader_top: db + 18.0,
-    }
-}
-
 /// Audio FX rows needed so every strip in `keys` fits (inserts + one empty slot).
 pub fn fx_rows_for(p: &Project, keys: &[StripKey]) -> usize {
     keys.iter()
@@ -803,7 +743,8 @@ pub fn send_rows_for(p: &Project, keys: &[StripKey]) -> usize {
 /// name label at the bottom. A shorter panel cuts the fader off (issue #36).
 pub fn min_panel_height(p: &Project, v: &MixerView) -> f32 {
     let keys = strip_keys(p, v);
-    let r = rows(0.0, fx_rows_for(p, &keys), send_rows_for(p, &keys), true);
+    let (fx, sends) = (fx_rows_for(p, &keys), send_rows_for(p, &keys));
+    let r = rows_without(0.0, fx, sends, true, v.hidden);
     TOOLBAR_H + r.fader_top + STRIP_FOOTER_H + MIN_FADER_H
 }
 
@@ -2450,6 +2391,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             v.signal_flow = !v.signal_flow;
             ui.close();
         }
+        components::menu(ui, &mut v.hidden);
     });
 
     let menus_end = x;
@@ -2690,11 +2632,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     v.scroll_x = v
         .scroll_x
         .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
-    let r = rows(
+    let r = rows_without(
         body.top(),
         fx_rows_for(p, &keys),
         send_rows_for(p, &keys),
         true,
+        s.mixer.hidden,
     );
 
     // Row labels.
@@ -2746,8 +2689,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
 }
 
+pub(crate) mod components;
 mod pad_stack;
 mod strip_keys;
+pub use components::{rows, rows_without, Rows};
 use strip_keys::strip_keys;
 
 #[cfg(test)]

@@ -117,3 +117,8 @@ pub(super) fn drum_kit(p: &mut Project, s: &mut UiState) {
     s.instruments.kit = Some(t);
     s.instruments.kit_view.piece = prowave_engine::drumkit::Piece::Snare;
 }
+
+/// A Mixer with one row hidden, so that showing them all changes something.
+pub(super) fn hidden_row(_: &mut Project, s: &mut UiState) {
+    s.mixer.hidden.toggle(crate::mixer::components::Part::Pan);
+}

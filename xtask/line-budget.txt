@@ -15,7 +15,7 @@
 1333 crates/prowave-app/src/menus.rs
 740 crates/prowave-app/src/midi_fx.rs
 613 crates/prowave-app/src/midi_out.rs
-2752 crates/prowave-app/src/mixer.rs
+2697 crates/prowave-app/src/mixer.rs
 2694 crates/prowave-app/src/model.rs
 737 crates/prowave-app/src/musical_typing.rs
 1792 crates/prowave-app/src/piano_roll.rs

@@ -1,9 +1,9 @@
 //! The Marquee tool's commands: make, move and resize the marquee, and work on what it holds.
 use super::common::{recording_transients, set_span, span};
+use super::marquee_ops as ops;
 use super::nudge::beats;
 use super::Reg;
 use crate::keys::command::{Command, Scope};
-use crate::marquee_ops as ops;
 use crate::model::Project;
 use crate::UiState;
 

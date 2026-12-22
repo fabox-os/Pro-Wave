@@ -23,7 +23,7 @@ mod feature_situations;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 24] = [
+pub(super) const SITUATIONS: [Situation; 25] = [
     |_, _| {},
     arrangement,
     changed,
@@ -48,6 +48,7 @@ pub(super) const SITUATIONS: [Situation; 24] = [
     feature_situations::quick,
     feature_situations::quick_classic,
     feature_situations::drum_kit,
+    feature_situations::hidden_row,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {

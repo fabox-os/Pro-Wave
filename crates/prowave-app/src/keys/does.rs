@@ -171,7 +171,8 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
                 s.mixer.mode,
                 s.mixer.filters,
                 s.mixer.wide,
-                s.mixer.signal_flow
+                s.mixer.signal_flow,
+                s.mixer.hidden
             ),
             (
                 s.mixer.sends_on_faders,
