@@ -244,7 +244,7 @@ Rules: small diffs, `cargo xtask check` green, one commit per finding.
    kind of install), Logic-accurate colours (regions, playhead, Piano Roll, sliders).
 2. Engine leftovers (Phase 0): ✅ triple buffer, ✅ Windows latency 32 -> 12 ms (IAudioClient3).
    Left: try ASIO on real hardware, `basedrop` or a documented reason to keep the garbage queue
-   (kept for now), PipeWire/JACK.
+   (kept for now). PipeWire/JACK: see Platform: Linux (2026-12-22).
 3. ✅ (2026-10-21) Signature track, Fade tool, crossfades, VCA, External MIDI, MP3/CAF, 1000
    tracks. Tempo curves, SMPTE and MTC, Pattern and Drummer regions, memory-mapped streaming: ✅ (2026-10-21, see below).
    ✅ 0.1.9 (2026-10-21): all of the above plus MIDI Transform, Modulator, Scripter, sustain pedal
@@ -380,7 +380,7 @@ positions (fixed, tested), prefetch size now follows the number of clips.
 The items below marked done are in 0.2.2 (see CHANGELOG.md for the full list, and its known
 limitations at the end of the section). Still open, in the order the work would take them:
 
-- Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS and (from 0.3.4) on Linux/X11 for CLAP and VST3, and its parameters can be automated. Fixed 2026-11-23 (#163): clicking the plug-in search no longer closes the menu, long lists scroll, and VST3 bundles whose library has another name are found. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows.
+- Plug-in hosting: CLAP, VST3 and Audio Unit effects load in the Audio FX slots (`prowave-plugin-host`, done 2026-11-14), with the Plugin Manager and a scan in a separate process. Each plug-in runs in a process of its own on macOS and Linux, shows its own window on macOS and (from 0.3.4) on Linux/X11 for CLAP and VST3, and its parameters can be automated. Fixed 2026-11-23 (#163): clicking the plug-in search no longer closes the menu, long lists scroll, and VST3 bundles whose library has another name are found. Not done: instruments, the process of its own on Windows, the plug-ins' own windows on Windows. (2026-12-22: those three are written, see Phase 7.)
 - Audio output device and I/O buffer size in Project Settings > Audio (needs an engine stream restart).
 - Convert to New Sampler Track (needs a sampler instrument).
 - Split and Join on audio, Pattern and Drummer regions (audio needs a start offset into the file).
@@ -452,8 +452,8 @@ limitations at the end of the section). Still open, in the order the work would 
     plug-ins get the tempo, beat, time signature, bar, cycle and play state with every block
     (`prowave-plugin-host::SongPosition`; the engine works it out from the tempo map). Not done:
     LV2, the recording state, and a try on a real Audio Unit on a Mac. Further macOS work that
-    is worth doing, not started: a resizable and full-screen plug-in window, and hosting AU and VST3 instruments (the host takes effects
-    only).
+    is worth doing, not started: a resizable and full-screen plug-in window. AU and VST3 instruments are hosted since 2026-12-22 (the Audio
+    Unit part never run on a Mac).
   - **Capstone (not released yet; 2026-11-30):** Mix > Capstone…, mastering from a reference
     track: loudness, frequency balance, peak level and stereo width follow the reference
     (`prowave-engine::capstone`, `prowave-app::capstone_ui`), with the Ridgeline limiter, LUFS
@@ -683,9 +683,13 @@ test of all the features above on Windows and macOS.
 - **DoD:** A/B test Channel EQ curve vs Logic (within 0.5dB), Space Designer IR load
 
 ### Phase 7: Plugin Hosting & Sandboxing (Weeks 51-56)
-- [~] CLAP host full (note, params, latency, state), VST3 host via `vst3-sys`, AU host on macOS via `coreaudio-sys` (2026-11-14: audio effects in all three formats with parameters, latency and state, in `prowave-plugin-host`; the three C interfaces are written out by hand, no SDK. the plug-in's own window on macOS; automation of the first 256 parameters. Not done: notes and instruments, plug-in windows on Windows and Linux)
-- [~] Out-of-process sandbox: separate process, SHM ring buffer (1ms latency overhead max), seccomp (Linux), seatbelt (macOS), AppContainer (Win). Heartbeat, crash isolation, auto-restart (2026-11-14: a process for each plug-in on macOS and Linux, the sound in shared memory with no added latency, a plug-in that crashes or hangs passes dry, Reload in its window. Not done: Windows, restricting what the process may do (seccomp, seatbelt), restarting by itself)
-- [~] Plugin scanner with quarantine, timeout 5s per plugin, blacklist (2026-11-14: each file is scanned in a child process with a 30 s limit, and a file that crashes or hangs lists nothing; the result is cached until the file changes. Not done: a blacklist the user can edit)
+- [~] CLAP host full (note, params, latency, state), VST3 host via `vst3-sys`, AU host on macOS via `coreaudio-sys` (2026-11-14: audio effects in all three formats with parameters, latency and state, in `prowave-plugin-host`; the three C interfaces are written out by hand, no SDK. the plug-in's own window on macOS; automation of the first 256 parameters.
+  2026-12-22: instruments play in a track's instrument slot: notes, controllers, pitch bend and pressure at their frame, parameters, state, song position, delay compensation, offline bounce. Tried with a C test instrument (CLAP) and with the CLAP and VST3 builds of the DPF synths Kars and Nekobi. Plug-in windows: Linux/X11 for CLAP (now with `clap.timer-support` and `clap.posix-fd-support`, which many windows need) and VST3, seen with Nekobi under Xvfb; Windows written and tried only under Wine with the test plug-in.
+  Not done or not verified: Audio Unit instruments never run (no Mac); real Windows; automation of an instrument's parameters; side chains, several outputs, surround; plug-in presets; CLAP note expressions.)
+- [~] Out-of-process sandbox: separate process, SHM ring buffer (1ms latency overhead max), seccomp (Linux), seatbelt (macOS), AppContainer (Win). Heartbeat, crash isolation, auto-restart (2026-11-14: a process for each plug-in on macOS and Linux, the sound in shared memory with no added latency, a plug-in that crashes or hangs passes dry, Reload in its window.
+  2026-12-22: the process of its own on Windows too; the processes may not start programs or reach the network (seccomp on Linux, tested; a seatbelt profile on macOS, never run; on Windows a job object that only limits processes, desktop and session, not tried on real Windows, and Wine does not enforce its process limit); a dead or hung process is started again, at most 3 times a minute, with the last state. A test plug-in built by the tests crashes while it plays, loads or scans and hangs, and the app goes on.
+  Not done: AppContainer, so on Windows the network and files are open; a heartbeat while nothing plays (a hang is noticed from unanswered audio blocks).)
+- [x] Plugin scanner with quarantine, timeout 5s per plugin, blacklist (2026-11-14: each file is scanned in a child process, and a file that crashes or hangs lists nothing; the result is cached until the file changes. 2026-12-22: the time limit is 5 s for a file and can be changed in the Plugin Manager; files that did not scan are listed with Try Again and Block; the blocked list is edited there and saved. CLAP, VST3 and LV2 files; LADSPA and Vamp keep their own scan and three-failures rule.)
 - [x] Plug-in Manager UI showing latency, type, manufacturer
 - **DoD:** Load Vital, Serum, Kontakt without crashing main DAW if plugin crashes
 
@@ -729,8 +733,8 @@ test of all the features above on Windows and macOS.
 - [x] Opens Ogg Vorbis, M4A/MP4 (AAC, ALAC) and ADPCM files besides WAV, AIFF, FLAC, MP3 and CAF
 - [x] `cargo xtask check` passes in CI (checked 2026-10-31)
 - [ ] Sound and audio recording confirmed on real hardware
-- [ ] Output latency measured against the roadmap target
-- [ ] Native PipeWire and JACK back-ends
+- [ ] Output latency measured against the roadmap target (2026-12-22: `prowave-latency` measures the round trip through JACK, or PipeWire under `pw-jack`. Only virtual devices have been measured here, which gives the graph's delay, not a sound card's: needs real hardware and a cable.)
+- [~] Native PipeWire and JACK back-ends (2026-12-22: "JACK" and "PipeWire" in the Output Device list, libraries loaded at run time, so neither is needed to start. JACK plays, and takes its inputs for monitoring on the same clock (monitoring not tried with a signal); tried with `jackd -d dummy`. PipeWire plays; tried with a private PipeWire and a null sink. Not done: PipeWire input; recording through either (it still opens ALSA); reconnecting when the server stops; never heard on real hardware.)
 
 ### Platform: macOS
 - [x] Universal `.app` release build in CI (Apple Silicon and Intel), ad-hoc signed
