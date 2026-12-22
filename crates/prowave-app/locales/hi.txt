@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = ध्वनि वाले पैड 
 Add Send = सेंड जोड़ें
 Remove Send = सेंड हटाएँ
 New Bus = नई बस
+Recall Screenset {}x = स्क्रीनसेट {}x वापस लाएँ
+Screenset {}: press a number key = स्क्रीनसेट {}: कोई अंक कुंजी दबाएँ

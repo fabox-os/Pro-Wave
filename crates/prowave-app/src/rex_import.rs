@@ -100,7 +100,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         made += 1;
     }
@@ -123,7 +123,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         made = 1;
     }

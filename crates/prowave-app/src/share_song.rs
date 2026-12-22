@@ -206,8 +206,7 @@ mod tests {
                 len: 1.0,
                 pitch: 60,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }],
             controls: Vec::new(),
             folder: None,
@@ -216,6 +215,7 @@ mod tests {
             auto: Default::default(),
             generated: None,
             aria: None,
+            extra: Default::default(),
         };
         p.tracks[0].regions.push(region.clone());
         region.start_bar = 1.0;

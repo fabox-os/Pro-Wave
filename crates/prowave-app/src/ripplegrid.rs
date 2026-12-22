@@ -87,8 +87,7 @@ fn set_step(notes: &mut Vec<Note>, pad: usize, k: usize, on: bool) -> bool {
                 len: STEP,
                 pitch: FIRST_KEY + pad as u8,
                 vel: VELOCITY,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             });
             notes.sort_by(|a, b| a.start.total_cmp(&b.start));
             true
@@ -353,8 +352,7 @@ mod tests {
             len: 0.25,
             pitch: FIRST_KEY,
             vel: 90,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }];
         assert_eq!(note_at(&notes, 0, 4), Some(0), "0.99 is step 4 (1.0)");
         set_step(&mut notes, 1, 0, true);

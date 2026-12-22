@@ -25,7 +25,7 @@ fn project() -> Project {
         params: Default::default(),
         generated: None,
         aria: None,
-        auto: Default::default(),
+        ..Default::default()
     });
     p.tracks = vec![track];
     p

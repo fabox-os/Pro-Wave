@@ -2547,3 +2547,5 @@ A pad with a sound has a channel strip = Un pad con un suono ha un canale
 Add Send = Aggiungi mandata
 Remove Send = Rimuovi mandata
 New Bus = Nuovo bus
+Recall Screenset {}x = Richiama screenset {}x
+Screenset {}: press a number key = Screenset {}: premi un tasto numerico

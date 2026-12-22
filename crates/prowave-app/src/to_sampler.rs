@@ -78,8 +78,7 @@ pub(crate) fn convert(p: &mut Project, v: &mut TracksView) -> Option<usize> {
             len: p.region_len_beats(region) as f32,
             pitch: key,
             vel: 127,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         });
     }
     mapping.sanitize();

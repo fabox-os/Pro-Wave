@@ -505,7 +505,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -515,8 +515,7 @@ mod tests {
             len: 1.0,
             pitch,
             vel: 100,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 

@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = サウンドのあるパッドにはチ
 Add Send = センドを追加
 Remove Send = センドを削除
 New Bus = 新規バス
+Recall Screenset {}x = スクリーンセット {}x を呼び出す
+Screenset {}: press a number key = スクリーンセット {}: 数字キーを押してください

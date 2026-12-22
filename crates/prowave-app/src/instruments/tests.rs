@@ -88,8 +88,7 @@ fn a_midi_region_plays_the_loaded_sampler_through_the_engine() {
         len: 1.0,
         pitch: 81,
         vel: 100,
-        art: 0,
-        chan: 0,
+        ..Default::default()
     };
     p.tracks[0].regions = vec![crate::model::Region {
         name: "Notes".into(),
@@ -103,6 +102,7 @@ fn a_midi_region_plays_the_loaded_sampler_through_the_engine() {
         auto: Default::default(),
         generated: None,
         aria: None,
+        extra: Default::default(),
     }];
     let (rendered, cancel) = Default::default();
     // One beat at 120 BPM: half a second.

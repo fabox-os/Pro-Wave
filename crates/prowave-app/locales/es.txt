@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Un pad con sonido tiene una tira de can
 Add Send = Añadir envío
 Remove Send = Eliminar envío
 New Bus = Nuevo bus
+Recall Screenset {}x = Recuperar conjunto de pantallas {}x
+Screenset {}: press a number key = Conjunto de pantallas {}: pulsa una tecla numérica

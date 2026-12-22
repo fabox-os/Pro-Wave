@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Pad z dźwiękiem ma swój kanał
 Add Send = Dodaj wysyłkę
 Remove Send = Usuń wysyłkę
 New Bus = Nowa szyna
+Recall Screenset {}x = Przywołaj zestaw okien {}x
+Screenset {}: press a number key = Zestaw okien {}: naciśnij klawisz z cyfrą

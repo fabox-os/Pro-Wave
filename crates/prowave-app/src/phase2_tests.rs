@@ -27,7 +27,7 @@ fn region(name: &str, late: f32, notes: &[(f32, u8, f32)]) -> Region {
         aria: None,
         audio: None,
         params: RegionParams::default(),
-        auto: Default::default(),
+        ..Default::default()
     }
 }
 

@@ -126,8 +126,7 @@ mod tests {
             len,
             pitch: 60,
             vel,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 

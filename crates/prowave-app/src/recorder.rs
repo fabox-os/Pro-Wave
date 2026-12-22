@@ -5,8 +5,8 @@
 //! the new notes play back.
 
 use crate::model::{
-    Control, Note, Project, Region, RegionParams, Take, TakeFolder, Track, TrackKind,
-    CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND,
+    Control, Note, Project, Region, Take, TakeFolder, Track, TrackKind, CHANNEL_PRESSURE,
+    NOTE_CHANNEL, PITCH_BEND,
 };
 use std::collections::HashMap;
 
@@ -298,6 +298,7 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
                     vel,
                     art: 0,
                     chan: member,
+                    score: Default::default(),
                 });
             }
             LiveNote::Off { pitch } => {
@@ -332,12 +333,7 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
         len_bars: bars as f32,
         notes,
         controls,
-        folder: None,
-        generated: None,
-        aria: None,
-        auto: Default::default(),
-        audio: None,
-        params: RegionParams::default(),
+        ..Default::default()
     });
     let r = track.regions.len() - 1;
     p.selected_track = t;
@@ -392,12 +388,7 @@ fn start(rec: &mut Recorder, p: &mut Project, pedal: u8) -> Outcome {
             val: u16::from(pedal),
             chan: 0,
         }],
-        folder: None,
-        generated: None,
-        aria: None,
-        auto: Default::default(),
-        audio: None,
-        params: RegionParams::default(),
+        ..Default::default()
     });
     let r = p.tracks[t].regions.len() - 1;
     *rec = Recorder {
@@ -489,6 +480,7 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
                     vel,
                     art: 0,
                     chan: member,
+                    score: Default::default(),
                 });
                 rec.open.insert((member, pitch), region.notes.len() - 1);
             }
@@ -1016,12 +1008,7 @@ mod tests {
             len_bars: 1.0,
             notes: Vec::new(),
             controls: Vec::new(),
-            folder: None,
-            generated: None,
-            aria: None,
-            auto: Default::default(),
-            audio: None,
-            params: RegionParams::default(),
+            ..Default::default()
         });
         let mut rec = Recorder::default();
         p.recording = true;

@@ -23,7 +23,9 @@ pub(crate) struct Memory {
     pub random: u32,
     /// Save as Zoom 1 to 3: the bar width and row height.
     pub zooms: [Option<(f32, f32)>; 3],
-    pub screensets: super::screensets::Screensets,
+    /// The first digit of a two-digit screenset number, waiting for the second.
+    pub screenset_tens: Option<u8>,
+    pub copied_screenset: Option<crate::model::Layout>,
     /// The window asking for a name or a number.
     pub naming: Option<super::naming::Naming>,
 }

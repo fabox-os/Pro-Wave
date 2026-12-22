@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Пад зі звуком має кан�
 Add Send = Додати посил
 Remove Send = Вилучити посил
 New Bus = Нова шина
+Recall Screenset {}x = Викликати набір екрана {}x
+Screenset {}: press a number key = Набір екрана {}: натисніть цифрову клавішу

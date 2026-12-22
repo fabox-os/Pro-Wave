@@ -9,6 +9,7 @@
 //! the staves. Chords, voices and beams are in `score_engrave`. Click on a staff to add a note
 //! (a quarter note at the nearest eighth, spelled in the key), click a note to select it and
 //! change its length (`score_edit`), right-click it to delete it.
+pub mod page;
 use crate::i18n::tr;
 use crate::model::{Note, Project};
 use crate::score_engrave::{beat_groups, bottom_step, engrave, shapes, Engraving, Prim};
@@ -823,8 +824,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize,
                 len: 1.0,
                 pitch,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             });
             let added = p.tracks[ti].regions[ri].notes.len() - 1;
             s.score.selected = Some(((ti, ri), added));
@@ -1064,8 +1064,7 @@ mod tests {
             len,
             pitch,
             vel: 90,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 
@@ -1409,8 +1408,7 @@ mod tests {
                 len: [0.01, 0.3, 1.0, 1.4, 2.4, 3.0, 9.0, 0.75][i],
                 pitch,
                 vel: 100,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             });
         }
         let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 420.0));

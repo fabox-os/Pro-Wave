@@ -589,8 +589,7 @@ mod tests {
             len,
             pitch: 60,
             vel: 90,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 

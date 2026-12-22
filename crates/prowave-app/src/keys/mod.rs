@@ -5,8 +5,8 @@
 pub(crate) mod actions;
 mod cmds;
 #[cfg(test)]
-pub(crate) use cmds::{memory, screensets};
-pub(crate) use cmds::{naming, step_input};
+pub(crate) use cmds::memory;
+pub(crate) use cmds::{naming, screensets, step_input};
 #[cfg(test)]
 mod behaves;
 pub(crate) mod command;

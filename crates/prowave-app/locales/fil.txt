@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = May channel strip ang pad na may tunog
 Add Send = Magdagdag ng send
 Remove Send = Alisin ang send
 New Bus = Bagong bus
+Recall Screenset {}x = Tawagin ang screenset {}x
+Screenset {}: press a number key = Screenset {}: pindutin ang isang numero

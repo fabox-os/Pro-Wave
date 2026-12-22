@@ -278,8 +278,7 @@ fn note(p: &mut Project, s: &mut UiState, semitone: i32) {
         len: step as f32,
         pitch,
         vel: st.velocity,
-        art: 0,
-        chan: 0,
+        ..Default::default()
     });
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
     p.song_rev += 1;

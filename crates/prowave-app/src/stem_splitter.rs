@@ -255,7 +255,7 @@ fn place(
                 aria: None,
                 audio: Some(crate::import::audio_region(file, ctx)),
                 params,
-                auto: Default::default(),
+                ..Default::default()
             },
         ));
     }

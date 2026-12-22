@@ -79,6 +79,7 @@ mod drummers;
 mod ebbtide;
 mod eddy;
 mod editor_pane;
+pub use editor_pane::Bottom;
 mod engine_sync;
 mod event_edit;
 mod event_list;
@@ -202,6 +203,7 @@ mod print_arrange;
 mod print_project;
 mod print_score;
 mod project_assets;
+mod project_audio;
 mod project_io;
 mod project_settings;
 mod prompts;
@@ -322,14 +324,6 @@ mod web_remote;
 mod window_commands;
 
 use model::Project;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Bottom {
-    Mixer,
-    PianoRoll,
-    /// An editor of the View menu (see `editor_pane`).
-    Pane(editor_pane::Pane),
-}
 
 pub struct UiState {
     /// The Web Remote and its window.

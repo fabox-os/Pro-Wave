@@ -375,8 +375,7 @@ fn commit(
                 len: n.len.max(MIN_LEN) as f32,
                 pitch: n.pitch.min(127),
                 vel: n.vel.clamp(1, 127),
-                art: 0,
-                chan: 0,
+                ..Default::default()
             })
             .collect();
         let ti = p.add_track(track.kind);
@@ -392,7 +391,7 @@ fn commit(
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         made += 1;
     }

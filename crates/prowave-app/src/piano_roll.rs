@@ -1093,8 +1093,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                         len: step.max(0.0625),
                         pitch: pitch as u8,
                         vel: v.new_velocity,
-                        art: 0,
-                        chan: 0,
+                        ..Default::default()
                     });
                     let index = notes.len() - 1;
                     v.selected = vec![index];
@@ -1226,8 +1225,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                             len: step.max(0.0625),
                             pitch: pitch as u8,
                             vel: v.new_velocity,
-                            art: 0,
-                            chan: 0,
+                            ..Default::default()
                         });
                         v.selected = vec![notes.len() - 1];
                         audition(

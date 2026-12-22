@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Pädillä, jossa on ääni, on kanavaka
 Add Send = Lisää lähetys
 Remove Send = Poista lähetys
 New Bus = Uusi väylä
+Recall Screenset {}x = Palauta ruutuasetelma {}x
+Screenset {}: press a number key = Ruutuasetelma {}: paina numeronäppäintä

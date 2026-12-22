@@ -7,12 +7,21 @@ use crate::i18n::tr;
 use crate::keys::command::Scope;
 use crate::model::{Project, Region};
 use crate::widgets::{TEXT, TEXT_DIM};
-use crate::{Bottom, UiState};
+use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense, Ui, UiBuilder};
 
 const PANEL_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
 const HEADER_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3a);
 const HEADER_H: f32 = 22.0;
+
+/// What the bottom panel shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bottom {
+    Mixer,
+    PianoRoll,
+    /// An editor of the View menu (see `editor_pane`).
+    Pane(Pane),
+}
 
 /// What the bottom panel can show besides the Mixer and the Piano Roll.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

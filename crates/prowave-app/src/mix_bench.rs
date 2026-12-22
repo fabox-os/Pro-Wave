@@ -93,7 +93,7 @@ fn song(folder: &Path, tracks: u32, seconds: u32, fx: bool) -> Result<Project, S
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         });
         if fx {
             track.inserts = vec![eq(), Insert::new(FxKind::Compressor)];

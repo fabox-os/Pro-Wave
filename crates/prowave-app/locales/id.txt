@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Pad yang berbunyi memiliki channel stri
 Add Send = Tambah Send
 Remove Send = Hapus Send
 New Bus = Bus Baru
+Recall Screenset {}x = Panggil screenset {}x
+Screenset {}: press a number key = Screenset {}: tekan tombol angka

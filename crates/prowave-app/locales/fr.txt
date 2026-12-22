@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Un pad qui a un son a sa tranche de con
 Add Send = Ajouter un envoi
 Remove Send = Supprimer l’envoi
 New Bus = Nouveau bus
+Recall Screenset {}x = Rappeler la disposition d’écran {}x
+Screenset {}: press a number key = Disposition d’écran {} : appuyez sur un chiffre

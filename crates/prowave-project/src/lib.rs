@@ -18,6 +18,10 @@ mod memory;
 pub use global_tracks::*;
 pub use instruments::*;
 pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
+mod extras;
+pub use extras::*;
+mod pattern;
+pub use pattern::*;
 mod live;
 pub use live::{LiveCellDoc, LiveDoc};
 mod patch;
@@ -74,6 +78,9 @@ pub struct NoteDoc {
     /// MPE member channel, 0 for the track's own.
     #[serde(skip_serializing_if = "is_zero")]
     pub chan: u8,
+    /// How the Score Editor writes it, where that was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<NoteScoreDoc>,
 }
 
 fn is_zero(v: &u8) -> bool {
@@ -188,6 +195,8 @@ pub struct RegionDoc {
     /// Automation kept in the region (older files have none).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<RegionLaneDoc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<RegionExtraDoc>,
 }
 
 /// Q-Swing (percent), Q-Strength (percent), Q-Range and Q-Flam (ticks of 1/960 quarter),
@@ -369,87 +378,6 @@ pub struct FlexPitchDoc {
     pub semitones: f32,
 }
 
-/// The steps of a Pattern region.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct PatternDoc {
-    /// Steps in one run of the pattern (1-64).
-    pub steps: usize,
-    /// Length of a step: "1/4", "1/8", "1/16", "1/32", "1/8T" or "1/16T".
-    pub rate: String,
-    /// Fraction of a step every second step is pushed back (0-0.5).
-    pub swing: f32,
-    /// Fraction of a step a note lasts (0.05-1).
-    pub gate: f32,
-    pub rows: Vec<PatternRowDoc>,
-    /// "forward", "backward", "ping_pong" or "random".
-    pub direction: String,
-    pub seed: u32,
-}
-
-impl Default for PatternDoc {
-    fn default() -> Self {
-        Self {
-            steps: 16,
-            rate: "1/16".into(),
-            swing: 0.0,
-            gate: 0.9,
-            rows: Vec::new(),
-            direction: "forward".into(),
-            seed: 1,
-        }
-    }
-}
-
-/// A pitch of a pattern and the velocity of each of its steps (0 = off).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct PatternRowDoc {
-    pub pitch: u8,
-    pub steps: Vec<u8>,
-    /// Chance (percent) each step plays; empty when every step always plays.
-    pub chance: Vec<u8>,
-    /// Which steps are tied to the one before; empty when none is.
-    pub tie: Vec<bool>,
-    /// How many times each step repeats; empty when none does.
-    pub repeat: Vec<u8>,
-}
-
-/// The settings of a Drummer region.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct DrummerDoc {
-    /// "rock", "pop", "funk", "jazz", "hip_hop" or "electronic".
-    pub style: String,
-    pub complexity: u8,
-    pub loudness: u8,
-    pub swing: u8,
-    pub fills: u8,
-    /// The kit pieces that play, one bit each: kick, snare, hi-hat, toms, cymbals, percussion.
-    pub parts: u8,
-    pub seed: u32,
-    /// Who plays (0 or 1).
-    pub drummer: u8,
-    /// The name of the track whose rhythm the kick follows.
-    pub follow: Option<String>,
-}
-
-impl Default for DrummerDoc {
-    fn default() -> Self {
-        Self {
-            style: "rock".into(),
-            complexity: 50,
-            loudness: 60,
-            swing: 0,
-            fills: 30,
-            parts: 63,
-            seed: 1,
-            drummer: 0,
-            follow: None,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct TrackDoc {
@@ -586,6 +514,9 @@ pub struct TrackDoc {
     /// The Smart Controls mapping the user made; none is the automatic one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smart: Option<SmartDoc>,
+    /// Hiding and track alternatives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<TrackExtraDoc>,
 }
 
 /// The eight Smart Controls knobs of a channel strip.
@@ -857,6 +788,7 @@ impl Default for TrackDoc {
             regions: Vec::new(),
             live: Vec::new(),
             smart: None,
+            extra: None,
         }
     }
 }
@@ -962,6 +894,9 @@ pub struct ProjectDoc {
     /// Groove templates made from regions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groove_templates: Vec<GrooveDoc>,
+    /// Screensets, hidden groups, Project Audio and score layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extras: Option<ProjectExtrasDoc>,
 }
 
 impl Default for ProjectDoc {
@@ -970,6 +905,7 @@ impl Default for ProjectDoc {
             format_version: FORMAT_VERSION,
             alternatives: Vec::new(),
             page_setup: None,
+            extras: None,
             name: "Untitled".into(),
             tempo: 120.0,
             sig: (4, 4),
@@ -1260,6 +1196,7 @@ mod tests {
                             vel: 90,
                             art: 0,
                             chan: 0,
+                            score: None,
                         }],
                         quantize: Some(0.25),
                         ..RegionDoc::default()

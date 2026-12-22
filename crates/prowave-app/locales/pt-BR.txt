@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = Um pad com som tem um canal
 Add Send = Adicionar envio
 Remove Send = Remover envio
 New Bus = Novo bus
+Recall Screenset {}x = Chamar conjunto de telas {}x
+Screenset {}: press a number key = Conjunto de telas {}: pressione uma tecla numérica

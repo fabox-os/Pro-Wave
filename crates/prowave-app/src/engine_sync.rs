@@ -1751,6 +1751,7 @@ mod tests {
                 auto: Default::default(),
                 audio: None,
                 params: RegionParams::default(),
+                extra: Default::default(),
             }],
             live: Vec::new(),
             params: TrackParams::default(),
@@ -1782,6 +1783,7 @@ mod tests {
             midi_program: None,
             midi_bank: None,
             midi_fx: Vec::new(),
+            extra: Default::default(),
         }
     }
 
@@ -1791,8 +1793,7 @@ mod tests {
             len: 0.5,
             pitch,
             vel,
-            art: 0,
-            chan: 0,
+            ..Default::default()
         }
     }
 
@@ -2046,7 +2047,7 @@ mod tests {
             params: RegionParams::default(),
             generated: None,
             aria: None,
-            auto: Default::default(),
+            ..Default::default()
         };
         p.tracks[t].regions = vec![
             region(1.0, vec![control(1.0, PITCH_BEND, 12_000)]),
@@ -2104,7 +2105,7 @@ mod tests {
                 params: RegionParams::default(),
                 generated: None,
                 aria: None,
-                auto: Default::default(),
+                ..Default::default()
             });
         }
         let c = song_controls(&p);

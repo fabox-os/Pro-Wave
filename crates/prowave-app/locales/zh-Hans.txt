@@ -2599,3 +2599,5 @@ A pad with a sound has a channel strip = 有声音的鼓垫带有通道条
 Add Send = 添加发送
 Remove Send = 移除发送
 New Bus = 新建总线
+Recall Screenset {}x = 调用屏幕设置 {}x
+Screenset {}: press a number key = 屏幕设置 {}：请按数字键

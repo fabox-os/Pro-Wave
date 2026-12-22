@@ -354,8 +354,7 @@ impl PatternParams {
                         len: len.min(len_beats - at_beat) as f32,
                         pitch: row.pitch,
                         vel: ((vel as f32 * fade).round() as u8).clamp(1, 127),
-                        art: 0,
-                        chan: 0,
+                        ..Default::default()
                     });
                 }
             }
@@ -591,8 +590,7 @@ pub fn drummer_notes(p: &DrummerParams, bars: &[BarSpec], follow: &[f64]) -> Vec
                     len: (h.len as f64).min(end - at).max(0.02) as f32,
                     pitch: h.pitch,
                     vel: h.vel.round().clamp(1.0, 127.0) as u8,
-                    art: 0,
-                    chan: 0,
+                    ..Default::default()
                 });
             }
         }

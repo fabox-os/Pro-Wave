@@ -909,8 +909,7 @@ fn midi_track_from(
                 len: (beats(n.end) - start).max(1.0 / 32.0),
                 pitch: n.pitch.round().clamp(0.0, 127.0) as u8,
                 vel: (40.0 + 87.0 * n.level.clamp(0.0, 1.0)).round() as u8,
-                art: 0,
-                chan: 0,
+                ..Default::default()
             }
         })
         .collect();
@@ -925,7 +924,7 @@ fn midi_track_from(
         params: crate::model::RegionParams::default(),
         generated: None,
         aria: None,
-        auto: Default::default(),
+        ..Default::default()
     };
     let mut track = Track::new(
         format!("{} (Flex Pitch)", p.tracks[t].name),
