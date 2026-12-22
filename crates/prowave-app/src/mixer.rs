@@ -1,6 +1,7 @@
 //! Mixer (Logic Pro: Mixer in the main window): local toolbar, row labels and channel strips
-//! with Setting, Gain Reduction, EQ, Input, Audio FX, Sends, Output, Group, Automation, Pan,
-//! dB readouts, fader with scale, stereo meter, M/S and the coloured name label.
+//! with Setting, Gain Reduction, EQ, MIDI FX, Input, Audio FX, Sends, Output, Group, Automation,
+//! the track icon, Pan, dB readouts, fader with scale, stereo meter, M/S and the coloured name
+//! label.
 //!
 //! Works today: fader, pan, mute, solo (all reach the engine), real post-fader meters with
 //! peak hold, strip selection, Single/Tracks/All, the strip-type filters, scrolling; the Audio
@@ -12,6 +13,7 @@
 //! [`channel_strip`] is also used by the Inspector's two strips.
 use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoTarget, Insert, Project, SendSlot, TrackKind, MAX_SENDS};
+use crate::native_popup::Item;
 use crate::plugin_ui_prefs::PluginUiMode;
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
@@ -23,8 +25,6 @@ use egui::{
 use std::collections::HashMap;
 
 const TOOLBAR_H: f32 = 30.0;
-/// The buses the Output menu lists (Logic's 256 are in the project; the menu shows the first).
-const MENU_BUSES: u16 = 32;
 const LABEL_W: f32 = 88.0;
 const GAP: f32 = 2.0;
 /// The strip's bottom block: the 2-point inset, the M/S buttons (26 points above the bottom)
@@ -53,6 +53,8 @@ const MUTE_ON: Color32 = Color32::from_rgb(0x3b, 0x8c, 0xe6);
 const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
 const OUT_PURPLE: Color32 = Color32::from_rgb(0x8a, 0x3f, 0xc8);
 const MASTER_PINK: Color32 = Color32::from_rgb(0xb0, 0x3c, 0x9a);
+/// Logic's green Input slot of a software instrument (Instrument and Drummer tracks).
+const INSTRUMENT_GREEN: Color32 = Color32::from_rgb(0x2e, 0x8b, 0x3c);
 
 /// Fader/meter scale marks in dB, top to bottom (Logic's channel strip scale).
 const SCALE: [f32; 11] = [
@@ -92,10 +94,13 @@ pub struct MixerView {
     pub sends_on_faders: Option<u16>,
     /// Edit > Copy Channel Strip.
     pub copied: Option<CopiedStrip>,
+    /// A strip's MIDI FX slot was clicked: the MIDI FX window opens (the Mixer and the
+    /// Inspector take it into `UiState::show_midi_fx`).
+    pub midi_fx_asked: bool,
     /// The audio input device that the Input slots choose from.
     pub inputs: crate::audio_rec::InputChoice,
-    /// The text in the Audio FX plug-in picker's search field (see `plugin_picker`).
-    pub picker_search: String,
+    /// The plug-ins picked in the Audio FX menu, most recent first (see `plugin_picker`).
+    pub recent_picks: Vec<crate::plugin_picker::Pick>,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
     /// The saved view for hosted plug-ins: sliders (the portable default) or their own editor.
@@ -137,8 +142,9 @@ impl MixerView {
             auto_editor: Default::default(),
             sends_on_faders: None,
             copied: None,
+            midi_fx_asked: false,
             inputs: crate::audio_rec::InputChoice::default(),
-            picker_search: String::new(),
+            recent_picks: Vec::new(),
             plugin_search: String::new(),
             preferred_plugin_ui: PluginUiMode::default(),
             plugin_view_override: None,
@@ -624,6 +630,7 @@ pub struct Rows {
     setting: f32,
     gain_red: f32,
     eq: f32,
+    midi_fx: f32,
     input: f32,
     fx: f32,
     fx_rows: usize,
@@ -632,29 +639,40 @@ pub struct Rows {
     output: f32,
     group: f32,
     automation: f32,
+    /// The track icon's row (24 points), or None when the strips have no icon (the Inspector).
+    icon: Option<f32>,
     pan: f32,
     db: f32,
     fader_top: f32,
 }
 
-pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
+/// The rows of a strip from `top` down. `icon` gives the track icon row between Automation and
+/// Pan (the Mixer has it; Logic's Inspector strip does not).
+pub fn rows(top: f32, fx_rows: usize, send_rows: usize, icon: bool) -> Rows {
     let fx_rows = fx_rows.max(2);
     let send_rows = send_rows.clamp(1, MAX_SENDS);
     let setting = top + 6.0;
     let gain_red = setting + 20.0;
     let eq = gain_red + 12.0;
-    let input = eq + 28.0;
+    let midi_fx = eq + 28.0;
+    let input = midi_fx + 22.0;
     let fx = input + 22.0;
     let sends = fx + fx_rows as f32 * 17.0 + 4.0;
     let output = sends + send_rows as f32 * 17.0 + 3.0;
     let group = output + 20.0;
     let automation = group + 20.0;
-    let pan = automation + 22.0;
+    let icon_top = automation + 22.0;
+    let pan = if icon {
+        icon_top + 30.0
+    } else {
+        automation + 22.0
+    };
     let db = pan + 30.0;
     Rows {
         setting,
         gain_red,
         eq,
+        midi_fx,
         input,
         fx,
         fx_rows,
@@ -663,6 +681,7 @@ pub fn rows(top: f32, fx_rows: usize, send_rows: usize) -> Rows {
         output,
         group,
         automation,
+        icon: icon.then_some(icon_top),
         pan,
         db,
         fader_top: db + 18.0,
@@ -722,7 +741,7 @@ fn strip_keys(p: &Project, v: &MixerView) -> Vec<StripKey> {
 /// name label at the bottom. A shorter panel cuts the fader off (issue #36).
 pub fn min_panel_height(p: &Project, v: &MixerView) -> f32 {
     let keys = strip_keys(p, v);
-    let r = rows(0.0, fx_rows_for(p, &keys), send_rows_for(p, &keys));
+    let r = rows(0.0, fx_rows_for(p, &keys), send_rows_for(p, &keys), true);
     TOOLBAR_H + r.fader_top + STRIP_FOOTER_H + MIN_FADER_H
 }
 
@@ -732,6 +751,133 @@ pub fn min_panel_height(p: &Project, v: &MixerView) -> f32 {
 pub fn panel_height(room: f32, p: &Project, v: &MixerView) -> f32 {
     let usual = (room * 0.48).clamp(160.0, 500.0);
     usual.max(min_panel_height(p, v)).min(room.max(0.0))
+}
+
+/// The Aux strips and the bus each listens to, as (bus, name) for the send menus' "Bus N › name"
+/// lines. An Aux past the last bus listens to none and is left out.
+fn aux_bus_names(p: &Project) -> Vec<(u16, String)> {
+    p.tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.kind == TrackKind::Aux)
+        .map(|(i, t)| (p.aux_bus_of(i), t.name.clone()))
+        .filter(|(bus, _)| *bus != 0)
+        .collect()
+}
+
+/// A bus in the send menus: "Bus N", or "Bus N › name" when an Aux strip listens to it.
+fn bus_label(bus: u16, aux: &[(u16, String)]) -> String {
+    match aux.iter().find(|(b, _)| *b == bus) {
+        Some((_, name)) => trf("Bus {} › {}", &[&bus, name]),
+        None => trf("Bus {}", &[&bus]),
+    }
+}
+
+/// The buses the Bus menu lists itself, and that each of its submenus holds.
+const BUS_MENU_PAGE: usize = 32;
+
+/// What the user chose in a send's menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum SendAct {
+    /// The line that names the send's bus: there to be read.
+    Keep,
+    PostFader,
+    PreFader,
+    NoSend,
+    Bus(u16),
+    OnFaders,
+}
+
+/// Logic's send menu, the same for a filled slot and an empty one (`send` is `None`): the
+/// send's bus and the Aux strip that listens to it, where the send is taken, No Send, the
+/// buses, Sends on Faders. `aux` names the buses and `on_faders` is the Mixer's Sends on Faders
+/// bus. What Logic has and Pro Wave does not yet is listed greyed out.
+fn send_menu_items(
+    send: Option<SendSlot>,
+    aux: &[(u16, String)],
+    on_faders: Option<u16>,
+) -> Vec<Item<SendAct>> {
+    let bus = send.and_then(|s| s.bus);
+    let filled = send.is_some();
+    let mut items = Vec::new();
+    if let Some(bus) = bus {
+        items.push(Item::checked(bus_label(bus, aux), true, SendAct::Keep));
+        items.push(Item::Separator);
+    }
+    items.push(Item::disabled(tr("Independent Pan"), SendAct::Keep));
+    items.push(Item::Separator);
+    items.push(Item::disabled(tr("Post Pan"), SendAct::Keep));
+    let post = send.is_some_and(|s| !s.pre);
+    let pre = send.is_some_and(|s| s.pre);
+    items.push(Item::checked(tr("Post Fader"), post, SendAct::PostFader).enabled(filled));
+    items.push(Item::checked(tr("Pre Fader"), pre, SendAct::PreFader).enabled(filled));
+    items.push(Item::Separator);
+    items.push(Item::action(tr("No Send"), SendAct::NoSend).enabled(filled));
+    items.push(Item::Separator);
+    // Logic's Bus menu: the first 32 buses, then the rest in submenus of 32.
+    let lines = |range: std::ops::RangeInclusive<usize>| -> Vec<Item<SendAct>> {
+        range
+            .map(|b| b as u16)
+            .map(|b| Item::checked(bus_label(b, aux), bus == Some(b), SendAct::Bus(b)))
+            .collect()
+    };
+    let last = prowave_engine::MAX_BUSES;
+    let mut buses = lines(1..=BUS_MENU_PAGE.min(last));
+    if last > BUS_MENU_PAGE {
+        buses.push(Item::Separator);
+    }
+    for first in (BUS_MENU_PAGE + 1..=last).step_by(BUS_MENU_PAGE) {
+        let end = (first + BUS_MENU_PAGE - 1).min(last);
+        buses.push(Item::sub(format!("{first} - {end}"), lines(first..=end)));
+    }
+    items.push(Item::sub(tr("Bus"), buses));
+    items.push(Item::Separator);
+    items.push(Item::disabled(tr("Copy Fader to Send"), SendAct::Keep));
+    let sending = bus.is_some_and(|b| on_faders == Some(b));
+    items.push(
+        Item::checked(tr("Sends on Faders"), sending, SendAct::OnFaders).enabled(bus.is_some()),
+    );
+    items
+}
+
+/// Carries out a choice of the send menu on the slot's send (`None`: an empty slot, or the
+/// send taken away). A bus picked in an empty slot makes a new send (level 0.5, post-fader).
+fn apply_send(act: SendAct, send: &mut Option<SendSlot>, on_faders: &mut Option<u16>) {
+    let bus = send.and_then(|s| s.bus);
+    match act {
+        SendAct::Keep => {}
+        SendAct::PostFader | SendAct::PreFader => {
+            if let Some(s) = send {
+                s.pre = act == SendAct::PreFader;
+            }
+        }
+        SendAct::NoSend => {
+            // A send that is taken away stops being the Sends on Faders bus too.
+            if bus.is_some() && *on_faders == bus {
+                *on_faders = None;
+            }
+            *send = None;
+        }
+        SendAct::Bus(bus) => match send {
+            Some(s) => s.bus = Some(bus),
+            None => {
+                *send = Some(SendSlot {
+                    bus: Some(bus),
+                    level: 0.5,
+                    pre: false,
+                })
+            }
+        },
+        SendAct::OnFaders => {
+            if let Some(bus) = bus {
+                *on_faders = if *on_faders == Some(bus) {
+                    None
+                } else {
+                    Some(bus)
+                };
+            }
+        }
+    }
 }
 
 /// The strip's send slots, one per row: the sends it has, then one empty slot to add another.
@@ -746,6 +892,8 @@ fn send_slots(
     sends: &mut Vec<SendSlot>,
     uid: egui::Id,
     inactive: bool,
+    aux: &[(u16, String)],
+    on_faders: &mut Option<u16>,
 ) {
     let mut remove = None;
     for k in 0..rows {
@@ -754,28 +902,29 @@ fn send_slots(
             vec2(area.width(), 16.0),
         );
         if k < sends.len() {
-            if !send_slot(ui, g, r, &mut sends[k], uid.with(k), inactive) {
+            if !send_slot(
+                ui,
+                g,
+                r,
+                &mut sends[k],
+                uid.with(k),
+                inactive,
+                aux,
+                on_faders,
+            ) {
                 remove = Some(k);
             }
         } else if k == sends.len() && sends.len() < MAX_SENDS {
             let resp = ui.interact(r, uid.with(("empty", k)), Sense::click());
             slot(g, r, "", SLOT_EMPTY, TEXT);
             let mut picked = None;
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(110.0);
-                for b in 1..=8u16 {
-                    if ui.button(trf("Bus {}", &[&b])).clicked() {
-                        picked = Some(b);
-                        ui.close();
-                    }
-                }
-            });
-            if let Some(bus) = picked {
-                sends.push(SendSlot {
-                    bus: Some(bus),
-                    level: 0.5,
-                    pre: false,
-                });
+            let choice =
+                crate::native_popup::menu(&resp, || send_menu_items(None, aux, *on_faders));
+            if let Some(act) = choice {
+                apply_send(act, &mut picked, on_faders);
+            }
+            if let Some(send) = picked {
+                sends.push(send);
             }
         }
     }
@@ -788,6 +937,7 @@ fn send_slots(
 /// to pick a bus; the eye marks a pre-fader send. The engine copies the strip's signal to the
 /// bus, where the Aux strip that listens to it plays it. Returns false when the user chose
 /// "No Send".
+#[allow(clippy::too_many_arguments)]
 fn send_slot(
     ui: &Ui,
     g: &Painter,
@@ -795,6 +945,8 @@ fn send_slot(
     send: &mut crate::model::SendSlot,
     uid: egui::Id,
     inactive: bool,
+    aux: &[(u16, String)],
+    on_faders: &mut Option<u16>,
 ) -> bool {
     let Some(bus) = send.bus else {
         return false;
@@ -816,27 +968,15 @@ fn send_slot(
         g.circle_stroke(c, 4.5, Stroke::new(1.0, Color32::WHITE));
         g.circle_filled(c, 1.6, Color32::WHITE);
     }
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(130.0);
-        for b in 1..=8u16 {
-            if ui
-                .selectable_label(send.bus == Some(b), trf("Bus {}", &[&b]))
-                .clicked()
-            {
-                send.bus = Some(b);
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui.selectable_label(send.pre, tr("Pre Fader")).clicked() {
-            send.pre = !send.pre;
-            ui.close();
-        }
-        if ui.button(tr("No Send")).clicked() {
-            keep = false;
-            ui.close();
-        }
-    });
+    let mut edit = Some(*send);
+    let choice = crate::native_popup::menu(&resp, || send_menu_items(Some(*send), aux, *on_faders));
+    if let Some(act) = choice {
+        apply_send(act, &mut edit, on_faders);
+    }
+    match edit {
+        Some(changed) => *send = changed,
+        None => keep = false,
+    }
     // Level knob: drag vertically; the indicator sweeps like a pan knob.
     let kresp = ui.interact(
         Rect::from_center_size(knob_c, vec2(16.0, 16.0)),
@@ -863,6 +1003,7 @@ fn send_slot(
 }
 
 /// What the user chose in an Audio FX slot's menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum InsertAct {
     Add(Insert),
     Replace(Insert),
@@ -915,7 +1056,10 @@ fn missing_note(plugin: u32) -> String {
 }
 
 /// One Audio FX slot of track `i`: the effect in it (blue, grey when bypassed or silenced),
-/// or the empty slot after the last. Click for the menu, double-click for the effect's window.
+/// or the empty slot after the last. A filled slot has three zones, as in Logic: the left
+/// edge toggles Bypass, the right edge opens the plug-in menu, and the middle opens the
+/// plug-in's window. A right click anywhere on it opens the other actions. The empty slot
+/// opens the plug-in menu on any click.
 #[allow(clippy::too_many_arguments)]
 fn insert_slot(
     ui: &Ui,
@@ -941,68 +1085,107 @@ fn insert_slot(
     if k > count || (have.is_none() && count >= prowave_engine::MAX_INSERTS) {
         return;
     }
-    let resp = ui.interact(r, uid, Sense::click());
-    if let (true, Some(fx)) = (missing, have) {
-        resp.clone().on_hover_text(missing_note(fx.hosted));
-    }
-    if have.is_some() && resp.double_clicked() {
-        v.fx_window = Some((i, k));
-        v.plugin_view_override = None;
-    }
     let mut act = None;
-    // Clicks inside the slot's menu, such as on the picker's search field, keep it open; the
-    // items close it themselves when they are chosen.
-    crate::plugin_picker::popup(&resp).show(|ui| {
-        ui.set_min_width(150.0);
-        if let Some(fx) = have {
-            if ui.button(tr("Open")).clicked() {
-                act = Some(InsertAct::Open);
-                ui.close();
+    match have {
+        None => {
+            let resp = ui.interact(r, uid, Sense::click());
+            let recent = v.recent_picks.clone();
+            let choice =
+                crate::native_popup::menu(&resp, || crate::plugin_picker::items(&recent, false));
+            if let Some(choice) = choice {
+                act = Some(plugin_choice(v, choice, false));
             }
-            if fx.hosted != 0 && ui.button(tr("Controls")).clicked() {
-                act = Some(InsertAct::Controls);
-                ui.close();
+        }
+        Some(fx) => {
+            // The zones do not overlap, so each click reaches exactly one of them.
+            let left = Rect::from_min_max(r.left_top(), pos2(r.left() + 14.0, r.bottom()));
+            let right = Rect::from_min_max(pos2(r.right() - 14.0, r.top()), r.right_bottom());
+            let middle = Rect::from_min_max(
+                pos2(r.left() + 14.0, r.top()),
+                pos2(r.right() - 14.0, r.bottom()),
+            );
+            let power = ui.interact(left, uid.with("power"), Sense::click());
+            let open = ui.interact(middle, uid.with("open"), Sense::click());
+            let menu = ui.interact(right, uid.with("menu"), Sense::click());
+            if missing {
+                open.clone().on_hover_text(missing_note(fx.hosted));
             }
-            if ui.selectable_label(fx.bypass, tr("Bypass")).clicked() {
+            let glyph = Stroke::new(1.2, ink);
+            if power.hovered() {
+                let c = left.center();
+                g.circle_stroke(c + vec2(0.0, 0.5), 4.0, glyph);
+                g.line_segment([c - vec2(0.0, 5.0), c - vec2(0.0, 0.5)], glyph);
+            }
+            if menu.hovered() {
+                let c = right.center();
+                for dir in [-1.0, 1.0] {
+                    let base = c.y + dir * 1.5;
+                    let apex = c.y + dir * 4.5;
+                    g.line_segment([pos2(c.x - 3.0, base), pos2(c.x, apex)], glyph);
+                    g.line_segment([pos2(c.x, apex), pos2(c.x + 3.0, base)], glyph);
+                }
+            }
+            if power.clicked() {
                 act = Some(InsertAct::Bypass);
-                ui.close();
             }
-            ui.add_enabled_ui(k > 0, |ui| {
-                if ui.button(tr("Move Up")).clicked() {
-                    act = Some(InsertAct::Move(-1));
-                    ui.close();
-                }
-            });
-            ui.add_enabled_ui(k + 1 < count, |ui| {
-                if ui.button(tr("Move Down")).clicked() {
-                    act = Some(InsertAct::Move(1));
-                    ui.close();
-                }
-            });
-            ui.separator();
-            ui.menu_button(tr("Replace With"), |ui| {
-                if let Some(pick) = crate::plugin_picker::show(ui, &mut v.picker_search) {
-                    act = Some(InsertAct::Replace(pick_insert(pick)));
-                    v.picker_search.clear();
-                    ui.close();
-                }
-            });
-            if ui.button(tr("Remove")).clicked() {
-                act = Some(InsertAct::Remove);
-                ui.close();
+            if open.clicked() {
+                v.fx_window = Some((i, k));
+                v.plugin_view_override = None;
             }
-        } else if let Some(pick) = crate::plugin_picker::show(ui, &mut v.picker_search) {
-            act = Some(InsertAct::Add(pick_insert(pick)));
-            v.picker_search.clear();
+            let recent = v.recent_picks.clone();
+            let choice =
+                crate::native_popup::menu(&menu, || crate::plugin_picker::items(&recent, true));
+            if let Some(choice) = choice {
+                act = Some(plugin_choice(v, choice, true));
+            }
+            for resp in [&power, &open, &menu] {
+                let picked =
+                    crate::native_popup::context_menu(resp, || slot_menu_items(fx, k, count));
+                if picked.is_some() {
+                    act = picked;
+                }
+            }
         }
-        // The menu stays open for clicks inside it (the search field), so a choice closes it.
-        if act.is_some() {
-            ui.close();
-        }
-    });
+    }
     if let Some(act) = act {
         apply_insert(p, v, i, k, act);
     }
+}
+
+/// What a choice in the plug-in menu of an Audio FX slot does: on a filled slot a plug-in
+/// replaces the one there and "No Plug-in" removes it. The choice joins the recent ones.
+fn plugin_choice(
+    v: &mut MixerView,
+    choice: crate::plugin_picker::Choice,
+    filled: bool,
+) -> InsertAct {
+    match choice {
+        crate::plugin_picker::Choice::NoPlugin => InsertAct::Remove,
+        crate::plugin_picker::Choice::Pick(pick) => {
+            crate::plugin_picker::remember(&mut v.recent_picks, pick.clone());
+            let insert = pick_insert(pick);
+            if filled {
+                InsertAct::Replace(insert)
+            } else {
+                InsertAct::Add(insert)
+            }
+        }
+    }
+}
+
+/// The right-click menu of a filled Audio FX slot: the actions Logic's slot menu has no place
+/// for.
+fn slot_menu_items(fx: Insert, k: usize, count: usize) -> Vec<Item<InsertAct>> {
+    let mut items = vec![Item::action(tr("Open"), InsertAct::Open)];
+    if fx.hosted != 0 {
+        items.push(Item::action(tr("Controls"), InsertAct::Controls));
+    }
+    items.push(Item::checked(tr("Bypass"), fx.bypass, InsertAct::Bypass));
+    items.push(Item::action(tr("Move Up"), InsertAct::Move(-1)).enabled(k > 0));
+    items.push(Item::action(tr("Move Down"), InsertAct::Move(1)).enabled(k + 1 < count));
+    items.push(Item::Separator);
+    items.push(Item::action(tr("Remove"), InsertAct::Remove));
+    items
 }
 
 /// A new effect for a picker choice: one of Pro Wave's own, or a hosted plug-in, which joins
@@ -1119,20 +1302,21 @@ fn automation_slot(
     let resp = ui.interact(r, uid, Sense::click());
     let mut picked = None;
     let mut open_editor = false;
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(150.0);
-        for m in AutoMode::ALL {
-            if ui.selectable_label(m == mode, tr(m.label())).clicked() {
-                picked = Some(m);
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui.button(tr("Show Automation")).clicked() {
-            open_editor = true;
-            ui.close();
-        }
+    // `None` is Show Automation; the modes are the other lines.
+    let choice = crate::native_popup::menu(&resp, || {
+        let mut items: Vec<Item<Option<AutoMode>>> = AutoMode::ALL
+            .into_iter()
+            .map(|m| Item::checked(tr(m.label()), m == mode, Some(m)))
+            .collect();
+        items.push(Item::Separator);
+        items.push(Item::action(tr("Show Automation"), None));
+        items
     });
+    match choice {
+        Some(Some(m)) => picked = Some(m),
+        Some(None) => open_editor = true,
+        None => {}
+    }
     if let Some(m) = picked {
         let beat = p.position_beats;
         crate::automation::set_mode(&mut p.tracks[i], m, beat);
@@ -1149,6 +1333,59 @@ pub enum NameStyle {
     Coloured,
     /// Plain text (Inspector).
     Plain,
+}
+
+/// The MIDI FX slot of an Instrument or Drummer track: the name of its first MIDI effect, or an
+/// empty slot. A click selects the track and asks for the MIDI FX window (see `midi_fx_ui`);
+/// the Inspector captions an empty slot, as it captions its other empty slots.
+#[allow(clippy::too_many_arguments)]
+fn midi_fx_slot(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    p: &mut Project,
+    v: &mut MixerView,
+    i: usize,
+    uid: egui::Id,
+    inactive: bool,
+    captions: bool,
+) {
+    match p.tracks[i].midi_fx.first() {
+        Some(fx) => {
+            let off = inactive || !fx.on;
+            slot(
+                g,
+                r,
+                crate::midi_fx_ui::title(&fx.fx),
+                if off { PLUGIN_OFF } else { PLUGIN_BLUE },
+                if off { TEXT_DIM } else { Color32::WHITE },
+            );
+        }
+        None => {
+            slot(g, r, "", SLOT_EMPTY, TEXT);
+            if captions {
+                caption(g, r, tr("MIDI FX"));
+            }
+        }
+    }
+    if ui.interact(r, uid, Sense::click()).clicked() {
+        p.selected_track = i;
+        v.midi_fx_asked = true;
+    }
+}
+
+/// Logic's track-icon stand-in for the Stereo Out and the Master: five white bars of
+/// different heights, centred in `r`.
+fn wave_bars(g: &Painter, r: Rect) {
+    const HEIGHTS: [f32; 5] = [0.4, 0.8, 1.0, 0.6, 0.9];
+    for (n, h) in HEIGHTS.iter().enumerate() {
+        let x = r.center().x + (n as f32 - 2.0) * 3.0;
+        let half = r.height() * h / 2.0;
+        g.line_segment(
+            [pos2(x, r.center().y - half), pos2(x, r.center().y + half)],
+            Stroke::new(1.6, Color32::WHITE),
+        );
+    }
 }
 
 /// Draws one channel strip in `strip` and applies its edits to the project.
@@ -1169,6 +1406,8 @@ pub fn channel_strip(
     let selected = matches!(key, StripKey::Track(i) if i == p.selected_track);
     let inactive = matches!(key, StripKey::Track(i)
         if p.is_muted(i) || crate::tracks_area::silenced_by_solo(p, i));
+    // Named before the strip borrows its sends mutably: the send menus name the buses.
+    let aux = aux_bus_names(p);
     let (plug, plug_text) = if inactive {
         (PLUGIN_OFF, TEXT_DIM)
     } else {
@@ -1270,10 +1509,31 @@ pub fn channel_strip(
             );
         }
         eq_thumb(g, row(r.eq, 24.0), eq_params);
+        if let StripKey::Track(i) = key {
+            if matches!(kind, Some(TrackKind::Instrument | TrackKind::Drummer)) {
+                midi_fx_slot(
+                    ui,
+                    g,
+                    row(r.midi_fx, 16.0),
+                    p,
+                    v,
+                    i,
+                    id(ns, (key, "midi_fx")),
+                    inactive,
+                    name_style == NameStyle::Plain,
+                );
+            }
+        }
         let input_r = row(r.input, 16.0);
         match (kind, instrument) {
+            // A software instrument's input is green in Logic; grey while the strip is silent.
             (Some(TrackKind::Instrument | TrackKind::Drummer), Some(inst)) => {
-                slot(g, input_r, inst, plug, plug_text)
+                let (fill, text) = if inactive {
+                    (PLUGIN_OFF, TEXT_DIM)
+                } else {
+                    (INSTRUMENT_GREEN, Color32::WHITE)
+                };
+                slot(g, input_r, inst, fill, text)
             }
             // An aux strip's input is the bus it listens to: Aux 1 takes Bus 1, and so on.
             (Some(TrackKind::Aux), _) => {
@@ -1345,6 +1605,10 @@ pub fn channel_strip(
             // An Aux strip takes its signal from a bus: it has no sends of its own.
             StripKey::Track(i) if p.tracks[i].kind != TrackKind::Aux => {
                 let area = row(r.sends, 16.0);
+                let buses = |t: &crate::model::Track| -> Vec<Option<u16>> {
+                    t.sends.iter().map(|s| s.bus).collect()
+                };
+                let before = buses(&p.tracks[i]);
                 send_slots(
                     ui,
                     g,
@@ -1354,7 +1618,18 @@ pub fn channel_strip(
                     &mut p.tracks[i].sends,
                     id(ns, (key, "send")),
                     inactive,
+                    &aux,
+                    &mut v.sends_on_faders,
                 );
+                // A send that was just pointed at a bus nothing listens to gets its Aux strip,
+                // as in Logic. Only a change made here does: a project that came with such a
+                // send keeps it as it is.
+                let after = buses(&p.tracks[i]);
+                if after != before {
+                    for bus in after.into_iter().flatten() {
+                        p.add_aux_for_bus(bus);
+                    }
+                }
             }
             StripKey::StereoOut => slot(g, row(r.sends, 16.0), "", SLOT_EMPTY, TEXT),
             _ => {}
@@ -1425,6 +1700,21 @@ pub fn channel_strip(
                 i,
                 id(ns, (key, "auto")),
             );
+        }
+    }
+    // The track icon in a coloured square, as in Logic's Mixer. The Stereo Out and the Master
+    // have no track icon: a waveform stands for them.
+    if let Some(icon_top) = r.icon {
+        let square =
+            Rect::from_center_size(pos2(strip.center().x, icon_top + 12.0), vec2(22.0, 22.0));
+        g.rect_filled(square, 4.0, color);
+        match key {
+            StripKey::Track(i) => crate::track_icons::draw_icon(
+                g,
+                square.shrink(3.0),
+                crate::track_icons::track_icon(&p.tracks[i]),
+            ),
+            _ => wave_bars(g, square.shrink(4.0)),
         }
     }
     let pan_c = pos2(strip.center().x, r.pan + 12.0);
@@ -1645,37 +1935,42 @@ fn set_send_level(sends: &mut Vec<SendSlot>, bus: u16, db: f32) {
 /// A strip's Setting slot: copy, paste or clear what is on the strip.
 fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(170.0);
-        let t = &mut p.tracks[i];
-        if ui.button(tr("Copy Channel Strip")).clicked() {
+    // 0 copies the strip, 1 pastes the copied one, 2 resets it.
+    let can_paste = v.copied.is_some();
+    let choice = crate::native_popup::menu(&resp, || {
+        vec![
+            Item::action(tr("Copy Channel Strip"), 0u8),
+            Item::action(tr("Paste Channel Strip"), 1u8).enabled(can_paste),
+            Item::Separator,
+            Item::action(tr("Reset Channel Strip"), 2u8),
+        ]
+    });
+    let t = &mut p.tracks[i];
+    match choice {
+        Some(0) => {
             v.copied = Some(CopiedStrip {
                 inserts: t.inserts.clone(),
                 sends: t.sends.clone(),
                 volume_db: t.volume_db,
                 pan: t.pan,
             });
-            ui.close();
         }
-        let paste = egui::Button::new(tr("Paste Channel Strip"));
-        if ui.add_enabled(v.copied.is_some(), paste).clicked() {
+        Some(1) => {
             if let Some(c) = v.copied.clone() {
                 t.inserts = c.inserts;
                 t.sends = c.sends;
                 t.volume_db = c.volume_db;
                 t.pan = c.pan;
             }
-            ui.close();
         }
-        ui.separator();
-        if ui.button(tr("Reset Channel Strip")).clicked() {
+        Some(2) => {
             t.inserts.clear();
             t.sends.clear();
             t.volume_db = 0.0;
             t.pan = 0.0;
-            ui.close();
         }
-    });
+        _ => {}
+    }
 }
 
 /// A strip's Output slot: Stereo Out or a bus (an Aux strip plays that bus). An Aux strip
@@ -1700,26 +1995,29 @@ fn output_slot(
         return;
     }
     let resp = ui.interact(r, id, Sense::click());
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(120.0);
-        if ui
-            .selectable_label(current == 0, tr("Stereo Out"))
-            .clicked()
-        {
-            p.tracks[i].output = 0;
-            ui.close();
+    // Stereo Out (0), then the buses as the send menu lists them: 32, then submenus of 32.
+    let choice = crate::native_popup::menu(&resp, || {
+        let lines = |range: std::ops::RangeInclusive<usize>| -> Vec<Item<u16>> {
+            range
+                .map(|b| b as u16)
+                .map(|b| Item::checked(trf("Bus {}", &[&b]), current == b, b))
+                .collect()
+        };
+        let last = prowave_engine::MAX_BUSES;
+        let mut items = vec![Item::checked(tr("Stereo Out"), current == 0, 0u16)];
+        items.extend(lines(1..=BUS_MENU_PAGE.min(last)));
+        if last > BUS_MENU_PAGE {
+            items.push(Item::Separator);
         }
-        // The first buses (a bus past them is set from the project or the send menus).
-        for bus in 1..=MENU_BUSES {
-            if ui
-                .selectable_label(current == bus, trf("Bus {}", &[&bus]))
-                .clicked()
-            {
-                p.tracks[i].output = bus;
-                ui.close();
-            }
+        for first in (BUS_MENU_PAGE + 1..=last).step_by(BUS_MENU_PAGE) {
+            let end = (first + BUS_MENU_PAGE - 1).min(last);
+            items.push(Item::sub(format!("{first} - {end}"), lines(first..=end)));
         }
+        items
     });
+    if let Some(bus) = choice {
+        p.tracks[i].output = bus;
+    }
 }
 
 /// An audio strip's Input slot: which inputs the track records, and from which device.
@@ -1748,42 +2046,48 @@ fn input_slot(
     }
     let channels = inputs.channels();
     let (mut picked, mut device) = (None, None);
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(150.0);
-        let mut item = |ui: &mut Ui, s: InputSource| {
-            if ui.selectable_label(s == source, input_label(s)).clicked() {
-                picked = Some(s);
-                ui.close();
-            }
-        };
-        for c in 0..channels {
-            item(ui, InputSource::Mono(c));
+    /// A line of the input menu: an input of the device, or the device itself (`None`: the
+    /// system's default).
+    #[derive(Clone)]
+    enum Pick {
+        Source(InputSource),
+        Device(Option<String>),
+    }
+    let choice = crate::native_popup::menu(&resp, || {
+        let line = |s: InputSource| Item::checked(input_label(s), s == source, Pick::Source(s));
+        let mut items: Vec<Item<Pick>> =
+            (0..channels).map(|c| line(InputSource::Mono(c))).collect();
+        items.push(Item::Separator);
+        items.extend(
+            (0..channels.saturating_sub(1))
+                .step_by(2)
+                .map(|c| line(InputSource::Stereo(c))),
+        );
+        items.push(Item::Separator);
+        let mut devices = vec![Item::checked(
+            tr("System Default"),
+            inputs.device.is_none(),
+            Pick::Device(None),
+        )];
+        for d in &inputs.devices {
+            let on = inputs.device.as_deref() == Some(d.id.as_str());
+            devices.push(Item::checked(
+                d.name.clone(),
+                on,
+                Pick::Device(Some(d.id.clone())),
+            ));
         }
-        ui.separator();
-        for c in (0..channels.saturating_sub(1)).step_by(2) {
-            item(ui, InputSource::Stereo(c));
+        if inputs.devices.is_empty() {
+            devices.push(Item::Label(tr("No audio input found").to_string()));
         }
-        ui.separator();
-        ui.menu_button(tr("Input Device"), |ui| {
-            if ui
-                .selectable_label(inputs.device.is_none(), tr("System Default"))
-                .clicked()
-            {
-                device = Some(None);
-                ui.close();
-            }
-            for d in &inputs.devices {
-                let on = inputs.device.as_deref() == Some(d.id.as_str());
-                if ui.selectable_label(on, &d.name).clicked() {
-                    device = Some(Some(d.id.clone()));
-                    ui.close();
-                }
-            }
-            if inputs.devices.is_empty() {
-                ui.label(tr("No audio input found"));
-            }
-        });
+        items.push(Item::sub(tr("Input Device"), devices));
+        items
     });
+    match choice {
+        Some(Pick::Source(s)) => picked = Some(s),
+        Some(Pick::Device(d)) => device = Some(d),
+        None => {}
+    }
     if let Some(s) = picked {
         p.tracks[i].input = s;
     }
@@ -1824,55 +2128,79 @@ fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui
     let mut new_group = false;
     let mut delete = None;
     let names: Vec<String> = p.groups.iter().map(|g| g.name.clone()).collect();
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(150.0);
-        if ui
-            .selectable_label(group.is_none(), tr("No Group"))
-            .clicked()
-        {
-            group_pick = Some(None);
-            ui.close();
-        }
+    /// A line of the Group menu.
+    #[derive(Clone, Copy)]
+    enum Pick {
+        Group(Option<usize>),
+        NewGroup,
+        /// One of the things a group moves together: volume, pan, mute, solo (0 to 3).
+        Link(u8),
+        Delete(usize),
+        Vca(Option<usize>),
+    }
+    let links = group.map(|k| {
+        let g = &p.groups[k];
+        [g.volume, g.pan, g.mute, g.solo]
+    });
+    let choice = crate::native_popup::menu(&resp, || {
+        let mut items = vec![Item::checked(
+            tr("No Group"),
+            group.is_none(),
+            Pick::Group(None),
+        )];
         for (k, name) in names.iter().enumerate() {
-            if ui.selectable_label(group == Some(k), name).clicked() {
-                group_pick = Some(Some(k));
-                ui.close();
-            }
+            items.push(Item::checked(
+                name.clone(),
+                group == Some(k),
+                Pick::Group(Some(k)),
+            ));
         }
-        if ui.button(tr("New Group")).clicked() {
-            new_group = true;
-            ui.close();
-        }
-        if let Some(k) = group {
-            ui.menu_button(tr("Group Settings"), |ui| {
-                let grp = &mut p.groups[k];
-                ui.checkbox(&mut grp.volume, tr("Volume"));
-                ui.checkbox(&mut grp.pan, tr("Pan"));
-                ui.checkbox(&mut grp.mute, tr("Mute"));
-                ui.checkbox(&mut grp.solo, tr("Solo"));
-            });
-            if ui.button(tr("Delete Group")).clicked() {
-                delete = Some(k);
-                ui.close();
-            }
+        items.push(Item::action(tr("New Group"), Pick::NewGroup));
+        if let (Some(k), Some(links)) = (group, links) {
+            let settings = ["Volume", "Pan", "Mute", "Solo"]
+                .into_iter()
+                .zip(links)
+                .enumerate()
+                .map(|(n, (name, on))| Item::checked(tr(name), on, Pick::Link(n as u8)))
+                .collect();
+            items.push(Item::sub(tr("Group Settings"), settings));
+            items.push(Item::action(tr("Delete Group"), Pick::Delete(k)));
         }
         if !vcas.is_empty() {
-            ui.separator();
-            if ui
-                .selectable_label(current.is_none(), tr("No VCA"))
-                .clicked()
-            {
-                picked = Some(None);
-                ui.close();
-            }
+            items.push(Item::Separator);
+            items.push(Item::checked(
+                tr("No VCA"),
+                current.is_none(),
+                Pick::Vca(None),
+            ));
             for (j, name) in &vcas {
-                if ui.selectable_label(current == Some(*j), name).clicked() {
-                    picked = Some(Some(*j));
-                    ui.close();
-                }
+                items.push(Item::checked(
+                    name.clone(),
+                    current == Some(*j),
+                    Pick::Vca(Some(*j)),
+                ));
             }
         }
+        items
     });
+    match choice {
+        Some(Pick::Group(pick)) => group_pick = Some(pick),
+        Some(Pick::NewGroup) => new_group = true,
+        Some(Pick::Link(n)) => {
+            if let Some(g) = group.and_then(|k| p.groups.get_mut(k)) {
+                let flag = match n {
+                    0 => &mut g.volume,
+                    1 => &mut g.pan,
+                    2 => &mut g.mute,
+                    _ => &mut g.solo,
+                };
+                *flag = !*flag;
+            }
+        }
+        Some(Pick::Delete(k)) => delete = Some(k),
+        Some(Pick::Vca(vca)) => picked = Some(vca),
+        None => {}
+    }
     if let Some(vca) = picked {
         p.assign_vca(i, vca);
     }
@@ -2214,7 +2542,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     v.scroll_x = v
         .scroll_x
         .clamp(0.0, (total_w - strips_area.width() + 8.0).max(0.0));
-    let r = rows(body.top(), fx_rows_for(p, &keys), send_rows_for(p, &keys));
+    let r = rows(
+        body.top(),
+        fx_rows_for(p, &keys),
+        send_rows_for(p, &keys),
+        true,
+    );
 
     // Row labels.
     let gl = ui.painter_at(labels);
@@ -2231,6 +2564,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     label_at(r.setting, 16.0, tr("Setting"));
     label_at(r.gain_red, 8.0, tr("Gain Reduction"));
     label_at(r.eq, 24.0, "EQ");
+    label_at(r.midi_fx, 16.0, tr("MIDI FX"));
     label_at(r.input, 16.0, tr("Input"));
     label_at(r.fx, 15.0, tr("Audio FX"));
     label_at(r.sends, 16.0, tr("Sends"));
@@ -2262,6 +2596,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             "mixer",
             NameStyle::Coloured,
         );
+    }
+    if std::mem::take(&mut v.midi_fx_asked) {
+        s.show_midi_fx = true;
     }
 }
 
@@ -2301,7 +2638,12 @@ mod tests {
             .map(StripKey::Track)
             .chain([StripKey::StereoOut, StripKey::Master])
             .collect();
-        let r = rows(TOOLBAR_H, fx_rows_for(p, &keys), send_rows_for(p, &keys));
+        let r = rows(
+            TOOLBAR_H,
+            fx_rows_for(p, &keys),
+            send_rows_for(p, &keys),
+            true,
+        );
         let strip_bottom = 700.0 - 2.0;
         let top = r.fader_top + 8.0;
         let bottom = strip_bottom - 26.0 - 22.0 - 6.0;
@@ -2498,6 +2840,39 @@ mod tests {
     }
 
     #[test]
+    fn no_plug_in_removes_a_filled_slots_effect() {
+        let mut p = mixer_project();
+        let mut v = MixerView::default();
+        apply_insert(
+            &mut p,
+            &mut v,
+            0,
+            0,
+            InsertAct::Add(Insert::new(FxKind::Delay)),
+        );
+        apply_insert(
+            &mut p,
+            &mut v,
+            0,
+            1,
+            InsertAct::Add(Insert::new(FxKind::Reverb)),
+        );
+        apply_insert(&mut p, &mut v, 0, 0, InsertAct::Remove);
+        assert_eq!(
+            p.tracks[0].inserts.len(),
+            1,
+            "only the first slot is cleared"
+        );
+        assert_eq!(p.tracks[0].inserts[0].kind, FxKind::Reverb);
+        apply_insert(&mut p, &mut v, 0, 1, InsertAct::Remove);
+        assert_eq!(
+            p.tracks[0].inserts.len(),
+            1,
+            "No Plug-in on the empty slot does nothing"
+        );
+    }
+
+    #[test]
     fn the_stereo_out_strip_takes_the_audio_fx_menu_like_a_track() {
         let mut p = Project::empty();
         let mut v = MixerView::default();
@@ -2572,7 +2947,7 @@ mod tests {
         let keys = [StripKey::Track(0), StripKey::Track(1)];
         assert_eq!(send_rows_for(&p, &keys), 3);
         assert_eq!(send_rows_for(&Project::empty(), &[StripKey::Track(0)]), 1);
-        let r = rows(0.0, 3, 3);
+        let r = rows(0.0, 3, 3, true);
         assert!(r.output - r.sends >= 3.0 * 17.0);
         let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
         let mut s = UiState::new();
@@ -2591,6 +2966,36 @@ mod tests {
     }
 
     #[test]
+    fn rows_put_midi_fx_between_eq_and_input_and_the_icon_between_automation_and_pan() {
+        let r = rows(0.0, 2, 1, true);
+        assert!(r.eq < r.midi_fx && r.midi_fx < r.input);
+        assert!(r.input - r.midi_fx >= 16.0, "the MIDI FX slot is 16 high");
+        let icon = r.icon.expect("the Mixer has the icon row");
+        assert!(r.automation < icon && icon < r.pan);
+        assert!(r.pan - icon >= 24.0, "the icon row is 24 high");
+        // The Inspector has no icon row: Pan sits right under Automation, as before.
+        let plain = rows(0.0, 2, 1, false);
+        assert!(plain.icon.is_none());
+        assert!(plain.pan - plain.automation < r.pan - r.automation);
+    }
+
+    #[test]
+    fn a_bus_names_the_aux_strip_that_listens_to_it() {
+        let mut p = Project::empty();
+        p.add_track(TrackKind::Audio);
+        p.add_track(TrackKind::Aux);
+        p.add_track(TrackKind::Aux);
+        let aux = aux_bus_names(&p);
+        // The first Aux listens to Bus 1 and the second to Bus 2, in track order.
+        assert_eq!(
+            aux,
+            vec![(1, "Aux 1".to_string()), (2, "Aux 2".to_string())]
+        );
+        assert_eq!(bus_label(1, &aux), "Bus 1 › Aux 1");
+        assert_eq!(bus_label(3, &aux), "Bus 3");
+    }
+
+    #[test]
     fn the_mixer_panel_keeps_a_whole_strip_visible_on_a_short_screen() {
         let mut p = mixer_project();
         let s = UiState::new();
@@ -2600,7 +3005,7 @@ mod tests {
         let room = 600.0;
         let height = panel_height(room, &p, &s.mixer);
         let keys = strip_keys(&p, &s.mixer);
-        let r = rows(0.0, fx_rows_for(&p, &keys), send_rows_for(&p, &keys));
+        let r = rows(0.0, fx_rows_for(&p, &keys), send_rows_for(&p, &keys), true);
         assert!(
             height - TOOLBAR_H - STRIP_FOOTER_H - r.fader_top >= MIN_FADER_H,
             "a {height}-point panel left no fader"

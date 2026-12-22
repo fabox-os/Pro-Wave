@@ -691,7 +691,6 @@ Gain Reduction: {} dB = Зменшення підсилення: {} dB
 Open = Відкрити
 Move Up = Вгору
 Move Down = Вниз
-Replace With = Замінити на
 Remove = Видалити
 Volume = Гучність
 Automated = Автоматизовано
@@ -1103,8 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} очищено: зсув {}
 Skimmer: cannot clean this region: {} = Skimmer: не вдалося очистити цей регіон: {}
 Flex-edited regions cannot be cleaned. = Регіони, змінені у Flex, не можна очистити.
 Notes: {} = Нот: {}
-
-
-
-
-
+Independent Pan = Незалежна панорама
+Post Pan = Post Pan
+Post Fader = Post Fader
+Copy Fader to Send = Копіювати фейдер у send
+Sends on Faders = Sends на фейдерах
+Bus {} › {} = Bus {} › {}
+Software Instrument = Програмний інструмент
+External MIDI = Зовнішній MIDI
+Mic or Line = Мікрофон або лінія
+Guitar or Bass = Гітара або бас
+Create New Track = Створити нову доріжку
+Audio Input: = Аудіовхід:
+Instrument: = Інструмент:
+No Input = Без входу
+Studio Bass = Studio Bass
+Load Default Patch = Завантажити типовий патч
+Open Library = Відкрити бібліотеку
+Audio Output: = Аудіовихід:
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = Моніторинг входу
+Number of tracks to create: = Кількість доріжок для створення:
+No Plug-in = Без плагіна
+MIDI FX = MIDI-ефекти

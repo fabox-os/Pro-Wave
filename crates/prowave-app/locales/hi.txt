@@ -691,7 +691,6 @@ Gain Reduction: {} dB = गेन रिडक्शन: {} dB
 Open = खोलें
 Move Up = ऊपर ले जाएँ
 Move Down = नीचे ले जाएँ
-Replace With = इससे बदलें
 Remove = हटाएँ
 Volume = वॉल्यूम
 Automated = ऑटोमेट किया गया
@@ -1103,7 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} साफ़ किया �
 Skimmer: cannot clean this region: {} = Skimmer: यह रीजन साफ़ नहीं किया जा सकता: {}
 Flex-edited regions cannot be cleaned. = Flex से संपादित रीजन साफ़ नहीं किए जा सकते।
 Notes: {} = नोट्स: {}
-
-
-
-
+Independent Pan = स्वतंत्र पैन
+Post Pan = पोस्ट पैन
+Post Fader = पोस्ट फ़ेडर
+Copy Fader to Send = फ़ेडर को सेंड पर कॉपी करें
+Sends on Faders = फ़ेडर पर सेंड
+Bus {} › {} = Bus {} › {}
+Software Instrument = सॉफ़्टवेयर इंस्ट्रूमेंट
+External MIDI = बाहरी MIDI
+Mic or Line = माइक या लाइन
+Guitar or Bass = गिटार या बास
+Create New Track = नया ट्रैक बनाएँ
+Audio Input: = ऑडियो इनपुट:
+Instrument: = इंस्ट्रूमेंट:
+No Input = कोई इनपुट नहीं
+Studio Bass = Studio Bass
+Load Default Patch = डिफ़ॉल्ट पैच लोड करें
+Open Library = लाइब्रेरी खोलें
+Audio Output: = ऑडियो आउटपुट:
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = इनपुट मॉनिटरिंग
+Number of tracks to create: = बनाए जाने वाले ट्रैक की संख्या:
+No Plug-in = कोई प्लग-इन नहीं
+MIDI FX = MIDI FX

@@ -1759,6 +1759,13 @@ mod tests {
             p.add_track(TrackKind::Aux);
         }
         assert_eq!(p.aux_bus_of(p.tracks.len() - 1), 10);
+        // An Aux strip made for a bus hears that one, and does not count in the ranks.
+        assert_eq!(p.add_aux_for_bus(200), Some(p.tracks.len() - 1));
+        assert_eq!(p.aux_bus_of(p.tracks.len() - 1), 200);
+        assert_eq!(p.add_aux_for_bus(200), None, "the bus has its Aux strip");
+        assert_eq!(p.add_aux_for_bus(10), None, "the tenth Aux strip hears it");
+        p.add_track(TrackKind::Aux);
+        assert_eq!(p.aux_bus_of(p.tracks.len() - 1), 11);
 
         // Automation: the lanes sent are what the project has, and the comparison knows it.
         assert!(automation_unchanged(&p, &[]));

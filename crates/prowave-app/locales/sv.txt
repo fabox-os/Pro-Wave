@@ -691,7 +691,6 @@ Gain Reduction: {} dB = Förstärkningsreduktion: {} dB
 Open = Öppna
 Move Up = Flytta upp
 Move Down = Flytta ned
-Replace With = Ersätt med
 Remove = Ta bort
 Volume = Volym
 Automated = Automatiserad
@@ -1103,6 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} upprensad: offset {} / {}, 
 Skimmer: cannot clean this region: {} = Skimmer: kan inte rensa upp den här regionen: {}
 Flex-edited regions cannot be cleaned. = Regioner som redigerats med Flex kan inte rensas upp.
 Notes: {} = Noter: {}
-
-
-
+Independent Pan = Oberoende panorering
+Post Pan = Post-panorering
+Post Fader = Post-fader
+Copy Fader to Send = Kopiera fader till sänd
+Sends on Faders = Sändningar på fader
+Bus {} › {} = Bus {} › {}
+Software Instrument = Programinstrument
+External MIDI = Extern MIDI
+Mic or Line = Mikrofon eller linje
+Guitar or Bass = Gitarr eller bas
+Create New Track = Skapa nytt spår
+Audio Input: = Ljudingång:
+Instrument: = Instrument:
+No Input = Ingen ingång
+Studio Bass = Studio Bass
+Load Default Patch = Läs in standardpatch
+Open Library = Öppna bibliotek
+Audio Output: = Ljudutgång:
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = Ingångsmonitorering
+Number of tracks to create: = Antal spår att skapa:
+No Plug-in = Inget insticksprogram
+MIDI FX = MIDI-effekter

@@ -691,7 +691,6 @@ Gain Reduction: {} dB = 增益衰减：{} dB
 Open = 打开
 Move Up = 上移
 Move Down = 下移
-Replace With = 替换为
 Remove = 移除
 Volume = 音量
 Automated = 已自动化
@@ -1103,7 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = 已清理 {}：偏移 {} / {}�
 Skimmer: cannot clean this region: {} = Skimmer：无法清理此区域：{}
 Flex-edited regions cannot be cleaned. = 使用 Flex 编辑的区域无法清理。
 Notes: {} = 音符：{}
-
-
-
-
+Independent Pan = 独立声像
+Post Pan = 推子后声像
+Post Fader = 推子后
+Copy Fader to Send = 将推子复制到发送
+Sends on Faders = 推子上的发送
+Bus {} › {} = Bus {} › {}
+Software Instrument = 软件乐器
+External MIDI = 外部 MIDI
+Mic or Line = 麦克风或线路
+Guitar or Bass = 吉他或贝斯
+Create New Track = 新建轨道
+Audio Input: = 音频输入：
+Instrument: = 乐器：
+No Input = 无输入
+Studio Bass = Studio Bass
+Load Default Patch = 加载默认 Patch
+Open Library = 打开资源库
+Audio Output: = 音频输出：
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = 输入监视
+Number of tracks to create: = 要创建的轨道数：
+No Plug-in = 无插件
+MIDI FX = MIDI 效果

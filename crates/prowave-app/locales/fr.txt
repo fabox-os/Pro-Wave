@@ -691,7 +691,6 @@ Gain Reduction: {} dB = Réduction de gain : {} dB
 Open = Ouvrir
 Move Up = Monter
 Move Down = Descendre
-Replace With = Remplacer par
 Remove = Supprimer
 Volume = Volume
 Automated = Automatisé
@@ -1103,7 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} nettoyée : offset {} / {},
 Skimmer: cannot clean this region: {} = Skimmer : impossible de nettoyer cette région : {}
 Flex-edited regions cannot be cleaned. = Les régions modifiées avec Flex ne peuvent pas être nettoyées.
 Notes: {} = Notes : {}
-
-
-
-
+Independent Pan = Panoramique indépendant
+Post Pan = Post-balance
+Post Fader = Post-fader
+Copy Fader to Send = Copier le curseur à envoyer
+Sends on Faders = Envois sur les curseurs
+Bus {} › {} = Bus {} › {}
+Software Instrument = Instrument logiciel
+External MIDI = MIDI externe
+Mic or Line = Micro ou ligne
+Guitar or Bass = Guitare ou basse
+Create New Track = Créer une piste
+Audio Input: = Entrée audio :
+Instrument: = Instrument :
+No Input = Pas d’entrée
+Studio Bass = Studio Bass
+Load Default Patch = Charger le patch par défaut
+Open Library = Ouvrir la bibliothèque
+Audio Output: = Sortie audio :
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = Monitoring de l’entrée
+Number of tracks to create: = Nombre de pistes à créer :
+No Plug-in = Aucun module
+MIDI FX = Effet MIDI

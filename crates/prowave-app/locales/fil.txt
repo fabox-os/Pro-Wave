@@ -691,7 +691,6 @@ Gain Reduction: {} dB = Gain Reduction: {} dB
 Open = Buksan
 Move Up = Itaas
 Move Down = Ibaba
-Replace With = Palitan ng
 Remove = Alisin
 Volume = Volume
 Automated = Naka-automate
@@ -1103,6 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = Nalinis ang {}: offset {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: hindi malinis ang region na ito: {}
 Flex-edited regions cannot be cleaned. = Hindi malilinis ang mga region na na-edit gamit ang Flex.
 Notes: {} = Nota: {}
-
-
-
+Independent Pan = Independent Pan
+Post Pan = Post Pan
+Post Fader = Post Fader
+Copy Fader to Send = Kopyahin ang Fader sa Send
+Sends on Faders = Mga Send sa Faders
+Bus {} › {} = Bus {} › {}
+Software Instrument = Software Instrument
+External MIDI = External MIDI
+Mic or Line = Mic o Line
+Guitar or Bass = Gitara o Bass
+Create New Track = Gumawa ng Bagong Track
+Audio Input: = Audio Input:
+Instrument: = Instrument:
+No Input = Walang Input
+Studio Bass = Studio Bass
+Load Default Patch = I-load ang Default Patch
+Open Library = Buksan ang Library
+Audio Output: = Audio Output:
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = Input Monitoring
+Number of tracks to create: = Bilang ng track na gagawin:
+No Plug-in = Walang Plug-in
+MIDI FX = MIDI FX

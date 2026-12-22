@@ -1723,6 +1723,25 @@ impl Project {
 
     /// Appends a new track of `kind` (named "Aux 1", "Inst 3"...), selects it and tells the
     /// engine the song changed. Returns its index.
+    /// Whether an Aux strip listens to `bus`.
+    pub fn bus_has_aux(&self, bus: u16) -> bool {
+        bus != 0 && (0..self.tracks.len()).any(|i| self.aux_bus_of(i) == bus)
+    }
+
+    /// Logic's answer to a send to a bus nothing listens to: a new Aux strip whose input is
+    /// that bus. The selected track stays the one it was. Returns the Aux strip's place, or
+    /// `None` when the bus already has one (or is no bus).
+    pub fn add_aux_for_bus(&mut self, bus: u16) -> Option<usize> {
+        if bus == 0 || usize::from(bus) > prowave_engine::MAX_BUSES || self.bus_has_aux(bus) {
+            return None;
+        }
+        let selected = self.selected_track;
+        let i = self.add_track(TrackKind::Aux);
+        self.tracks[i].aux_bus = bus;
+        self.selected_track = selected;
+        Some(i)
+    }
+
     pub fn add_track(&mut self, kind: TrackKind) -> usize {
         let n = self.tracks.iter().filter(|t| t.kind == kind).count() + 1;
         let name = match kind {
@@ -2269,6 +2288,7 @@ impl Project {
     /// that.
     pub fn aux_bus_of(&self, i: usize) -> u16 {
         match self.tracks.get(i) {
+            // An Aux strip made for a bus (a send to a bus nothing listened to) says which.
             Some(t) if t.kind == TrackKind::Aux && t.aux_bus != 0 => t.aux_bus,
             Some(t) if t.kind == TrackKind::Aux => {
                 let n = self.tracks[..=i]
@@ -2283,11 +2303,6 @@ impl Project {
             }
             _ => 0,
         }
-    }
-
-    /// Whether an Aux strip listens to `bus`.
-    pub fn bus_has_aux(&self, bus: u16) -> bool {
-        bus != 0 && (0..self.tracks.len()).any(|i| self.aux_bus_of(i) == bus)
     }
 
     /// Whether track `i` is muted, by its own Mute or by its VCA's.

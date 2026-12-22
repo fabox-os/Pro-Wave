@@ -691,7 +691,6 @@ Gain Reduction: {} dB = Pengurangan gain: {} dB
 Open = Buka
 Move Up = Naikkan
 Move Down = Turunkan
-Replace With = Ganti dengan
 Remove = Hapus
 Volume = Volume
 Automated = Diotomasi
@@ -1103,7 +1102,26 @@ Cleaned {}: offset {} / {}, clicks {}, noise {} = {} dibersihkan: offset {} / {}
 Skimmer: cannot clean this region: {} = Skimmer: region ini tidak dapat dibersihkan: {}
 Flex-edited regions cannot be cleaned. = Region yang diedit dengan Flex tidak dapat dibersihkan.
 Notes: {} = Not: {}
-
-
-
-
+Independent Pan = Pan Independen
+Post Pan = Post Pan
+Post Fader = Post Fader
+Copy Fader to Send = Salin Fader ke Send
+Sends on Faders = Send pada Fader
+Bus {} › {} = Bus {} › {}
+Software Instrument = Software Instrument
+External MIDI = MIDI Eksternal
+Mic or Line = Mic atau Line
+Guitar or Bass = Gitar atau Bass
+Create New Track = Buat Track Baru
+Audio Input: = Input Audio:
+Instrument: = Instrumen:
+No Input = Tanpa Input
+Studio Bass = Studio Bass
+Load Default Patch = Muat Patch Default
+Open Library = Buka Library
+Audio Output: = Output Audio:
+Output 1 + 2 = Output 1 + 2
+Input Monitoring = Input Monitoring
+Number of tracks to create: = Jumlah track yang akan dibuat:
+No Plug-in = Tanpa Plug-in
+MIDI FX = MIDI FX
