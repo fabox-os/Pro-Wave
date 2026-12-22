@@ -39,9 +39,8 @@ fn pick_port(names: &[String], preferred: Option<&str>, avoided: Option<&str>) -
 /// The channel of a Note On, sent ahead of the note for the instruments that choose an
 /// articulation by it.
 pub fn channel_of(msg: &[u8]) -> Option<LiveNote> {
-    matches!(parse(msg), Some(LiveNote::On { .. })).then(|| LiveNote::Channel {
-        val: msg[0] & 0x0f,
-    })
+    matches!(parse(msg), Some(LiveNote::On { .. }))
+        .then(|| LiveNote::Channel { val: msg[0] & 0x0f })
 }
 
 /// The note, sustain pedal, pitch bend or channel pressure in a raw MIDI message, if it is one

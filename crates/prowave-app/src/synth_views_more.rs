@@ -181,7 +181,9 @@ fn voice_editor(ui: &mut Ui, s: &mut SynthUse, voice: usize, length: usize) {
                         .range(0.0..=127.0)
                         .speed(1.0)
                         .max_decimals(0);
-                    ui.add(egui::Label::new(egui::RichText::new(format!("{}", step + 1)).weak()));
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(format!("{}", step + 1)).weak(),
+                    ));
                     if ui.add(drag).changed() {
                         s.set(at, v);
                     }

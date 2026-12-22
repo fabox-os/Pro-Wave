@@ -5,9 +5,7 @@
 //! slowly) and the list pages along with it.
 
 use crate::i18n::tr;
-use crate::model::{
-    Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE,
-};
+use crate::model::{Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE};
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
