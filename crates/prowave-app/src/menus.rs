@@ -1196,7 +1196,14 @@ fn recent_items(ui: &mut egui::Ui, s: &mut crate::UiState, look: &Look) {
 /// The entries of one menu or submenu.
 fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::UiState) {
     let look = look(s.light_menus);
-    let labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
+    // As in Logic, the Alternatives submenu ends with the alternatives themselves.
+    let alternatives = if items.contains(&"New Alternative…") {
+        p.alternatives.names()
+    } else {
+        Vec::new()
+    };
+    let mut labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
+    labels.extend(alternatives.iter().cloned());
     ui.set_width(menu_width(ui, &labels));
     ui.spacing_mut().item_spacing.y = 0.0;
     for &it in items {
@@ -1222,6 +1229,17 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);
+            ui.close();
+        }
+    }
+    if !alternatives.is_empty() {
+        separator(ui, look);
+    }
+    let current = p.alternatives.current();
+    for (i, name) in alternatives.iter().enumerate() {
+        let on = crate::alternatives_ui::can_switch(p, s);
+        if row(ui, name, on, i == current, None, false, look).clicked() {
+            crate::alternatives_ui::show_alternative(p, s, i);
             ui.close();
         }
     }
@@ -1404,6 +1422,7 @@ mod tests {
                     s.bounce_region_cmd,
                     s.bounce_join_cmd,
                     s.mixer.auto_editor.track,
+                    (s.file_menu.summary(), s.status.clone()),
                     // (a tuple holds twelve at most to print)
                     (
                         s.show_undo_history,
@@ -1550,7 +1569,7 @@ mod tests {
             );
         }
         // And unimplemented ones are greyed, like the ones from the GitHub report.
-        for label in ["Close", "Export", "Stem Splitter…"] {
+        for label in ["Export", "Stem Splitter…"] {
             assert!(!enabled(label, &p, &s), "{label}");
         }
     }

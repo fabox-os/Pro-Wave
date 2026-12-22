@@ -99,6 +99,16 @@ pub struct LookoutView {
     window: Option<Window>,
 }
 
+impl LookoutView {
+    pub(crate) fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.window = None;
+    }
+}
+
 /// The frequencies shown from the bottom to the top of the axis.
 fn axis(map: &LookoutMap, log: bool) -> (f32, f32) {
     let top = map.sample_rate as f32 / 2.0;

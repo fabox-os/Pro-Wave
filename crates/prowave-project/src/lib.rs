@@ -623,10 +623,35 @@ impl Default for TrackDoc {
     }
 }
 
+/// The paper File > Print lays the project out on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct PageSetupDoc {
+    /// "A4", "US Letter", "US Legal" or "A3".
+    pub paper: String,
+    pub landscape: bool,
+    pub margin_mm: f32,
+}
+
+/// One version of the project (Logic's alternatives).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AlternativeDoc {
+    pub name: String,
+    /// The alternative itself; absent for the one the enclosing document holds.
+    pub doc: Option<Box<ProjectDoc>>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct ProjectDoc {
     pub format_version: u32,
+    /// The project's alternatives (versions), in order; empty when it has only one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<AlternativeDoc>,
+    /// File > Page Setup…; absent for the default page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_setup: Option<PageSetupDoc>,
     pub name: String,
     pub tempo: f32,
     pub sig: (u8, u8),
@@ -747,6 +772,8 @@ impl Default for ProjectDoc {
     fn default() -> Self {
         Self {
             format_version: FORMAT_VERSION,
+            alternatives: Vec::new(),
+            page_setup: None,
             name: "Untitled".into(),
             tempo: 120.0,
             sig: (4, 4),

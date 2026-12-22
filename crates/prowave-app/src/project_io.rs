@@ -442,6 +442,31 @@ fn smart_layout(doc: &prowave_project::SmartDoc) -> Box<crate::smart_layout::Lay
 pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
     let mut media: Vec<MediaFile> = Vec::new();
     let mut by_source: HashMap<PathBuf, String> = HashMap::new();
+    let mut doc = doc_of(p, &mut media, &mut by_source);
+    // The alternatives share the media files.
+    doc.alternatives = p
+        .alternatives
+        .slots
+        .iter()
+        .map(|slot| prowave_project::AlternativeDoc {
+            name: slot.name.clone(),
+            doc: slot.stored.as_ref().map(|other| {
+                let mut kept = doc_of(other, &mut media, &mut by_source);
+                kept.name = p.name.clone();
+                Box::new(kept)
+            }),
+        })
+        .collect();
+    crate::project_assets::embed(&mut doc, &mut media, &media_root());
+    (doc, media)
+}
+
+/// The document of one alternative, adding its audio files to `media`.
+fn doc_of(
+    p: &Project,
+    media: &mut Vec<MediaFile>,
+    by_source: &mut HashMap<PathBuf, String>,
+) -> ProjectDoc {
     let tracks = p
         .tracks
         .iter()
@@ -674,7 +699,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 .collect(),
         })
         .collect();
-    let doc = ProjectDoc {
+    ProjectDoc {
+        page_setup: p.page.to_doc(),
         name: p.name.clone(),
         tempo: p.tempo,
         sig: p.sig,
@@ -770,8 +796,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             })
             .collect(),
         ..ProjectDoc::default()
-    };
-    (doc, media)
+    }
 }
 
 /// Builds a project from `doc`; audio regions open their files from `media_dir`. Regions whose
@@ -873,6 +898,36 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
 /// [`from_doc`] with `resolve` telling where each of the document's media paths (`media/…`) is on
 /// disk: the recovery copies keep their audio where it is instead of in a folder of its own.
 pub fn from_doc_by(
+    doc: &ProjectDoc,
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+) -> (Project, Vec<String>) {
+    // Consolidated assets are inside the project file.
+    let doc = &crate::project_assets::resolve(doc, resolve);
+    let (mut p, mut warnings) = project_of(doc, resolve, ctx);
+    let slots = doc
+        .alternatives
+        .iter()
+        .take(crate::alternatives::MAX_ALTERNATIVES)
+        .map(|a| crate::alternatives::Slot {
+            name: a.name.chars().take(100).collect(),
+            stored: a.doc.as_ref().map(|d| {
+                // An alternative's own list is ignored: there is one list.
+                let (mut other, missing) = project_of(d, resolve, ctx);
+                other.name.clone_from(&p.name);
+                warnings.extend(missing);
+                std::sync::Arc::new(other)
+            }),
+        })
+        .collect();
+    p.alternatives = crate::alternatives::Alternatives::from_slots(slots);
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone()));
+    (p, warnings)
+}
+
+/// One alternative of a document, without the list of the others.
+fn project_of(
     doc: &ProjectDoc,
     resolve: &dyn Fn(&str) -> PathBuf,
     ctx: &egui::Context,
@@ -1144,6 +1199,7 @@ pub fn from_doc_by(
         .chars()
         .take(crate::side_panes::MAX_NOTES)
         .collect();
+    p.page = crate::page_setup::PageSetup::from_doc(doc.page_setup.as_ref());
     p.master_vol = doc.master_vol.clamp(0.0, 2.0);
     p.master_inserts = inserts_from_fx_docs(&doc.master_fx);
     p.groups = doc

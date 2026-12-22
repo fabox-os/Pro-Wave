@@ -6,6 +6,8 @@
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod about;
+mod alternatives;
+mod alternatives_ui;
 mod apple_loops;
 mod aria_track;
 mod aria_voice;
@@ -20,15 +22,19 @@ mod automation_lanes;
 mod automation_menu;
 mod bench;
 mod bounce;
+mod bounce_tracks;
 mod capstone_ui;
 mod channel_eq_ui;
 mod chartroom;
 mod chord_track;
 mod chords;
 mod chorus_ui;
+mod clean_up;
 mod clock_follow;
 mod clock_in;
+mod close_window;
 mod compressor_ui;
+mod consolidate;
 mod count_in;
 mod crest;
 mod customize_toolbar;
@@ -41,8 +47,10 @@ mod eddy;
 mod editor_pane;
 mod engine_sync;
 mod event_list;
+mod export_tracks;
 mod file_browser;
 mod file_commands;
+mod file_menu;
 mod flex_edit;
 mod fx_ui;
 mod garageband;
@@ -90,9 +98,11 @@ mod native_menu;
 mod native_popup;
 mod new_track_dialog;
 mod note_edit;
+mod page_setup;
 mod patches;
 mod pattern;
 mod performers;
+mod pdf;
 mod piano_roll;
 mod plugin_manager;
 mod plugin_picker;
@@ -100,13 +110,20 @@ mod plugin_ui_prefs;
 mod plugins;
 mod plumbline_ui;
 mod pre_fader;
+mod print_arrange;
+mod print_project;
+mod print_score;
+mod project_assets;
 mod project_io;
 mod project_settings;
+mod prompts;
 mod recent_files;
 mod recorder;
 mod redraw;
 mod region_automation;
 mod region_edit;
+mod rename_project;
+mod render_queue;
 mod rex_import;
 mod ripplegrid;
 mod ruler_marks;
@@ -118,6 +135,7 @@ mod score_pane;
 mod scripter;
 mod semaphore;
 mod session_player;
+mod share_song;
 mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
@@ -130,6 +148,7 @@ mod smart_mapping;
 mod smart_targets;
 mod smart_tempo;
 mod smart_tempo_pane;
+mod sound_library;
 mod soundfonts;
 mod space_designer_ui;
 mod spotlight;
@@ -144,6 +163,7 @@ mod sysex;
 mod take_menu;
 mod takes;
 mod tape_delay_ui;
+mod templates;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
@@ -324,6 +344,8 @@ pub struct UiState {
     pub recent_pick: Option<std::path::PathBuf>,
     /// File > Open Recent. In memory only until `main` loads the saved list.
     pub recent: recent_files::Recent,
+    /// The windows and renders of the File menu's own modules.
+    file_menu: file_menu::FileMenu,
     /// DSP load shown by the LCD's CPU meter (1.0 = full budget); peak-held, falls slowly.
     pub cpu_load: f32,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
@@ -477,6 +499,7 @@ impl UiState {
             ask_revert: false,
             recent_pick: None,
             recent: recent_files::Recent::default(),
+            file_menu: Default::default(),
             cpu_load: 0.0,
             hd_load: 0.0,
             light_menus: false,
@@ -541,6 +564,7 @@ impl UiState {
         self.editors = editor_pane::Windows::default();
         self.smart = smart_controls::SmartState::default();
         self.movie = movie_view::MovieState::default();
+        self.file_menu.close_all();
     }
 }
 

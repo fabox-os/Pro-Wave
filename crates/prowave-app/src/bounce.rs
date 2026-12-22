@@ -240,6 +240,27 @@ impl Bounce {
         )
     }
 
+    /// An offline bounce of the whole mix of `project` (a copy prepared for it, e.g. with one
+    /// track soloed), whatever `PROWAVE_BOUNCE_REALTIME` says: for renders to several files.
+    pub(crate) fn start_offline(
+        sample_rate: u32,
+        project: &Project,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+    ) -> Result<Self, String> {
+        Offline::begin(
+            sample_rate,
+            project,
+            start_beat,
+            end_beat,
+            path,
+            Target::Project,
+            None,
+        )
+        .map(Self::Offline)
+    }
+
     /// The offline bounce needs no device: `engine` only gives its sample rate when there is one.
     /// The real-time bounce needs the engine.
     fn begin(
@@ -408,8 +429,13 @@ impl Offline {
                         let rate = self.sample_rate;
                         match thread::Builder::new()
                             .name("prowave-bounce-write".into())
-                            .spawn(move || write_wav(&path, &samples, rate))
-                        {
+                            .spawn(move || {
+                                if is_flac(&path) {
+                                    write_flac(&path, &samples, rate)
+                                } else {
+                                    write_wav(&path, &samples, rate)
+                                }
+                            }) {
                             Ok(writer) => Stage::Writing(writer),
                             Err(e) => Stage::Done(Err(format!("cannot write the bounce: {e}"))),
                         }

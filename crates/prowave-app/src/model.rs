@@ -118,6 +118,29 @@ pub struct Region {
     pub auto: crate::region_automation::RegionAuto,
 }
 
+impl Region {
+    /// A region that plays `audio`.
+    pub(crate) fn from_audio(
+        name: &str,
+        start_bar: f32,
+        len_bars: f32,
+        audio: AudioRegion,
+    ) -> Self {
+        Self {
+            name: name.to_string(),
+            start_bar,
+            len_bars,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            generated: None,
+            aria: None,
+            audio: Some(audio),
+            params: RegionParams::default(),
+        }
+    }
+}
+
 /// What makes the notes of a Pattern or Drummer region (see `pattern.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Generator {
@@ -1014,6 +1037,10 @@ pub const MAX_BPM: f32 = 990.0;
 #[derive(Clone)]
 pub struct Project {
     pub name: String,
+    /// The other versions of the project (File > Alternatives).
+    pub alternatives: crate::alternatives::Alternatives,
+    /// File > Page Setup….
+    pub page: crate::page_setup::PageSetup,
     /// Tempo at the start of the song (the first point of the Tempo track).
     pub tempo: f32,
     /// Whether the start tempo ramps to the first of `tempo_changes` (a tempo curve).
@@ -1306,6 +1333,8 @@ impl Project {
         }
         Self {
             name: "Untitled".into(),
+            alternatives: Default::default(),
+            page: Default::default(),
             tempo: 120.0,
             sig: (4, 4),
             key: "Cmaj",

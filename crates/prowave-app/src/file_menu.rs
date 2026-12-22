@@ -1,0 +1,51 @@
+//! The state of the windows and jobs of the File menu features (`UiState::file_menu`). Each
+//! feature owns one field and its module says what is in it.
+
+#[derive(Default)]
+pub(crate) struct FileMenu {
+    pub close: crate::close_window::State,
+    pub template: crate::templates::State,
+    pub alternatives: crate::alternatives_ui::State,
+    pub clean_up: crate::clean_up::State,
+    pub consolidate: crate::consolidate::State,
+    pub rename: crate::rename_project::State,
+    pub library: crate::sound_library::State,
+    pub export: crate::export_tracks::State,
+    pub in_place: crate::bounce_tracks::State,
+    pub share: crate::share_song::State,
+    pub page: crate::page_setup::State,
+    pub print: crate::print_project::State,
+}
+
+impl FileMenu {
+    /// Closes every window and cancels every render (the project they are about is gone).
+    pub(crate) fn close_all(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether tracks or the song are being rendered to files.
+    pub(crate) fn rendering(&self) -> bool {
+        self.export.running() || self.in_place.running() || self.share.running()
+    }
+
+    /// Which windows are open, one letter each, so a test can see that an entry did something.
+    #[cfg(test)]
+    pub(crate) fn summary(&self) -> String {
+        [
+            self.template.is_open(),
+            self.alternatives.is_open(),
+            self.clean_up.is_open(),
+            self.consolidate.is_open(),
+            self.rename.is_open(),
+            self.library.is_open(),
+            self.export.is_open(),
+            self.in_place.is_open(),
+            self.share.is_open(),
+            self.page.is_open(),
+            self.print.is_open(),
+        ]
+        .map(|open| if open { 'o' } else { '-' })
+        .iter()
+        .collect()
+    }
+}
