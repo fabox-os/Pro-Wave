@@ -1777,3 +1777,5 @@ Channel Pressure = チャンネルプレッシャー
 Controller {} = コントローラ {}
 All Controllers = すべてのコントローラ
 Click to add or select a note, right-click a note to delete it = クリックでノートを追加または選択、右クリックで削除
+Add a note at the playhead = 再生ヘッド位置にノートを追加
+Select a MIDI region first = 先にMIDIリージョンを選択してください

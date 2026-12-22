@@ -1777,3 +1777,5 @@ Channel Pressure = Kanavapaine
 Controller {} = Ohjain {}
 All Controllers = Kaikki ohjaimet
 Click to add or select a note, right-click a note to delete it = Lisää tai valitse nuotti napsauttamalla, poista oikealla painikkeella
+Add a note at the playhead = Lisää nuotti toistopäähän
+Select a MIDI region first = Valitse ensin MIDI-alue

@@ -1777,3 +1777,5 @@ Channel Pressure = Kanaltryck
 Controller {} = Kontroller {}
 All Controllers = Alla kontroller
 Click to add or select a note, right-click a note to delete it = Klicka för att lägga till eller markera en not, högerklicka för att ta bort
+Add a note at the playhead = Lägg till en not vid uppspelningsmarkören
+Select a MIDI region first = Markera en MIDI-region först

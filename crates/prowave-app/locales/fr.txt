@@ -1777,3 +1777,5 @@ Channel Pressure = Pression de canal
 Controller {} = Contrôleur {}
 All Controllers = Tous les contrôleurs
 Click to add or select a note, right-click a note to delete it = Cliquez pour ajouter ou sélectionner une note, clic droit pour la supprimer
+Add a note at the playhead = Ajouter une note à la tête de lecture
+Select a MIDI region first = Sélectionnez d'abord une région MIDI

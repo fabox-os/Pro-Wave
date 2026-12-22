@@ -3,9 +3,16 @@
 //! note, velocity and length, and a line marks where the playhead is. While the song plays the
 //! line moves down the list at the speed of the notes (fast passages go quickly, slow ones
 //! slowly) and the list pages along with it.
+//!
+//! Click a row to select it, drag a value up or down to change it, press Del to delete it, and
+//! the + adds a note at the playhead (see `event_edit`).
 
+use crate::event_edit::{self, Column, Filter, Source};
 use crate::i18n::tr;
-use crate::model::{Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, SYSEX_BYTE};
+use crate::model::{
+    Project, TrackKind, CHANNEL_PRESSURE, NOTE_CHANNEL, PITCH_BEND, POLY_PRESSURE, PROGRAM_CHANGE,
+    SYSEX_BYTE,
+};
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
@@ -32,6 +39,12 @@ pub struct ListView {
     pub follow: bool,
     /// The tab shown: the Event list, or the Marker list (Waymarks).
     pub markers: bool,
+    /// The types switched off, as [`Filter::bit`]s.
+    hidden: u8,
+    /// The selected row: (track, region) and the event in it.
+    selected: Option<((usize, usize), Source)>,
+    /// The value being dragged and the pixels not yet turned into a step.
+    drag: Option<(Column, f32)>,
 }
 
 impl Default for ListView {
@@ -40,12 +53,21 @@ impl Default for ListView {
             scroll: 0.0,
             follow: true,
             markers: false,
+            hidden: 0,
+            selected: None,
+            drag: None,
         }
     }
 }
 
 /// One note of the list.
 struct Event {
+    /// Where the event is: (track, region) and which note or control.
+    at: ((usize, usize), Source),
+    /// MPE member channel (0: the track's own).
+    chan: u8,
+    /// The note's Articulation ID (0: none).
+    art: u8,
     /// Position in beats from the start of the song.
     beats: f64,
     /// Belongs to another region of the track: shown grey, as context.
@@ -78,6 +100,7 @@ fn events(p: &Project, s: &UiState) -> Vec<Event> {
         }
         _ => (p.selected_track, None),
     };
+    let ti = track;
     let Some(track) = p.tracks.get(track).filter(|t| t.kind != TrackKind::Audio) else {
         return Vec::new();
     };
@@ -100,6 +123,9 @@ fn events(p: &Project, s: &UiState) -> Vec<Event> {
                     i += 1;
                 }
                 out.push(Event {
+                    at: ((ti, ri), Source::Control(i - bytes.len(), bytes.len())),
+                    chan: c.chan,
+                    art: 0,
                     beats: offset + c.start as f64,
                     dim,
                     control: true,
@@ -112,6 +138,9 @@ fn events(p: &Project, s: &UiState) -> Vec<Event> {
                 continue;
             }
             out.push(Event {
+                at: ((ti, ri), Source::Control(i, 1)),
+                chan: c.chan,
+                art: 0,
                 beats: offset + c.start as f64,
                 dim,
                 control: true,
@@ -123,8 +152,11 @@ fn events(p: &Project, s: &UiState) -> Vec<Event> {
             });
             i += 1;
         }
-        for n in &r.notes {
+        for (k, n) in r.notes.iter().enumerate() {
             out.push(Event {
+                at: ((ti, ri), Source::Note(k)),
+                chan: n.chan,
+                art: n.art,
                 beats: offset + n.start as f64,
                 dim,
                 control: false,
@@ -210,6 +242,8 @@ fn control_type(num: u8) -> String {
         PITCH_BEND => tr("Pitch Bend").to_string(),
         CHANNEL_PRESSURE => tr("Aftertouch").to_string(),
         NOTE_CHANNEL => tr("MIDI Channel").to_string(),
+        POLY_PRESSURE => tr("Poly Aftertouch").to_string(),
+        PROGRAM_CHANGE => tr("Progr. Change").to_string(),
         SYSEX_BYTE => tr("Syst. Exclusive").to_string(),
         _ => tr("Control").to_string(),
     }
@@ -299,7 +333,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let area = ui.max_rect();
     let g = ui.painter_at(area);
     g.rect_filled(area, 0.0, BG);
-    let events = events(p, s);
+    let mut events = events(p, s);
+    let hidden = s.lists.hidden;
+    events.retain(|e| {
+        let num = e.control.then_some(e.pitch);
+        hidden & Filter::of(num).bit() == 0
+    });
 
     // Tabs: Event / Marker / Tempo / Signature (only the Event list exists so far).
     let mut y = area.top();
@@ -409,10 +448,26 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                 ),
                 vec2(bw, 18.0),
             );
-            g.rect_filled(r, 3.0, FILTER_BLUE);
+            let filter = Filter::ALL[row * 4 + col];
+            let resp = ui.interact(
+                r,
+                egui::Id::unique(("event_list", "filter", row * 4 + col)),
+                Sense::click(),
+            );
+            if resp.clicked() {
+                s.lists.hidden ^= filter.bit();
+            }
+            let on = s.lists.hidden & filter.bit() == 0;
+            let fill = if on {
+                FILTER_BLUE
+            } else {
+                Color32::from_gray(0x35)
+            };
+            g.rect_filled(r, 3.0, fill);
             let font = FontId::proportional(10.5);
             let text = crate::mixer::elide(&g, label, &font, bw - 6.0);
-            g.text(r.center(), Align2::CENTER_CENTER, text, font, FILTER_TEXT);
+            let ink = if on { FILTER_TEXT } else { TEXT_DIM };
+            g.text(r.center(), Align2::CENTER_CENTER, text, font, ink);
         }
     }
     y += 52.0;
@@ -421,6 +476,16 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let head = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), 26.0));
     g.rect_filled(head, 0.0, HEAD_BG);
     let plus = pos2(head.left() + 16.0, head.center().y);
+    let add = ui
+        .interact(
+            Rect::from_center_size(plus, vec2(20.0, 20.0)),
+            egui::Id::unique(("event_list", "add")),
+            Sense::click(),
+        )
+        .on_hover_text(tr("Add a note at the playhead"));
+    if add.clicked() {
+        add_at_playhead(p, s);
+    }
     let st = Stroke::new(1.4, Color32::from_gray(0xc8));
     g.line_segment([plus + vec2(-5.0, 0.0), plus + vec2(5.0, 0.0)], st);
     g.line_segment([plus + vec2(0.0, -5.0), plus + vec2(0.0, 5.0)], st);
@@ -495,7 +560,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let f = FontId::proportional(10.5);
     let dim = Color32::from_gray(0xc0);
     let cx = |v: f32| area.left() + v;
-    for (v, label) in [(6.0, "L"), (20.0, "M")] {
+    for (v, label) in [(6.0, "L"), (20.0, "ID")] {
         g.text(
             pos2(cx(v), cols.center().y),
             Align2::CENTER_CENTER,
@@ -530,7 +595,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let resp = ui.interact(
         list,
         egui::Id::unique(("event_list", "rows")),
-        Sense::hover(),
+        Sense::click_and_drag(),
     );
     if resp.hovered() {
         let dy = ui.input(|i| i.smooth_scroll_delta.y);
@@ -546,6 +611,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let gl = ui.painter_at(list);
     let first = (s.lists.scroll / ROW_H).floor() as usize;
     let last = (((s.lists.scroll + list.height()) / ROW_H).ceil() as usize).min(events.len());
+    edit_rows(ui, p, s, &resp, &events, area.left(), list.top());
     let font = FontId::monospace(11.0);
     let ink = Color32::from_gray(0xde);
     for (i, e) in events.iter().enumerate().take(last).skip(first) {
@@ -553,15 +619,23 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         let ([bar, beat, div], tick) = position_in(p, e.beats);
         let l = length_parts(e.len, p.bar_len_at(e.beats));
         let color = if e.dim { Color32::from_gray(0x76) } else { ink };
+        if s.lists.selected == Some(e.at) {
+            let row = Rect::from_center_size(pos2(list.center().x, cy), vec2(list.width(), ROW_H));
+            gl.rect_filled(row, 0.0, Color32::from_rgb(42, 66, 110));
+        }
         let at = |x: f32, align: Align2, text: String| {
             gl.text(pos2(cx(x), cy), align, text, font.clone(), color);
         };
         at(80.0, Align2::RIGHT_CENTER, format!("{bar} {beat} {div}"));
         at(103.0, Align2::RIGHT_CENTER, format!("{tick}"));
-        at(173.0, Align2::RIGHT_CENTER, "1".to_string());
+        at(173.0, Align2::RIGHT_CENTER, format!("{}", e.chan + 1));
+        if e.art != 0 {
+            at(20.0, Align2::CENTER_CENTER, format!("{}", e.art));
+        }
         let value = match e.pitch {
             // Channels are counted from 1 on screen.
-            NOTE_CHANNEL if e.control => e.value + 1,
+            NOTE_CHANNEL | PROGRAM_CHANGE if e.control => e.value + 1,
+            POLY_PRESSURE if e.control => e.value & 0xff,
             _ if e.control => e.value,
             _ => u16::from(e.vel),
         };
@@ -574,7 +648,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     let shown: String = e.text.chars().take(40).collect();
                     at(250.0, Align2::LEFT_CENTER, shown);
                 }
-                PITCH_BEND | CHANNEL_PRESSURE | NOTE_CHANNEL => {}
+                PITCH_BEND | CHANNEL_PRESSURE | NOTE_CHANNEL | PROGRAM_CHANGE => {}
+                POLY_PRESSURE => {
+                    let key = note_name((e.value >> 8).min(127) as u8);
+                    at(200.0, Align2::CENTER_CENTER, key);
+                }
                 num => {
                     at(200.0, Align2::CENTER_CENTER, format!("{num}"));
                     at(250.0, Align2::LEFT_CENTER, controller_name(num));
@@ -605,9 +683,128 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     );
 }
 
+/// The column whose values are at `x` pixels from the list's left edge.
+fn column_at(x: f32) -> Option<Column> {
+    match x {
+        x if (36.0..108.0).contains(&x) => Some(Column::Position),
+        x if (160.0..182.0).contains(&x) => Some(Column::Channel),
+        x if (184.0..216.0).contains(&x) => Some(Column::Num),
+        x if (216.0..248.0).contains(&x) => Some(Column::Val),
+        x if x >= 250.0 => Some(Column::Length),
+        _ => None,
+    }
+}
+
+/// Pixels of dragging that change a value by one step.
+const DRAG_PX: f32 = 4.0;
+
+/// Selects, drags and deletes rows.
+fn edit_rows(
+    ui: &Ui,
+    p: &mut Project,
+    s: &mut UiState,
+    resp: &egui::Response,
+    events: &[Event],
+    left: f32,
+    top: f32,
+) {
+    let scroll = s.lists.scroll;
+    let row_at = |y: f32| {
+        let i = ((y - top + scroll) / ROW_H).floor();
+        (i >= 0.0).then(|| events.get(i as usize)).flatten()
+    };
+    if resp.clicked() || resp.drag_started() {
+        let pressed = ui.input(|i| i.pointer.press_origin());
+        if let Some(pt) = pressed.or(resp.interact_pointer_pos()) {
+            s.lists.selected = row_at(pt.y).map(|e| e.at);
+            s.lists.drag = column_at(pt.x - left).map(|c| (c, 0.0));
+        }
+    }
+    let Some(((ti, ri), source)) = s.lists.selected else {
+        return;
+    };
+    let Some(region) = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri)) else {
+        s.lists.selected = None;
+        return;
+    };
+    if let (true, Some((column, rest))) = (resp.dragged(), s.lists.drag.as_mut()) {
+        *rest -= resp.drag_delta().y;
+        let steps = (*rest / DRAG_PX).trunc();
+        *rest -= steps * DRAG_PX;
+        if event_edit::nudge(region, source, *column, steps as i32) {
+            p.song_rev += 1;
+        }
+        return;
+    }
+    let delete = resp.contains_pointer()
+        && !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
+    if delete && event_edit::delete(region, source) {
+        s.lists.selected = None;
+        p.song_rev += 1;
+    }
+}
+
+/// Adds a note at the playhead to the selected region, or the track's region under it.
+fn add_at_playhead(p: &mut Project, s: &mut UiState) {
+    let Some((ti, ri)) = crate::sysex::target(p, s.tracks.selected) else {
+        s.status = Some(tr("Select a MIDI region first").to_string());
+        return;
+    };
+    let position = p.position_beats;
+    let Some(region) = p.tracks.get(ti).and_then(|t| t.regions.get(ri)) else {
+        return;
+    };
+    let at = (position - p.region_start_beats(region)).max(0.0) as f32;
+    let source = event_edit::add_note(&mut p.tracks[ti].regions[ri], at);
+    s.lists.selected = Some(((ti, ri), source));
+    p.song_rev += 1;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_is_dragged_and_an_event_deleted_in_the_list() {
+        use crate::ui_test::Harness;
+        use egui::PointerButton;
+        let mut p = Project::demo();
+        let mut s = UiState::new();
+        s.tracks.selected = Some((0, 0));
+        let mut h = Harness::new(WIDTH, 600.0);
+        macro_rules! ui {
+            () => {
+                |ui: &mut Ui| show(ui, &mut p, &mut s)
+            };
+        }
+        h.settle(ui!());
+        let first = events(&p, &s)[0].at.1;
+        let Source::Note(k) = first else {
+            panic!("the demo's first row is a note");
+        };
+        let vel = p.tracks[0].regions[0].notes[k].vel;
+        let count = p.tracks[0].regions[0].notes.len();
+        // The rows start under the tabs, toolbar, filters, header and column titles.
+        let row = 26.0 + 28.0 + 52.0 + 26.0 + 20.0 + ROW_H / 2.0;
+        let from = pos2(232.0, row);
+        h.drag(
+            &[from, from + vec2(0.0, 40.0)],
+            PointerButton::Primary,
+            ui!(),
+        );
+        assert_eq!(p.tracks[0].regions[0].notes[k].vel, vel - 10);
+        let delete = egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.move_to(from, ui!());
+        h.frame(vec![delete], ui!());
+        assert_eq!(p.tracks[0].regions[0].notes.len(), count - 1);
+    }
 
     #[test]
     fn positions_count_bars_beats_divisions_and_ticks_from_one() {
@@ -636,6 +833,9 @@ mod tests {
     #[test]
     fn the_line_sits_between_played_and_coming_notes() {
         let ev = |beats| Event {
+            at: ((0, 0), Source::Note(0)),
+            chan: 0,
+            art: 0,
             beats,
             dim: false,
             control: false,
@@ -667,6 +867,9 @@ mod tests {
     #[test]
     fn faster_notes_move_the_line_faster() {
         let ev = |beats| Event {
+            at: ((0, 0), Source::Note(0)),
+            chan: 0,
+            art: 0,
             beats,
             dim: false,
             control: false,

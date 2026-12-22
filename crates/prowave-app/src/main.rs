@@ -51,6 +51,7 @@ mod ebbtide;
 mod eddy;
 mod editor_pane;
 mod engine_sync;
+mod event_edit;
 mod event_list;
 mod export_tracks;
 mod file_browser;

@@ -1777,3 +1777,5 @@ Channel Pressure = चैनल प्रेशर
 Controller {} = कंट्रोलर {}
 All Controllers = सभी कंट्रोलर
 Click to add or select a note, right-click a note to delete it = नोट जोड़ने या चुनने के लिए क्लिक करें, हटाने के लिए राइट-क्लिक करें
+Add a note at the playhead = प्लेहेड पर एक नोट जोड़ें
+Select a MIDI region first = पहले एक MIDI रीजन चुनें
