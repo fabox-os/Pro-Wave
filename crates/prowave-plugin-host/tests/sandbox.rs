@@ -308,8 +308,8 @@ fn a_plug_ins_process_may_not_reach_what_it_has_no_need_of() {
     #[cfg(target_os = "linux")]
     assert_eq!(
         (l[0], l[1], l[2]),
-        (-1.0, 1.0, -1.0),
-        "no network socket, local sockets still, no signals to others"
+        (1.0, 1.0, -1.0),
+        "the network and local sockets by default, no signals to others"
     );
     // Wine takes the job's one-process limit and does not enforce it: only Windows can show it.
     #[cfg(windows)]

@@ -16,7 +16,7 @@
 //! where a crash takes that process down. [`load_sandboxed`] gives it a process of its own
 //! (`sandbox/`): the sound crosses in shared memory, a plug-in that crashes or hangs while
 //! playing leaves its slot passing the sound, and [`Instance::revive`] starts it again. That
-//! process may not start programs or reach the network (`sandbox/restrict.rs`), and it shows the
+//! process may not start programs (`sandbox/restrict.rs`), and it shows the
 //! plug-in's own window (`mac.rs`, `x11.rs` on Linux, `win32.rs` on Windows). Listing what is
 //! installed runs plug-in code too, so it happens in a child process with a time limit
 //! (`scan.rs`).

@@ -1,5 +1,6 @@
 //! What a plug-in's own process (and the process that lists a file's plug-ins) may not do:
-//! start other programs, reach the network, or interfere with the rest of the system. A plug-in
+//! start other programs or interfere with the rest of the system, and, when asked to be strict,
+//! reach the network (left open by default, as online licence checks need it). A plug-in
 //! is native code the user installed, so this limits what a broken or hostile one can reach; it
 //! is not a boundary against code that already runs with the user's rights elsewhere (files stay
 //! readable and writable, since plug-ins keep presets and samples all over the home folder).
@@ -17,18 +18,23 @@ mod system;
 #[path = "restrict_windows.rs"]
 mod system;
 
-/// Setting this environment variable to `off` leaves plug-in processes unrestricted, for a
-/// plug-in that needs the network (online licence checks) or starts a program of its own.
-const OFF_VARIABLE: &str = "PROWAVE_PLUGIN_SANDBOX";
+/// `strict` also refuses the network (Linux and macOS); `off` leaves plug-in processes
+/// unrestricted, for a plug-in that starts a program of its own.
+const MODE_VARIABLE: &str = "PROWAVE_PLUGIN_SANDBOX";
 
 /// Restricts the calling process (and every thread and child it starts) for good. Returns
 /// whether the restriction is in place; a system that cannot do it leaves the process as it
 /// was. A plug-in's process and the scanning child call this before they load anything.
 pub fn restrict_this_process() -> bool {
-    if std::env::var_os(OFF_VARIABLE).is_some_and(|v| v == "off") {
+    let mode = std::env::var_os(MODE_VARIABLE);
+    if mode.as_ref().is_some_and(|v| v == "off") {
         return false;
     }
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        system::apply(mode.is_some_and(|v| v == "strict"))
+    }
+    #[cfg(windows)]
     {
         system::apply()
     }

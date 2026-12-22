@@ -8,18 +8,20 @@ extern "C" {
     fn sandbox_free_error(error: *mut c_char);
 }
 
-/// Everything is allowed but starting programs, the network, and writing where programs are
-/// started from at login or where keys are kept.
-fn profile(home: &str) -> String {
+/// Everything is allowed but starting programs, writing where programs are started from at
+/// login or where keys are kept, and, when strict, the network.
+fn profile(home: &str, strict: bool) -> String {
     let home = home.replace(['\\', '"'], "");
+    let network = if strict {
+        "(deny network*)\n(allow network* (local unix-socket))\n(allow network* (remote unix-socket))\n"
+    } else {
+        ""
+    };
     format!(
         r#"(version 1)
 (allow default)
 (deny process-exec*)
-(deny network*)
-(allow network* (local unix-socket))
-(allow network* (remote unix-socket))
-(deny file-write*
+{network}(deny file-write*
   (subpath "/System")
   (subpath "/Library/LaunchAgents")
   (subpath "/Library/LaunchDaemons")
@@ -29,9 +31,9 @@ fn profile(home: &str) -> String {
     )
 }
 
-pub(super) fn apply() -> bool {
+pub(super) fn apply(strict: bool) -> bool {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/var/empty".into());
-    let Ok(profile) = CString::new(profile(&home)) else {
+    let Ok(profile) = CString::new(profile(&home, strict)) else {
         return false;
     };
     let mut error: *mut c_char = std::ptr::null_mut();

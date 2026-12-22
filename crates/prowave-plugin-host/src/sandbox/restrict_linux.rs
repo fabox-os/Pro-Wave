@@ -3,8 +3,8 @@
 //!
 //! Refused: starting programs (`execve`), tracing or reading other processes, signalling other
 //! processes, mounting, loading kernel modules and BPF, new namespaces, changing the clock or
-//! the identity, and every socket that is not local (`AF_UNIX`, which X11, D-Bus and the sound
-//! servers use).
+//! the identity, and, when strict, every socket that is not local (`AF_UNIX`, which X11, D-Bus
+//! and the sound servers use).
 
 use libc::{sock_filter, sock_fprog};
 
@@ -103,7 +103,7 @@ fn deny(errno: libc::c_int) -> u32 {
 }
 
 /// The filter for a process whose id is `pid`.
-fn program(arch: u32, pid: u32) -> Vec<sock_filter> {
+fn program(arch: u32, pid: u32, strict: bool) -> Vec<sock_filter> {
     let allow = libc::SECCOMP_RET_ALLOW;
     let mut code = vec![
         load(ARCH_OFFSET),
@@ -126,24 +126,26 @@ fn program(arch: u32, pid: u32) -> Vec<sock_filter> {
         code.push(unless_equal_skip(call as u32));
         code.push(give(deny(libc::EPERM)));
     }
-    // Sockets: local ones only.
-    code.extend([
-        jump(
-            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
-            libc::SYS_socket as u32,
-            0,
-            4,
-        ),
-        load(ARG0),
-        jump(
-            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
-            libc::AF_UNIX as u32,
-            1,
-            0,
-        ),
-        give(deny(libc::EAFNOSUPPORT)),
-        give(allow),
-    ]);
+    // Sockets: local ones only, when strict.
+    if strict {
+        code.extend([
+            jump(
+                libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+                libc::SYS_socket as u32,
+                0,
+                4,
+            ),
+            load(ARG0),
+            jump(
+                libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+                libc::AF_UNIX as u32,
+                1,
+                0,
+            ),
+            give(deny(libc::EAFNOSUPPORT)),
+            give(allow),
+        ]);
+    }
     // Signals: to this process only (`abort` and threads use `tgkill` on it).
     for call in [libc::SYS_kill, libc::SYS_tgkill] {
         code.extend([
@@ -163,11 +165,11 @@ fn program(arch: u32, pid: u32) -> Vec<sock_filter> {
     code
 }
 
-pub(super) fn apply() -> bool {
+pub(super) fn apply(strict: bool) -> bool {
     let Some(arch) = ARCH else {
         return false;
     };
-    let mut code = program(arch, std::process::id());
+    let mut code = program(arch, std::process::id(), strict);
     let filter = sock_fprog {
         len: code.len() as u16,
         filter: code.as_mut_ptr(),
