@@ -170,6 +170,8 @@ pub(crate) fn all_entries() -> Vec<&'static str> {
     out.retain(|it| *it != "-" && *it != "Open Recent");
     out
 }
+mod mix;
+use mix::MIX;
 const EDIT: &[&str] = &[
     "Undo",
     "Redo",
@@ -258,28 +260,6 @@ const RECORD: &[&str] = &[
     "-",
     "Record Project Settings",
     "Project Settings",
-];
-const MIX: &[&str] = &[
-    "Show Automation",
-    "Create Automation",
-    "Convert Automation",
-    "Delete Automation",
-    "Automation Quick Access…",
-    "-",
-    "Group",
-    "Edit Groups…",
-    "-",
-    "Pre-Fader Metering",
-    "Mastering",
-    "Create Mastering Track",
-    "Capstone…",
-    "Stem Splitter…",
-    "-",
-    "Space Designer",
-    "-",
-    "Bounce",
-    "Export",
-    "Import",
 ];
 /// Logic Pro 11's View menu.
 const VIEW: &[&str] = &[

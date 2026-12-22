@@ -38,7 +38,6 @@ const STRIP_FOOTER_H: f32 = 50.0;
 /// The shortest fader that still shows its scale and has a useful travel. A shorter one is
 /// what a too-short Mixer panel left on screen (see [`min_panel_height`]).
 const MIN_FADER_H: f32 = 72.0;
-
 const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
 const MIXER_BG: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
 const STRIP_BG: Color32 = Color32::from_rgb(0x3e, 0x3e, 0x3e);
@@ -1654,6 +1653,7 @@ pub fn channel_strip(
     }
     match key {
         _ if vca_strip || send_panned => {}
+        StripKey::Track(i) if crate::atmos::knob(ui, g, pan_c, p, i) => {}
         StripKey::Track(i) => {
             let t = &p.tracks[i];
             let shown = crate::automation::shown_value(t, AutoTarget::Pan, beat);

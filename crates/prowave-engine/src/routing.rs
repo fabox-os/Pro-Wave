@@ -131,6 +131,9 @@ pub enum AutoTarget {
     /// Parameter `param` of the strip's hosted instrument plug-in, as a position 0..=1 along
     /// the parameter's range.
     Instrument { param: u8 },
+    /// Where the strip is in the Atmos room: axis 0 (x), 1 (y) or 2 (elevation), in the
+    /// room's units (see `prowave_spatial::axis_range`).
+    Position { axis: u8 },
 }
 
 impl AutoTarget {
@@ -203,6 +206,7 @@ impl AutoLane {
             AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
                 (0.0, 1.0)
             }
+            AutoTarget::Position { axis } => prowave_spatial::axis_range(usize::from(axis)),
         };
         self.points
             .retain(|p| p.beat.is_finite() && p.beat >= 0.0 && p.value.is_finite());

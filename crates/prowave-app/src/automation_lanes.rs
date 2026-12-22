@@ -246,6 +246,9 @@ fn choose_target(ui: &mut Ui, t: &mut Track) {
         };
         item(ui, tr("Volume"), AutoTarget::Volume, &mut pick);
         item(ui, tr("Pan"), AutoTarget::Pan, &mut pick);
+        for (label, target) in crate::atmos::lane_choices(t) {
+            item(ui, label, target, &mut pick);
+        }
         for (slot, send) in t.sends.iter().enumerate() {
             if send.bus.is_some() {
                 let label = trf("Send {}", &[&(slot + 1)]);

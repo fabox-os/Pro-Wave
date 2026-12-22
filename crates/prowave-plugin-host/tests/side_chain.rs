@@ -1,7 +1,7 @@
 //! A CLAP effect's side chain gets the signal it is given, both in this process and in a
 //! process of its own. The C fixture adds its side input to its output.
 
-use prowave_plugin_host::{load, load_sandboxed, scan_file, Format, Instance};
+use prowave_plugin_host::{load, load_sandboxed, scan_file, Format, Instance, Processor};
 use std::path::Path;
 
 mod common;
@@ -26,11 +26,19 @@ fn both() -> Vec<(&'static str, Instance)> {
     ]
 }
 
+/// A processor that waits for each block: the test looks at frames, and a busy machine may
+/// answer later than the audio thread's deadline, which passes the block dry.
+fn waiting(instance: &Instance) -> Processor {
+    let mut processor = instance.processor();
+    processor.set_offline(true);
+    processor
+}
+
 #[test]
 fn the_side_input_hears_what_it_is_given_for_that_block() {
     for (place, instance) in both() {
         assert!(instance.has_side_chain(), "{place}");
-        let mut processor = instance.processor();
+        let mut processor = waiting(&instance);
         assert!(processor.has_side_chain(), "{place}");
         let key_l: Vec<f32> = (0..128).map(|i| i as f32 / 512.0).collect();
         let key_r = vec![-0.25f32; 128];

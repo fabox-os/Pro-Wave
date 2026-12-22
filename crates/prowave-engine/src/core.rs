@@ -11,7 +11,6 @@ use crate::fx::{Chain, Pdc, MAX_FX_PARAMS};
 use crate::gain_smoothing::GainRamp;
 use crate::monitor::{InputFeed, MonitorTrack, MAX_MONITORS};
 use crate::mtc::{MtcGenerator, MtcMessage};
-use crate::pan::pan_gains;
 #[cfg(test)]
 use crate::routing::AutoPoint;
 #[cfg(test)]
@@ -49,6 +48,12 @@ pub use preview::Preview;
 #[allow(clippy::expect_used)]
 mod send_pdc_tests;
 mod sends;
+mod spatial;
+#[cfg(test)]
+mod spatial_tests;
+mod track_mix;
+pub use spatial::{SpatialCapture, SpatialCommand, CAPTURE_PER_OBJECT};
+pub use track_mix::TrackMix;
 
 /// A note scheduled on the timeline (beats are 0-based quarter notes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,44 +109,6 @@ struct ExtNote {
 
 /// External notes that can sound at once.
 const MAX_EXT_NOTES: usize = 512;
-
-#[derive(Clone, Copy, Debug)]
-pub struct TrackMix {
-    pub gain_db: f32,
-    pub mute: bool,
-    pub solo: bool,
-    /// -1.0 (left) .. 1.0 (right), equal-power, unity at centre.
-    pub pan: f32,
-}
-
-impl Default for TrackMix {
-    fn default() -> Self {
-        Self {
-            gain_db: 0.0,
-            mute: false,
-            solo: false,
-            pan: 0.0,
-        }
-    }
-}
-
-impl TrackMix {
-    fn sanitized(self) -> Self {
-        Self {
-            gain_db: if self.gain_db.is_finite() {
-                self.gain_db.clamp(-96.0, 6.0)
-            } else {
-                0.0
-            },
-            pan: if self.pan.is_finite() {
-                self.pan.clamp(-1.0, 1.0)
-            } else {
-                0.0
-            },
-            ..self
-        }
-    }
-}
 
 /// Immutable-by-the-audio-thread snapshot of the arrangement.
 #[derive(Default)]
@@ -457,6 +424,8 @@ pub enum Command {
         mix: TrackMix,
     },
     SetSong(Box<Song>),
+    /// Dolby Atmos: its settings, or where a master's channels go.
+    Spatial(SpatialCommand),
     /// Replaces only the song's notes (sorted by start; build with [`Command::set_notes`]).
     /// Streamed audio clips keep playing and sounding voices are not cut, so MIDI edits while
     /// playing cause no audio dropout. Use `SetSong` when clips or the track count change.
@@ -664,6 +633,7 @@ impl Command {
                 | Self::SetPdc { .. }
                 | Self::SetAutomation(_)
                 | Self::SetInput(_)
+                | Self::Spatial(_)
                 | Self::Preview(_)
         )
     }
@@ -709,6 +679,8 @@ pub enum Garbage {
     LiveClip(Box<prowave_live::Clip>),
     /// A prelistened sound that was replaced or stopped.
     Preview(Box<Preview>),
+    /// Atmos settings or a capture that were replaced.
+    Spatial(SpatialCommand),
 }
 
 /// Where [`Command::SetFxTap`] listens.
@@ -1053,6 +1025,7 @@ pub struct EngineCore {
     track_ramp_rl: Vec<GainRamp>,
     /// The width of each strip's Stereo Pan (None: Balance).
     pan_width: Vec<Option<f32>>,
+    spatial: spatial::Spatial,
     mix_ramp_remaining: u32,
     track_pk_l: Vec<f32>,
     track_pk_r: Vec<f32>,
@@ -1241,6 +1214,7 @@ impl EngineCore {
             track_ramp_lr: vec![GainRamp::new(0.0); MAX_TRACKS],
             track_ramp_rl: vec![GainRamp::new(0.0); MAX_TRACKS],
             pan_width: vec![None; MAX_TRACKS],
+            spatial: spatial::Spatial::new(sample_rate as f32),
             auto_state: auto_play::AutoState::new(),
             latency: latency::Latency::new(),
             click_pending: [(0, 0.0); 4],
@@ -1682,7 +1656,7 @@ impl EngineCore {
     /// Aims strip `i`'s left and right gains at a fader (dB) and pan, over `samples`.
     fn set_strip_gain(&mut self, i: usize, gain_db: f32, pan: f32, samples: u32) {
         let g = 10f32.powf(gain_db / 20.0);
-        let [ll, rr, lr, rl] = pan_gains(g, pan, self.pan_width[i]);
+        let [ll, rr, lr, rl] = self.strip_law(i, g, pan);
         self.track_ramp_l[i].set(ll, samples);
         self.track_ramp_r[i].set(rr, samples);
         self.track_ramp_lr[i].set(lr, samples);
@@ -1782,8 +1756,7 @@ impl EngineCore {
                 self.bus_l[route.output as usize - 1] += yl;
                 self.bus_r[route.output as usize - 1] += yr;
             } else {
-                out.0 += yl;
-                out.1 += yr;
+                self.spatial.emit(t, yl, yr, out);
             }
         }
     }
@@ -1851,8 +1824,7 @@ impl EngineCore {
             self.pre_pk_r[t] = self.pre_pk_r[t].max(self.in_r[t].abs() as f32);
             self.in_l[t] = 0.0;
             self.in_r[t] = 0.0;
-            out.0 += yl;
-            out.1 += yr;
+            self.spatial.emit(t, yl, yr, &mut out);
             self.track_pk_l[t] = self.track_pk_l[t].max(yl.abs() as f32);
             self.track_pk_r[t] = self.track_pk_r[t].max(yr.abs() as f32);
         }
@@ -1876,6 +1848,7 @@ impl EngineCore {
             self.bus_l[..self.bus_top].fill(0.0);
             self.bus_r[..self.bus_top].fill(0.0);
         }
+        self.spatial.finish(&mut out);
         out
     }
 
@@ -2253,7 +2226,9 @@ impl EngineCore {
                         self.rebuild_mix(true, Some(t));
                     }
                 }
+                Command::Spatial(c) => self.take_spatial(c),
                 Command::SetAutomation(lanes) => {
+                    self.spatial.forget_moves();
                     let old = std::mem::replace(&mut self.automation, lanes);
                     let _ = self.trash.push(Garbage::Automation(old));
                     self.auto_vol.fill(None);

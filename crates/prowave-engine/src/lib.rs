@@ -85,6 +85,8 @@ pub mod whitecap;
 
 /// Live Loops and the Remix FX: what [`Command::Live`] takes.
 pub use prowave_live as live;
+/// The Dolby Atmos room: what [`Command::Spatial`] takes.
+pub use prowave_spatial as spatial;
 
 pub use crate::analysis::{
     tempo_curve, transients, Analysis, Analyzer, TempoEstimate, STRENGTH_RATE,
@@ -100,8 +102,8 @@ pub use crate::convolver::{
 };
 pub use crate::core::{
     dsp_load, AudioClip, CaptureSink, ClipEdit, Command, ControlEvent, EngineCore, EngineState,
-    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Preview, Shared, Song, StateReader,
-    TrackMix, MASTER_TRACK, MAX_TRACKS,
+    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Preview, Shared, Song, SpatialCapture,
+    SpatialCommand, StateReader, TrackMix, CAPTURE_PER_OBJECT, MASTER_TRACK, MAX_TRACKS,
 };
 pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{

@@ -28,6 +28,8 @@ prowave-drumkit = { version = "0.1.0", path = "../prowave-drumkit" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 # Live Loops: the launcher and the Remix FX (pure DSP).
 prowave-live = { version = "0.1.0", path = "../prowave-live" }
+# The Dolby Atmos room: bed, objects and monitoring (pure DSP).
+prowave-spatial = { version = "0.1.0", path = "../prowave-spatial" }
 
 # Memory-mapped PCM sources (not in the browser build).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

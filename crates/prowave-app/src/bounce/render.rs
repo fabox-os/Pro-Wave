@@ -68,6 +68,15 @@ impl RenderJob {
         })
     }
 
+    /// The next step renders the song itself.
+    pub(super) fn rendering(&self) -> bool {
+        matches!(self.phase, Phase::Rendering)
+    }
+
+    pub(super) fn engine(&mut self) -> &mut Engine {
+        &mut self.sync.engine
+    }
+
     /// The frames of the bounced range rendered so far.
     pub(super) fn frames_done(&self) -> u64 {
         self.done

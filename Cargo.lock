@@ -3642,6 +3642,7 @@ dependencies = [
  "prowave-fx",
  "prowave-instruments",
  "prowave-live",
+ "prowave-spatial",
  "prowave-stretch",
  "rtrb",
  "rustysynth",
@@ -3655,6 +3656,7 @@ dependencies = [
 name = "prowave-export"
 version = "0.1.0"
 dependencies = [
+ "roxmltree",
  "tempfile",
 ]
 
@@ -3797,6 +3799,10 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "prowave-spatial"
+version = "0.1.0"
 
 [[package]]
 name = "prowave-stretch"
