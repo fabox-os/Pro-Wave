@@ -83,7 +83,7 @@ impl FlexEdit {
         mix(std::fs::metadata(&self.original.path)
             .and_then(|m| m.modified())
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs()));
         for b in self.mode.name().bytes() {
             mix(u64::from(b));
@@ -1190,7 +1190,7 @@ pub(crate) mod tests {
     /// Polls until nothing is running.
     fn settle(p: &mut Project, s: &mut UiState) {
         let ctx = egui::Context::default();
-        let began = std::time::Instant::now();
+        let began = web_time::Instant::now();
         loop {
             poll(&ctx, p, s);
             if !s.flex.busy() {

@@ -68,7 +68,7 @@ impl EngineSync {
             let (tx, rx) = std::sync::mpsc::channel();
             let settings = *want;
             let sr = self.engine.sample_rate() as f32;
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::jobs::Builder::new()
                 .name("drum-kit-synthesis".into())
                 .spawn(move || {
                     let _ = tx.send(AcousticKit::new(&settings, sr));

@@ -22,7 +22,8 @@ use crate::model::{Project, TrackKind};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub const ARG: &str = "--bench";
 pub const SHOTS_ARG: &str = "--layout-shots";
@@ -372,7 +373,7 @@ pub struct Screenshot {
     /// Set by the screenshot callback once it has an outcome.
     outcome: std::sync::Arc<std::sync::Mutex<Option<ShotOutcome>>>,
     requested: bool,
-    started: std::time::Instant,
+    started: web_time::Instant,
     /// Set once the run is over. A watchdog thread reads it: if the event loop stops calling
     /// back altogether (a deadlock, a hung driver), the frame deadline never runs, and the
     /// watchdog ends the process so a script does not hang. It holds an `Arc` rather than a
@@ -400,7 +401,7 @@ impl Screenshot {
             frames: 0,
             outcome: Default::default(),
             requested: false,
-            started: std::time::Instant::now(),
+            started: web_time::Instant::now(),
             finished,
         }
     }

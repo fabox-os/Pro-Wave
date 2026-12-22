@@ -16,7 +16,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The most control inputs shown for a plug-in: the engine's effect parameters.
 pub const MAX_CONTROLS: usize = prowave_engine::MAX_FX_PARAMS;
@@ -739,7 +740,7 @@ pub fn ensure_scanned() {
         }
         s.catalog.scanning = true;
     }
-    std::thread::spawn(scan_now);
+    crate::jobs::spawn(scan_now);
 }
 
 /// Scans again (the Plug-in Manager's Rescan). With `retry_quarantined`, libraries that failed
@@ -759,7 +760,7 @@ pub fn rescan(retry_quarantined: bool) {
         }
         let _ = q.save(&quarantine_file());
     }
-    std::thread::spawn(scan_now);
+    crate::jobs::spawn(scan_now);
 }
 
 fn scan_now() {

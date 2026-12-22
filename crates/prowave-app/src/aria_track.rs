@@ -18,7 +18,8 @@ use prowave_engine::AudioFile;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// A note this short (seconds) is as short as one can be sung.
 const MIN_NOTE: f64 = 0.03;

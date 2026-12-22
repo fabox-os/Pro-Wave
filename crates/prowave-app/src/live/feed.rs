@@ -42,7 +42,7 @@ impl Feed {
         let slot = self.audio.entry(key.clone()).or_insert_with(|| {
             let (tx, rx) = mpsc::channel();
             let wanted = key.clone();
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::jobs::Builder::new()
                 .name("prowave-live".into())
                 .spawn(move || {
                     let _ = tx.send(clips::read(&wanted));

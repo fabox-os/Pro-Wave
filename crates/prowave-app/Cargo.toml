@@ -40,7 +40,6 @@ winit = { version = "0.30.13", default-features = false, features = [
     "wayland-csd-adwaita",
 ] }
 egui = "0.37"
-human-panic = "2.0.8"
 prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
@@ -54,22 +53,21 @@ prowave-logicx-import = { version = "0.1.0", path = "../prowave-logicx-import" }
 prowave-midi = { version = "0.1.0", path = "../prowave-midi" }
 prowave-musicxml = { version = "0.1.0", path = "../prowave-musicxml" }
 prowave-mxl = { version = "0.1.0", path = "../prowave-mxl" }
-prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
 prowave-rex = { version = "0.1.0", path = "../prowave-rex" }
+prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
 prowave-project = { version = "0.1.0", path = "../prowave-project" }
 prowave-sfz = { version = "0.1.0", path = "../prowave-sfz" }
 prowave-stretch = { version = "0.1.0", path = "../prowave-stretch" }
 prowave-exs = { version = "0.1.0", path = "../prowave-exs" }
 prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
-rfd = "0.17.2"
 rtrb = "0.4.0"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 midir = "0.11.1"
-# Update check and install (src/updater.rs): HTTPS to GitHub, the checksum, the release zip.
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+tracing = "0.1.44"
+# `std::time` on the desktop; the browser's clock in the web build, where `std::time` panics.
+web-time = "1.1"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 sha2 = "0.10"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -77,6 +75,20 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rhai = { version = "1", features = ["no_module"] }
+
+# Desktop only: files dialogs, MIDI ports, plug-ins, the updater.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = "0.17.2"
+human-panic = "2.0.8"
+# Update check and install (src/updater.rs): HTTPS to GitHub, the checksum, the release zip.
+ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+js-sys = "0.3"
+prowave-wasm = { version = "0.1.0", path = "../prowave-wasm" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 
 # The menus in the macOS system menu bar (see src/native_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

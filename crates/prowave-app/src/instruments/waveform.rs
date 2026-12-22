@@ -55,7 +55,7 @@ impl Cache {
         let slot = self.0.entry(path.to_path_buf()).or_insert_with(|| {
             let (tx, rx) = channel();
             let file = path.to_path_buf();
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::jobs::Builder::new()
                 .name("waveform".into())
                 .spawn(move || {
                     let loaded = crate::sampler_load::load_sample(&file, false)

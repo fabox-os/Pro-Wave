@@ -1446,7 +1446,7 @@ extern "C" {
 ///
 /// # Safety
 /// `library` is a VST3 module that was just loaded from `path`.
-unsafe fn start_module(library: &libloading::Library, path: &Path) -> bool {
+unsafe fn start_module(library: &crate::dl::Library, path: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -1497,6 +1497,12 @@ unsafe fn start_module(library: &libloading::Library, path: &Path) -> bool {
             Err(_) => true,
         }
     }
+    // No module can be loaded here (see `crate::dl`).
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (library, path);
+        false
+    }
 }
 
 /// Runs `f` with the factory of the VST3 module at `path`, loading the module the first time.
@@ -1510,7 +1516,7 @@ fn with_factory<T>(path: &Path, f: impl FnOnce(Object) -> T) -> Result<T, Error>
     }
     let file = library_file(path).ok_or_else(|| bad("no library for this system"))?;
     // SAFETY: loading a library runs its initialisers; that is what hosting a plug-in is.
-    let library = unsafe { libloading::Library::new(&file) }.map_err(|e| bad(&e.to_string()))?;
+    let library = unsafe { crate::dl::Library::new(&file) }.map_err(|e| bad(&e.to_string()))?;
     // SAFETY: `library` was just loaded from `path`.
     if !unsafe { start_module(&library, path) } {
         return Err(bad("the module did not start"));

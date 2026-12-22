@@ -3,7 +3,8 @@
 //! writes that parameter, as if its control on screen were held.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;

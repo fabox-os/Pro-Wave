@@ -5,6 +5,10 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+// A browser has no file dialog that answers at once: see `prowave_wasm::FileDialog`.
+#[cfg(target_arch = "wasm32")]
+extern crate prowave_wasm as rfd;
+
 mod aaf_export;
 mod about;
 mod adm_export;
@@ -104,6 +108,7 @@ mod inspector;
 mod instrument_slot;
 mod instruments;
 mod ir_files;
+mod jobs;
 mod key_focus;
 mod keys;
 mod lantern;
@@ -1407,7 +1412,7 @@ impl App {
         let mut events = Vec::new();
         input.poll(&mut events);
         self.chase
-            .update(&mut self.project, &events, std::time::Instant::now());
+            .update(&mut self.project, &events, web_time::Instant::now());
         if self.chase.is_following() {
             // Look again soon enough to notice when the time code stops.
             ctx.request_repaint_after(mtc_in::STALL / 3);
@@ -1435,7 +1440,7 @@ impl App {
                 input.clear();
             }
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.ui
             .quick_access
             .update(&mut self.project, &controllers, now);

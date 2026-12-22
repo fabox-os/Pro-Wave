@@ -14,6 +14,11 @@
 //! the foundation for DSSI/VAMP work.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+// A browser has no dynamic loading: `prowave_wasm::dl` stands in for `libloading` there.
+#[cfg(not(target_arch = "wasm32"))]
+use libloading as dl;
+#[cfg(target_arch = "wasm32")]
+use prowave_wasm::dl;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_ulong, c_void};
 use std::path::Path;
@@ -136,7 +141,7 @@ pub struct Library {
 
 struct Inner {
     /// Kept alive so the descriptors and code stay mapped.
-    _library: libloading::Library,
+    _library: dl::Library,
     descriptors: Vec<*const RawDescriptor>,
     plugins: Vec<PluginInfo>,
 }
@@ -197,12 +202,12 @@ impl Library {
         let path = path.as_ref();
         // SAFETY: the path is a shared object; `libloading` validates that it can be opened.
         // The library is kept alive in `Inner` for as long as any descriptor is used.
-        let library = unsafe { libloading::Library::new(path) }
+        let library = unsafe { dl::Library::new(path) }
             .map_err(|error| Error::Load(format!("{}: {error}", path.display())))?;
         let (descriptors, plugins) = {
             // SAFETY: `ladspa_descriptor` is the LADSPA entry point; the symbol type matches its
             // documented signature.
-            let descriptor: libloading::Symbol<
+            let descriptor: dl::Symbol<
                 unsafe extern "C" fn(c_ulong) -> *const RawDescriptor,
             > = unsafe { library.get(b"ladspa_descriptor\0") }
                 .map_err(|error| Error::Load(format!("{}: {error}", path.display())))?;

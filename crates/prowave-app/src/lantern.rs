@@ -18,7 +18,8 @@ use crate::model::Project;
 use egui::{Color32, RichText, ScrollArea};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Messages kept in the activity list.
 const MAX_ENTRIES: usize = 500;

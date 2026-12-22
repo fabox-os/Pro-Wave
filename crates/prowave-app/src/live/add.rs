@@ -61,7 +61,7 @@ pub(super) fn add_file(p: &Project, s: &mut UiState, track: usize, scene: u8, pa
     let key = p.key;
     let source = path.to_path_buf();
     let (tx, result) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::jobs::Builder::new()
         .name("prowave-live-add".into())
         .spawn(move || {
             let tags = crate::apple_loops::read_file(&source);

@@ -33,7 +33,7 @@ pub fn add(p: &Project, s: &mut UiState, path: &Path, target: Target) {
     let key = p.key;
     let source = path.to_path_buf();
     let (tx, result) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    let spawned = crate::jobs::Builder::new()
         .name("prowave-loop".into())
         .spawn(move || {
             let tags = crate::apple_loops::read_file(&source);

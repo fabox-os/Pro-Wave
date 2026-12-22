@@ -1695,9 +1695,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -3547,8 +3549,10 @@ dependencies = [
  "eframe",
  "egui",
  "flate2",
+ "getrandom 0.3.4",
  "human-panic",
  "image",
+ "js-sys",
  "midir",
  "muda",
  "prowave-cantor",
@@ -3571,6 +3575,7 @@ dependencies = [
  "prowave-sfz",
  "prowave-stretch",
  "prowave-vamp",
+ "prowave-wasm",
  "rfd",
  "rhai",
  "rtrb",
@@ -3583,6 +3588,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-time",
  "winit",
  "winresource",
  "zip",
@@ -3699,6 +3707,7 @@ name = "prowave-ladspa"
 version = "0.1.0"
 dependencies = [
  "libloading 0.8.9",
+ "prowave-wasm",
 ]
 
 [[package]]
@@ -3742,6 +3751,7 @@ dependencies = [
  "lilv",
  "lv2-sys",
  "lv2_raw",
+ "prowave-wasm",
  "rtrb",
  "x11-dl",
 ]
@@ -3755,6 +3765,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "prowave-remote"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde_json",
 ]
 
 [[package]]
@@ -3790,6 +3808,16 @@ name = "prowave-vamp"
 version = "0.1.0"
 dependencies = [
  "libloading 0.8.9",
+ "prowave-wasm",
+]
+
+[[package]]
+name = "prowave-wasm"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

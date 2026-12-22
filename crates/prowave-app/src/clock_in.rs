@@ -4,7 +4,8 @@
 
 use midir::{MidiInput, MidiInputConnection};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often to look again for a followed port that is not there (listing the ports is not free).
 const RETRY: Duration = Duration::from_secs(3);

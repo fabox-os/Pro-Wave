@@ -457,7 +457,7 @@ fn with_factory<T>(path: &Path, f: impl FnOnce(&Factory) -> T) -> Result<T, Erro
     }
     let file = library_file(path);
     // SAFETY: loading a library runs its initialisers; that is what hosting a plug-in is.
-    let library = unsafe { libloading::Library::new(&file) }.map_err(|e| bad(&e.to_string()))?;
+    let library = unsafe { crate::dl::Library::new(&file) }.map_err(|e| bad(&e.to_string()))?;
     // SAFETY: `clap_entry` is a `clap_plugin_entry_t` object in every CLAP library.
     let entry = unsafe { library.get::<*const Entry>(b"clap_entry\0") }
         .map_err(|_| bad("no clap_entry"))?;

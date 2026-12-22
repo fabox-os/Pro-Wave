@@ -99,7 +99,7 @@ fn version(path: &Path) -> u64 {
     let time = meta
         .modified()
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos() as u64);
     time ^ meta.len().rotate_left(32)
 }
