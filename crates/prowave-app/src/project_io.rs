@@ -589,6 +589,19 @@ fn doc_of(
                                         chan: c.chan,
                                     })
                                     .collect(),
+                                audio: t.audio.as_ref().map(|a| {
+                                    by_source
+                                        .entry(a.file.path.clone())
+                                        .or_insert_with(|| {
+                                            let zip_path = media_path(media.len(), &a.file.path);
+                                            media.push(MediaFile {
+                                                zip_path: zip_path.clone(),
+                                                source: a.file.path.clone(),
+                                            });
+                                            zip_path
+                                        })
+                                        .clone()
+                                }),
                             })
                             .collect()
                     }),
@@ -761,7 +774,10 @@ fn doc_of(
 /// file is missing or unreadable are dropped and reported in the returned warnings.
 /// The take folder of a region document, if it has a sensible one: two or more takes and a
 /// comp of ordered stretches that point at them.
-fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
+fn folder_from_doc(
+    r: &RegionDoc,
+    take_audio: &mut dyn FnMut(&str) -> Option<crate::model::AudioRegion>,
+) -> Option<TakeFolder> {
     if r.takes.len() < 2 || r.comp.is_empty() {
         return None;
     }
@@ -795,6 +811,7 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
                     .repaired()
                 })
                 .collect(),
+            audio: t.audio.as_deref().and_then(&mut *take_audio),
         })
         .collect();
     let mut comp: Vec<CompSegment> = Vec::new();
@@ -937,7 +954,19 @@ fn project_of(
                     }
                 }
             };
-            let folder = folder_from_doc(r);
+            let folder = folder_from_doc(r, &mut |zip_path| {
+                if !prowave_project::is_media_path(zip_path) {
+                    warnings.push(format!("{zip_path}: not a media path in the project"));
+                    return None;
+                }
+                match AudioFile::open(resolve(zip_path)) {
+                    Ok(f) => Some(audio_region(f, ctx)),
+                    Err(e) => {
+                        warnings.push(format!("{zip_path}: {e}"));
+                        None
+                    }
+                }
+            });
             let mut region = Region {
                 name: r.name.clone(),
                 start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
@@ -2818,10 +2847,12 @@ pub(crate) mod tests {
             Take {
                 notes: vec![note(0.0, 60), note(2.0, 62)],
                 controls: vec![pedal(127)],
+                audio: None,
             },
             Take {
                 notes: vec![note(1.0, 64)],
                 controls: vec![pedal(0)],
+                audio: None,
             },
         ];
         let mut folder = TakeFolder::new(takes, 8.0);

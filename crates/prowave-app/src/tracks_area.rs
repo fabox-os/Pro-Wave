@@ -2264,6 +2264,31 @@ fn draw_note_lines<'a>(
     }
 }
 
+/// The waveform of audio take `take` between the folder's beats `range`, inside `body`.
+/// `whole` is where the folder starts and how wide it is.
+fn draw_take_wave(
+    g: &Painter,
+    body: Rect,
+    whole: (f32, f32),
+    folder: &crate::model::TakeFolder,
+    take: usize,
+    range: (f32, f32),
+    ink: Color32,
+) {
+    let audio = folder.takes.get(take).and_then(|t| t.audio.as_ref());
+    let Some(peaks) = audio.and_then(|a| a.peaks.get()) else {
+        return;
+    };
+    let px = whole.1 / folder.len.max(1e-3);
+    let part = Rect::from_min_max(
+        pos2((whole.0 + range.0 * px).max(body.left()), body.top()),
+        pos2((whole.0 + range.1 * px).min(body.right()), body.bottom()),
+    );
+    if part.width() > 0.0 {
+        draw_peaks(g, part, whole, peaks, 1.0, false, ink);
+    }
+}
+
 /// A take folder as Logic draws it: a yellow header with the name and a triangle, and under
 /// it the comp, the stretches of the takes that play, side by side with thin lines between.
 /// Opened, a row for each take follows, the stretches the comp uses lit in the region colour.
@@ -2389,6 +2414,11 @@ fn draw_take_folder(
         hi,
         ink,
     );
+    // Audio takes: each stretch of the comp shows its take's sound.
+    let whole = (full.left(), folder.len * beat_px);
+    for seg in &folder.comp {
+        draw_take_wave(g, inner, whole, folder, seg.take, (seg.start, seg.end), ink);
+    }
     let border = if selected {
         SELECTED_EDGE
     } else {
@@ -2447,6 +2477,13 @@ fn draw_take_folder(
                 hi,
                 Color32::from_gray(0x86),
             );
+            let grey = Color32::from_gray(0x86);
+            let all = (0.0, folder.len);
+            draw_take_wave(g, row_inner, whole, folder, take_idx, all, grey);
+            for seg in folder.comp.iter().filter(|s| s.take == take_idx) {
+                let range = (seg.start, seg.end);
+                draw_take_wave(g, row_inner, whole, folder, take_idx, range, ink);
+            }
             g.text(
                 row.left_top() + vec2(5.0, 1.0),
                 Align2::LEFT_TOP,
@@ -3877,15 +3914,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                                 folder.apply(&mut region.notes, &mut region.controls);
                             }
                         }
+                        let mut picked_take = resp.drag_stopped();
                         if resp.drag_stopped() {
                             v.swipe = None;
-                            moved = true;
                         }
                         if resp.clicked() {
                             // A click picks the whole take.
                             let len = folder.len;
                             folder.swipe(take, 0.0, len);
                             folder.apply(&mut region.notes, &mut region.controls);
+                            picked_take = true;
+                        }
+                        if picked_take {
+                            // The sound of an audio comp is made when the swipe is done.
+                            s.status = crate::audio_takes::apply(p, ti, ri);
                             moved = true;
                         }
                     }

@@ -58,6 +58,8 @@ pub struct Note {
 pub struct Take {
     pub notes: Vec<Note>,
     pub controls: Vec<Control>,
+    /// The take of an audio recording (see `audio_takes.rs`).
+    pub audio: Option<AudioRegion>,
 }
 
 /// A stretch of a take folder (beats from the region start) that plays this take.
@@ -739,6 +741,24 @@ pub struct AudioRegion {
     /// How many frames of the file the region plays from `start_frame`; `None` plays to the
     /// end of the file (the case of every region that was not split).
     pub len_frames: Option<u64>,
+}
+
+/// Two regions are the same when they play the same part of the same file.
+impl PartialEq for AudioRegion {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.file.path, self.start_frame, self.len_frames)
+            == (&other.file.path, other.start_frame, other.len_frames)
+    }
+}
+
+impl std::fmt::Debug for AudioRegion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioRegion")
+            .field("path", &self.file.path)
+            .field("start_frame", &self.start_frame)
+            .field("len_frames", &self.len_frames)
+            .finish()
+    }
 }
 
 impl AudioRegion {

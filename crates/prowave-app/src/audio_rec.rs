@@ -137,6 +137,9 @@ struct Take {
     id: u32,
     start: f64,
     path: PathBuf,
+    /// The cycle's beats when it was on and the recording began before its end: each pass
+    /// is then a take.
+    cycle: Option<(f64, f64)>,
 }
 
 /// The recording in progress, and the open input.
@@ -244,6 +247,52 @@ fn apply_take(
     audio.start_frame = skip;
     region.audio = Some(audio);
     p.song_rev += 1;
+}
+
+/// Turns a recording made over more than one pass of the cycle into a take folder covering
+/// the cycle, one take per pass; the region plays the last. `false` when the cycle never came
+/// round (the region is left for [`apply_take`]).
+fn cycle_takes(
+    p: &mut Project,
+    take: &Take,
+    file: &AudioFile,
+    latency_frames: u64,
+) -> Result<bool, String> {
+    let Some((from, to)) = take.cycle else {
+        return Ok(false);
+    };
+    let tempo = p.tempo_map();
+    let secs = |beat: f64| tempo.seconds_at(beat);
+    let times = crate::audio_takes::Times {
+        from_cycle_start: secs(take.start) - secs(from),
+        first_pass: secs(to) - secs(take.start),
+        cycle: secs(to) - secs(from),
+    };
+    let skip = if file.frames > latency_frames * 2 {
+        latency_frames
+    } else {
+        0
+    };
+    let dir = take.path.parent().unwrap_or(std::path::Path::new("."));
+    let name = p.tracks[take.track].name.clone();
+    let stem = take
+        .path
+        .file_stem()
+        .map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
+    let Some(files) = crate::audio_takes::split_passes(file, skip, times, dir, &stem)? else {
+        return Ok(false);
+    };
+    let start_bar = p.beats_to_bar(from) as f32;
+    let len_bars = p.beats_to_bar(to) as f32 - start_bar;
+    let region = &mut p.tracks[take.track].regions[take.region];
+    region.name = name;
+    region.start_bar = start_bar + 1.0;
+    region.len_bars = len_bars;
+    let folder = crate::audio_takes::folder(files, (to - from) as f32);
+    region.audio = folder.takes.last().and_then(|t| t.audio.clone());
+    region.folder = Some(folder);
+    p.song_rev += 1;
+    Ok(true)
 }
 
 impl AudioRecorder {
@@ -420,6 +469,8 @@ impl AudioRecorder {
         }
         let start = p.position_beats.max(0.0);
         let (start_bar, mut error) = (p.beats_to_bar(start) as f32 + 1.0, None);
+        let cycle = (p.cycle && p.cycle_end > p.cycle_start && start < p.cycle_end)
+            .then_some((p.cycle_start, p.cycle_end));
         for t in targets(p) {
             self.count += 1;
             let track = &mut p.tracks[t];
@@ -445,6 +496,7 @@ impl AudioRecorder {
                         id,
                         start,
                         path,
+                        cycle,
                     });
                 }
                 Err(e) => error = Some(trf("Cannot record: {}", &[&e])),
@@ -498,15 +550,19 @@ impl AudioRecorder {
             };
             match (open, file) {
                 (true, Ok(file)) => {
-                    apply_take(
-                        p,
-                        take.track,
-                        take.region,
-                        take.start,
-                        file,
-                        done.as_ref().map_or(0, |d| d.latency_frames),
-                        ctx,
-                    );
+                    let latency = done.as_ref().map_or(0, |d| d.latency_frames);
+                    match cycle_takes(p, &take, &file, latency) {
+                        // The takes have their own files now.
+                        Ok(true) => {
+                            let _ = std::fs::remove_file(&take.path);
+                        }
+                        other => {
+                            if let Err(e) = other {
+                                warning = Some(trf("Cannot record: {}", &[&e]));
+                            }
+                            apply_take(p, take.track, take.region, take.start, file, latency, ctx);
+                        }
+                    }
                     kept = Some((take.track, take.region));
                     if done.is_ok_and(|d| d.lost) {
                         warning = Some(tr("Part of the recording was lost").to_string());
@@ -720,6 +776,65 @@ mod tests {
         assert!(region.audio.is_some());
         assert!(!is_open(&p, 0, 0), "no longer being recorded");
         assert_eq!(p.song_rev, rev + 1, "the engine hears about it");
+    }
+
+    #[test]
+    fn a_recording_over_the_cycle_becomes_a_take_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Vox-1.wav");
+        // 120 BPM: a bar of 4/4 is 2 s. Two and a half passes of a one-bar cycle.
+        prowave_engine::write_wav(&path, &vec![0.1; 48_000 * 5 * 2], 48_000).unwrap();
+        let mut p = project(&[TrackKind::Audio]);
+        p.tracks[0].name = "Vox".into();
+        p.tempo = 120.0;
+        p.tracks[0].regions.push(Region {
+            name: "*Vox".into(),
+            start_bar: 2.0,
+            len_bars: 0.01,
+            notes: Vec::new(),
+            controls: Vec::new(),
+            folder: None,
+            generated: None,
+            aria: None,
+            auto: Default::default(),
+            audio: None,
+            params: RegionParams::default(),
+        });
+        let take = Take {
+            track: 0,
+            region: 0,
+            id: 0,
+            start: 4.0,
+            path: path.clone(),
+            cycle: Some((4.0, 8.0)),
+        };
+        let file = AudioFile::open(&path).unwrap();
+        assert_eq!(cycle_takes(&mut p, &take, &file, 0), Ok(true));
+        let region = &p.tracks[0].regions[0];
+        assert_eq!((region.name.as_str(), region.start_bar), ("Vox", 2.0));
+        assert!((region.len_bars - 1.0).abs() < 1e-4);
+        let folder = region.folder.as_ref().unwrap();
+        assert_eq!(folder.takes.len(), 3);
+        let last = folder.takes[2].audio.as_ref().unwrap();
+        assert_eq!(region.audio.as_ref(), Some(last), "the last pass plays");
+        assert_eq!(last.file.frames, 96_000, "every take covers the cycle");
+
+        // A comp of two takes is a new file, and the saved project brings the takes back.
+        let region = &mut p.tracks[0].regions[0];
+        region.folder.as_mut().unwrap().swipe(0, 0.0, 2.0);
+        assert_eq!(crate::audio_takes::apply(&mut p, 0, 0), None);
+        let comp = p.tracks[0].regions[0].audio.clone().unwrap();
+        assert!(comp.file.path.ends_with("Comp.wav"));
+        let saved = dir.path().join("Takes.prowave");
+        let saved = crate::project_io::save_project(&p, &saved).unwrap();
+        let loaded = crate::project_io::open_project(&saved, &egui::Context::default()).unwrap();
+        let q = loaded.0;
+        let region = &q.tracks[0].regions[0];
+        let folder = region.folder.as_ref().unwrap();
+        assert_eq!(folder.takes.len(), 3);
+        assert!(folder.takes.iter().all(|t| t.audio.is_some()));
+        assert_eq!(region.audio.as_ref().unwrap().file.frames, 96_000);
+        assert!(!crate::region_edit::can_split_at_beat(&q, 0, 0, 6.0));
     }
 
     /// A two second file with a delay of `latency` frames.

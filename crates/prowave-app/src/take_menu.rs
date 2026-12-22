@@ -77,13 +77,16 @@ fn delete_take(p: &mut Project, s: &mut UiState) {
         .unwrap_or(0);
     takes.remove_take(victim);
     if takes.takes.len() > 1 {
-        takes.apply(&mut region.notes, &mut region.controls);
         region.folder = Some(takes);
+        s.status = crate::audio_takes::apply(p, t, r);
     } else {
         // One take left: an ordinary region again.
         let last = takes.takes.pop().unwrap_or_default();
         region.notes = last.notes;
         region.controls = last.controls;
+        if last.audio.is_some() {
+            region.audio = last.audio;
+        }
     }
     p.song_rev += 1;
 }
@@ -180,6 +183,7 @@ mod tests {
         let takes = [60, 64, 67].map(|pitch| Take {
             notes: vec![note(pitch)],
             controls: Vec::new(),
+            audio: None,
         });
         let region = &mut p.tracks[0].regions[0];
         let folder = TakeFolder::new(takes.to_vec(), 4.0);

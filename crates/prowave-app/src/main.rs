@@ -20,6 +20,7 @@ mod audio_editor_pitch;
 mod audio_editor_wave;
 mod audio_prefs;
 mod audio_rec;
+mod audio_takes;
 mod automation;
 mod automation_bezier;
 mod automation_lanes;
@@ -1521,10 +1522,18 @@ impl App {
 
     /// Audio inputs: opens the input while a track wants it and records the armed tracks.
     fn record_audio(&mut self, ctx: &egui::Context) {
+        // What is played back is late by the output's delay and by delay compensation, so what
+        // is played along with it is recorded that much later.
+        let pdc_us = self.sync.as_ref().map_or(0, |sync| {
+            let rate = sync.engine.sample_rate().max(1);
+            let samples = pdc::total_latency(&self.project, rate as f32);
+            (samples as u64 * 1_000_000 / u64::from(rate)).min(1_000_000) as u32
+        });
         let latency_us = self
             .sync
             .as_mut()
-            .map_or(0, |sync| sync.engine.state().output_latency_us);
+            .map_or(0, |sync| sync.engine.state().output_latency_us)
+            .saturating_add(pdc_us);
         let s = &mut self.ui;
         match s
             .audio_rec

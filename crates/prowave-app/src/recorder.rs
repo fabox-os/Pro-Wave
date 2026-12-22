@@ -177,6 +177,7 @@ fn end_pass(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, len: f64) {
     rec.takes.push(Take {
         notes: std::mem::take(&mut region.notes),
         controls: std::mem::take(&mut region.controls),
+        audio: None,
     });
     region.controls.push(Control {
         start: 0.0,
@@ -564,6 +565,7 @@ fn finish(rec: &mut Recorder, p: &mut Project) -> Outcome {
         takes.push(Take {
             notes: std::mem::take(&mut region.notes),
             controls: std::mem::take(&mut region.controls),
+            audio: None,
         });
         takes.retain(|t| !t.notes.is_empty());
         region.len_bars = bars_between_len;
@@ -636,6 +638,7 @@ fn finish_onto(rec: &mut Recorder, p: &mut Project, t: usize, r: usize) -> Outco
     takes.push(Take {
         notes: recorded.notes,
         controls: recorded.controls,
+        audio: None,
     });
     for take in &mut takes {
         take.notes.retain(|n| n.start < len);
@@ -653,6 +656,7 @@ fn finish_onto(rec: &mut Recorder, p: &mut Project, t: usize, r: usize) -> Outco
         let first = Take {
             notes: region.notes.clone(),
             controls: region.controls.clone(),
+            audio: None,
         };
         TakeFolder::new(vec![first], len)
     });

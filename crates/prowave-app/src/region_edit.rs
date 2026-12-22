@@ -132,7 +132,9 @@ const TOUCH: f64 = 1e-3;
 
 /// Whether a region can be cut and joined: all but a Flex Time or Flex Pitch audio region.
 fn editable(r: &Region) -> bool {
+    // A folder of audio takes is flattened before it is cut.
     r.audio.as_ref().is_none_or(|a| a.flex.is_none())
+        && !r.folder.as_ref().is_some_and(crate::audio_takes::has_audio)
 }
 
 /// Cuts MIDI notes and controllers `at` beats into two pieces. The left piece keeps what starts
@@ -940,6 +942,7 @@ mod tests {
         let take = |starts: &[f32]| Take {
             notes: starts.iter().map(|&s| note(s, 1.0)).collect(),
             controls: Vec::new(),
+            audio: None,
         };
         let mut folder = TakeFolder::new(vec![take(&[0.0, 3.0]), take(&[2.0])], 16.0);
         folder.swipe(0, 4.0, 12.0);
@@ -968,6 +971,7 @@ mod tests {
         let take = |s: f32| Take {
             notes: vec![note(s, 1.0)],
             controls: Vec::new(),
+            audio: None,
         };
         p.tracks[0].regions[0].folder = Some(TakeFolder::new(vec![take(0.0), take(1.0)], 16.0));
         second_region(&mut p, 5.0);

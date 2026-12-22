@@ -76,6 +76,9 @@ fn is_zero(v: &u8) -> bool {
 pub struct TakeDoc {
     pub notes: Vec<NoteDoc>,
     pub controls: Vec<ControlDoc>,
+    /// The media file of an audio take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<String>,
 }
 
 /// A stretch of a take folder that plays one take.
