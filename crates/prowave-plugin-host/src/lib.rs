@@ -32,8 +32,13 @@
 //! **Side chain**: an effect with a second input (CLAP, VST3) hears what
 //! [`Processor::set_side_chain`] gives it.
 //!
-//! Not done: side chains of Audio Units and LV2 plug-ins (they get silence), surround, note
-//! expression; LV2 instruments and the song position for LV2 plug-ins.
+//! **Several outputs**: an instrument's further stereo ports (CLAP, VST3) are read with
+//! [`Processor::extra_output`] after each block. **Per-note expression** arrives as MPE's
+//! member channels and reaches a CLAP plug-in as note expressions (`clap_expression.rs`).
+//!
+//! Not done: side chains and further outputs of Audio Units and LV2 plug-ins (their extra
+//! inputs get silence), surround, VST3 note expression; LV2 instruments and the song position
+//! for LV2 plug-ins.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 // A browser can load no plug-in, so what follows a load is dead code there.
 #![cfg_attr(target_arch = "wasm32", allow(unused, unreachable_code))]
