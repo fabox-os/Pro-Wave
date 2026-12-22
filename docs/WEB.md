@@ -85,7 +85,7 @@ reverb on every track ("effects"):
 Delay, as the browser reports it (buffer plus output), is **not** that of real hardware:
 
 - Chromium: 42 ms with the ordinary buffer and 11 ms with `?latency=low`, which then lost
-  0.05 to 0.4 % of the audio to clicks on this (shared, loaded) machine.
+  0.05 to 2 % of the audio to clicks on this shared machine, more the busier it was.
 - Firefox: 32 to 41 ms through PulseAudio, and no lower with `?latency=low`.
 
 So the delay under 30 ms that the roadmap asks for was reached only with the low setting, on a

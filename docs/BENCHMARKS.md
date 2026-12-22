@@ -15,7 +15,9 @@ at 48 kHz:
   ReaComp and ReaVerbate. They are comparable, not the same: REAPER's are light, and the two
   outputs differ by about 1 dB in level.
 
-Time to render, without starting the program or opening the song (best of 3 to 5 runs):
+Time to render (best of 3 to 5 runs). For Pro Wave it is the render alone. REAPER is timed from
+outside: its run minus its run of an empty song, so that starting it is not counted, but opening
+the song is.
 
 | Song | Pro Wave | REAPER | Pro Wave takes |
 |---|---|---|---|
@@ -28,7 +30,7 @@ The plain songs come out with the same peak and RMS level in both programs, so t
 same work.
 
 With effects Pro Wave is far behind, for two reasons. It renders the whole mix on **one thread**;
-REAPER spreads the tracks over the four processors. And it uses about **2.3 to 2.5 times the
+REAPER spreads the tracks over the four processors. And it uses about **2.3 to 2.7 times the
 processor time** (16 tracks: 10.8 s against 4.6 s; 64 tracks: 20.9 s against 7.9 s; both counts
 are of the whole run, and Pro Wave's includes reading the files and writing the result).
 
