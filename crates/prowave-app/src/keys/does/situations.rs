@@ -20,7 +20,7 @@ use prowave_engine::NoteShape;
 /// A situation the commands are tried in.
 pub(super) type Situation = fn(&mut Project, &mut UiState);
 
-pub(super) const SITUATIONS: [Situation; 15] = [
+pub(super) const SITUATIONS: [Situation; 16] = [
     |_, _| {},
     arrangement,
     changed,
@@ -36,6 +36,7 @@ pub(super) const SITUATIONS: [Situation; 15] = [
     versions,
     engraved,
     selected_audio,
+    drum_pads,
 ];
 
 fn note(start: f32, len: f32, pitch: u8, vel: u8) -> Note {
@@ -378,4 +379,15 @@ fn versions(p: &mut Project, s: &mut UiState) {
         p.assign_group(t, Some(group));
     }
     p.selected_track = 1;
+}
+
+/// A Drum Machine track is selected, on a pad that is in an exclusive group.
+fn drum_pads(p: &mut Project, s: &mut UiState) {
+    let t = p.add_track(TrackKind::Instrument);
+    let mut kit = crate::drum_kit::DrumsUse::new();
+    kit.pads[1].settings.choke = 3;
+    p.set_drums(t, kit);
+    p.sync_pad_tracks();
+    p.selected_track = t;
+    s.drum_pad = 1;
 }

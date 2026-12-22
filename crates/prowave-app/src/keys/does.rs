@@ -52,7 +52,17 @@ fn fingerprint(p: &Project, s: &UiState) -> String {
             (s.show_mixer, s.show_library, s.show_inspector, s.show_lists),
             (s.show_toolbar, s.show_groups, s.bottom),
             (s.editors.score, s.editors.steps, s.editors.audio),
-            (s.mixer_window.open, s.browser.open, s.transform.open),
+            (
+                s.mixer_window.open,
+                s.browser.open,
+                s.transform.open,
+                s.transform.t
+            ),
+            (
+                s.show_drum_machine,
+                s.drum_pad,
+                s.key_commands.memory.pad_preview
+            ),
             s.chords.shown,
         )
     );

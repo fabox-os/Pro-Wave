@@ -3,6 +3,7 @@
 //! engine's drum machine from a kit reads the sample files, so it runs on a background thread
 //! (see `engine_sync/drums.rs`).
 
+pub(crate) mod ops;
 use prowave_engine::drum_machine::{
     default_kit, key_of, DrumMachine, PadKind, PadSampler, PadSettings, PADS,
 };

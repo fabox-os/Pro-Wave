@@ -28,6 +28,8 @@ pub(crate) struct Memory {
     /// The first digit of a two-digit screenset number, waiting for the second.
     pub screenset_tens: Option<u8>,
     pub copied_screenset: Option<crate::model::Layout>,
+    /// The pad a Drum Machine command is playing, and until when (none before the next frame).
+    pub pad_preview: Option<(u8, Option<f64>)>,
     /// The window asking for a name or a number.
     pub naming: Option<super::naming::Naming>,
 }

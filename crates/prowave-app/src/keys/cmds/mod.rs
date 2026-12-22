@@ -8,6 +8,7 @@ mod audio;
 mod audio_file;
 mod automation;
 mod common;
+mod drum_pads;
 mod events;
 mod live;
 pub(crate) mod markers;
@@ -30,6 +31,7 @@ mod takes;
 mod tools;
 mod track_views;
 mod tracks;
+mod transform;
 mod transport;
 mod views;
 
@@ -170,6 +172,8 @@ pub(super) fn all(out: &mut Vec<Command>) {
     audio::add(out);
     audio_file::add(out);
     project_audio::add(out);
+    transform::add(out);
+    drum_pads::add(out);
     step_input::add(out);
     live::add(out);
     screensets::add(out);
