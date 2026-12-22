@@ -4,6 +4,7 @@
 //! menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
 use crate::file_commands::FileCmd;
 use crate::i18n::{self, tr, trf, Lang};
+use crate::menu_features;
 use crate::model::{Project, TrackKind};
 use crate::project_settings::SettingsTab;
 use crate::track_dialogs;
@@ -389,7 +390,9 @@ pub(crate) const CHECKABLE: &[&str] = &[
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
 pub(crate) fn is_checkable(label: &str) -> bool {
-    CHECKABLE.contains(&label) || Lang::from_native_name(label).is_some()
+    CHECKABLE.contains(&label)
+        || menu_features::is_checkable(label)
+        || Lang::from_native_name(label).is_some()
 }
 
 /// Whether the menu bar is drawn inside the window. On macOS the menus go in the system menu
@@ -445,7 +448,9 @@ pub fn bar_fill(light: bool) -> Color32 {
 }
 
 pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
-    shortcut(label).or_else(|| crate::helm::shortcut_of(label))
+    shortcut(label)
+        .or_else(|| crate::helm::shortcut_of(label))
+        .or_else(|| menu_features::of(label).and_then(|f| (f.shortcut)(label)))
 }
 
 /// Logic's default key commands for the entries this app implements (the older ones; `helm.rs`
@@ -540,8 +545,8 @@ fn show_space_designer(
 /// Whether `label` can be chosen now. Entries that are not implemented yet are greyed out,
 /// so a click never silently does nothing; others are greyed while there is nothing to act on.
 pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
-    if let Some(on) = crate::lookalike::enabled(label, p, s) {
-        return on;
+    if let Some(f) = menu_features::of(label) {
+        return (f.enabled)(label, p, s);
     }
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
@@ -719,6 +724,9 @@ fn region_starts(p: &Project) -> Vec<f64> {
 
 /// Whether `label` shows a check mark (what it shows is visible).
 pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
+    if let Some(f) = menu_features::of(label) {
+        return (f.checked)(label, p, s);
+    }
     match label {
         "Show Piano Roll" => s.bottom == Bottom::PianoRoll,
         "Show Mixer" => s.show_mixer && s.bottom == Bottom::Mixer,
@@ -753,7 +761,8 @@ fn forget_region_selection(s: &mut crate::UiState) {
 
 /// Runs a menu entry (File entries are queued in `UiState::file_cmd` for `App`).
 pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
-    if crate::lookalike::apply(label, p, s) {
+    if let Some(f) = menu_features::of(label) {
+        (f.apply)(label, p, s);
         return;
     }
     if let Some(lang) = Lang::from_native_name(label) {

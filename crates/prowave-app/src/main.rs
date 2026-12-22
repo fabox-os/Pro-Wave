@@ -56,6 +56,7 @@ mod logicx_import;
 mod lookalike;
 mod lookout_ui;
 mod marker_track;
+mod menu_features;
 mod menus;
 mod midi_file;
 mod midi_fx;
@@ -1589,6 +1590,7 @@ impl eframe::App for App {
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
         automation::show(&ctx, p, s);
+        menu_features::show_all(&ctx, p, s);
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);

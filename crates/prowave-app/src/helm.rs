@@ -77,10 +77,15 @@ pub fn handle(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     {
         return;
     }
-    let mut order: Vec<usize> = (0..COMMANDS.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(weight(COMMANDS[i].1)));
-    for i in order {
-        let (label, modifiers, key, scope) = COMMANDS[i];
+    let mut commands: Vec<(&str, Modifiers, Key, Scope)> = COMMANDS.to_vec();
+    for f in crate::menu_features::FEATURES {
+        commands.extend(f.labels.iter().filter_map(|&label| {
+            let k = (f.shortcut)(label)?;
+            Some((label, k.modifiers, k.logical_key, Scope::Anywhere))
+        }));
+    }
+    commands.sort_by_key(|c| std::cmp::Reverse(weight(c.1)));
+    for (label, modifiers, key, scope) in commands {
         if scope == Scope::Regions && s.piano_focus {
             continue;
         }
