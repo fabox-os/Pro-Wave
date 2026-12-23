@@ -759,17 +759,6 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect, lanes_w: f32) {
     }
 }
 
-/// Which optional toolbar items are shown, given the free width between the left-hand group
-/// and the zoom sliders. Logic hides toolbar items that do not fit; most useful first: Snap,
-/// Drag, the two tool menus, then the waveform zoom buttons.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct ToolbarFit {
-    snap: bool,
-    drag: bool,
-    tools: bool,
-    wave: bool,
-}
-
 /// Widths (with their labels and gaps) of the optional toolbar items.
 const SNAP_W: f32 = 204.0;
 const DRAG_W: f32 = 160.0;
@@ -777,24 +766,7 @@ const TOOLS_W: f32 = 92.0;
 const WAVE_W: f32 = 62.0;
 
 fn fit_toolbar(free: f32) -> ToolbarFit {
-    let mut left = free;
-    let mut take = |w: f32| {
-        let fits = left >= w;
-        if fits {
-            left -= w;
-        }
-        fits
-    };
-    let snap = take(SNAP_W);
-    let drag = take(DRAG_W);
-    let tools = take(TOOLS_W);
-    let wave = take(WAVE_W);
-    ToolbarFit {
-        snap,
-        drag,
-        tools,
-        wave,
-    }
+    prowave_studio::tracks_area::fit_toolbar(free, [SNAP_W, DRAG_W, TOOLS_W, WAVE_W])
 }
 
 /// "Drag:" mode menu ending at `rx`; returns where the next item to its left ends.

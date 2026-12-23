@@ -1,6 +1,7 @@
 //! The Tracks area's menu bar: its pull-down menus, view buttons, tools, Snap, Drag and zoom.
 
 use gpui::{div, Div, ParentElement, Styled};
+use prowave_studio::tracks_area::fit_toolbar;
 use prowave_ui_kit::{dp, icon, Button, Icon, MenuButton, Slider, Taper};
 
 use crate::shell::choices::{self, Choice};
@@ -41,6 +42,21 @@ pub(super) fn bar(look: &Look) -> Div {
     let waveform = look.toggle(waveform, look.view().tracks.tools.wave_zoom, |s, on| {
         s.ui.tracks.tools.wave_zoom = on;
     });
+    let auto_zoom = tool("auto-zoom", Icon::AutoZoom, "Horizontal Auto Zoom");
+    let auto_zoom = auto_zoom.tooltip(choices::say("Horizontal Auto Zoom"));
+    let auto_zoom = look.toggle(auto_zoom, look.view().tracks.tools.auto_zoom, |s, on| {
+        s.ui.tracks.tools.auto_zoom = on;
+    });
+    // What the menus and view buttons on the left, the zoom sliders and the gaps leave free.
+    let fit = fit_toolbar(
+        w - 560.0,
+        [
+            if w >= 1100.0 { 166.0 } else { 126.0 },
+            152.0,
+            if advanced { 84.0 } else { 46.0 },
+            66.0,
+        ],
+    );
     toolbar(look)
         .child(tool("tracks-up", Icon::BackUp, "Back").disabled(true))
         .child(look.pull_down("tracks-edit", "Edit", Toolbar::TracksEdit))
@@ -55,7 +71,7 @@ pub(super) fn bar(look: &Look) -> Div {
         }))
         .child(catch)
         .child(spacer())
-        .children((w >= 900.0).then(|| {
+        .children(fit.tools.then(|| {
             div()
                 .flex()
                 .gap(dp(1.0))
@@ -67,19 +83,20 @@ pub(super) fn bar(look: &Look) -> Div {
                 )
         }))
         .child(spacer())
-        .child(caption(look, "Snap:"))
-        .child(
+        .children(fit.snap.then(|| caption(look, "Snap:")))
+        .children(fit.snap.then(|| {
             look.pop_up("snap", Choice::Snap)
                 .width(if w >= 1100.0 { 120.0 } else { 80.0 })
-                .label("Snap"),
-        )
-        .children((advanced && w >= 1300.0).then(|| caption(look, "Drag:")))
+                .label("Snap")
+        }))
+        .children((advanced && fit.drag).then(|| caption(look, "Drag:")))
         .children(
-            (advanced && w >= 1300.0)
+            (advanced && fit.drag)
                 .then(|| look.pop_up("drag", Choice::Drag).width(108.0).label("Drag")),
         )
-        .children(advanced.then_some(waveform))
-        .children((w >= 1100.0).then(|| {
+        .children((advanced && fit.wave).then_some(waveform))
+        .children((advanced && fit.wave).then_some(auto_zoom))
+        .child(
             div()
                 .flex()
                 .items_center()
@@ -87,8 +104,8 @@ pub(super) fn bar(look: &Look) -> Div {
                 .child(icon(Icon::ZoomVertical, 12.0, look.theme.label))
                 .child(zoom(look, "zoom-v", Param::RowHeight, "Vertical Zoom"))
                 .child(icon(Icon::ZoomHorizontal, 12.0, look.theme.label))
-                .child(zoom(look, "zoom-h", Param::BarWidth, "Horizontal Zoom"))
-        }))
+                .child(zoom(look, "zoom-h", Param::BarWidth, "Horizontal Zoom")),
+        )
 }
 
 /// A tool pop-up, showing the icon of the tool chosen.

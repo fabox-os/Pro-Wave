@@ -280,3 +280,31 @@ impl Default for TracksView {
         }
     }
 }
+
+/// Which optional items of the Tracks area's menu bar are shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ToolbarFit {
+    pub snap: bool,
+    pub drag: bool,
+    pub tools: bool,
+    pub wave: bool,
+}
+
+/// Logic hides the items that do not fit. `free` is the room left for them and `widths` what
+/// Snap, Drag, the two tool menus and the waveform zoom buttons take, most useful first.
+pub fn fit_toolbar(free: f32, [snap, drag, tools, wave]: [f32; 4]) -> ToolbarFit {
+    let mut left = free;
+    let mut take = |w: f32| {
+        let fits = left >= w;
+        if fits {
+            left -= w;
+        }
+        fits
+    };
+    ToolbarFit {
+        snap: take(snap),
+        drag: take(drag),
+        tools: take(tools),
+        wave: take(wave),
+    }
+}

@@ -25,7 +25,7 @@ pub use reshape::*;
 pub use rows::*;
 pub use time::*;
 pub use tool::TrackTool;
-pub use view::TracksView;
+pub use view::{fit_toolbar, ToolbarFit, TracksView};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Snap {
