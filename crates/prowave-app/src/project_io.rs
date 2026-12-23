@@ -16,9 +16,9 @@ use crate::model::{
 };
 mod automation_doc;
 mod extras_io;
+use crate::rgb::Rgb;
 use automation_doc::automation_from_doc;
 pub(crate) mod generated;
-use egui::Color32;
 use generated::{drummer_to_doc, generated_from_doc, pattern_to_doc};
 use prowave_engine::InputSource;
 use prowave_engine::{AudioFile, FadeCurve, SmpteRate};
@@ -399,7 +399,7 @@ fn doc_of(
         .map(|t| TrackDoc {
             name: t.name.clone(),
             kind: kind_to_doc(t.kind),
-            color: [t.color.r(), t.color.g(), t.color.b()],
+            color: t.color.to_array(),
             mute: t.mute,
             solo: t.solo,
             volume_db: t.volume_db,
@@ -611,7 +611,7 @@ fn doc_of(
             .map(|m| MarkerDoc {
                 beat: m.beat,
                 name: m.name.clone(),
-                color: [m.color.r(), m.color.g(), m.color.b()],
+                color: m.color.to_array(),
             })
             .collect(),
         chords: p
@@ -632,7 +632,7 @@ fn doc_of(
                 start_bar: s.start_bar,
                 len_bars: s.len_bars,
                 name: s.name.clone(),
-                color: [s.color.r(), s.color.g(), s.color.b()],
+                color: s.color.to_array(),
             })
             .collect(),
         ..ProjectDoc::default()
@@ -731,7 +731,7 @@ pub(crate) fn region_doc(
         reverse: r.params.reverse,
         crossfade: r.params.crossfade,
 
-        color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
+        color: r.params.color.map(Rgb::to_array),
 
         loop_beats: r.params.loop_beats,
         midi_params: r.params.midi.to_doc(),
@@ -963,9 +963,7 @@ fn region_of(
             reverse: r.reverse,
             crossfade: r.crossfade,
 
-            color: r
-                .color
-                .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
+            color: r.color.map(Rgb::from),
 
             loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
             midi: crate::region_midi::MidiParams::from_doc(r.midi_params.as_ref()),
@@ -1007,7 +1005,7 @@ fn project_of(
         tracks.push(Track {
             name: t.name.clone(),
             kind: kind_from_doc(t.kind),
-            color: Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
+            color: t.color.into(),
             mute: t.mute,
             solo: t.solo,
             rec: false,
@@ -1165,7 +1163,7 @@ fn project_of(
         .map(|m| Marker {
             beat: m.beat,
             name: m.name.chars().take(64).collect(),
-            color: Color32::from_rgb(m.color[0], m.color[1], m.color[2]),
+            color: m.color.into(),
         })
         .collect();
     p.tidy_markers();
@@ -1190,7 +1188,7 @@ fn project_of(
             start_bar: s.start_bar,
             len_bars: s.len_bars,
             name: s.name.chars().take(64).collect(),
-            color: Color32::from_rgb(s.color[0], s.color[1], s.color[2]),
+            color: s.color.into(),
         })
         .collect();
     p.tidy_arrangement();

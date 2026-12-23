@@ -4,7 +4,7 @@
 //! drawn and edited in `arrangement_track.rs`.
 use crate::arrangement_ripple::{self as ripple, Piece};
 use crate::model::{Project, MARKER_COLORS};
-use egui::Color32;
+use crate::rgb::Rgb;
 
 /// Logic's length of a new section, in bars.
 pub const NEW_LEN: u32 = 8;
@@ -19,7 +19,7 @@ pub struct Section {
     pub start_bar: u32,
     pub len_bars: u32,
     pub name: String,
-    pub color: Color32,
+    pub color: Rgb,
 }
 
 impl Section {

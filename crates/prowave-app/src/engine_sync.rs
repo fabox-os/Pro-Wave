@@ -1680,7 +1680,7 @@ mod tests {
         Track {
             name: "t".into(),
             kind: TrackKind::Instrument,
-            color: egui::Color32::GREEN,
+            color: crate::rgb::Rgb(0, 255, 0),
             mute: false,
             solo: false,
             rec: false,

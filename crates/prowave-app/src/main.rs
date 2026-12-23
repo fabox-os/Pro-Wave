@@ -79,6 +79,7 @@ mod drummers;
 mod ebbtide;
 mod eddy;
 mod editor_pane;
+mod egui_edge;
 pub use editor_pane::Bottom;
 mod engine_sync;
 mod event_edit;
@@ -220,6 +221,7 @@ mod region_midi;
 mod rename_project;
 mod render_queue;
 mod rex_import;
+mod rgb;
 mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
@@ -312,10 +314,8 @@ mod view_options;
 mod vortex_ui;
 mod waterline;
 
-mod whirlpool;
-
 mod waymarks;
-
+mod whirlpool;
 mod widgets;
 mod window_chrome;
 // The browser build; its browserless parts are also tested on the desktop.

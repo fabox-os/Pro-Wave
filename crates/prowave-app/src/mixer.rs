@@ -22,7 +22,7 @@ use crate::send_menu::{apply_send, own_pan, send_menu_items, set_send_level};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
 };
-use crate::UiState;
+use crate::{egui_edge::ToColor32, UiState};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
@@ -1376,7 +1376,7 @@ pub fn channel_strip(
             let t = &p.tracks[i];
             (
                 t.name.clone(),
-                t.color,
+                t.color.color32(),
                 t.inserts
                     .iter()
                     .map(|x| (x.name(), x.bypass))

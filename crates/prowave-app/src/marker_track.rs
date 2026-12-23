@@ -5,8 +5,10 @@
 //! - Click a marker: the playhead goes to its start. Drag it to move it (snapped to the grid).
 //! - Double-click a marker, or right-click > Rename Marker: edit its name.
 //! - Right-click: colour, or Delete Marker.
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::{Project, MARKER_COLORS};
+use crate::rgb::Rgb;
 use crate::widgets::context_menu;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
@@ -19,7 +21,7 @@ const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 /// What a right-click or double-click asked for, run after drawing.
 enum Action {
     Rename(usize),
-    Color(usize, Color32),
+    Color(usize, Rgb),
     Delete(usize),
 }
 
@@ -120,7 +122,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 for c in MARKER_COLORS {
                     let (r, sw) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
-                    ui.painter().rect_filled(r.shrink(1.0), 3.0, c);
+                    ui.painter().rect_filled(r.shrink(1.0), 3.0, c.color32());
                     if sw.clicked() {
                         action = Some(Action::Color(i, c));
                     }
@@ -134,15 +136,16 @@ pub fn show(
 
         let m = &p.markers[i];
         let selected = p.marker_at(p.position_beats) == Some(i);
+        let color = m.color.color32();
         let fill = if selected {
-            m.color
+            color
         } else {
-            m.color.gamma_multiply(0.7)
+            color.gamma_multiply(0.7)
         };
         g.rect_filled(block, 3.0, fill);
         g.line_segment(
             [pos2(x0, lane.top()), pos2(x0, lane.bottom())],
-            Stroke::new(1.5, m.color),
+            Stroke::new(1.5, color),
         );
         let label = g.layout_no_wrap(m.name.clone(), FontId::proportional(12.0), Color32::WHITE);
         let text_x = x0.max(lane.left()) + 5.0;

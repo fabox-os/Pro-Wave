@@ -520,8 +520,8 @@ fn execute(
 }
 
 /// `"#rrggbb"`.
-fn hex(c: egui::Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+fn hex(c: crate::rgb::Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
 }
 
 fn transport_json(p: &Project) -> Value {

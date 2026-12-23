@@ -7,15 +7,14 @@
 //! Menu entries that are not implemented yet are shown disabled.
 use crate::drag_feedback::{drag_feedback, pan_text, volume_text};
 use crate::i18n::{tr, trf};
-use crate::model::HeaderPart;
-use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::model::{HeaderPart, Project, Region, Track, TrackKind, STACK_COLOR};
 use crate::note_lines::draw_note_lines;
 use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{
     context_click, context_menu, menu_title, popup_button, stroke, BLUE, BTN_BG, TEXT, TEXT_DIM,
 };
-use crate::{Bottom, UiState};
+use crate::{egui_edge::ToColor32, Bottom, UiState};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect, Sense,
     Shape, Stroke, StrokeKind, Ui,
@@ -2296,7 +2295,7 @@ fn draw_take_folder(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        region.params.color.unwrap_or(track.color)
+        region.params.color.unwrap_or(track.color).color32()
     };
     let fill = if silenced {
         Color32::from_rgb(0x2e, 0x2e, 0x30)
@@ -2511,7 +2510,7 @@ fn draw_region(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        region.params.color.unwrap_or(track.color)
+        region.params.color.unwrap_or(track.color).color32()
     };
     let body = if recording {
         // The region being recorded is red until the recording stops.
@@ -3088,7 +3087,7 @@ fn header(
         let x = hdr.left() + NUM_W + 6.0 + f32::from(p.tracks[i].indent - 1) * INDENT_W + 5.0;
         g.line_segment(
             [pos2(x, hdr.top()), pos2(x, hdr.bottom())],
-            Stroke::new(1.0, STACK_COLOR),
+            Stroke::new(1.0, STACK_COLOR.color32()),
         );
     }
     let icon = Rect::from_min_size(

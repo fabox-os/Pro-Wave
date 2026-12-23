@@ -1,6 +1,7 @@
 //! The Live Loops window: the toolbar, the grid and the Remix FX pads.
 use super::control::Queued;
 use super::{add, cell, pads, set_cell, Mode, Quantize, MAX_SCENES};
+use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::widgets::context_menu;
@@ -144,7 +145,7 @@ fn name(ui: &mut Ui, p: &Project, s: &mut UiState, track: usize) {
     );
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 3.0, crate::theme::PANEL);
-    g.rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.color);
+    g.rect_filled(rect.with_max_x(rect.left() + 4.0), 0.0, t.color.color32());
     g.with_clip_rect(rect.with_max_x(stop.left() - 2.0)).text(
         pos2(rect.left() + 9.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -198,7 +199,7 @@ fn paint(ui: &Ui, p: &Project, s: &UiState, rect: Rect, track: usize, scene: u8)
         .params
         .color
         .or_else(|| p.tracks.get(track).map(|t| t.color))
-        .unwrap_or(crate::theme::ACCENT_BLUE);
+        .map_or(crate::theme::ACCENT_BLUE, ToColor32::color32);
     let dim = if playing.is_some() { 0.85 } else { 0.55 };
     g.rect_filled(rect, 3.0, color.gamma_multiply(dim));
     g.text(

@@ -9,7 +9,7 @@ mod note_score;
 mod screensets;
 mod track_views;
 use crate::pattern::{drummer_notes, BarSpec, DrumStyle, DrummerParams, PatternParams};
-use egui::Color32;
+use crate::rgb::Rgb;
 pub use events::*;
 pub use extras::*;
 pub use note_score::*;
@@ -155,7 +155,7 @@ pub struct RegionParams {
 
     /// The region's own colour (Tinge): it keeps it when its track's colour changes. `None`: the
     /// track's colour.
-    pub color: Option<Color32>,
+    pub color: Option<Rgb>,
 
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop). The
     /// repeats are played, bounced and exported as copies of the region (`Project::loop_repeats`).
@@ -515,7 +515,7 @@ impl AudioRegion {
 pub struct Track {
     pub name: String,
     pub kind: TrackKind,
-    pub color: Color32,
+    pub color: Rgb,
     pub mute: bool,
     pub solo: bool,
     pub rec: bool,
@@ -662,7 +662,7 @@ impl Default for EPianoUse {
     }
 }
 /// The colour of a track stack's parent row (purple, as Logic draws stacks).
-pub const STACK_COLOR: Color32 = Color32::from_rgb(0x8f, 0x78, 0xb8);
+pub const STACK_COLOR: Rgb = Rgb(0x8f, 0x78, 0xb8);
 
 /// A SoundFont instrument on a track: the `.sf2` file and the preset played from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -684,15 +684,15 @@ impl Track {
     /// kind has its own colour.
     pub fn new(name: impl Into<String>, kind: TrackKind) -> Self {
         let (color, instrument) = match kind {
-            TrackKind::Instrument => (Color32::from_rgb(0x4e, 0xb0, 0x4a), None),
-            TrackKind::Drummer => (Color32::from_rgb(0xd9, 0xaa, 0x2a), Some("Drum Kit")),
-            TrackKind::Audio => (Color32::from_rgb(0x3f, 0x5f, 0xc0), None),
-            TrackKind::Aux => (Color32::from_rgb(0x2a, 0xa8, 0xa8), None),
-            TrackKind::Folder => (Color32::from_rgb(0x88, 0x8c, 0x98), None),
-            TrackKind::Vca => (Color32::from_rgb(0x9a, 0x6c, 0xd0), None),
-            TrackKind::ExternalMidi => (Color32::from_rgb(0xd0, 0x84, 0x3c), None),
-            TrackKind::Aria => (Color32::from_rgb(0xd0, 0x5a, 0x8a), None),
-            TrackKind::Bus | TrackKind::Output => (Color32::from_rgb(0x7a, 0x4f, 0xc0), None),
+            TrackKind::Instrument => (Rgb(0x4e, 0xb0, 0x4a), None),
+            TrackKind::Drummer => (Rgb(0xd9, 0xaa, 0x2a), Some("Drum Kit")),
+            TrackKind::Audio => (Rgb(0x3f, 0x5f, 0xc0), None),
+            TrackKind::Aux => (Rgb(0x2a, 0xa8, 0xa8), None),
+            TrackKind::Folder => (Rgb(0x88, 0x8c, 0x98), None),
+            TrackKind::Vca => (Rgb(0x9a, 0x6c, 0xd0), None),
+            TrackKind::ExternalMidi => (Rgb(0xd0, 0x84, 0x3c), None),
+            TrackKind::Aria => (Rgb(0xd0, 0x5a, 0x8a), None),
+            TrackKind::Bus | TrackKind::Output => (Rgb(0x7a, 0x4f, 0xc0), None),
         };
         Self {
             name: name.into(),
@@ -768,7 +768,7 @@ pub struct TempoPoint {
 pub struct Marker {
     pub beat: f64,
     pub name: String,
-    pub color: Color32,
+    pub color: Rgb,
 }
 
 /// Colours offered for markers, in the order new markers take them.
@@ -816,15 +816,15 @@ impl HeaderPart {
     }
 }
 
-pub const MARKER_COLORS: [Color32; 8] = [
-    Color32::from_rgb(0x3f, 0x8f, 0xd8),
-    Color32::from_rgb(0x4e, 0xb0, 0x4a),
-    Color32::from_rgb(0xd9, 0xaa, 0x2a),
-    Color32::from_rgb(0xd8, 0x6a, 0x2c),
-    Color32::from_rgb(0xc8, 0x3c, 0x3c),
-    Color32::from_rgb(0xb0, 0x4f, 0xb8),
-    Color32::from_rgb(0x7a, 0x4f, 0xc0),
-    Color32::from_rgb(0x3c, 0xa8, 0xa0),
+pub const MARKER_COLORS: [Rgb; 8] = [
+    Rgb(0x3f, 0x8f, 0xd8),
+    Rgb(0x4e, 0xb0, 0x4a),
+    Rgb(0xd9, 0xaa, 0x2a),
+    Rgb(0xd8, 0x6a, 0x2c),
+    Rgb(0xc8, 0x3c, 0x3c),
+    Rgb(0xb0, 0x4f, 0xb8),
+    Rgb(0x7a, 0x4f, 0xc0),
+    Rgb(0x3c, 0xa8, 0xa0),
 ];
 
 /// Logic Pro's tempo range.
@@ -967,7 +967,7 @@ impl Project {
         p.tracks = vec![Track {
             name: "Inst 1".into(),
             kind: TrackKind::Instrument,
-            color: Color32::from_rgb(0x4e, 0xb0, 0x4a),
+            color: Rgb(0x4e, 0xb0, 0x4a),
             mute: false,
             solo: false,
             rec: false,
@@ -1020,10 +1020,10 @@ impl Project {
     }
 
     pub fn demo() -> Self {
-        let green = Color32::from_rgb(0x4e, 0xb0, 0x4a);
-        let blue = Color32::from_rgb(0x3f, 0x5f, 0xc0);
-        let yellow = Color32::from_rgb(0xd9, 0xaa, 0x2a);
-        let purple = Color32::from_rgb(0x7a, 0x4f, 0xc0);
+        let green = Rgb(0x4e, 0xb0, 0x4a);
+        let blue = Rgb(0x3f, 0x5f, 0xc0);
+        let yellow = Rgb(0xd9, 0xaa, 0x2a);
+        let purple = Rgb(0x7a, 0x4f, 0xc0);
         let mk = |name: &str,
                   kind,
                   color,

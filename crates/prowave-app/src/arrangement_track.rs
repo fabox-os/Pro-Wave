@@ -11,9 +11,11 @@
 //!   closes the gap.
 use crate::arrangement::{self as arr, Section, MAX_BAR};
 use crate::chord_track::take_delete;
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::menu_features::Feature;
 use crate::model::{Project, MARKER_COLORS};
+use crate::rgb::Rgb;
 use crate::widgets::context_menu;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
@@ -164,7 +166,7 @@ fn next_name(p: &Project) -> &'static str {
 enum Action {
     Rename(usize),
     Name(usize, &'static str),
-    Color(usize, Color32),
+    Color(usize, Rgb),
     Duplicate(usize),
     Clear(usize),
     Delete(usize),
@@ -303,7 +305,8 @@ pub fn show(
             ui.horizontal(|ui| {
                 for color in MARKER_COLORS {
                     let (r, swatch) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
-                    ui.painter().rect_filled(r.shrink(1.0), 3.0, color);
+                    ui.painter()
+                        .rect_filled(r.shrink(1.0), 3.0, color.color32());
                     if swatch.clicked() {
                         action = Some(Action::Color(i, color));
                         ui.close();
@@ -334,7 +337,9 @@ pub fn show(
         g.rect_filled(
             block,
             3.0,
-            sec.color.gamma_multiply(if selected { 1.0 } else { 0.7 }),
+            sec.color
+                .color32()
+                .gamma_multiply(if selected { 1.0 } else { 0.7 }),
         );
         if selected {
             g.rect_stroke(

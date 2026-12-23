@@ -1,5 +1,6 @@
 //! What the View menu shows or hides in the Tracks area: the track headers, the ruler, the
 //! grid, the markers in the ruler and the advanced tools.
+use crate::egui_edge::ToColor32;
 use crate::global_tracks::Shown;
 use crate::menu_features::Feature;
 use crate::model::Project;
@@ -114,7 +115,7 @@ pub(crate) fn ruler_markers(
             egui::Id::unique(("ruler_marker", i)),
             Sense::click(),
         );
-        g.rect_filled(flag, 2.0, m.color);
+        g.rect_filled(flag, 2.0, m.color.color32());
         g.with_clip_rect(flag.intersect(ruler)).text(
             pos2(flag.left() + 4.0, flag.center().y),
             Align2::LEFT_CENTER,

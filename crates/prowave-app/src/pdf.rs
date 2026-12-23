@@ -3,9 +3,7 @@
 //! come out as `?`. Positions are in points from the top left of the page.
 use std::fmt::Write;
 
-/// Red, green and blue, 0..=255.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Rgb(pub u8, pub u8, pub u8);
+pub(crate) use crate::rgb::Rgb;
 
 pub(crate) const BLACK: Rgb = Rgb(0, 0, 0);
 pub(crate) const GREY: Rgb = Rgb(0x90, 0x90, 0x90);

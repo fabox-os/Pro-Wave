@@ -2,6 +2,7 @@
 //! Session Player regions (the Drummer) and for every Aria singer; choosing one selects its
 //! region and opens its editor.
 use crate::editor_pane::{self, Pane};
+use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Generator, Project, TrackKind};
@@ -116,7 +117,8 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     ui.add_space(8.0);
                     let (dot, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 4.0, t.color);
+                    ui.painter()
+                        .circle_filled(dot.center(), 4.0, t.color.color32());
                     if ui.selectable_label(false, &t.name).clicked() {
                         chosen = Some(*who);
                     }
