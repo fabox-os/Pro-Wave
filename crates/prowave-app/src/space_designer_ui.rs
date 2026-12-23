@@ -9,6 +9,9 @@ use crate::model::{AutoTarget, Insert, Track};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
 use prowave_engine::{sd, FxKind, IR_NAMES, MAX_FX_PARAMS};
 
+mod presets;
+pub(crate) use presets::{mastering_preset, preset_params, MASTERING_PRESETS};
+
 const BASE_W: f32 = 760.0;
 const TOP_H: f32 = 44.0;
 const TAB_H: f32 = 30.0;
@@ -60,96 +63,6 @@ fn clipboard() -> &'static std::sync::Mutex<Option<[f32; MAX_FX_PARAMS]>> {
     static CLIP: std::sync::OnceLock<std::sync::Mutex<Option<[f32; MAX_FX_PARAMS]>>> =
         std::sync::OnceLock::new();
     CLIP.get_or_init(|| std::sync::Mutex::new(None))
-}
-
-/// The settings a preset of the Sampled IR tab sets: the response and its natural length. The
-/// mix, the stereo and the output EQ stay as they are.
-pub(crate) fn preset_params(base: &[f32; MAX_FX_PARAMS], index: usize) -> [f32; MAX_FX_PARAMS] {
-    let mut p = *base;
-    let defaults = FxKind::Reverb.defaults();
-    let index = index.min(IR_NAMES.len() - 1);
-    let secs = prowave_engine::ir_seconds(index);
-    p[sd::IR_TYPE] = 0.0;
-    p[sd::IR_INDEX] = index as f32;
-    // Length only cuts: it is left above the response, so the whole room is heard.
-    p[sd::LENGTH] = secs.max(defaults[sd::LENGTH]);
-    p[sd::DECAY] = secs;
-    p[sd::SIZE] = defaults[sd::SIZE];
-    p[sd::INIT_LEVEL] = defaults[sd::INIT_LEVEL];
-    p[sd::ATTACK] = defaults[sd::ATTACK].min(secs * 1000.0 * 0.05);
-    p[sd::END_LEVEL] = defaults[sd::END_LEVEL];
-    p[sd::IR_OFFSET] = 0.0;
-    p[sd::REVERSE] = 0.0;
-    p
-}
-
-/// The mastering presets: a little reverb on the master bus that glues and widens the mix.
-pub(crate) const MASTERING_PRESETS: [&str; 3] = [
-    "Mastering Glue - Small Room",
-    "Mastering Plate - Vocal Sheen",
-    "Mastering Wide Hall",
-];
-
-/// The settings of mastering preset `index`: a small wet level, the dry sound at 0 dB, a short
-/// exponential decay that ends near silence, and the Predelay that keeps transients clear.
-pub(crate) fn mastering_preset(index: usize) -> [f32; MAX_FX_PARAMS] {
-    let mut p = FxKind::Reverb.defaults();
-    p[sd::IR_TYPE] = 0.0;
-    p[sd::QUALITY] = 1.0;
-    p[sd::DRY] = 0.0;
-    p[sd::VOLUME_ENV] = 1.0;
-    p[sd::INIT_LEVEL] = 100.0;
-    p[sd::ATTACK] = 10.0;
-    p[sd::CURVE] = 1.0;
-    p[sd::END_LEVEL] = 5.0;
-    p[sd::OUTPUT_EQ] = 1.0;
-    match index {
-        0 => {
-            // Small Room, 0.5 s: tight and clean, the bass nearly mono and the air widened.
-            p[sd::IR_INDEX] = 2.0;
-            p[sd::PREDELAY] = 15.0;
-            p[sd::LENGTH] = 0.8;
-            p[sd::SIZE] = 100.0;
-            p[sd::XOVER] = 700.0;
-            p[sd::LO_SPREAD] = 60.0;
-            p[sd::HI_SPREAD] = 110.0;
-            p[sd::WET] = -20.0;
-            p[sd::DECAY] = 0.8;
-            p[sd::FILTER_ENV] = 1.0;
-            p[sd::FILTER_START] = 20_000.0;
-            p[sd::FILTER_END] = 8_000.0;
-            p[sd::OUT_LO] = -2.0;
-            p[sd::OUT_HI] = -1.0;
-        }
-        1 => {
-            // Plate: a sheen on the vocal, with the top of the reverb taken down 1 dB.
-            p[sd::IR_INDEX] = 3.0;
-            p[sd::PREDELAY] = 20.0;
-            p[sd::LENGTH] = 1.2;
-            p[sd::SIZE] = 110.0;
-            p[sd::WET] = -18.0;
-            p[sd::DECAY] = 1.2;
-            p[sd::OUT_LO] = 0.0;
-            p[sd::OUT_HI] = -1.0;
-        }
-        _ => {
-            // Hall, 2.0 s cut to 1.5 s: wide and very quiet.
-            p[sd::IR_INDEX] = 5.0;
-            p[sd::PREDELAY] = 15.0;
-            p[sd::LENGTH] = 1.5;
-            p[sd::SIZE] = 100.0;
-            p[sd::LO_SPREAD] = 70.0;
-            p[sd::HI_SPREAD] = 120.0;
-            p[sd::WET] = -25.0;
-            p[sd::DECAY] = 1.5;
-            p[sd::FILTER_ENV] = 1.0;
-            p[sd::FILTER_START] = 20_000.0;
-            p[sd::FILTER_END] = 8_000.0;
-            p[sd::OUT_LO] = -2.0;
-            p[sd::OUT_HI] = -1.0;
-        }
-    }
-    FxKind::Reverb.clamp_params(p)
 }
 
 fn value_of(insert: &Insert, track: &Track, slot: usize, param: usize, beat: f64) -> f32 {
@@ -420,8 +333,24 @@ fn body(
             ended: true,
         }));
     }
+    // The English places and widths; a longer translation widens its button and moves the next.
+    let mut pushed = 0.0;
+    let [compare, copy, paste, undo, redo] = [
+        (108.0, 54.0, tr("Compare")),
+        (166.0, 40.0, tr("Copy")),
+        (210.0, 40.0, tr("Paste")),
+        (256.0, 40.0, tr("Undo")),
+        (300.0, 40.0, tr("Redo")),
+    ]
+    .map(|(x, wd, label): (f32, f32, &str)| {
+        let font = FontId::proportional(10.5 * k);
+        let text = g.layout_no_wrap(label.to_owned(), font, Color32::WHITE);
+        let place = (x + pushed, wd.max(text.size().x / k + 8.0), label);
+        pushed += place.1 - wd;
+        place
+    });
     let comparing = mem.stashed.is_some();
-    if button(ui, 108.0, 54.0, tr("Compare"), comparing, true) {
+    if button(ui, compare.0, compare.1, compare.2, comparing, true) {
         match mem.stashed.take() {
             Some(back) => edited.params = back,
             None => {
@@ -437,13 +366,13 @@ fn body(
             ended: true,
         }));
     }
-    if button(ui, 166.0, 40.0, tr("Copy"), false, true) {
+    if button(ui, copy.0, copy.1, copy.2, false, true) {
         if let Ok(mut c) = clipboard().lock() {
             *c = Some(edited.params);
         }
     }
     let have_clip = clipboard().lock().is_ok_and(|c| c.is_some());
-    if button(ui, 210.0, 40.0, tr("Paste"), false, have_clip) {
+    if button(ui, paste.0, paste.1, paste.2, false, have_clip) {
         if let Some(c) = clipboard().lock().ok().and_then(|c| *c) {
             edited.params = c;
             edits.extend((0..params.len()).map(|p| Edit {
@@ -453,7 +382,7 @@ fn body(
             }));
         }
     }
-    if button(ui, 256.0, 40.0, tr("Undo"), false, !mem.undo.is_empty()) {
+    if button(ui, undo.0, undo.1, undo.2, false, !mem.undo.is_empty()) {
         if let Some(prev) = mem.undo.pop() {
             mem.redo.push(edited.params);
             edited.params = prev;
@@ -464,7 +393,7 @@ fn body(
             }));
         }
     }
-    if button(ui, 300.0, 40.0, tr("Redo"), false, !mem.redo.is_empty()) {
+    if button(ui, redo.0, redo.1, redo.2, false, !mem.redo.is_empty()) {
         if let Some(next) = mem.redo.pop() {
             mem.undo.push(edited.params);
             edited.params = next;

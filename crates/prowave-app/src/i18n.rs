@@ -5,7 +5,7 @@
 //! Pro Wave starts in English. Picking a language in Help > Language switches the interface
 //! at once and saves the choice (`language.txt`, next to the recent projects), so the next start
 //! is in that language too. The `PROWAVE_LANG` environment variable (a code such as `de` or
-//! `pt-BR`) overrides it for one run, for testing. Text in Chinese, Japanese and Hindi is drawn
+//! `pt-BR`) overrides it for one run, for testing. Text in Chinese, Japanese, Korean and Hindi is drawn
 //! with the system's fonts (eframe's `system_fonts`), shaped by egui.
 //!
 //! Texts are looked up with [`tr`] (or [`trf`] for texts with `{}` placeholders) where they are
@@ -19,6 +19,7 @@ pub enum Lang {
     En,
     ZhHans,
     Ja,
+    Ko,
     Fr,
     De,
     Es,
@@ -37,10 +38,11 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub const ALL: [Lang; 18] = [
+    pub const ALL: [Lang; 19] = [
         Lang::En,
         Lang::ZhHans,
         Lang::Ja,
+        Lang::Ko,
         Lang::Fr,
         Lang::De,
         Lang::Es,
@@ -64,6 +66,7 @@ impl Lang {
             Lang::En => "en",
             Lang::ZhHans => "zh-Hans",
             Lang::Ja => "ja",
+            Lang::Ko => "ko",
             Lang::Fr => "fr",
             Lang::De => "de",
             Lang::Es => "es",
@@ -88,6 +91,7 @@ impl Lang {
             Lang::En => "English (Default)",
             Lang::ZhHans => "简体中文",
             Lang::Ja => "日本語",
+            Lang::Ko => "한국어",
             Lang::Fr => "Français",
             Lang::De => "Deutsch",
             Lang::Es => "Español",
@@ -116,6 +120,7 @@ impl Lang {
             Lang::En => return None,
             Lang::ZhHans => include_str!("../locales/zh-Hans.txt"),
             Lang::Ja => include_str!("../locales/ja.txt"),
+            Lang::Ko => include_str!("../locales/ko.txt"),
             Lang::Fr => include_str!("../locales/fr.txt"),
             Lang::De => include_str!("../locales/de.txt"),
             Lang::Es => include_str!("../locales/es.txt"),
@@ -152,8 +157,8 @@ fn parse(src: &'static str) -> HashMap<&'static str, &'static str> {
 }
 
 fn table(lang: Lang) -> Option<&'static HashMap<&'static str, &'static str>> {
-    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 18] =
-        [const { OnceLock::new() }; 18];
+    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 19] =
+        [const { OnceLock::new() }; 19];
     let i = Lang::ALL.iter().position(|l| *l == lang)?;
     let src = lang.source()?;
     Some(TABLES[i].get_or_init(|| parse(src)))
@@ -557,8 +562,8 @@ pub(crate) mod tests {
         assert_eq!(tr("File"), "File");
     }
 
-    /// Latin and Cyrillic languages are drawn with egui's built-in font; Chinese, Japanese
-    /// and Hindi come from the system's fonts (checked in the layout pictures instead).
+    /// Latin and Cyrillic languages are drawn with egui's built-in font; Chinese, Japanese,
+    /// Korean and Hindi come from the system's fonts (checked in the layout pictures instead).
     #[test]
     fn built_in_fonts_have_every_letter_of_the_latin_and_cyrillic_languages() {
         let ctx = egui::Context::default();
@@ -567,7 +572,7 @@ pub(crate) mod tests {
             let font = egui::FontId::proportional(13.0);
             for lang in Lang::ALL
                 .into_iter()
-                .filter(|l| ![Lang::En, Lang::ZhHans, Lang::Ja, Lang::Hi].contains(l))
+                .filter(|l| ![Lang::En, Lang::ZhHans, Lang::Ja, Lang::Ko, Lang::Hi].contains(l))
             {
                 let text: String = table(lang).unwrap().values().copied().collect();
                 let name = lang.native_name();
