@@ -181,4 +181,166 @@ impl Project {
         self.song_rev += 1;
         true
     }
+    /// Dragging a track header: moves track `from`, with the tracks inside it, to `place`. It
+    /// lands at the nesting level of the place, and moving into or out of a Summing Stack sends
+    /// it to that stack's bus or back to Stereo Out. Returns where it landed, or `None` when
+    /// nothing moved: the place is where it already is or inside itself, or a Drum Machine's pad
+    /// stack would be broken up.
+    pub fn move_track(&mut self, from: usize, place: Place) -> Option<usize> {
+        let len = self.tracks.len();
+        if from >= len || self.tracks[from].pad.is_some() {
+            return None;
+        }
+        let end = self.folder_end(from);
+        let (before, level) = match place {
+            Place::Before(i) => (i, self.tracks.get(i)?.indent),
+            Place::End => (len, 0),
+            Place::Into(i) => {
+                let t = self.tracks.get(i).filter(|t| t.is_stack_parent())?;
+                (self.folder_end(i), t.indent.saturating_add(1))
+            }
+        };
+        let level_of = self.tracks[from].indent;
+        // Inside itself, or already there at the same level.
+        if (before > from && before < end)
+            || ((before == from || before == end) && level == level_of)
+        {
+            return None;
+        }
+        if matches!(place, Place::Into(i) if i >= from && i < end) {
+            return None;
+        }
+        // The stack around the track at `at` once it sits at `level`.
+        let stack = |tracks: &[Track], at: usize, level: u8| {
+            (0..at).rev().find(|&j| tracks[j].indent < level)
+        };
+        let old_parent = stack(&self.tracks, from, level_of);
+        let new_parent = stack(&self.tracks, before, level);
+        if new_parent.is_some_and(|j| crate::drum_tracks::is_drum_stack(&self.tracks[j])) {
+            return None;
+        }
+        let old_bus = old_parent.map_or(0, |j| self.aux_bus_of(j));
+        let new_bus = new_parent
+            .filter(|&j| self.tracks[j].summing_stack)
+            .map(|j| self.aux_bus_of(j));
+
+        let mut order: Vec<usize> = (0..len).filter(|&j| j < from || j >= end).collect();
+        let at = order.iter().take_while(|&&j| j < before).count();
+        order.splice(at..at, from..end);
+        let mut new_index = vec![0usize; len];
+        for (k, &j) in order.iter().enumerate() {
+            new_index[j] = k;
+        }
+        let moved_by = i32::from(level) - i32::from(level_of);
+        let mut old: Vec<Option<Track>> = std::mem::take(&mut self.tracks)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.tracks = order
+            .iter()
+            .filter_map(|&j| {
+                let mut t = old[j].take()?;
+                t.vca = t.vca.and_then(|v| new_index.get(v).copied());
+                if (from..end).contains(&j) {
+                    t.indent = (i32::from(t.indent) + moved_by).clamp(0, 255) as u8;
+                }
+                if j == from && !matches!(t.kind, TrackKind::Folder | TrackKind::Vca) {
+                    match new_bus {
+                        Some(bus) if bus != 0 => t.output = bus,
+                        _ if old_bus != 0 && t.output == old_bus => t.output = 0,
+                        _ => {}
+                    }
+                }
+                Some(t)
+            })
+            .collect();
+        self.selected_track = new_index.get(self.selected_track).copied().unwrap_or(0);
+        self.normalize_nesting();
+        self.song_rev += 1;
+        Some(at)
+    }
+}
+
+/// Where a dragged track header is dropped.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// In front of the track at this index, as its sibling.
+    Before(usize),
+    /// After the last track, outside every stack.
+    End,
+    /// Into the stack or folder at this index, after its last track.
+    Into(usize),
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn names(p: &Project) -> Vec<(String, u8)> {
+        p.tracks
+            .iter()
+            .map(|t| (t.name.clone(), t.indent))
+            .collect()
+    }
+
+    fn project() -> Project {
+        let mut p = Project::demo();
+        p.tracks.truncate(4);
+        for (t, n) in p.tracks.iter_mut().zip(["a", "b", "c", "d"]) {
+            t.name = n.into();
+        }
+        p.selected_track = 0;
+        p
+    }
+
+    fn flat(list: &[(&str, u8)]) -> Vec<(String, u8)> {
+        list.iter().map(|&(n, i)| (n.to_string(), i)).collect()
+    }
+
+    #[test]
+    fn a_dragged_track_takes_its_place_and_the_selection_follows_it() {
+        let mut p = project();
+        assert_eq!(p.move_track(0, Place::Before(3)), Some(2));
+        assert_eq!(names(&p), flat(&[("b", 0), ("c", 0), ("a", 0), ("d", 0)]));
+        assert_eq!(p.selected_track, 2);
+        assert_eq!(p.move_track(2, Place::Before(2)), None);
+        assert_eq!(p.move_track(2, Place::Before(3)), None);
+        assert_eq!(p.move_track(2, Place::End), Some(3));
+        assert_eq!(p.move_track(3, Place::Before(0)), Some(0));
+        assert_eq!(names(&p), flat(&[("a", 0), ("b", 0), ("c", 0), ("d", 0)]));
+    }
+
+    #[test]
+    fn a_stack_moves_with_its_tracks_and_takes_in_a_dropped_one() {
+        let mut p = project();
+        let stack = p.create_track_stack(&[1, 2], true).unwrap();
+        assert_eq!(stack, 1);
+        let bus = p.tracks[stack].aux_bus;
+        // Dropped on the stack: inside it, after its tracks, sent to its bus.
+        assert_eq!(p.move_track(0, Place::Into(1)), Some(3));
+        assert_eq!(p.tracks[3].name, "a");
+        assert_eq!((p.tracks[3].indent, p.tracks[3].output), (1, bus));
+        // Dragged out: back to Stereo Out.
+        assert_eq!(p.move_track(3, Place::End), Some(4));
+        assert_eq!((p.tracks[4].indent, p.tracks[4].output), (0, 0));
+        // The stack cannot go inside itself, and moves whole.
+        assert_eq!(p.move_track(0, Place::Before(1)), None);
+        assert_eq!(p.move_track(0, Place::Into(0)), None);
+        assert_eq!(p.move_track(0, Place::End), Some(2));
+        let order: Vec<&str> = p.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(&order[..3], ["d", "a", "Sub 1"]);
+        assert_eq!(&order[3..], ["b", "c"]);
+        assert_eq!((p.tracks[3].indent, p.tracks[3].output), (1, bus));
+    }
+
+    #[test]
+    fn a_vca_assignment_follows_the_moved_track() {
+        let mut p = project();
+        let vca = p.add_track(TrackKind::Vca);
+        p.tracks[1].vca = Some(vca);
+        p.move_track(vca, Place::Before(0)).unwrap();
+        assert_eq!(p.tracks[0].kind, TrackKind::Vca);
+        assert_eq!(p.tracks[2].vca, Some(0));
+    }
 }

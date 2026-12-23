@@ -128,12 +128,25 @@ pub fn overlaps_another(p: &Project, ti: usize, ri: usize) -> bool {
     })
 }
 
-/// The drag of region `at` ends: No Overlap and Shuffle L and R move the other regions of the
-/// track, and dropped on another audio region X-Fade crossfades them.
-pub fn end_move(p: &mut Project, v: &mut TracksView, at: (usize, usize)) {
+/// The drag of region `at` ends: the regions change tracks when they were dragged up or down to
+/// tracks that can hold them, No Overlap and Shuffle L and R move the other regions of the
+/// track, and dropped on another audio region X-Fade crossfades them. Returns where `at` is now.
+pub fn end_move(p: &mut Project, v: &mut TracksView, at: (usize, usize)) -> (usize, usize) {
     let group = std::mem::take(&mut v.group_drag);
-    crate::undertow::after_drop(p, &group, v.drag_mode);
-    crossfade_after_drop(p, v.drag_mode, at);
+    let offset = std::mem::take(&mut v.row_offset);
+    let from: Vec<(usize, f64)> = group.iter().map(|&(t, _, s0)| (t, s0)).collect();
+    let mut landed: Vec<(usize, usize)> = group.iter().map(|&(t, r, _)| (t, r)).collect();
+    let mut now = at;
+    if offset != 0 && super::offset_fits(p, &group, offset) {
+        let moved = super::move_across(p, v, &landed, offset);
+        if let Some(i) = landed.iter().position(|&l| l == at) {
+            now = moved[i];
+        }
+        landed = moved;
+    }
+    crate::undertow::after_drop_from(p, &from, &landed, v.drag_mode);
+    crossfade_after_drop(p, v.drag_mode, now);
+    now
 }
 
 /// X-Fade, and the other modes' lack of it, on the region `at` that was just dropped.

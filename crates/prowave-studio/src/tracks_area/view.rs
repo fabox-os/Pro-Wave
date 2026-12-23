@@ -3,6 +3,12 @@
 use super::{DragMode, NormalizeJob, Snap, TrackTool};
 
 pub struct TracksView {
+    /// A drag of a region's edge.
+    pub resize: Option<super::Resize>,
+    /// The regions a copy-drag made, each with the one it is a copy of.
+    pub copies: Vec<((usize, usize), (usize, usize))>,
+    /// How many visible tracks below (above when negative) its own a region drag is.
+    pub row_offset: i32,
     /// Width of one bar in points (horizontal zoom).
     pub bar_w: f32,
     /// Track height in points (vertical zoom).
@@ -231,6 +237,9 @@ impl TracksView {
 impl Default for TracksView {
     fn default() -> Self {
         Self {
+            resize: None,
+            copies: Vec::new(),
+            row_offset: 0,
             bar_w: 62.0,
             row_h: 56.0,
             scroll_x: 0.0,

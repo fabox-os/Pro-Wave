@@ -9,26 +9,28 @@ pub fn plain_midi(r: &Region) -> bool {
     r.audio.is_none() && r.folder.is_none() && r.generated.is_none()
 }
 
-/// Whether the clipboard regions fit the selected track: audio regions go on audio tracks, the
-/// others on tracks that play MIDI; a sung region only on an Aria track (which also takes
-/// regions of notes).
+/// Whether a track of kind `kind` can hold `r`: audio regions go on audio tracks, the others on
+/// tracks that play MIDI; a sung region only on an Aria track (which also takes regions of
+/// notes).
+pub fn fits(kind: TrackKind, r: &Region) -> bool {
+    kind.has_regions()
+        && if kind == TrackKind::Aria {
+            // Notes are sung here, with or without words yet; a sung region's sound is made
+            // again from them.
+            r.audio.is_none() || r.aria.is_some()
+        } else if r.aria.is_some() {
+            false
+        } else {
+            r.audio.is_some() == (kind == TrackKind::Audio)
+        }
+}
+
+/// Whether the clipboard regions fit the selected track.
 pub fn can_paste(p: &Project, clip: &RegionClip) -> bool {
     let Some(track) = p.tracks.get(p.selected_track) else {
         return false;
     };
-    !clip.is_empty()
-        && track.kind.has_regions()
-        && clip.iter().all(|r| {
-            if track.kind == TrackKind::Aria {
-                // Notes are sung here, with or without words yet; a sung region's sound is
-                // made again from them.
-                r.audio.is_none() || r.aria.is_some()
-            } else if r.aria.is_some() {
-                false
-            } else {
-                r.audio.is_some() == (track.kind == TrackKind::Audio)
-            }
-        })
+    !clip.is_empty() && clip.iter().all(|r| fits(track.kind, r))
 }
 
 /// Smallest piece (in quarter notes) a split may leave on either side.

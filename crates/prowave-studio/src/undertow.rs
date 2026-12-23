@@ -62,20 +62,33 @@ fn shift(p: &mut Project, t: usize, skip: &[usize], by: f64, pick: impl Fn(f64, 
 /// index and the start it had before the drag; the regions are where they were dropped.
 pub fn after_drop(p: &mut Project, group: &[(usize, usize, f64)], mode: DragMode) {
     let landed: Vec<(usize, usize)> = group.iter().map(|&(t, r, _)| (t, r)).collect();
+    let from: Vec<(usize, f64)> = group.iter().map(|&(t, _, s0)| (t, s0)).collect();
+    after_drop_from(p, &from, &landed, mode);
+}
+
+/// [`after_drop`] for regions that may have changed tracks: `from` is the track each one left
+/// and where it started there, `landed` where each one is now.
+pub fn after_drop_from(
+    p: &mut Project,
+    from: &[(usize, f64)],
+    landed: &[(usize, usize)],
+    mode: DragMode,
+) {
     match mode {
         DragMode::Overlap | DragMode::XFade => return,
-        DragMode::NoOverlap => no_overlap(p, &landed),
+        DragMode::NoOverlap => no_overlap(p, landed),
         DragMode::ShuffleL | DragMode::ShuffleR => {
             let right = mode == DragMode::ShuffleR;
-            let left: Vec<(usize, f64, f64)> = group
+            let left: Vec<(usize, f64, f64)> = from
                 .iter()
-                .filter_map(|&(t, r, s0)| {
-                    let reg = p.tracks.get(t)?.regions.get(r)?;
+                .zip(landed)
+                .filter_map(|(&(t, s0), &(now, r))| {
+                    let reg = p.tracks.get(now)?.regions.get(r)?;
                     Some((t, s0, p.region_len_beats(reg)))
                 })
                 .collect();
-            close_gaps(p, &left, &landed, right);
-            insert(p, &landed, right);
+            close_gaps(p, &left, landed, right);
+            insert(p, landed, right);
         }
     }
     p.song_rev += 1;
