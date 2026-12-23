@@ -1,0 +1,8 @@
+# GPUI needs Rust 1.100.1 (`gpui-macros` does not build on 1.97). The workflows install the same
+# version with `dtolnay/rust-toolchain@1.100.1`: change both together.
+# `cargo xtask wasm-check` needs the wasm target; the release workflows add their own targets.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
