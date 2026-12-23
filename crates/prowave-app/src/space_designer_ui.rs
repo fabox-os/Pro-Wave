@@ -420,8 +420,24 @@ fn body(
             ended: true,
         }));
     }
+    // The English places and widths; a longer translation widens its button and moves the next.
+    let mut pushed = 0.0;
+    let [compare, copy, paste, undo, redo] = [
+        (108.0, 54.0, tr("Compare")),
+        (166.0, 40.0, tr("Copy")),
+        (210.0, 40.0, tr("Paste")),
+        (256.0, 40.0, tr("Undo")),
+        (300.0, 40.0, tr("Redo")),
+    ]
+    .map(|(x, wd, label): (f32, f32, &str)| {
+        let font = FontId::proportional(10.5 * k);
+        let text = g.layout_no_wrap(label.to_owned(), font, Color32::WHITE);
+        let place = (x + pushed, wd.max(text.size().x / k + 8.0), label);
+        pushed += place.1 - wd;
+        place
+    });
     let comparing = mem.stashed.is_some();
-    if button(ui, 108.0, 54.0, tr("Compare"), comparing, true) {
+    if button(ui, compare.0, compare.1, compare.2, comparing, true) {
         match mem.stashed.take() {
             Some(back) => edited.params = back,
             None => {
@@ -437,13 +453,13 @@ fn body(
             ended: true,
         }));
     }
-    if button(ui, 166.0, 40.0, tr("Copy"), false, true) {
+    if button(ui, copy.0, copy.1, copy.2, false, true) {
         if let Ok(mut c) = clipboard().lock() {
             *c = Some(edited.params);
         }
     }
     let have_clip = clipboard().lock().is_ok_and(|c| c.is_some());
-    if button(ui, 210.0, 40.0, tr("Paste"), false, have_clip) {
+    if button(ui, paste.0, paste.1, paste.2, false, have_clip) {
         if let Some(c) = clipboard().lock().ok().and_then(|c| *c) {
             edited.params = c;
             edits.extend((0..params.len()).map(|p| Edit {
@@ -453,7 +469,7 @@ fn body(
             }));
         }
     }
-    if button(ui, 256.0, 40.0, tr("Undo"), false, !mem.undo.is_empty()) {
+    if button(ui, undo.0, undo.1, undo.2, false, !mem.undo.is_empty()) {
         if let Some(prev) = mem.undo.pop() {
             mem.redo.push(edited.params);
             edited.params = prev;
@@ -464,7 +480,7 @@ fn body(
             }));
         }
     }
-    if button(ui, 300.0, 40.0, tr("Redo"), false, !mem.redo.is_empty()) {
+    if button(ui, redo.0, redo.1, redo.2, false, !mem.redo.is_empty()) {
         if let Some(next) = mem.redo.pop() {
             mem.undo.push(edited.params);
             edited.params = next;
