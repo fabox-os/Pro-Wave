@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The folder of the settings, if there is one.
-pub(crate) fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]
     return Some(PathBuf::from("/settings"));
     #[cfg(not(target_arch = "wasm32"))]
@@ -13,13 +13,13 @@ pub(crate) fn dir() -> Option<PathBuf> {
 }
 
 /// Where the setting `name` is kept.
-pub(crate) fn file(name: &str) -> Option<PathBuf> {
+pub fn file(name: &str) -> Option<PathBuf> {
     Some(dir()?.join(name))
 }
 
 /// The text of a setting of at most `most` bytes. A file from disk is not trusted: a longer
 /// one is refused.
-pub(crate) fn read(path: &Path, most: u64) -> io::Result<String> {
+pub fn read(path: &Path, most: u64) -> io::Result<String> {
     let text = read_text(path, most)?;
     if text.len() as u64 > most {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
@@ -45,7 +45,7 @@ fn read_text(path: &Path, _most: u64) -> io::Result<String> {
 
 /// Replaces a setting. On the desktop the old file stays until the new one is whole.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -56,7 +56,7 @@ pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
     prowave_wasm::host::setting_write(&path.to_string_lossy(), text)
         .map_err(|e| io::Error::other(format!("{e:?}")))
 }

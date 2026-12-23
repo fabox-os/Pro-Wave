@@ -5,14 +5,14 @@
 //! the caller (its channel must be unbounded).
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use std::thread::{spawn, Builder};
+pub use std::thread::{spawn, Builder};
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use inline::{spawn, Builder};
+pub use inline::{spawn, Builder};
 
 /// The folder for temporary files. In a browser it is a name in memory (the standard library's
 /// call panics there).
-pub(crate) fn temp_dir() -> std::path::PathBuf {
+pub fn temp_dir() -> std::path::PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
     return std::env::temp_dir();
     #[cfg(target_arch = "wasm32")]
@@ -20,17 +20,26 @@ pub(crate) fn temp_dir() -> std::path::PathBuf {
 }
 
 /// The process id, or 0 in a browser (the standard library's call panics there).
-pub(crate) fn process_id() -> u32 {
+pub fn process_id() -> u32 {
     #[cfg(not(target_arch = "wasm32"))]
     return std::process::id();
     #[cfg(target_arch = "wasm32")]
     return 0;
 }
 
-/// A waveform overview for drawing. The audio worklet draws nothing, so it skips them.
-pub(crate) fn overview(job: impl FnOnce() + Send + 'static) {
+#[cfg(target_arch = "wasm32")]
+static SKIP_OVERVIEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The audio worklet's instance of the browser build draws nothing: it says so here.
+#[cfg(target_arch = "wasm32")]
+pub fn skip_overviews() {
+    SKIP_OVERVIEWS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A waveform overview for drawing, skipped where nothing is drawn.
+pub fn overview(job: impl FnOnce() + Send + 'static) {
     #[cfg(target_arch = "wasm32")]
-    if !crate::web::draws() {
+    if SKIP_OVERVIEWS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     spawn(job);
@@ -39,23 +48,23 @@ pub(crate) fn overview(job: impl FnOnce() + Send + 'static) {
 #[cfg(any(target_arch = "wasm32", test))]
 mod inline {
     /// `std::thread::spawn`, run at once.
-    pub(crate) fn spawn<T>(job: impl FnOnce() -> T) {
+    pub fn spawn<T>(job: impl FnOnce() -> T) {
         job();
     }
 
     /// `std::thread::Builder`, run at once.
-    pub(crate) struct Builder;
+    pub struct Builder;
 
     impl Builder {
-        pub(crate) fn new() -> Self {
+        pub fn new() -> Self {
             Self
         }
 
-        pub(crate) fn name(self, _name: String) -> Self {
+        pub fn name(self, _name: String) -> Self {
             self
         }
 
-        pub(crate) fn spawn<T>(self, job: impl FnOnce() -> T) -> std::io::Result<()> {
+        pub fn spawn<T>(self, job: impl FnOnce() -> T) -> std::io::Result<()> {
             job();
             Ok(())
         }

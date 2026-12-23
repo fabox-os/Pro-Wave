@@ -17,7 +17,7 @@ pub struct WorkletEngine {
 impl WorkletEngine {
     #[wasm_bindgen(constructor)]
     pub fn new(sample_rate: f32) -> Result<WorkletEngine, JsValue> {
-        super::instance::set_worklet();
+        crate::host::skip_overviews();
         std::panic::set_hook(Box::new(|info| {
             prowave_wasm::host::log_error(&info.to_string());
         }));

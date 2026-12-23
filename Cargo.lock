@@ -5559,6 +5559,11 @@ dependencies = [
 [[package]]
 name = "prowave-document"
 version = "0.1.0"
+dependencies = [
+ "prowave-wasm",
+ "tempfile",
+ "tracing",
+]
 
 [[package]]
 name = "prowave-drumkit"

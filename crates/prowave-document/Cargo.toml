@@ -5,4 +5,16 @@ edition = "2021"
 description = "What describes and edits a Pro Wave project, without a user interface"
 license = "GPL-3.0-or-later"
 
+[features]
+# For the tests of the crates that build on this one: the language and the settings live in
+# the test's thread or nowhere, never in the user's folder.
+test-support = []
+
 [dependencies]
+tracing = "0.1.44"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+prowave-wasm = { version = "0.1.0", path = "../prowave-wasm" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

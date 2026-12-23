@@ -117,7 +117,6 @@ mod groove_quantize;
 mod group_editor;
 mod groups;
 mod hornet_ui;
-mod host;
 mod hosted_plugins;
 mod hydrogen_archive;
 mod i18n;
@@ -211,7 +210,6 @@ mod project_settings;
 mod prompts;
 mod punch;
 mod quick_access;
-mod recent_files;
 mod recorder;
 mod recording_delay;
 mod redraw;
@@ -237,7 +235,6 @@ mod scripter;
 mod semaphore;
 mod send_menu;
 mod session_player;
-mod settings_store;
 mod share_song;
 mod shelf_kit;
 mod shelf_sort;
@@ -326,7 +323,7 @@ mod web_remote;
 mod window_commands;
 
 use egui_edge::ContextWaker;
-use prowave_document::{rgb, waker};
+use prowave_document::{host, recent_files, rgb, settings_store, waker};
 use model::Project;
 
 pub struct UiState {
