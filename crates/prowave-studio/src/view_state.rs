@@ -86,7 +86,7 @@ pub struct ViewState {
     pub recording_delay: recording_delay::RecordingDelay,
     /// The controller of Mix > Automation Quick Access.
     pub quick_access: quick_access::QuickAccess,
-    /// A new output choice from Project Settings > Audio, carried out by `App` after the window.
+    /// A new output choice from Project Settings > Audio, carried out by the session after the window.
     pub audio_request: Option<audio_prefs::AudioPrefs>,
     /// The output devices and the buffer sizes the chosen device takes, read when the Audio
     /// tab is opened.
@@ -120,7 +120,7 @@ pub struct ViewState {
     pub show_undo_history: bool,
     /// File > Import > Audio File… picked this frame.
     pub import_audio_cmd: bool,
-    /// The Bounce window left a request this frame; run by `App` (which owns the engine).
+    /// The Bounce window left a request this frame; run by the session (which owns the engine).
     pub bounce_cmd: bool,
     /// A bounce is running (greys the Bounce entry).
     pub bouncing: bool,
@@ -145,7 +145,7 @@ pub struct ViewState {
     pub piano_focus: bool,
     /// Live notes from the Piano Roll, forwarded to the engine every frame.
     pub audition: Vec<piano_roll::Audition>,
-    /// File menu command picked this frame; run by `App` once the panels are drawn.
+    /// File menu command picked this frame; run by the interface once the panels are drawn.
     pub file_cmd: Option<file_commands::FileCmd>,
     /// A New / Open waiting for the answer to the "save changes?" prompt.
     pub ask_save: Option<file_commands::FileCmd>,
@@ -155,7 +155,7 @@ pub struct ViewState {
     pub lookout: lookout_ui::LookoutView,
     /// True while the "revert to the last saved version?" prompt is showing.
     pub ask_revert: bool,
-    /// The project picked in File > Open Recent, until `App` has opened it.
+    /// The project picked in File > Open Recent, until it has been opened.
     pub recent_pick: Option<std::path::PathBuf>,
     /// File > Open Recent. In memory only until `main` loads the saved list.
     pub recent: recent_files::Recent,
@@ -171,7 +171,7 @@ pub struct ViewState {
     pub chooser: Option<start_screen::Chooser>,
     /// The user's interface size (1.0 = 100 %), on top of fitting small windows (`ui_scale`).
     pub ui_scale: f32,
-    /// Edit > Undo / Redo picked this frame; run by `App` (which keeps the history).
+    /// Edit > Undo / Redo picked this frame; run by the session (which keeps the history).
     pub undo_cmd: Option<undo::UndoCmd>,
     /// Whether there is something to undo / redo (greys the Edit entries).
     pub can_undo: bool,

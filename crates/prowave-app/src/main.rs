@@ -29,7 +29,7 @@ mod atmos;
 mod audio_editor;
 mod audio_editor_pitch;
 mod audio_editor_wave;
-mod audio_engine;
+use prowave_studio::audio_engine;
 mod automation;
 mod automation_bezier;
 mod automation_lanes;
@@ -82,7 +82,6 @@ mod global_tracks;
 mod goto_position;
 mod graphics;
 use prowave_studio::groove;
-use prowave_studio::groove_follow;
 mod groove_quantize;
 mod group_editor;
 mod hornet_ui;
@@ -142,7 +141,6 @@ use prowave_studio::plugin_picker;
 mod plugin_settings_ui;
 mod plugin_side_chain;
 mod plumbline_ui;
-use prowave_studio::pre_fader;
 mod print_project;
 mod project_audio;
 mod project_settings;
@@ -160,7 +158,6 @@ mod screenshot_scenes;
 use screenshot_scenes::{shot_flex_scene, shot_mixer_scene};
 mod score_edit;
 mod score_pane;
-use prowave_studio::semaphore;
 use prowave_studio::send_menu;
 mod session_player;
 mod share_song;
@@ -238,30 +235,21 @@ use prowave_document::{
     scales, score_export, score_import, scripter, settings_store, smart_layout, synth_use,
     track_delay, transform, transform_presets, undo, waker,
 };
+#[cfg(test)]
+use prowave_studio::pdc;
+use prowave_studio::session::{Levels, Session};
 pub(crate) use prowave_studio::ViewState as UiState;
 use prowave_studio::{
-    aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, clock_follow, ebbtide,
-    engine_sync, fx_tap, groups, live_keys, low_latency, mooring, movie, movie_decode,
-    movie_ffmpeg, mtc_in, pdc, pdf, piano_color, picture, plugin_ui_prefs, print_arrange,
-    print_score, recorder, region_edit, ruler_marks, score_engrave, shelf_kit, shelf_sort,
-    smart_tempo_beats, soundfonts, spotlight, swell, to_sampler, tooltips, undertow, vamp,
+    aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync,
+    fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, pdf, piano_color, picture,
+    plugin_ui_prefs, print_arrange, print_score, recorder, region_edit, ruler_marks, score_engrave,
+    shelf_kit, shelf_sort, smart_tempo_beats, soundfonts, spotlight, swell, to_sampler, tooltips,
+    undertow, vamp,
 };
 
 struct App {
-    project: Project,
-    ui: UiState,
-    sync: Option<engine_sync::EngineSync>,
-    /// File > Bounce in progress.
-    bounce: Option<bounce::Bounce>,
-    /// The regions a region bounce will replace when it ends: (track, regions).
-    /// The `.prowave` file the project was opened from or last saved to.
-    path: Option<std::path::PathBuf>,
-    /// Content at the last open/save, to detect unsaved changes (see `file_commands`).
-    saved: prowave_project::ProjectDoc,
-    /// The control interface for other programs (Semaphore).
-    semaphore: semaphore::Semaphore,
-    /// Recovery copies of unsaved changes, and the question asked when the window closes.
-    tidemark: tidemark::Tidemark,
+    /// The open project, the devices and everything that runs without the window.
+    session: Session,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
@@ -272,207 +260,33 @@ struct App {
     shot: Option<bench::Screenshot>,
     /// The exit code a failed `--screenshot` leaves for `main` (0 while it is fine).
     shot_exit: std::sync::Arc<std::sync::atomic::AtomicI32>,
-    /// Edit > Undo / Redo.
-    history: undo::History,
-    /// Frames since the history last looked for an edit.
-    frames_since_record: u32,
-    /// The MIDI keyboard (none while benchmarking).
-    midi: Option<midi_in::MidiIn>,
-    /// Sends the notes of External MIDI tracks to their ports (none while benchmarking).
-    midi_out: Option<midi_out::MidiOut>,
-    /// Reads MIDI Time Code from the project's port (none while benchmarking).
-    mtc_in: Option<mtc_in::MtcIn>,
-    /// The input port whose MIDI Clock the song follows, and the follower that reads it.
-    clock_in: clock_in::ClockIn,
-    clock_follow: clock_follow::ClockFollower,
-    /// Makes the transport follow that time code.
-    chase: mtc_in::Chase,
     /// Looks for a newer release and installs it (Windows).
     updater: updater::Updater,
 }
 
 impl App {
-    /// File > Show in File Manager: opens the folder that holds the project file, with the
-    /// project selected where the system supports it.
-    fn reveal_project(&mut self) {
-        let Some(path) = self.path.clone() else {
-            return;
-        };
-        if let Err(e) = file_commands::reveal(&path) {
-            self.ui.status = Some(format!("{}: {e}", path.display()));
-        }
-    }
-
-    fn import(&mut self, path: &std::path::Path, ctx: &egui::Context) {
-        if logicx::is_bundle(path) {
-            // A Logic Pro project opens as a new project, as File > Open does, after the question
-            // about unsaved changes. Open Recent takes the path from `recent_pick`.
-            self.ui.recent_pick = Some(path.to_path_buf());
-            self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
-            return;
-        }
-        if file_browser::open_other(&mut self.project, &mut self.ui, path, &ctx.waker()) {
-            self.history.record(&self.project);
-            return;
-        }
-        if midi_file::is_midi_path(path) {
-            self.ui.status = Some(match midi_file::import_path(&mut self.project, path) {
-                Ok(n) => i18n::trf("imported {} tracks from {}", &[&n, &path.display()]),
-                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-            });
-            return;
-        }
-        if logicx_import::is_supported_path(path) {
-            self.ui.status = Some(match logicx_import::preview(&mut self.project, path) {
-                Ok(status) => {
-                    self.history.record(&self.project);
-                    status
-                }
-                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-            });
-            return;
-        }
-        if rex_import::is_supported_path(path) {
-            self.ui.status = Some(
-                match rex_import::import(&mut self.project, path, &ctx.waker()) {
-                    Ok(status) => {
-                        self.history.record(&self.project);
-                        status
-                    }
-                    Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-                },
-            );
-            return;
-        }
-        if score_import::is_supported_path(path) {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let result = match ext.as_str() {
-                "mxl" | "xml" | "musicxml" => {
-                    score_import::import_musicxml(&mut self.project, path)
-                }
-                "gp" => score_import::import_guitarpro(&mut self.project, path),
-                _ => score_import::import_hydrogen(&mut self.project, path),
-            };
-            self.ui.status = Some(match result {
-                Ok(n) => {
-                    self.history.record(&self.project);
-                    i18n::trf("imported {} tracks from {}", &[&n, &path.display()])
-                }
-                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-            });
-            return;
-        }
-        if !import::is_audio_path(path) {
-            self.ui.status = Some(i18n::trf("not an audio file: {}", &[&path.display()]));
-            return;
-        }
-        if let Err(e) = import::import_audio(&mut self.project, path, &ctx.waker()) {
-            self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]));
-        }
-    }
-
     /// File > Export > Score as MusicXML…: asks where to write and exports every track's notes.
     fn export_score(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("MusicXML", &["musicxml", "xml"])
-            .set_file_name(format!("{}.musicxml", self.project.name))
+            .set_file_name(format!("{}.musicxml", self.session.project.name))
             .save_file()
         else {
             return;
         };
-        self.ui.status = Some(match score_export::export(&self.project, &path) {
+        let project = &self.session.project;
+        self.session.ui.status = Some(match score_export::export(project, &path) {
             Ok(notes) => i18n::trf("exported {} notes to {}", &[&notes, &path.display()]),
             Err(e) => e,
         });
     }
 
-    /// Starts the bounce the Bounce window asked for (File > Bounce, Export Track as Audio
-    /// File).
-    fn start_bounce(&mut self) {
-        let Some(request) = self.ui.file_menu.bounce.take_request() else {
-            return;
-        };
-        if self.bounce.is_some() {
-            return;
-        }
-        let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        match bounce::Bounce::start_as(
-            engine,
-            &mut self.project,
-            request.track,
-            request.start_beat,
-            request.end_beat,
-            request.path,
-            request.settings,
-        ) {
-            Ok(running) => self.begun_bounce(running),
-            Err(e) => self.ui.status = Some(e),
-        }
-    }
-
-    /// Keeps a bounce that has just started. A real-time bounce sends its seek and Play in this
-    /// same frame, so the engine starts capturing exactly when playback starts (no silent lead-in
-    /// in the file). An offline bounce has nothing to send: it works on a copy of the project.
-    fn begun_bounce(&mut self, running: bounce::Bounce) {
-        let realtime = running.is_realtime();
-        self.bounce = Some(running);
-        if realtime {
-            low_latency::apply(&mut self.project, self.ui.low_latency, true);
-            if let Some(sync) = self.sync.as_mut() {
-                sync.sync(&mut self.project);
-            }
-        }
-    }
-
-    /// Runs a bounce once a frame: gathers the engine's frames and stops at the end beat (or
-    /// when the transport stops, which cancels it).
-    fn run_bounce(&mut self, ctx: &egui::Context) {
-        let Some(running) = self.bounce.as_mut() else {
-            self.ui.bouncing = false;
-            return;
-        };
-        self.ui.bouncing = true;
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            running.cancel(&mut self.project);
-        }
-        if running.advance(&self.project) {
-            let percent = (running.progress(&self.project) * 100.0).round();
-            self.ui.status = Some(i18n::trf("Bouncing {}%", &[&format!("{percent:.0}")]));
-            ctx.request_repaint();
-            return;
-        }
-        let reached_end = self.project.playing && self.project.position_beats >= running.end_beat();
-        let Some(running) = self.bounce.take() else {
-            self.ui.bouncing = false;
-            return;
-        };
-        self.ui.bouncing = false;
-        let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        let result = running.finish(engine, &mut self.project, reached_end);
-        match result {
-            Ok(Some(done)) => {
-                self.ui.status = Some(i18n::trf("Bounced to {}", &[&done.path.display()]));
-            }
-            Ok(None) => self.ui.status = Some(i18n::tr("Bounce cancelled").to_string()),
-            Err(e) => self.ui.status = Some(e),
-        }
-    }
-}
-
-impl App {
-    /// Records finished edits for Undo, and runs Undo / Redo. An edit is looked for when a
-    /// gesture ends (button let go, key, menu) and every half second (menus in the macOS menu
-    /// bar send no input events), never in the middle of a drag.
+    /// Tells the session where this frame's gesture ended, if it did (a button let go, a key,
+    /// text, a key command), and lets it record the edit and run Undo / Redo.
     fn track_history(&mut self, ctx: &egui::Context) {
-        self.frames_since_record += 1;
         let by_key = keys::ran(ctx);
-        let (gesture_ended, dragging) = ctx.input(|i| {
-            let ended = by_key
-                || i.pointer.any_released()
+        let (ended, held) = ctx.input(|i| {
+            let ended = i.pointer.any_released()
                 || i.events.iter().any(|e| {
                     matches!(
                         e,
@@ -483,216 +297,21 @@ impl App {
                 });
             (ended, i.pointer.any_down())
         });
-        let undo_cmd = self.ui.undo_cmd.take();
-        // A recording is one edit: it is recorded when it ends, not on every frame.
-        let recording = self.ui.rec.active() || self.ui.audio_rec.active();
-        if !dragging
-            && !recording
-            && (gesture_ended || undo_cmd.is_some() || self.frames_since_record >= 30)
-        {
-            self.frames_since_record = 0;
-            self.history.record(self.project.follow());
+        if by_key || ended {
+            self.session.end_gesture();
         }
-        let changed = match undo_cmd {
-            Some(undo::UndoCmd::Undo) => self.history.undo(&mut self.project),
-            Some(undo::UndoCmd::Redo) => self.history.redo(&mut self.project),
-            Some(undo::UndoCmd::Clear) => {
-                self.history.clear(&self.project);
-                false
-            }
-            None => false,
-        };
-        if changed {
-            // Track and region numbers may point elsewhere now.
-            self.ui.tracks.clear_selection();
-            self.ui.piano.selected.clear();
-            ctx.request_repaint();
-        }
-        self.ui.can_undo = self.history.can_undo();
-        self.ui.can_redo = self.history.can_redo();
-    }
-
-    /// MIDI Time Code in: the transport follows the port the project chases, if any.
-    /// Follow MIDI Clock: the transport starts, continues, stops and jumps as the clock input
-    /// says, and the tempo is the clock's. Arrivals are read every frame even when no port is
-    /// followed, so the queue does not fill up.
-    fn follow_clock(&mut self, ctx: &egui::Context) {
-        self.clock_in.sync(self.project.midi_clock_in.as_deref());
-        let mut arrivals = Vec::new();
-        self.clock_in.poll(&mut arrivals);
-        if self.project.midi_clock_in.is_none() {
-            return;
-        }
-        for a in arrivals {
-            let Some(event) = self.clock_follow.message(a.at_us, a.data()) else {
-                continue;
-            };
-            clock_follow::apply(&mut self.project, event);
-            ctx.request_repaint();
-        }
-    }
-
-    fn follow_time_code(&mut self, ctx: &egui::Context) {
-        let Some(input) = self.mtc_in.as_mut() else {
-            return;
-        };
-        input.sync(self.project.mtc_in.as_deref());
-        // The keyboard input does not take the port the time code comes from.
-        if let Some(midi) = self.midi.as_mut() {
-            midi.avoid(self.project.mtc_in.as_deref());
-            // The selected track's own port, else the project's.
-            let track = self.project.tracks.get(self.project.selected_track);
-            let port = track
-                .and_then(|t| t.midi_in_port.as_deref())
-                .or(self.project.midi_in_port.as_deref());
-            midi.prefer(port);
-        }
-        let mut events = Vec::new();
-        input.poll(&mut events);
-        self.chase
-            .update(&mut self.project, &events, web_time::Instant::now());
-        if self.chase.is_following() {
-            // Look again soon enough to notice when the time code stops.
-            ctx.request_repaint_after(mtc_in::STALL / 3);
-        }
-    }
-
-    /// MIDI keyboard notes: play them on the selected instrument and, while recording, put
-    /// them into the new region.
-    fn play_and_record_midi(&mut self, ctx: &egui::Context) {
-        let mut input = Vec::new();
-        let mut controllers = Vec::new();
-        if let Some(midi) = self.midi.as_mut() {
-            // The Track Inspector's MIDI In Port and Channel of the track that plays.
-            let ti = self
-                .ui
-                .rec
-                .target()
-                .map_or(self.project.selected_track, |(t, _)| t);
-            let track = self.project.tracks.get(ti);
-            midi.listen_to(track.map_or(0, |t| t.params.midi_in_channel));
-            midi.poll(&mut input);
-            midi.poll_controllers(&mut controllers);
-            let wanted = track.and_then(|t| t.midi_in_port.as_deref());
-            if wanted.is_some() && midi.port_name() != wanted {
-                input.clear();
-            }
-        }
-        let now = web_time::Instant::now();
-        self.ui
-            .quick_access
-            .update(&mut self.project, &controllers, now);
-        if self.ui.quick_access.holding() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        musical_typing::read_keys(&mut self.ui.typing, ctx); // Musical Typing makes the same live notes.
-        input.extend(self.ui.typing.take());
-        step_editor::hear(&mut self.project, &mut self.ui, &input);
-        let p = &mut self.project;
-        let s = &mut self.ui;
-        let track = s.rec.target().map_or(p.selected_track, |(t, _)| t);
-        let plays = p
-            .tracks
-            .get(track)
-            .is_some_and(|t| t.kind != model::TrackKind::Audio);
-        let external = p
-            .tracks
-            .get(track)
-            .is_some_and(|t| t.kind == model::TrackKind::ExternalMidi);
-        let mut keys = live_keys::LiveKeys::new(track, external, s.rec.mpe());
-        for note in input.iter().filter(|_| plays) {
-            keys.forward(*note, &mut s.audition);
-        }
-        // Record on an audio track is the audio recorder's (see `record_audio`).
-        let midi = if s.rec.active() || s.rec.takes_a_new_take() || !audio_rec::takes_over(p) {
-            recorder::update(&mut s.rec, p, &input)
-        } else {
-            recorder::Outcome::Nothing
-        };
-        match midi {
-            recorder::Outcome::Started(t, r) => {
-                s.tracks.select_only(t, r);
-                s.piano.selected.clear();
-            }
-            recorder::Outcome::Finished(kept) => {
-                s.tracks.set_primary(kept);
-                s.piano.selected.clear();
-            }
-            recorder::Outcome::NoTrack => {
-                s.status = Some(i18n::tr("Record: there is no instrument track").into());
-            }
-            recorder::Outcome::Nothing => {}
-        }
-        if std::mem::take(&mut s.capture_cmd) {
-            match recorder::capture(&mut s.rec, p) {
-                Some(region) => s.tracks.select_only(region.0, region.1),
-                None => s.status = Some(i18n::tr("Capture Recording: nothing was played").into()),
-            }
-        }
-        if s.rec.active() || !input.is_empty() {
-            ctx.request_repaint();
-        }
-    }
-
-    /// Audio inputs: opens the input while a track wants it and records the armed tracks.
-    fn record_audio(&mut self, ctx: &egui::Context) {
-        // What is played back is late by the output's delay and by delay compensation, so what
-        // is played along with it is recorded that much later.
-        let pdc_us = self.sync.as_ref().map_or(0, |sync| {
-            let rate = sync.engine.sample_rate().max(1);
-            let samples = pdc::total_latency(&self.project, rate as f32);
-            (samples as u64 * 1_000_000 / u64::from(rate)).min(1_000_000) as u32
-        });
-        let latency_us = self
-            .sync
-            .as_mut()
-            .map_or(0, |sync| sync.engine.state().output_latency_us)
-            .saturating_add(pdc_us);
-        let rate = self
-            .sync
-            .as_ref()
-            .map_or(48_000, |s| s.engine.sample_rate());
-        let latency_us = self.ui.recording_delay.compensation_us(latency_us, rate);
-        let s = &mut self.ui;
-        match s.audio_rec.update(
-            &mut s.mixer.inputs,
-            &mut self.project,
-            latency_us,
-            &ctx.waker(),
-        ) {
-            audio_rec::Outcome::Finished(kept, warning) => {
-                if kept.is_some() {
-                    s.tracks.set_primary(kept);
-                }
-                // A server that stopped cut the take: its message says more.
-                if warning.is_some() && !s.audio_watch.server_is_away() {
-                    s.status = warning;
-                }
-            }
-            audio_rec::Outcome::Failed(message) => s.status = Some(message),
-            audio_rec::Outcome::Nothing => {}
-        }
-        let recorder_feed = s.audio_rec.take_feed();
-        self.feed_input(recorder_feed);
-        let s = &self.ui;
-        if s.audio_rec.active() {
-            redraw::next_frame(ctx);
-        } else if s.audio_rec.listening() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        }
+        self.session.record_edits(held, &ctx.waker());
     }
 
     /// The window while the Project Chooser is up: the menu bar and the chooser, with the
     /// File key commands and prompts still working.
     fn chooser_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if let Some(menu) = self.native_menu.as_mut() {
-            menu.update(ctx, &mut self.project, &mut self.ui);
+            menu.update(ctx, &mut self.session.project, &mut self.session.ui);
         }
         let typing = ctx.egui_wants_keyboard_input();
-        keys::dispatch(ctx, &mut self.project, &mut self.ui, typing);
-        if let Some(sync) = self.sync.as_mut() {
-            sync.sync(&mut self.project);
-        }
+        keys::dispatch(ctx, &mut self.session.project, &mut self.session.ui, typing);
+        self.session.sync_engine();
         // Audio files dropped on the chooser go into the open project.
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
@@ -701,20 +320,15 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if !dropped.is_empty() {
-            self.ui.chooser = None;
-            for path in dropped {
-                self.import(&path, ctx);
-            }
-        }
-        top_bar(ui, &mut self.project, &mut self.ui);
+        self.session.drop_on_chooser(&dropped, &ctx.waker());
+        top_bar(ui, &mut self.session.project, &mut self.session.ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| start_screen::show(ui, &mut self.ui));
-        if let Some(cmd) = self.ui.file_cmd.take() {
+            .show(ui, |ui| start_screen::show(ui, &mut self.session.ui));
+        if let Some(cmd) = self.session.ui.file_cmd.take() {
             self.run_file_cmd(cmd, ctx);
         }
-        menu_features::show_all(ctx, &mut self.project, &mut self.ui);
+        menu_features::show_all(ctx, &mut self.session.project, &mut self.session.ui);
         self.handle_close_request(ctx);
         self.show_save_prompt(ctx);
         self.show_recover_prompt(ctx);
@@ -728,17 +342,13 @@ impl eframe::App for App {
         let _frame_time = bench::frame_timer();
         #[cfg(target_arch = "wasm32")]
         web::frame(self, &ctx);
-        self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
-        ui_scale::apply(&ctx, self.ui.ui_scale);
+        ui_scale::apply(&ctx, self.session.ui.ui_scale);
         let waker = ctx.waker();
         let pointer_down = ctx.input(|i| i.pointer.any_down());
-        tracks_area::poll_normalize(&waker, &mut self.project, &mut self.ui);
-        smart_tempo::poll(&waker, &mut self.project, &mut self.ui);
-        flex_edit::poll(&waker, pointer_down, &mut self.project, &mut self.ui);
-        aria_track::poll(&waker, &mut self.project, &mut self.ui);
-        groove::poll(&waker, &mut self.project, &mut self.ui);
-        groove_follow::poll(&mut self.project, &mut self.ui);
+        // The frame is one tick of the session, in the stages of `Session::tick`: the panels
+        // change the project between them.
+        self.session.poll_jobs(&waker, pointer_down);
         if let Some(probe) = self.bench.as_mut() {
             if probe.frame(&ctx) {
                 self.bench = None;
@@ -770,84 +380,31 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
-        if self.ui.chooser.is_some() {
+        if self.session.ui.chooser.is_some() {
             self.chooser_ui(ui, &ctx);
             return;
         }
-        keys::capture(&ctx, &mut self.ui);
+        keys::capture(&ctx, &mut self.session.ui);
         // Read before the panels: Return leaves a text field in the frame it is pressed.
         let typing = ctx.egui_wants_keyboard_input();
         if let Some(menu) = self.native_menu.as_mut() {
-            menu.update(&ctx, &mut self.project, &mut self.ui);
+            menu.update(&ctx, &mut self.session.project, &mut self.session.ui);
         }
         // Files an open instrument window takes go into it; the others are imported.
-        for path in instruments::take_drops(&ctx, &mut self.project, &mut self.ui) {
-            self.import(&path, &ctx);
-        }
-        let panic = std::mem::take(&mut self.ui.midi_panic);
-        if let Some(out) = self.midi_out.as_mut() {
-            out.sync(&self.project);
-            if panic {
-                out.panic();
-            }
-        }
-        self.follow_time_code(&ctx);
-        self.follow_clock(&ctx);
-        // Pattern and Drummer regions and Drum Machine pad tracks follow what they are made of.
-        self.project.follow();
-        let bouncing = self.bounce.is_some();
-        low_latency::apply(&mut self.project, self.ui.low_latency, bouncing);
-        if let Some(sync) = self.sync.as_mut() {
-            sync.sync(&mut self.project);
-            automation::tick(&mut self.project);
-            groups::propagate(&mut self.project, &mut self.ui.group_watch);
-            if sync.needs_retry() {
-                ctx.request_repaint();
-            }
-            let load = sync.take_dsp_load();
-            self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);
-            // The HD meter holds its peak for about a second, like the CPU meter.
-            self.ui.hd_load = sync.disk_load().max(self.ui.hd_load - dt as f32 * 0.8);
-            if sync.underruns() > 0 {
-                self.ui.status = Some(i18n::trf(
-                    "disk too slow: {} underruns",
-                    &[&sync.underruns()],
-                ));
-            }
-        } else if self.project.playing && !cfg!(target_arch = "wasm32") {
-            // No audio device: fall back to a UI-driven clock.
-            let map = self.project.tempo_map();
-            self.project.position_beats = map.advance(self.project.position_beats, dt);
-        }
-        if self.project.playing {
-            redraw::next_frame(&ctx);
-        }
-        let master_peaks = self.sync.as_mut().map(|s| s.master_peaks());
-        let mut meters = match self.sync.as_mut() {
-            Some(sync) => mixer::Meters {
-                tracks: sync.track_meters(self.project.tracks.len()),
-                reduction: sync.gain_reduction(self.project.tracks.len()),
-                fx_input: sync.fx_inputs(self.project.tracks.len()),
-                pitch: sync.pitches(self.project.tracks.len()),
-                master_reduction: sync.master_fx_meters().0,
-                master_fx_input: sync.master_fx_meters().1,
-                master: sync.master_peaks(),
-            },
-            None => mixer::Meters::default(),
-        };
-        if let Some(sync) = self.sync.as_mut() {
-            pre_fader::fill(&mut meters, sync, &self.ui);
-        }
-        self.ui
-            .audio_rec
-            .show_levels(&self.project, &mut meters.tracks);
+        let dropped =
+            instruments::take_drops(&ctx, &mut self.session.project, &mut self.session.ui);
+        self.session.import_all(&dropped, &waker);
+        let levels = self.session.drive(&waker, dt);
         #[cfg(target_arch = "wasm32")]
-        let master_peaks = web::fill_meters(&mut meters, self.project.tracks.len());
-        let p = &mut self.project;
-        let s = &mut self.ui;
-        self.semaphore.tick(&waker, p, s, &meters);
-        web_remote::tick(&waker, ctx.input(|i| i.time), p, &mut s.remote, &meters);
+        let levels = web::fill_meters(levels, self.session.project.tracks.len());
+        let Levels {
+            meters,
+            master_peaks,
+        } = levels;
+        let time = ctx.input(|i| i.time);
+        self.session.serve_remotes(&waker, time, &meters);
 
+        let (p, s) = (&mut self.session.project, &mut self.session.ui);
         top_bar(ui, p, s);
         egui::Panel::top("control")
             .exact_size(58.0)
@@ -921,10 +478,11 @@ impl eframe::App for App {
             });
         fx_ui::show(&ctx, p, s, &meters);
         mixer_window::show(&ctx, p, s, &meters);
-        s.fx_tap.update(self.sync.as_mut());
+        self.session.feed_fx_tap();
+        let (p, s) = (&mut self.session.project, &mut self.session.ui);
         plugin_manager::show(&ctx, p, s);
-        lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
-        tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
+        lantern::show(&ctx, p, &mut s.lantern, self.session.midi_out.as_ref());
+        tidegauge_ui::show(&ctx, &mut s.tidegauge, self.session.sync.as_mut());
         chartroom::show(&ctx, p, s);
         shelf_ui::show(&ctx, p, s);
         skimmer_ui::show(&ctx, p, s);
@@ -936,171 +494,87 @@ impl eframe::App for App {
         keys::show(&ctx, s);
         keys::naming::show(&ctx, p, s);
         keys::step_input::show(&ctx, p, s);
-        undo_history::show(&ctx, p, s, &mut self.history);
+        undo_history::show(&ctx, p, s, &mut self.session.history);
 
-        side_panes::quick_help(&ctx, &mut self.ui);
-        for path in std::mem::take(&mut self.ui.open_paths) {
-            self.import(&path, &ctx);
-        }
-        if let Some(path) = self.ui.loop_pick.take() {
-            let bar = self
-                .project
-                .beats_to_bar(self.project.position_beats)
-                .floor() as f32
-                + 1.0;
-            let target = loops::Target { track: None, bar };
-            loops::add(&self.project, &mut self.ui, &path, target);
-        }
-        live::drive(
-            &mut self.project,
-            &mut self.ui,
-            self.sync.as_mut().map(|s| &mut s.engine),
-        );
+        side_panes::quick_help(&ctx, &mut self.session.ui);
+        let typed = musical_typing::typed(&ctx);
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &waker, escape);
-        let engine = self.sync.as_mut().map(|s| &mut s.engine);
-        loops::preview::drive(&self.project, &mut self.ui, engine);
-        if loops::poll(&mut self.project, &mut self.ui, &waker, pointer_down) || movie_added {
-            self.history.record(&self.project);
-        }
-        self.watch_audio(&ctx);
-        self.record_audio(&ctx);
-        self.run_bounce(&ctx);
-        self.play_and_record_midi(&ctx);
-        if std::mem::take(&mut self.ui.update_check) {
+        self.session
+            .after_panels(&waker, pointer_down, escape, &typed);
+        if std::mem::take(&mut self.session.ui.update_check) {
             self.updater.start_check(true);
         }
-        let unsaved = || file_commands::content(&self.project) != self.saved;
+        let unsaved = || self.session.has_unsaved_changes();
         if self.updater.show(&ctx, &unsaved) == updater::Action::Quit {
-            self.tidemark.quit_confirmed = true;
+            self.session.tidemark.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
-        // Forward live notes (piano keys, note auditioning) to the engine.
-        // Notes on tracks past the engine's limit are silent, like the rest of those tracks.
-        // A rejected event stays queued (with everything after it, to keep On/Off order)
-        // and is retried next frame, so a Note Off is never lost.
-        if let Some(sync) = self.sync.as_mut() {
-            let mut sent = 0;
-            for ev in &self.ui.audition {
-                let cmd = match *ev {
-                    piano_roll::Audition::On { track, .. }
-                        if usize::from(track) >= prowave_engine::MAX_TRACKS =>
-                    {
-                        None
-                    }
-                    piano_roll::Audition::On { pitch, vel, track } => {
-                        Some(prowave_engine::Command::NoteOn { pitch, vel, track })
-                    }
-                    piano_roll::Audition::Off { pitch } => {
-                        Some(prowave_engine::Command::NoteOff { pitch })
-                    }
-                    piano_roll::Audition::Control { track, .. }
-                        if usize::from(track) >= prowave_engine::MAX_TRACKS =>
-                    {
-                        None
-                    }
-                    piano_roll::Audition::Control {
-                        track,
-                        number,
-                        value,
-                    } => Some(prowave_engine::Command::LiveControl {
-                        track,
-                        number,
-                        value,
-                    }),
-                };
-                if cmd.is_some_and(|cmd| !sync.engine.send(cmd)) {
-                    break;
-                }
-                sent += 1;
-            }
-            self.ui.audition.drain(..sent);
-            if !self.ui.audition.is_empty() {
-                ctx.request_repaint();
-            }
-        } else {
-            #[cfg(target_arch = "wasm32")]
-            web::audition(&self.ui.audition);
-            self.ui.audition.clear();
+        // Without an engine of its own, the browser's worklet plays the live notes.
+        #[cfg(target_arch = "wasm32")]
+        if self.session.sync.is_none() {
+            web::audition(&self.session.ui.audition);
         }
-        keys::dispatch(&ctx, &mut self.project, &mut self.ui, typing);
-        if let Some(cmd) = self.ui.file_cmd.take() {
+        self.session.forward_audition(&waker);
+        keys::dispatch(
+            &ctx,
+            &mut self.session.project,
+            &mut self.session.ui,
+            typing,
+        );
+        let requests = self.session.take_requests();
+        if let Some(cmd) = requests.file {
             self.run_file_cmd(cmd, &ctx);
         }
-        if let Some(cmd) = self.ui.midi_cmd.take() {
+        if let Some(cmd) = requests.midi {
             self.run_midi_cmd(cmd);
         }
-        if std::mem::take(&mut self.ui.export_xml_cmd) {
+        if requests.export_score {
             self.export_score();
         }
-        if let Some(cmd) = self.ui.import_cmd.take() {
+        if let Some(cmd) = requests.import {
             self.run_import_cmd(cmd, &ctx);
         }
-        if std::mem::take(&mut self.ui.import_audio_cmd) {
+        if requests.import_audio {
             self.import_audio_file(&ctx);
         }
-        // A bounce waits for loops that are being matched to a new tempo or key.
-        let matched = !self.ui.browser.follow.busy();
-        if matched && std::mem::take(&mut self.ui.bounce_cmd) {
-            self.start_bounce();
-        }
-        if std::mem::take(&mut self.ui.open_band_cmd) {
+        self.session.start_queued_bounce();
+        if requests.open_band {
             self.import_band(&ctx);
         }
-        if std::mem::take(&mut self.ui.reveal_cmd) {
-            self.reveal_project();
+        if std::mem::take(&mut self.session.ui.reveal_cmd) {
+            self.session.reveal_project();
         }
-        // The Audio tab shows the running output, its buffer size included, so it is read each frame.
-        if self.ui.settings_tab == Some(project_settings::SettingsTab::Audio) {
-            self.ui.audio_info = self.sync.as_mut().map(|s| s.audio_info());
-        }
-        project_settings::show(&ctx, &mut self.project, &mut self.ui);
-        if let Some(prefs) = self.ui.audio_request.take() {
-            self.restart_audio(prefs);
-        }
-        track_dialogs::show(&ctx, &mut self.project, &mut self.ui);
-        logicx::show_report(&ctx, &mut self.ui.logicx_report);
-        new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
-        stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
-        midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
-        transform_ui::show(&ctx, &mut self.project, &mut self.ui);
-        smart_tempo::show(&ctx, &mut self.project, &mut self.ui);
-        group_editor::show(&ctx, &mut self.project, &mut self.ui);
-        let typed = self
-            .project
-            .tracks
-            .get(self.project.selected_track)
-            .map(|t| t.name.clone());
-        let drum_kit = self
-            .project
-            .tracks
-            .get(self.project.selected_track)
-            .is_some_and(|t| {
-                t.drums.is_some()
-                    || t.acoustic.is_some()
-                    || t.soundfont.as_ref().is_some_and(|sf| sf.bank == 128)
-            });
-        self.ui.typing.follow_track(
-            typed.as_ref().map(|_| self.project.selected_track),
-            drum_kit,
-        );
-        musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
-        drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
+        self.session.refresh_audio_info();
+        project_settings::show(&ctx, &mut self.session.project, &mut self.session.ui);
+        self.session.apply_audio_request();
+        let (p, s) = (&mut self.session.project, &mut self.session.ui);
+        track_dialogs::show(&ctx, p, s);
+        logicx::show_report(&ctx, &mut s.logicx_report);
+        new_track_dialog::show(&ctx, p, s);
+        stack_dialog::show(&ctx, p, s);
+        midi_fx_ui::show(&ctx, p, s);
+        transform_ui::show(&ctx, p, s);
+        smart_tempo::show(&ctx, p, s);
+        group_editor::show(&ctx, p, s);
+        let typed = self.session.follow_typing_track();
+        let (p, s) = (&mut self.session.project, &mut self.session.ui);
+        musical_typing::show(&ctx, &mut s.typing, typed.as_deref());
+        drum_machine_ui::show(&ctx, p, s);
 
-        inkwave::show(&ctx, &mut self.project, &mut self.ui);
-        lookout_ui::show(&ctx, &mut self.ui);
+        inkwave::show(&ctx, p, s);
+        lookout_ui::show(&ctx, s);
 
-        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
-        ripplegrid::show(&ctx, &mut self.project, &mut self.ui);
+        deepwater_ui::show(&ctx, p, s);
+        ripplegrid::show(&ctx, p, s);
 
-        tinge::show(&ctx, &mut self.project, &mut self.ui);
+        tinge::show(&ctx, p, s);
 
-        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
-        crest::show(&ctx, &mut self.project, &mut self.ui);
+        deepwater_ui::show(&ctx, p, s);
+        crest::show(&ctx, p, s);
 
         self.handle_close_request(&ctx);
-        self.tidemark_tick(&ctx);
+        self.session.write_due_recovery_copy(&waker);
         self.show_save_prompt(&ctx);
         self.show_recover_prompt(&ctx);
         self.show_revert_prompt(&ctx);
@@ -1344,49 +818,36 @@ fn main() -> eframe::Result {
                     None
                 }
             };
+            let mut session = Session::new(project, env!("CARGO_PKG_VERSION"));
+            if !measuring {
+                session.tidemark = tidemark::Tidemark::start();
+                session.midi = Some(midi_in::MidiIn::new());
+                session.mtc_in = Some(mtc_in::MtcIn::new(cc.egui_ctx.waker()));
+            }
+            session.ui.audio_prefs = prefs;
+            session.ui.low_latency = low_latency::LowLatency::load();
+            session.ui.recording_delay = recording_delay::RecordingDelay::load();
+            session.ui.quick_access = quick_access::QuickAccess::load();
+            session.sync = sync;
+            session.midi_out = midi_out;
             let mut app = App {
-                saved: file_commands::content(&project),
-                semaphore: semaphore::Semaphore::new(env!("CARGO_PKG_VERSION")),
-                tidemark: if measuring {
-                    tidemark::Tidemark::off()
-                } else {
-                    tidemark::Tidemark::start()
-                },
-                history: undo::History::new(&project),
-                project,
-                ui: UiState {
-                    audio_prefs: prefs,
-                    low_latency: low_latency::LowLatency::load(),
-                    recording_delay: recording_delay::RecordingDelay::load(),
-                    quick_access: quick_access::QuickAccess::load(),
-                    ..UiState::new()
-                },
-                sync,
-                bounce: None,
-                path: None,
+                session,
                 native_menu: None,
                 bench: bench_out.clone().map(bench::Probe::new),
                 shots: shots_dir.clone().map(bench::LayoutShots::new),
                 shot: shot_out.clone().map(bench::Screenshot::new),
                 shot_exit: shot_exit.clone(),
-                frames_since_record: 0,
-                midi: (!measuring).then(midi_in::MidiIn::new),
-                midi_out,
-                mtc_in: (!measuring).then(|| mtc_in::MtcIn::new(cc.egui_ctx.waker())),
-                clock_in: clock_in::ClockIn::default(),
-                clock_follow: clock_follow::ClockFollower::default(),
-                chase: mtc_in::Chase::default(),
                 updater: updater::Updater::new(),
             };
             if !measuring {
-                app.ui.update_auto = updater::auto_enabled();
+                app.session.ui.update_auto = updater::auto_enabled();
                 app.updater.check_at_startup();
             }
             #[cfg(target_os = "macos")]
             {
                 app.native_menu = Some(native_menu::NativeMenu::install(&cc.egui_ctx));
             }
-            app.ui.status = audio_error;
+            app.session.ui.status = audio_error;
             if let Some(n) = measuring
                 .then(|| {
                     std::env::var("PROWAVE_BENCH_TRACKS")
@@ -1396,21 +857,21 @@ fn main() -> eframe::Result {
                 })
                 .flatten()
             {
-                app.project = bench::many_tracks(n.clamp(1, 1000));
-                app.saved = file_commands::content(&app.project);
-                app.history.reset(&app.project);
+                app.session.project = bench::many_tracks(n.clamp(1, 1000));
+                app.session.saved = file_commands::content(&app.session.project);
+                app.session.history.reset(&app.session.project);
             }
             if app.shots.is_some() {
                 // The pictures also show the Tempo track, with a few tempo changes.
-                app.ui.tracks.show_tempo = true;
-                app.ui.tracks.show_markers = true;
-                app.ui.tracks.show_signatures = true;
-                app.project.set_signature_from(5, (3, 4));
-                app.project.set_signature_from(9, (6, 8));
+                app.session.ui.tracks.show_tempo = true;
+                app.session.ui.tracks.show_markers = true;
+                app.session.ui.tracks.show_signatures = true;
+                app.session.project.set_signature_from(5, (3, 4));
+                app.session.project.set_signature_from(9, (6, 8));
                 // A VCA and an External MIDI track near the front, to see their strips.
                 {
                     use model::{Track, TrackKind};
-                    let pr = &mut app.project;
+                    let pr = &mut app.session.project;
                     pr.tracks.insert(1, Track::new("VCA 1", TrackKind::Vca));
                     pr.vca_inserted(1);
                     let mut ext = Track::new("External MIDI 1", TrackKind::ExternalMidi);
@@ -1423,6 +884,7 @@ fn main() -> eframe::Result {
                     pr.tracks[1].volume_db = -4.0;
                 }
                 if let Some(r) = app
+                    .session
                     .project
                     .tracks
                     .get_mut(4)
@@ -1432,45 +894,49 @@ fn main() -> eframe::Result {
                     r.params.fade_out = 8.0;
                 }
                 for (bar, name) in [(0.0, "Intro"), (4.0, "Verse"), (12.0, "Chorus")] {
-                    let i = app.project.add_marker(app.project.bar_to_beats(bar));
-                    app.project.markers[i].name = name.into();
+                    let i = app
+                        .session
+                        .project
+                        .add_marker(app.session.project.bar_to_beats(bar));
+                    app.session.project.markers[i].name = name.into();
                 }
-                app.project.add_tempo_change(32.0, 132.0);
-                app.project.add_tempo_change(48.0, 104.0);
+                app.session.project.add_tempo_change(32.0, 132.0);
+                app.session.project.add_tempo_change(48.0, 104.0);
                 // A tempo curve from the first change to the second.
-                app.project.set_tempo_ramp(1, true);
+                app.session.project.set_tempo_ramp(1, true);
                 // `PROWAVE_SHOT_SCENE=pattern` or `drummer` opens that editor on a new region
                 // of the Drummer track.
                 let scene = std::env::var("PROWAVE_SHOT_SCENE").unwrap_or_default();
                 // `midi-out`: the External MIDI track selected, with a program and a bank set.
                 if scene == "midi-out" {
                     if let Some(ti) = app
+                        .session
                         .project
                         .tracks
                         .iter()
                         .position(|t| t.kind == crate::model::TrackKind::ExternalMidi)
                     {
-                        app.project.selected_track = ti;
-                        app.project.tracks[ti].midi_program = Some(40);
-                        app.project.tracks[ti].midi_bank = Some(2);
-                        app.ui.inspector.track_open = true;
+                        app.session.project.selected_track = ti;
+                        app.session.project.tracks[ti].midi_program = Some(40);
+                        app.session.project.tracks[ti].midi_bank = Some(2);
+                        app.session.ui.inspector.track_open = true;
                     }
                 }
                 // `select-all`: every region selected (Edit > Select All).
                 if scene == "select-all" {
-                    app.ui.tracks.select_all(&app.project);
+                    app.session.ui.tracks.select_all(&app.session.project);
                 }
                 // `tracks-extras`: the Master strip, two hidden header parts and a chosen icon.
                 if scene == "tracks-extras" {
-                    app.project.show_master_track = true;
-                    app.project.header_hidden = vec![
+                    app.session.project.show_master_track = true;
+                    app.session.project.header_hidden = vec![
                         crate::model::HeaderPart::Pan,
                         crate::model::HeaderPart::Volume,
                     ];
-                    app.project.tracks[0].icon = Some(crate::track_icons::IconKind::Guitar);
+                    app.session.project.tracks[0].icon = Some(crate::track_icons::IconKind::Guitar);
                 }
                 // `settings-metronome` and the like open Project Settings on that tab.
-                app.ui.settings_tab = match scene.as_str() {
+                app.session.ui.settings_tab = match scene.as_str() {
                     "settings-general" => Some(project_settings::SettingsTab::General),
                     "settings-sync" => Some(project_settings::SettingsTab::Synchronization),
                     "settings-metronome" => Some(project_settings::SettingsTab::Metronome),
@@ -1481,12 +947,12 @@ fn main() -> eframe::Result {
                     _ => None,
                 };
                 if scene == "score" || scene == "midifx" {
-                    app.ui.tracks.select_only(0, 0);
-                    app.project.selected_track = 0;
-                    app.ui.bottom = Bottom::PianoRoll;
-                    app.ui.score_tab = true;
-                    app.ui.show_midi_fx = scene == "midifx";
-                    app.project.tracks[0].midi_fx = vec![
+                    app.session.ui.tracks.select_only(0, 0);
+                    app.session.project.selected_track = 0;
+                    app.session.ui.bottom = Bottom::PianoRoll;
+                    app.session.ui.score_tab = true;
+                    app.session.ui.show_midi_fx = scene == "midifx";
+                    app.session.project.tracks[0].midi_fx = vec![
                         midi_fx::FxSlot {
                             fx: midi_fx::MidiFx::Arpeggiator {
                                 rate: pattern::StepRate::Eighth,
@@ -1506,7 +972,7 @@ fn main() -> eframe::Result {
                     ];
                 }
                 if scene == "shelf" {
-                    shelf_ui::demo(&mut app.ui.shelf);
+                    shelf_ui::demo(&mut app.session.ui.shelf);
                 }
                 if let Some(kind) = scene.strip_prefix("flex") {
                     shot_flex_scene(&mut app, &cc.egui_ctx, kind);
@@ -1515,7 +981,7 @@ fn main() -> eframe::Result {
                     shot_mixer_scene(&mut app, &cc.egui_ctx, kind);
                 }
                 if scene == "pattern" || scene == "drummer" {
-                    let pr = &mut app.project;
+                    let pr = &mut app.session.project;
                     if let Some(t) = pr
                         .tracks
                         .iter()
@@ -1523,18 +989,18 @@ fn main() -> eframe::Result {
                     {
                         if let Some(ri) = pr.add_generated_region(t, scene == "drummer", 40.0) {
                             pr.selected_track = t;
-                            app.ui.tracks.select_only(t, ri);
-                            app.ui.bottom = Bottom::PianoRoll;
+                            app.session.ui.tracks.select_only(t, ri);
+                            app.session.ui.bottom = Bottom::PianoRoll;
                         }
                     }
                 }
-                app.saved = file_commands::content(&app.project);
-                app.history.reset(&app.project);
+                app.session.saved = file_commands::content(&app.session.project);
+                app.session.history.reset(&app.session.project);
             }
             if !measuring {
-                app.ui.recent = recent_files::Recent::load();
-                app.ui.ui_scale = ui_scale::load();
-                app.ui.toolbar = customize_toolbar::load();
+                app.session.ui.recent = recent_files::Recent::load();
+                app.session.ui.ui_scale = ui_scale::load();
+                app.session.ui.toolbar = customize_toolbar::load();
                 keys::load_saved();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
@@ -1556,11 +1022,12 @@ fn main() -> eframe::Result {
             }
             for arg in args.iter().filter(|a| !is_project(a)) {
                 if arg == "--play" {
-                    app.project.playing = true;
+                    app.session.project.playing = true;
                 } else if arg == "--piano" {
-                    app.ui.bottom = Bottom::PianoRoll;
+                    app.session.ui.bottom = Bottom::PianoRoll;
                 } else {
-                    app.import(std::path::Path::new(arg), &cc.egui_ctx);
+                    app.session
+                        .import(std::path::Path::new(arg), &cc.egui_ctx.waker());
                 }
             }
             Ok(Box::new(app))

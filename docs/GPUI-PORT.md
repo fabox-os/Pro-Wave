@@ -4,8 +4,8 @@ Status: in progress, on the branch `gpui`. `main` stays as it is while the upstr
 nothing from this port is merged into it.
 
 Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate), N3 (the
-`prowave-studio` crate), G1 (the skeleton: `prowave-ui-kit`, the shell in `prowave-gpui`, headless
-screenshots; see "What G1 built") and G2 (the controls; see "What G2 built").
+`prowave-studio` crate), N4 (the session; see "What N4 did"), G1 (the skeleton: `prowave-ui-kit`, the shell in
+`prowave-gpui`, headless screenshots; see "What G1 built") and G2 (the controls; see "What G2 built").
 
 ## Scope: desktop only
 
@@ -109,6 +109,44 @@ Sends, Audio FX, Input, Output, Peak level, Tempo, Beats per bar, Master volume,
 Horizontal Zoom, and the names of the control bar and toolbar buttons (`shell/control_bar.rs`,
 `shell/tracks.rs`, `shell/mixer.rs`).
 
+## What N4 did
+
+`prowave_studio::session::Session` owns what `App` owned: the project, the view state, the engine and its
+sync, the bounce, the file and its saved content, the history, the recovery copies, the control interface and
+the MIDI devices. `App` is the session plus what belongs to egui and the window (native menu, `--bench` and
+the picture runs, the updater).
+
+- **Two ways to drive it.** The plan said `Session::tick`. egui cannot use one call: its panels change the
+  project between the engine sync and recording, the key commands and Undo. So a tick is a list of public
+  stages; `tick` runs them in order, and `App::ui` calls the same stages between its panels. An interface
+  that only draws (GPUI) calls `tick`.
+- **Data in, data out.** `Input` holds the time, whether a button is down, Escape, the key presses, the keys
+  as Musical Typing hears them and the dropped files. `Tick` returns the meters, which presses were used, and
+  the commands that need a file dialog or the updater. Waking is asked of the `Waker`, as background jobs
+  already do, not returned.
+- **Gestures.** The interface calls `end_gesture` (egui: a release, a key, text, a key command), and
+  `record_edits` records the edit. The fallback for edits that no gesture announces still counts ticks
+  (`QUIET_TICKS`, 30), as the egui app counted frames.
+- **Keys.** `keys::dispatch` takes `Press`es and says which it used; `app/keys/dispatch.rs` turns egui events
+  into presses and removes the used ones. Key focus, learning a key and Musical Typing moved the same way.
+  `key-commands.json` is unchanged.
+- **More moved than planned**, because the tick or the session's state needs it: replacing, opening, saving,
+  renaming and importing (the dialogs and prompts stay in the app), the recovery copies, the audio engine's
+  restarts, the movie jobs, Aria's sound, the Normalize scan and the signature messages.
+
+Within a frame the egui app keeps its order. Two things are now read earlier, with no visible effect: the
+queued File, MIDI and Import commands are taken together after the key commands (none queues another), and
+Musical Typing's keys are read before the stage that recording belongs to, not inside it.
+
+For later lots:
+
+- S: File commands are still dispatched by the app (`file_commands.rs`): it calls `Session::ask_before`, then
+  the dialogs. A dropped file goes to an open instrument window in the app; only the rest reaches the session.
+- S: `tick` expects to run at the frame rate while something moves. Idle, an edit with no gesture (a finished
+  job) is recorded with the next gesture or after 30 ticks, whichever comes first.
+- N5: polls that only a window calls are not part of the tick yet (Capstone, Skimmer, Inkwave, the stem
+  splitter, bounce regions and tracks, the exports, consolidate).
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and
@@ -126,7 +164,6 @@ Horizontal Zoom, and the names of the control bar and toolbar buttons (`shell/co
 
 Left for later lots:
 
-- N4: `App::ui` and `track_history` (`main.rs`), and key dispatch (`keys/dispatch.rs`), which reads egui events.
 - N5: state kept in egui memory, and logic that only drawing code calls: editing such as
   `tracks_area::apply_ctx`, `mixer::{apply_insert, paste_strips}` and
   `inspector::{use_sampler, use_soundfont_file}`, and the flows that follow their own jobs from the window that

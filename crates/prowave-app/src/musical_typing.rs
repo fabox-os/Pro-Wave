@@ -7,110 +7,49 @@ use crate::keys::Key;
 use crate::recorder::LiveNote;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
-/// The semitone (from the lowest C) each note key plays.
-const NOTE_KEYS: [(Key, u8); 18] = [
-    (Key::A, 0),
-    (Key::W, 1),
-    (Key::S, 2),
-    (Key::E, 3),
-    (Key::D, 4),
-    (Key::F, 5),
-    (Key::T, 6),
-    (Key::G, 7),
-    (Key::Y, 8),
-    (Key::H, 9),
-    (Key::U, 10),
-    (Key::J, 11),
-    (Key::K, 12),
-    (Key::O, 13),
-    (Key::L, 14),
-    (Key::P, 15),
-    (Key::Semicolon, 16),
-    (Key::Quote, 17),
-];
-
-/// What the key `key` does, if anything.
-pub fn action_of(key: Key) -> Option<Action> {
-    if let Some((_, semi)) = NOTE_KEYS.iter().find(|(k, _)| *k == key) {
-        return Some(Action::Note(*semi));
-    }
-    Some(match key {
-        Key::Z => Action::OctaveDown,
-        Key::X => Action::OctaveUp,
-        Key::C => Action::VelocityDown,
-        Key::V => Action::VelocityUp,
-        Key::Num1 => Action::BendDown,
-        Key::Num2 => Action::BendUp,
-        Key::Num3 => Action::Modulation(0),
-        Key::Num4 => Action::Modulation(1),
-        Key::Num5 => Action::Modulation(2),
-        Key::Num6 => Action::Modulation(3),
-        Key::Num7 => Action::Modulation(4),
-        Key::Num8 => Action::Modulation(5),
-        Key::Tab => Action::Sustain,
-        _ => return None,
-    })
-}
-
 /// The name of the C that is `octave` (Logic's numbering: middle C is C3).
 pub fn octave_name(octave: i8) -> String {
     format!("C{octave}")
 }
 
-/// Reads this frame's key events. Call every frame; it does nothing while the window is
-/// closed (a key that was down then is let go).
-pub fn read_keys(typing: &mut MusicalTyping, ctx: &egui::Context) {
-    if !typing.open {
-        if !typing.down.is_empty() || !typing.sustained.is_empty() {
-            typing.release_all();
-        }
-        return;
-    }
-    // Typing in a text field is typing, not playing (a focused button is not).
-    if ctx.text_edit_focused() {
-        typing.release_all();
-        return;
-    }
-    let events = ctx.input(|i| i.events.clone());
-
-    for event in events {
-        let egui::Event::Key {
-            key,
-            physical_key,
-            pressed,
-            repeat,
-            modifiers,
-            ..
-        } = event
-        else {
-            continue;
-        };
-        let Some(key) = own_key(physical_key.unwrap_or(key)) else {
-            continue;
-        };
-        let Some(action) = action_of(key) else {
-            continue;
-        };
-        if pressed {
-            // Ctrl, Cmd and Alt are for the app's own key commands (Ctrl+Z, Cmd+K…).
-            if repeat || modifiers.command || modifiers.alt || modifiers.ctrl || modifiers.mac_cmd {
-                continue;
-            }
-            typing.press(Source::Key(key), action);
-        } else {
-            typing.release(Source::Key(key));
-        }
-    }
-    // A key that was let go while the window had no focus never sends its release: the
-    // keys that are no longer down are let go.
-    let held: Vec<Source> = typing.down.iter().map(|d| d.source).collect();
-    for s in held {
-        if let Source::Key(k) = s {
-            let down = egui::Key::from_name(k.name());
-            if !ctx.input(|i| down.is_some_and(|k| i.key_down(k))) {
-                typing.release(s);
-            }
-        }
+/// This frame's keys as Musical Typing hears them: where each is on the keyboard, not what it
+/// prints.
+pub fn typed(ctx: &egui::Context) -> Typed {
+    let (edges, held) = ctx.input(|i| {
+        let edges = i
+            .events
+            .iter()
+            .filter_map(|event| {
+                let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return None;
+                };
+                Some(KeyEdge {
+                    key: own_key(physical_key.unwrap_or(*key))?,
+                    pressed: *pressed,
+                    repeat: *repeat,
+                    modified: modifiers.command
+                        || modifiers.alt
+                        || modifiers.ctrl
+                        || modifiers.mac_cmd,
+                })
+            })
+            .collect();
+        let held = i.keys_down.iter().filter_map(|&k| own_key(k)).collect();
+        (edges, held)
+    });
+    Typed {
+        edges,
+        held,
+        // A focused button is not a text field.
+        in_text: ctx.text_edit_focused(),
     }
 }
 
@@ -468,6 +407,11 @@ fn piano_key(ui: &mut Ui, typing: &mut MusicalTyping, rect: Rect, key: Key, semi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads this frame's key events into `typing`, as the session does once a tick.
+    fn read_keys(typing: &mut MusicalTyping, ctx: &egui::Context) {
+        typing.read(&typed(ctx));
+    }
 
     fn typing() -> MusicalTyping {
         let mut t = MusicalTyping::new();

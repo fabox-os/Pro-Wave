@@ -13,7 +13,6 @@ use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
 pub use prowave_document::library::CATEGORIES;
 use rows::{column, footer_button};
-use std::path::Path;
 
 const PANEL_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
 
@@ -33,14 +32,6 @@ fn load(p: &mut Project, s: &mut UiState, hit: &Hit, waker: &Waker) {
     };
     if let Err(e) = result {
         s.status = Some(trf("Cannot load the patch: {}", &[&e]));
-    }
-}
-
-/// Loads a patch file picked outside the Library (All Files) onto the selected track.
-pub fn load_patch_file(p: &mut Project, s: &mut UiState, path: &Path, waker: &Waker) {
-    match user::load(path, waker) {
-        Ok(strip) => load::user_strip(p, &mut s.library, &strip, path),
-        Err(e) => s.status = Some(trf("Cannot load the patch: {}", &[&e])),
     }
 }
 

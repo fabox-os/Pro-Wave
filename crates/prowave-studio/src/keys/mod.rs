@@ -16,6 +16,10 @@ pub mod cmds;
 
 pub mod command;
 
+pub mod dispatch;
+
+pub mod focus;
+
 pub mod key;
 
 #[cfg(test)]

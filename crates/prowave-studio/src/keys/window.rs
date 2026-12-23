@@ -1,12 +1,13 @@
 use super::cmds::memory::Memory;
 pub use super::command::find;
+use super::dispatch::Press;
 use super::keymap;
 use super::keymap::Keymap;
 use super::keymap::DEFAULT_PRESET;
 use super::keymap::NO_SINGLE_KEYS;
 use super::layouts::AZERTY;
 use super::layouts::QWERTZ;
-use super::Shortcut;
+use super::{Key, Modifiers, Shortcut};
 use crate::i18n::trf;
 use std::path::PathBuf;
 
@@ -30,6 +31,32 @@ pub struct WindowState {
 impl WindowState {
     pub fn is_learning(&self) -> bool {
         self.learning.is_some()
+    }
+
+    /// Whether a command waits for its key: the interface then gives this tick's keys to
+    /// [`WindowState::capture`] and to nothing else. A closed window stops waiting.
+    pub fn is_capturing(&mut self) -> bool {
+        if !self.open {
+            self.learning = None;
+        }
+        self.learning.is_some()
+    }
+
+    /// Gives the waiting command the first key that went down (Escape alone cancels). A tick
+    /// without one leaves it waiting.
+    pub fn capture(&mut self, pressed: &[Press]) {
+        let Some((id, add)) = self.learning else {
+            return;
+        };
+        let Some(press) = pressed.iter().find(|p| !p.repeat) else {
+            return;
+        };
+        self.learning = None;
+        let modifiers = keymap::pressed(press.modifiers);
+        if press.key == Key::Escape && modifiers == Modifiers::NONE {
+            return;
+        }
+        self.learn(id, Shortcut::new(modifiers, press.key), add);
     }
 
     /// Waits for the next key for command `id`, as its Learn button does.

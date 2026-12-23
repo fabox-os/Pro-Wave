@@ -1,7 +1,7 @@
 //! Signed projects (File > Project Signature…): the user's Ed25519 key, the keys they trust,
 //! signing on every save and checking the signature of a project as it opens. The signature
 //! itself is `prowave_project::signature`.
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 use prowave_project::signature;
@@ -179,3 +179,75 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::Signing),
     ..Feature::NONE
 };
+
+pub fn shown(name: &str) -> &str {
+    if name.trim().is_empty() {
+        tr("Unnamed")
+    } else {
+        name
+    }
+}
+
+/// A project was opened from `path`: says who signed it, and opens the window when the
+/// signature does not match.
+pub fn opened(s: &mut crate::ViewState, path: &Path) {
+    let state = &mut s.file_menu.signing;
+    let message = match state.check(path) {
+        Status::Unsigned => return,
+        Status::Broken(_) => {
+            state.dialog = Some(state.store().prefs());
+            s.status = Some(tr("the project's signature does not match the file").into());
+            return;
+        }
+        Status::Valid {
+            signer, public_key, ..
+        } => {
+            let store = state.store();
+            let own = matches!(store.identity(), Ok(Some(i)) if i.public_key() == public_key);
+            let who = shown(&signer);
+            if own {
+                trf("signed by {} (your key)", &[&who])
+            } else if store.trusted().iter().any(|(k, _)| *k == public_key) {
+                trf("signed by {} (a key you trust)", &[&who])
+            } else {
+                trf(
+                    "signed by {} (a key you have not trusted: see File > Project Signature)",
+                    &[&who],
+                )
+            }
+        }
+    };
+    // Missing media matter more than who signed.
+    s.status.get_or_insert(message);
+}
+
+/// The open project was saved to `path`: signs it if the user asked for that.
+pub fn saved(s: &mut crate::ViewState, path: &Path) {
+    let state = &mut s.file_menu.signing;
+    let was_signed = state
+        .project
+        .as_ref()
+        .is_some_and(|(_, status)| *status != Status::Unsigned);
+    let store = state.store();
+    let prefs = store.prefs();
+    if prefs.sign {
+        s.status = Some(match store.sign(path, &prefs.name) {
+            Ok(()) => tr("saved and signed").into(),
+            Err(e) => trf("saved, but could not sign it: {}", &[&e]),
+        });
+    } else if was_signed {
+        s.status = Some(tr("saved without a signature: the file was signed before").into());
+    }
+    state.check(path);
+}
+
+/// A copy of the project was written to `path`: it is signed like a save.
+pub fn saved_copy(s: &mut crate::ViewState, path: &Path) {
+    let store = s.file_menu.signing.store();
+    let prefs = store.prefs();
+    if prefs.sign {
+        if let Err(e) = store.sign(path, &prefs.name) {
+            s.status = Some(trf("saved, but could not sign it: {}", &[&e]));
+        }
+    }
+}
