@@ -6,7 +6,8 @@ nothing from this port is merged into it.
 Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate), N3 (the
 `prowave-studio` crate), N4 (the session; see "What N4 did"), G1 (the skeleton: `prowave-ui-kit`, the shell in
 `prowave-gpui`, headless screenshots; see "What G1 built"), G2 (the controls; see "What G2 built"), G3 (menus
-and tooltips; see "What G3 built") and G4 (the text field; see "What G4 built").
+and tooltips; see "What G3 built"), G4 (the text field; see "What G4 built") and G5 (panels, scrolling, lists,
+splitter and table; see "What G5 built").
 
 ## Scope: desktop only
 
@@ -212,6 +213,32 @@ use the existing translations; the accessibility names of the pop-up buttons are
 Not done, for later lots: on macOS the Edit menu's Undo, Cut, Copy and Paste are still the application's
 commands, so clicking them there does not act on a field (the keys do); no context menu in a field; no
 drag-and-drop of selected text; no accessibility role.
+
+## What G5 built
+
+- `panel.rs`, `panel/`: `Panels`, the panel host. `PanelMode::Windows` opens one native window per panel,
+  `PanelMode::Overlay` draws them inside the window (tests and screenshots), with a title to drag, a close
+  button and a resize grip. `PanelSpec` names, sizes and limits one; `PanelEvent::Closed` reports it.
+- `scroll.rs`: `Scrollbar`, `scrollbar` and `scroll_area`. `list.rs`: `virtual_list`, which builds only the
+  rows in view. `control/splitter.rs`: `Splitter`, a value control like the others (drag, arrows, double click
+  for the default) with `Grow` saying which way makes the pane larger.
+- `table.rs`, `table/`: `Table`, with a header, columns (width, minimum, alignment, sortable, stretch),
+  selection by pointer and keys, `SortBy` and `Delete` events, and an in-cell `TextField` (`Activate`, then
+  `edit`; `Edited` carries the text). The owner keeps the rows and sorts them.
+- In the shell, on demo data: the event and marker lists and the Note Pad beside the work area, the editor
+  pane's divider, a track renamed in place (header, strip or inspector), tracks and timeline and strips that
+  scroll, and a Plug-in Manager window with 2,000 invented plug-ins. `--tracks N` starts with more tracks.
+- Tests: `prowave-ui-kit/tests/{panels,scroll_split,table}.rs` and `prowave-gpui/tests/panes.rs`. Scenes:
+  `shell-lists`, `shell-editor-split` and `plugin-manager`.
+
+Not done, for later lots: column widths cannot be dragged; rows are told apart by their index (an owner that
+reorders them moves the selection itself); Tab in a cell commits but does not go to the next cell; the Tempo
+and Signature tabs are empty; the Library, browsers and the other floating windows are not in the shell; the
+row, selection and scroll bar colours and the scroll bar and row sizes are estimates.
+
+New strings for the i18n lot: Position, Status, Ch, Num, Val, Length/Info, Name, Length, Event, Marker, Tempo,
+Signature, Notes, Search, Type, Manufacturer, Latency, Done, Show All, Plugin Manager, "{} plug-ins
+installed", Editor height, Close.
 
 ## What N3 did differently from the plan
 

@@ -16,6 +16,9 @@ mod gesture;
 pub(crate) mod knob;
 pub(crate) mod meter;
 pub(crate) mod slot;
+pub(crate) mod splitter;
+
+pub use gesture::Grow;
 
 use std::rc::Rc;
 

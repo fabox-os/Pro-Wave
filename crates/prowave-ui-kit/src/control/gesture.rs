@@ -30,7 +30,39 @@ pub(crate) enum Motion {
     /// Where the pointer is along the control's width, less `inset` points at each end: a
     /// slider.
     Along { inset: f32 },
+    /// As far as the pointer went since the press, the value being points on screen: a pane
+    /// divider. `grows` is the way that makes the value greater.
+    Split { grows: Grow },
 }
+
+/// Which way a divider moves to make its value greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grow {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Grow {
+    /// Whether the divider moves left and right.
+    pub(crate) fn sideways(self) -> bool {
+        matches!(self, Grow::Left | Grow::Right)
+    }
+
+    /// How much of a move of `(dx, dy)` goes this way.
+    fn along(self, dx: f32, dy: f32) -> f32 {
+        match self {
+            Grow::Left => -dx,
+            Grow::Right => dx,
+            Grow::Up => -dy,
+            Grow::Down => dy,
+        }
+    }
+}
+
+/// The points an arrow key moves a divider by.
+const SPLIT_STEP: f32 = 10.0;
 
 /// What a value control is right now.
 #[derive(Clone)]
@@ -64,6 +96,9 @@ struct Slide {
 }
 
 struct Grab {
+    /// Where the button went down, and the fraction of the travel then.
+    origin: Point<Pixels>,
+    from: f32,
     last: Point<Pixels>,
     /// The value at the press, that steps are counted from.
     start: f32,
@@ -194,6 +229,20 @@ fn keyed(drive: &Drive, event: &KeyDownEvent) -> Option<f32> {
     if mods.control || mods.alt || mods.platform || mods.function {
         return None;
     }
+    if let Motion::Split { grows } = drive.motion {
+        // The arrows move the divider the way they point.
+        let way = match keys.key.as_str() {
+            "left" => Some(grows.along(-1.0, 0.0)),
+            "right" => Some(grows.along(1.0, 0.0)),
+            "up" => Some(grows.along(0.0, -1.0)),
+            "down" => Some(grows.along(0.0, 1.0)),
+            _ => None,
+        };
+        if let Some(way) = way {
+            let step = SPLIT_STEP * if mods.shift { FINE } else { 1.0 };
+            return (way != 0.0).then_some(drive.value + way * step);
+        }
+    }
     Some(match keys.key.as_str() {
         "up" | "right" => nudged(drive, 1.0, mods.shift),
         "down" | "left" => nudged(drive, -1.0, mods.shift),
@@ -235,6 +284,8 @@ fn press(
         // A release that never arrived, if any, is settled first.
         let mut edits = gesture.slide.release();
         gesture.slide.grab = Some(Grab {
+            origin: event.position,
+            from: drive.taper.fraction(drive.value),
             last: event.position,
             start: drive.value,
             fraction: drive.taper.fraction(drive.value),
@@ -293,6 +344,14 @@ fn drag(
             // Only a sideways move says where the pointer wants the value.
             Motion::Along { .. } if dx == 0.0 => grab.fraction,
             Motion::Along { inset } => under(event.position, bounds, inset, point),
+            // From the press, so that the divider stays under the pointer after it was held
+            // at a limit. Shift does not apply.
+            Motion::Split { grows } => {
+                let from = event.position - grab.origin;
+                let went = grows.along(f32::from(from.x), f32::from(from.y));
+                let (min, max) = drive.taper.range();
+                grab.from + went / ((max - min) * point).max(1.0)
+            }
         };
         gesture.slide.slide(fraction, drive)
     });
@@ -319,6 +378,8 @@ fn pointer_layer(state: Entity<Gesture>, drive: Drive) -> impl IntoElement {
             if !drive.disabled {
                 let style = match drive.motion {
                     Motion::Along { .. } => CursorStyle::ResizeLeftRight,
+                    Motion::Split { grows } if grows.sideways() => CursorStyle::ResizeColumn,
+                    Motion::Split { .. } => CursorStyle::ResizeRow,
                     _ => CursorStyle::ResizeUpDown,
                 };
                 window.set_cursor_style(style, &hitbox);
@@ -437,6 +498,8 @@ mod tests {
     fn a_gesture_opens_on_the_first_change_and_closes_once() {
         let drive = drive_of(50.0, None);
         let grab = Grab {
+            origin: Point::default(),
+            from: 0.5,
             last: Point::default(),
             start: 50.0,
             fraction: 0.5,

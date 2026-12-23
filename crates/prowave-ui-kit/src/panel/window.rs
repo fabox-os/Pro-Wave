@@ -1,0 +1,126 @@
+//! A panel in a native window.
+
+use gpui::{
+    div, px, size, AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, TitlebarOptions,
+    Window, WindowBounds, WindowKind, WindowOptions,
+};
+
+use super::{Build, PanelSpec, Panels, Shown};
+use crate::{dp, Metrics, Theme, FONT_FAMILY};
+
+/// Closes a window once nothing is using it: a panel closes itself from its own button.
+pub(super) fn remove(handle: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        // It may be closed already.
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    });
+}
+
+pub(super) fn activate(handle: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+    });
+}
+
+/// The root of a panel's window: the program's font and colours, and Tab between controls.
+struct PanelRoot {
+    view: AnyView,
+    focus: FocusHandle,
+}
+
+impl Render for PanelRoot {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (theme, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(tab)
+            .bg(theme.mixer_bg)
+            .font_family(FONT_FAMILY)
+            .text_size(dp(m.text))
+            .line_height(dp(m.text * 1.3))
+            .text_color(theme.text)
+            .child(self.view.clone())
+    }
+}
+
+/// Tab and Shift-Tab between the controls of a panel.
+pub(super) fn tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let key = &event.keystroke;
+    if key.key == "tab" && !key.modifiers.control && !key.modifiers.platform {
+        cx.stop_propagation();
+        if key.modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+}
+
+/// Opens the window of the opening `serial`, unless it was closed meanwhile.
+pub(super) fn open(
+    panels: Entity<Panels>,
+    spec: PanelSpec,
+    serial: u64,
+    build: Build,
+    owner: &mut Window,
+    cx: &mut App,
+) {
+    if panels.update(cx, |panels, _| panels.by_serial(serial).is_none()) {
+        return;
+    }
+    // The interface scale of the window that opens it.
+    let rem = owner.rem_size();
+    let point = f32::from(rem) / 16.0;
+    let of = |(w, h): (f32, f32)| size(px(w * point), px(h * point));
+    let title = spec.title.clone();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            of(spec.size),
+            cx,
+        ))),
+        window_min_size: Some(of(spec.min_size)),
+        is_resizable: spec.resizable,
+        is_minimizable: false,
+        titlebar: Some(TitlebarOptions {
+            title: Some(title),
+            ..Default::default()
+        }),
+        kind: WindowKind::Normal,
+        app_id: Some("studio.prowave.Studio".into()),
+        ..Default::default()
+    };
+    let owner = panels.downgrade();
+    let opened = cx.open_window(options, move |window, cx| {
+        window.set_rem_size(rem);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let view = build(window, cx);
+        let root = cx.new(|_| PanelRoot { view, focus });
+        // The root is released when its window closes, however it closes.
+        cx.observe_release(&root, move |_, cx| {
+            // The owner may be gone too.
+            let _ = owner.update(cx, |panels, cx| panels.gone(serial, cx));
+        })
+        .detach();
+        root
+    });
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            panels.update(cx, |panels, cx| {
+                match (opened, panels.by_serial(serial)) {
+                    (Ok(handle), Some(panel)) => panel.shown = Shown::Window(Some(handle.into())),
+                    // Closed while it was opening.
+                    (Ok(handle), None) => remove(handle.into(), cx),
+                    // The platform refused the window.
+                    (Err(_), _) => panels.gone(serial, cx),
+                }
+                cx.notify();
+            });
+        });
+    })
+    .detach();
+}

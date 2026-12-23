@@ -54,6 +54,7 @@ impl MenuModel {
         view.show_quick_help = demo.is_lit("quick help");
         view.show_toolbar = demo.is_lit("toolbar");
         view.show_notes = demo.is_lit("note-pad");
+        view.show_lists = demo.is_lit("lists");
     }
 
     /// The titles of the menu bar, translated.

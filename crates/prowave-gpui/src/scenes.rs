@@ -1,9 +1,11 @@
 //! The views the screenshot tool can photograph, by name.
 
 mod controls;
+mod fields;
 mod gallery;
 mod menus;
 mod notes;
+mod panes;
 
 use gpui::{
     point, px, AnyView, App, AppContext, Context, IntoElement, Modifiers, MouseMoveEvent,
@@ -47,6 +49,12 @@ pub const SCENES: &[Scene] = &[
     scene("menu-effect-slot", menus::effect_slot),
     scene("menu-send", menus::send),
     scene("menu-snap", menus::snap),
+    scene("fields", |window, cx| {
+        cx.new(|cx| fields::Fields::new(window, cx)).into()
+    }),
+    scene("shell-lists", panes::lists),
+    scene("shell-editor-split", panes::editor),
+    scene("plugin-manager", panes::plugin_manager),
     Scene {
         name: "tooltip",
         build: |_, cx| cx.new(|cx| Shell::new(Pane::Mixer, cx)).into(),

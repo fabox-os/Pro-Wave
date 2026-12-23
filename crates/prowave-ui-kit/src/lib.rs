@@ -1,14 +1,17 @@
 //! What every Pro Wave view is drawn with: colours and sizes as data, lengths that scale with the
 //! interface, the embedded fonts, our own icons, the controls, the menus and tooltips, text
-//! fields, scrolling, and screenshots with no display server.
+//! fields, scrolling, lists and tables, panel windows, and screenshots with no display server.
 
 mod assets;
 mod control;
 mod icon;
+mod list;
 mod menu;
 mod metrics;
+mod panel;
 mod scale;
 mod scroll;
+mod table;
 mod text_field;
 mod theme;
 mod tooltip;
@@ -23,8 +26,10 @@ pub use control::fader::{Fader, Slider, SliderLook};
 pub use control::knob::Knob;
 pub use control::meter::{Meter, MeterBallistics, PeakReadout, HOLD_FALL_DB_PER_S, SILENCE_DB};
 pub use control::slot::{Slot, SlotEvent, SlotState, SlotTone};
-pub use control::{Edit, Preview, Taper};
+pub use control::splitter::Splitter;
+pub use control::{Edit, Grow, Preview, Taper};
 pub use icon::{icon, Icon};
+pub use list::{list_scroll, virtual_list};
 pub use menu::bar::{MenuBar, MenuBarEvent};
 pub use menu::button::MenuButton;
 pub use menu::host::MenuHost;
@@ -33,8 +38,10 @@ pub use menu::place::{Anchoring, Target};
 pub use menu::popup::{MenuEvent, MenuSpec, PopupMenu};
 pub use menu::{MenuEntry, MenuItem, Submenu};
 pub use metrics::Metrics;
+pub use panel::{PanelEvent, PanelMode, PanelSpec, Panels};
 pub use scale::{dp, set_ui_scale, DpStyled, Painter};
 pub use scroll::{scroll_area, scrollbar, ScrollAxes, ScrollAxis, Scrollbar};
+pub use table::{Column, Selection, Table, TableEvent};
 pub use text_field::{
     in_text_field, typing_in_field, CommitBy, TextField, TextFieldEvent, TEXT_CONTEXT,
 };

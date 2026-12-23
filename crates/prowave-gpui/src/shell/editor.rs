@@ -25,10 +25,9 @@ pub(super) fn editor(look: &Look) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .h(dp(look.layout.pane_h))
+        // The divider above it is the last point of its height.
+        .h(dp(look.editor_h - 1.0))
         .bg(t.mixer_bg)
-        .border_t_dp(1.0)
-        .border_color(t.split)
         .child(bar(look))
         .child(
             div()

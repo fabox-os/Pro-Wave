@@ -20,7 +20,27 @@ pub enum SlotKind {
 impl Shell {
     /// Shows in the status line the entry that was chosen. Running it comes with lot S.
     pub fn report(&mut self, id: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let status = format!("Chose: {}", id.into());
+        let id = id.into();
+        match id.as_ref() {
+            "Plugin Manager" => {
+                // Later: a panel is opened from its window, which a menu's event does not give.
+                if let Some(window) = self.window {
+                    let shell = cx.entity();
+                    cx.defer(move |cx| {
+                        // The window may be closing.
+                        let _ = window.update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| shell.open_plugin_manager(window, cx));
+                        });
+                    });
+                }
+            }
+            "Show List Editors" => self.demo.set_lit("lists", !self.demo.is_lit("lists")),
+            "Show Project Notes" => {
+                self.demo.set_lit("note-pad", !self.demo.is_lit("note-pad"));
+            }
+            _ => {}
+        }
+        let status = format!("Chose: {id}");
         if let Some(bar) = &self.bar {
             bar.update(cx, |bar, cx| {
                 bar.set_status(Some(status.clone().into()), cx);

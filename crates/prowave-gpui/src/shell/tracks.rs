@@ -1,17 +1,24 @@
-//! The Tracks area: menu bar, ruler, one empty audio track and its lane.
+//! The Tracks area: menu bar, ruler, the track headers and their empty lanes, which scroll
+//! together down and, the lanes with the ruler, along the song.
 
-use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
+use gpui::{
+    canvas, div, relative, Div, InteractiveElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+};
 use prowave_ui_kit::{
-    dp, icon, Button, ButtonLook, DpStyled, Icon, MenuButton, Painter, Slider, Taper,
+    dp, icon, scrollbar, Button, ButtonLook, DpStyled, Icon, MenuButton, Painter, ScrollAxis,
+    Slider, Taper,
 };
 
 use super::choices::{self, Choice, Toolbar};
 use super::demo::{Demo, Param, AUDIO};
 use super::parts::{caption, spacer, tool, toolbar};
-use super::Look;
+use super::{rename, Look};
 
 /// Points per bar at this zoom (measured: bar numbers every other bar, 112 points apart).
 const BAR_W: f32 = 56.0;
+/// The length of the song in bars.
+const SONG_BARS: usize = 96;
 
 pub(super) fn tracks(look: &Look) -> Div {
     let t = look.theme;
@@ -23,14 +30,59 @@ pub(super) fn tracks(look: &Look) -> Div {
         .bg(t.grid)
         .child(bar(look))
         .child(ruler(look))
+        .child(body(look))
+}
+
+/// The headers and lanes, scrolled together down, with the lanes' own scroll along the song.
+fn body(look: &Look) -> Div {
+    let m = look.m;
+    let along = div()
+        .id("timeline")
+        .flex_1()
+        .min_w_0()
+        .overflow_x_scroll()
+        .overflow_y_hidden()
+        .restrict_scroll_to_axis()
+        .track_scroll(&look.scrolls.time)
+        .child(lanes(look));
+    let both = div().flex().child(headers(look)).child(along);
+    let down = div()
+        .id("tracks-scroll")
+        .debug_selector(|| "tracks-scroll".to_string())
+        .flex()
+        .flex_col()
+        .size_full()
+        .overflow_y_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(&look.scrolls.tracks)
+        .child(both.flex_shrink_0().min_h(relative(1.0)));
+    let bar =
+        scrollbar("tracks-v", &look.scrolls.tracks, ScrollAxis::Vertical).short_by(m.scrollbar_w);
+    let song =
+        scrollbar("timeline-h", &look.scrolls.time, ScrollAxis::Horizontal).short_by(m.scrollbar_w);
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(down)
+        .child(bar)
+        // Under the lanes only: the headers do not move along the song.
         .child(
             div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(headers(look))
-                .child(lanes(look)),
+                .absolute()
+                .left(dp(m.header_w))
+                .right_0()
+                .bottom_0()
+                .h(dp(m.scrollbar_w))
+                .child(song),
         )
+}
+
+/// How far the lanes are scrolled along the song, in points.
+fn scrolled_along(look: &Look, window_point: f32) -> f32 {
+    let handle = &look.scrolls.time;
+    let x: Pixels = (-handle.offset().x).min(handle.max_offset().x);
+    f32::from(x).max(0.0) / window_point
 }
 
 /// A zoom slider of the toolbar.
@@ -113,6 +165,7 @@ fn tool_menu(look: &Look, id: &'static str, choice: Choice, fallback: Icon) -> M
 
 fn ruler(look: &Look) -> Div {
     let (t, m) = (look.theme, look.m);
+    let along = scrolled_along(look, look.point);
     let height = m.ruler_h + m.marker_h;
     let corner = div()
         .flex()
@@ -141,8 +194,9 @@ fn ruler(look: &Look) -> Div {
             let (w, _) = p.size();
             p.rect(0.0, 0.0, w, m.ruler_h, t.ruler);
             p.rect(0.0, m.ruler_h, w, m.marker_h, t.marker_lane);
-            for i in 0..(w / (BAR_W / 4.0)) as usize + 1 {
-                let x = i as f32 * BAR_W / 4.0;
+            let first = (along / (BAR_W / 4.0)) as usize;
+            for i in first..first + (w / (BAR_W / 4.0)) as usize + 2 {
+                let x = i as f32 * BAR_W / 4.0 - along;
                 let (top, h) = match i % 8 {
                     0 => (0.0, m.ruler_h),
                     4 => (m.ruler_h - 8.0, 8.0),
@@ -151,12 +205,12 @@ fn ruler(look: &Look) -> Div {
                 p.rect(x, top, 1.0, h, t.ruler_tick);
             }
             // The playhead at the start of the song.
-            p.round(0.0, m.ruler_h, 9.0, 8.0, 2.0, t.playhead);
+            p.round(-along, m.ruler_h, 9.0, 8.0, 2.0, t.playhead);
         },
     )
     .absolute()
     .size_full();
-    let numbers = (0..24).fold(
+    let numbers = (0..SONG_BARS / 2).fold(
         div()
             .relative()
             .flex_1()
@@ -168,7 +222,7 @@ fn ruler(look: &Look) -> Div {
                 div()
                     .absolute()
                     .top(dp(2.0))
-                    .left(dp(i as f32 * 2.0 * BAR_W + 4.0))
+                    .left(dp(i as f32 * 2.0 * BAR_W + 4.0 - along))
                     .text_size(dp(10.0))
                     .text_color(t.ruler_text)
                     .child(format!("{}", i * 2 + 1)),
@@ -180,19 +234,24 @@ fn ruler(look: &Look) -> Div {
         .flex_shrink_0()
         .h(dp(height))
         .child(corner)
-        .child(numbers)
+        .child(numbers.min_w_0())
 }
 
 /// M, S, R or I in a track header: the same state as the strips'.
 fn letter(
     look: &Look,
-    id: &'static str,
+    channel: usize,
     text: &'static str,
     on: bool,
-    set: fn(&mut Demo, bool),
+    set: fn(&mut Demo, usize, bool),
 ) -> Button {
     let t = look.theme;
-    let button = Button::new(id)
+    // The first track's buttons keep the names they had when it was the only one.
+    let id = match channel {
+        AUDIO => format!("track-{text}"),
+        track => format!("track{track}-{text}"),
+    };
+    let button = Button::new(SharedString::from(id))
         .look(ButtonLook::Letter)
         .text(text)
         .width(18.0);
@@ -205,76 +264,104 @@ fn letter(
     if let Some(tip) = choices::button_tip(text) {
         button = button.tooltip(tip);
     }
-    look.toggle(button, on, set)
+    look.toggle(button, on, move |demo, on| set(demo, channel, on))
 }
 
 fn headers(look: &Look) -> Div {
     let (t, m) = (look.theme, look.m);
-    let strip = &look.demo.channels[AUDIO];
-    let controls = div()
-        .flex()
-        .items_center()
-        .gap(dp(1.0))
-        .child(letter(look, "track-M", "M", strip.mute, |demo, on| {
-            demo.channels[AUDIO].mute = on;
-        }))
-        .child(letter(look, "track-S", "S", strip.solo, |demo, on| {
-            demo.channels[AUDIO].solo = on;
-        }))
-        .child(letter(look, "track-R", "R", strip.arm, |demo, on| {
-            demo.channels[AUDIO].arm = on;
-        }))
-        .child(letter(look, "track-I", "I", strip.monitor, |demo, on| {
-            demo.channels[AUDIO].monitor = on;
-        }));
-    let track = div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(dp(8.0))
-        .px(dp(8.0))
-        .h(dp(m.track_h))
-        .border_b_dp(1.0)
-        .border_color(t.header_line)
-        .child(div().w(dp(16.0)).text_color(t.label).child("1"))
-        .child(icon(Icon::AudioTrack, 24.0, t.strip_audio))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(dp(3.0))
-                .child("Audio 1")
-                .child(controls),
-        )
-        .child(spacer())
-        .child(div().size(dp(7.0)).rounded(dp(3.5)).bg(t.armed_green));
+    let tracks = look.demo.tracks().enumerate().map(|(index, channel)| {
+        let strip = &look.demo.channels[channel];
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(dp(1.0))
+            .child(letter(look, channel, "M", strip.mute, |demo, c, on| {
+                demo.channels[c].mute = on;
+            }))
+            .child(letter(look, channel, "S", strip.solo, |demo, c, on| {
+                demo.channels[c].solo = on;
+            }))
+            .child(letter(look, channel, "R", strip.arm, |demo, c, on| {
+                demo.channels[c].arm = on;
+            }))
+            .child(letter(look, channel, "I", strip.monitor, |demo, c, on| {
+                demo.channels[c].monitor = on;
+            }));
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(dp(8.0))
+            .px(dp(8.0))
+            .h(dp(m.track_h))
+            .border_b_dp(1.0)
+            .border_color(t.header_line)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(dp(16.0))
+                    .text_color(t.label)
+                    .child(format!("{}", index + 1)),
+            )
+            .child(icon(Icon::AudioTrack, 24.0, t.strip_audio))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(dp(3.0))
+                    .child(rename::name(look, "header", channel))
+                    .child(controls),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(dp(7.0))
+                    .rounded(dp(3.5))
+                    .bg(t.armed_green),
+            )
+    });
     div()
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .overflow_hidden()
         .w(dp(m.header_w))
         .bg(t.header)
         .border_r_dp(1.0)
         .border_color(t.header_line)
-        .child(track)
+        .children(tracks)
 }
 
-fn lanes(look: &Look) -> impl IntoElement {
+fn lanes(look: &Look) -> Div {
     let (t, m) = (look.theme, look.m);
-    canvas(
+    let count = look.demo.tracks().count();
+    let paint = canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| {
+        move |bounds, (), window: &mut Window, _| {
+            // Only what shows: the song is far wider than the area.
+            let seen = window.content_mask().bounds;
+            let point = f32::from(window.rem_size()) / 16.0;
+            let from = f32::from(seen.origin.x - bounds.origin.x).max(0.0) / point;
+            let to = from + f32::from(seen.size.width) / point;
             let mut p = Painter::new(window, bounds);
-            let (w, h) = p.size();
-            for i in 0..(w / (BAR_W / 4.0)) as usize + 1 {
+            let (_, h) = p.size();
+            let step = BAR_W / 4.0;
+            for i in (from / step) as usize..(to / step) as usize + 1 {
                 let color = if i % 4 == 0 { t.grid_line } else { t.grid_beat };
-                p.rect(i as f32 * BAR_W / 4.0, 0.0, 1.0, h, color);
+                p.rect(i as f32 * step, 0.0, 1.0, h, color);
             }
-            p.rect(0.0, m.track_h - 1.0, w, 1.0, t.split);
+            for row in 1..=count {
+                p.rect(from, row as f32 * m.track_h - 1.0, to - from, 1.0, t.split);
+            }
             p.rect(0.0, 0.0, 1.0, h, t.playhead);
         },
     )
-    .flex_1()
-    .h_full()
+    .size_full();
+    div()
+        .debug_selector(|| "lanes".to_string())
+        .h_full()
+        .w(dp(SONG_BARS as f32 * BAR_W))
+        .min_h(dp(count as f32 * m.track_h))
+        .child(paint)
 }

@@ -123,12 +123,16 @@ theme! {
     /// The floating value shown while a control is dragged (estimated).
     drag_label: 0x161616,
 
-    // Text fields and scrollbars (estimated, all of them).
+    // Text fields, scrollbars and tables (estimated, all of them).
     /// The blue behind selected text, as macOS tints it in a dark window.
     text_selection: 0x3f638b,
     caret: 0xf4f4f4,
     /// A scrollbar's thumb.
     scroll_thumb: 0x8c8c8c,
+    /// Every other row of a table.
+    row_alt: 0x2b2b2d,
+    row: 0x252527,
+    row_selected: 0x2a5599,
 
     // Shared.
     text: 0xf0f0f0,

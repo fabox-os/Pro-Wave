@@ -16,6 +16,15 @@ fn platform() -> std::rc::Rc<dyn gpui::Platform> {
     platform
 }
 
+/// The number after `--tracks`: demo tracks to add, to try the scrolling.
+fn extra_tracks() -> usize {
+    std::env::args()
+        .skip_while(|a| a != "--tracks")
+        .nth(1)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
 fn main() {
     // The language and the key commands the menus print.
     prowave_document::i18n::init();
@@ -25,6 +34,7 @@ fn main() {
     } else {
         Pane::Mixer
     };
+    let tracks = extra_tracks();
     Application::with_platform(platform())
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -52,8 +62,16 @@ fn main() {
                 app_id: Some("studio.prowave.Studio".into()),
                 ..Default::default()
             };
-            cx.open_window(options, move |window, cx| Shell::open(pane, window, cx))
-                .detach();
+            cx.open_window(options, move |window, cx| {
+                let shell = Shell::open(pane, window, cx);
+                if tracks > 0 {
+                    shell.update(cx, |shell, cx| shell.demo_tracks(tracks, cx));
+                }
+                // The panel windows do not keep the program running by themselves.
+                cx.observe_release(&shell, |_, cx| cx.quit()).detach();
+                shell
+            })
+            .detach();
             cx.activate(true);
         });
 }

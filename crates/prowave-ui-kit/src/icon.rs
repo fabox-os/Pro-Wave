@@ -38,6 +38,7 @@ icons! {
     ChevronRight => "chevron-right",
     ChevronUp => "chevron-up",
     ChevronUpDown => "chevron-up-down",
+    Close => "close",
     Crosshair => "crosshair",
     Cycle => "cycle",
     DuplicateTrack => "duplicate-track",

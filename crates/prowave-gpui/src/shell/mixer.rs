@@ -1,11 +1,11 @@
 //! The Mixer pane: its menu bar, the column of row labels and the strips.
 
-use gpui::{div, Div, ParentElement, Styled};
+use gpui::{div, App, Div, ParentElement, Styled};
 use prowave_document::fader::db_to_frac;
-use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon};
+use prowave_ui_kit::{dp, icon, scroll_area, Button, ButtonLook, DpStyled, Icon, ScrollAxes};
 
 use super::choices::{Choice, Toolbar};
-use super::demo::{AUDIO, MASTER, STEREO_OUT};
+use super::demo::{MASTER, STEREO_OUT};
 use super::parts::{caption, spacer, tool, toolbar};
 use super::strip::{strip, Rows, ARM_H, DB_H, GROUP_H, INPUT_H, MUTE_H, OUTPUT_H, PAN_H, SENDS_H};
 use super::Look;
@@ -26,26 +26,31 @@ const FIGURES: [(f32, &str); 9] = [
 const MODES: [&str; 3] = ["single", "tracks", "all"];
 
 /// The strips area below the menu bar.
-pub(super) fn mixer(look: &Look) -> Div {
+pub(super) fn mixer(look: &Look, cx: &App) -> Div {
     let t = look.theme;
     let height = look.layout.pane_h - look.m.toolbar_h;
     let rows = Rows::fitting(height);
-    let strips = [
-        (AUDIO, "filter Audio"),
-        (STEREO_OUT, "filter Output"),
-        (MASTER, "filter Master/VCA"),
-    ];
+    let tracks = look.demo.tracks().map(|track| (track, "filter Audio"));
+    let outputs = [(STEREO_OUT, "filter Output"), (MASTER, "filter Master/VCA")];
+    let strips = div().flex().h_full().children(
+        tracks
+            .chain(outputs)
+            .filter(|&(_, filter)| look.demo.is_lit(filter))
+            .map(|(channel, _)| strip(look, "mixer", channel, rows)),
+    );
+    // The row names stay; the strips scroll sideways under the pointer.
     let area = div()
         .flex()
         .flex_1()
         .min_h_0()
         .child(labels(look, rows))
-        .children(
-            strips
-                .into_iter()
-                .filter(|&(_, filter)| look.demo.is_lit(filter))
-                .map(|(channel, _)| strip(look, "mixer", channel, rows)),
-        );
+        .child(div().flex_1().min_w_0().h_full().child(scroll_area(
+            "strips",
+            &look.scrolls.mixer,
+            ScrollAxes::Horizontal,
+            strips,
+            cx,
+        )));
     div()
         .flex()
         .flex_col()

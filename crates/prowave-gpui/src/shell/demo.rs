@@ -5,12 +5,18 @@ use prowave_document::fader::{lin_to_db, SCALE};
 use prowave_ui_kit::{Edit, MeterBallistics, SILENCE_DB};
 
 use super::choices::{Choice, PluginAct, SendAct, Set, SlotAct};
+use super::list_data::{self, Event, Marker};
 use super::Pane;
 
-/// The three strips.
+/// The three strips of a new project. Tracks added to it follow them.
 pub const AUDIO: usize = 0;
 pub const STEREO_OUT: usize = 1;
 pub const MASTER: usize = 2;
+
+/// The most characters a track's name has, as in the egui app.
+pub const MAX_TRACK_NAME: usize = 64;
+/// How many notes the event list shows.
+const EVENTS: usize = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Insert {
@@ -20,6 +26,7 @@ pub struct Insert {
 
 #[derive(Debug, Default)]
 pub struct Channel {
+    pub name: String,
     pub volume_db: f32,
     pub pan: f32,
     pub mute: bool,
@@ -63,7 +70,7 @@ pub struct Step {
 
 #[derive(Debug)]
 pub struct Demo {
-    pub channels: [Channel; 3],
+    pub channels: Vec<Channel>,
     pub pane: Pane,
     pub inspector: bool,
     pub playing: bool,
@@ -74,6 +81,13 @@ pub struct Demo {
     pub beats: f32,
     pub zoom: [f32; 2],
     pub velocity: f32,
+    /// The Note Pad's text.
+    pub notes: String,
+    /// What the event and marker lists show.
+    pub events: Vec<Event>,
+    pub markers: Vec<Marker>,
+    /// The height the editor pane was dragged to; `None` for the usual one.
+    pub editor_h: Option<f32>,
     /// What each pop-up button shows, by [`Choice`].
     chosen: [usize; Choice::ALL.len()],
     /// The note value of the grid, in the Snap menu.
@@ -92,7 +106,11 @@ pub struct Demo {
 impl Demo {
     /// A new project with one audio track.
     pub fn new(pane: Pane) -> Self {
-        let mut channels: [Channel; 3] = Default::default();
+        let named = |name: &str| Channel {
+            name: name.to_string(),
+            ..Channel::default()
+        };
+        let mut channels = vec![named("Audio 1"), named("Stereo Out"), named("Master")];
         channels[AUDIO].input = 1;
         Self {
             channels,
@@ -106,6 +124,10 @@ impl Demo {
             beats: 4.0,
             zoom: [0.4, 0.2],
             velocity: 0.6,
+            notes: String::new(),
+            events: list_data::events(EVENTS),
+            markers: list_data::markers(),
+            editor_h: None,
             chosen: Choice::ALL.map(Choice::default_index),
             division: 16,
             status: None,
@@ -121,10 +143,36 @@ impl Demo {
                 "tracks view",
                 "waveform",
                 "tracks",
+                list_data::TABS[0],
             ],
             history: Vec::new(),
             open: None,
             clock: 0.0,
+        }
+    }
+
+    /// The strips of the audio tracks, from the top of the Tracks area.
+    pub fn tracks(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(AUDIO).chain(MASTER + 1..self.channels.len())
+    }
+
+    /// Adds audio tracks, for the scenes and tests that need more than the Tracks area shows.
+    pub fn add_tracks(&mut self, count: usize) {
+        for _ in 0..count {
+            let number = self.tracks().count() + 1;
+            self.channels.push(Channel {
+                name: format!("Audio {number}"),
+                input: 1,
+                ..Channel::default()
+            });
+        }
+    }
+
+    /// Track > Rename Track, as the egui app: without the spaces round it, never to nothing.
+    pub fn rename(&mut self, channel: usize, name: &str) {
+        let name = name.trim();
+        if let Some(strip) = self.channels.get_mut(channel).filter(|_| !name.is_empty()) {
+            strip.name = name.chars().take(MAX_TRACK_NAME).collect();
         }
     }
 
@@ -260,7 +308,8 @@ impl Demo {
     /// Whether the strip makes no sound.
     pub fn silent(&self, channel: usize) -> bool {
         let strip = &self.channels[channel];
-        let soloed = channel == AUDIO || strip.solo;
+        let track = channel != STEREO_OUT && channel != MASTER;
+        let soloed = track || strip.solo;
         let others = self.channels.iter().any(|c| c.solo);
         strip.mute || (soloed && others && !strip.solo)
     }
@@ -271,7 +320,7 @@ impl Demo {
             return [SILENCE_DB; 2];
         }
         let strip = &self.channels[channel];
-        let through = if channel == AUDIO {
+        let through = if channel != STEREO_OUT && channel != MASTER {
             0.0
         } else {
             self.channels[AUDIO].volume_db
@@ -291,7 +340,7 @@ impl Demo {
     /// Advances the meters by `dt` seconds. Returns whether there is more to draw.
     pub fn tick(&mut self, dt: f32) -> bool {
         self.clock += dt;
-        for channel in [AUDIO, STEREO_OUT, MASTER] {
+        for channel in 0..self.channels.len() {
             let levels = self.levels(channel);
             self.channels[channel].meter.update(levels, dt);
         }

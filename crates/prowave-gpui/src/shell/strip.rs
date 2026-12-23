@@ -8,7 +8,7 @@ use prowave_ui_kit::{
 };
 
 use super::demo::{fader_marks, Demo, Param, AUDIO, MASTER, STEREO_OUT};
-use super::{choices, texts, Look, SlotKind};
+use super::{choices, rename, texts, Look, SlotKind};
 
 /// Which rows there is room for, shared by the strips and the Mixer's labels.
 #[derive(Clone, Copy)]
@@ -75,7 +75,12 @@ struct Ids {
 
 impl Ids {
     fn id(self, what: &str) -> SharedString {
-        let strip = ["audio", "out", "master"][self.channel];
+        let strip = match self.channel {
+            AUDIO => "audio".into(),
+            STEREO_OUT => "out".into(),
+            MASTER => "master".into(),
+            track => format!("t{track}"),
+        };
         format!("{}-{strip}-{what}", self.place).into()
     }
 }
@@ -130,9 +135,14 @@ fn sends(look: &Look, ids: Ids) -> Div {
         }))
 }
 
+/// Whether a strip is an audio track's.
+fn is_track(channel: usize) -> bool {
+    channel != STEREO_OUT && channel != MASTER
+}
+
 fn input(look: &Look, ids: Ids) -> Div {
     let channel = ids.channel;
-    row(INPUT_H).children((channel == AUDIO).then(|| {
+    row(INPUT_H).children(is_track(channel).then(|| {
         let mut slot = Slot::new(ids.id("input"), "Input")
             .tone(SlotTone::Input)
             .on_event(look.slot(channel, SlotKind::Input));
@@ -224,7 +234,7 @@ fn arm(look: &Look, ids: Ids) -> Div {
     let strip = &look.demo.channels[ids.channel];
     row(ARM_H)
         .justify_end()
-        .children((ids.channel == AUDIO).then(|| {
+        .children(is_track(ids.channel).then(|| {
             div()
                 .flex()
                 .gap(dp(1.0))
@@ -261,10 +271,10 @@ pub(super) fn strip(look: &Look, place: &'static str, channel: usize, rows: Rows
     let t = look.theme;
     let ids = Ids { place, channel };
     let strip = &look.demo.channels[channel];
-    let (name, color) = match channel {
-        AUDIO => ("Audio 1", t.strip_audio),
-        STEREO_OUT => ("Stereo Out", t.strip_output),
-        _ => ("Master", t.strip_master),
+    let color = match channel {
+        STEREO_OUT => t.strip_output,
+        MASTER => t.strip_master,
+        _ => t.strip_audio,
     };
     let not_master = channel != MASTER;
     let output = row(OUTPUT_H).children(not_master.then(|| {
@@ -306,6 +316,6 @@ pub(super) fn strip(look: &Look, place: &'static str, channel: usize, rows: Rows
                 .mt(dp(3.0))
                 .bg(color)
                 .text_size(dp(10.5))
-                .child(name),
+                .child(rename::name(look, place, channel).justify_center()),
         )
 }

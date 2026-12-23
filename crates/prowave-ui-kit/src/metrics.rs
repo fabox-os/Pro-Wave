@@ -62,6 +62,9 @@ pub struct Metrics {
     /// Width of a scrollbar's track, and the shortest its thumb gets.
     pub scrollbar_w: f32,
     pub thumb_min: f32,
+    /// Height of a table's rows and of its header.
+    pub row_h: f32,
+    pub table_head_h: f32,
 }
 
 impl Metrics {
@@ -118,11 +121,13 @@ impl Metrics {
         menu_key_gap: 28.0,
         menu_min_w: 140.0,
         menu_margin: 5.0,
-        // Estimated, all of them: macOS's small field and its scrollbar.
+        // Estimated, all of them: macOS's small field, its scrollbar and a compact list.
         field_h: 20.0,
         field_pad: 5.0,
         scrollbar_w: 11.0,
         thumb_min: 24.0,
+        row_h: 18.0,
+        table_head_h: 20.0,
     };
 }
 
