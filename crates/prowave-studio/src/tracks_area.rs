@@ -9,7 +9,7 @@ pub use crate::model::Project;
 use crate::model::Region;
 use crate::ViewState;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 
 mod tool;
 pub use tool::TrackTool;
@@ -395,6 +395,52 @@ pub fn start_normalize(p: &Project, s: &mut ViewState, track: usize, region: usi
             s.status = Some(tr("Normalizing…").into());
         }
         Err(e) => s.status = Some(format!("cannot start the normalize scan: {e}")),
+    }
+}
+
+/// Applies the Normalize Region Gain scans that have finished. Call once a tick.
+pub fn poll_normalize(waker: &crate::waker::Waker, p: &mut Project, s: &mut ViewState) {
+    use std::sync::mpsc::TryRecvError;
+    if s.tracks.normalize_jobs.is_empty() {
+        return;
+    }
+    let mut finished = Vec::new();
+    let mut message = None;
+    s.tracks
+        .normalize_jobs
+        .retain(|job| match job.result.try_recv() {
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+            Ok(peak) => {
+                finished.push((job.track, job.region, job.path.clone(), peak));
+                false
+            }
+        });
+    for (track, region, path, peak) in finished {
+        // The project may have changed while the file was being read.
+        let Some(r) = p
+            .tracks
+            .get_mut(track)
+            .and_then(|t| t.regions.get_mut(region))
+            .filter(|r| r.audio.as_ref().is_some_and(|a| a.file.path == path))
+        else {
+            continue;
+        };
+        match peak {
+            Ok(peak) => match crate::model::RegionParams::normalize_gain(peak) {
+                Some(gain) => r.params.gain_db = gain,
+                None => message = Some(tr("Normalize: the region is silent").to_string()),
+            },
+            Err(e) => {
+                message = Some(trf("Normalize: cannot read {}: {}", &[&path.display(), &e]));
+            }
+        }
+    }
+    if s.tracks.normalize_jobs.is_empty() {
+        // Clears "Normalizing…" (or shows what went wrong).
+        s.status = message;
+    } else {
+        waker.wake_after(std::time::Duration::from_millis(100));
     }
 }
 

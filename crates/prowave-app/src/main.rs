@@ -241,10 +241,10 @@ use prowave_document::{
 pub(crate) use prowave_studio::ViewState as UiState;
 use prowave_studio::{
     aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, clock_follow, ebbtide,
-    engine_sync, fx_tap, groups, live_keys, low_latency, mooring, movie, movie_decode,
-    movie_ffmpeg, mtc_in, pdc, pdf, piano_color, picture, plugin_ui_prefs, print_arrange,
-    print_score, recorder, region_edit, ruler_marks, score_engrave, shelf_kit, shelf_sort,
-    smart_tempo_beats, soundfonts, spotlight, swell, to_sampler, tooltips, undertow, vamp,
+    engine_sync, fx_tap, groups, live_keys, low_latency, mooring, movie, movie_decode, mtc_in, pdc,
+    pdf, piano_color, picture, plugin_ui_prefs, print_arrange, print_score, recorder, region_edit,
+    ruler_marks, score_engrave, shelf_kit, shelf_sort, smart_tempo_beats, soundfonts, spotlight,
+    swell, to_sampler, tooltips, undertow, vamp,
 };
 
 struct App {

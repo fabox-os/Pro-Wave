@@ -163,3 +163,16 @@ pub fn step_patch(p: &mut Project, s: &mut ViewState, forward: bool) {
         s.status = Some(trf("Cannot load the patch: {}", &[&e]));
     }
 }
+
+/// Loads a patch file picked outside the Library (All Files) onto the selected track.
+pub fn load_patch_file(
+    p: &mut Project,
+    s: &mut ViewState,
+    path: &std::path::Path,
+    waker: &crate::waker::Waker,
+) {
+    match user::load(path, waker) {
+        Ok(strip) => load::user_strip(p, &mut s.library, &strip, path),
+        Err(e) => s.status = Some(trf("Cannot load the patch: {}", &[&e])),
+    }
+}
