@@ -1,6 +1,7 @@
 # GPUI port: plan and experiment results
 
-Status: in progress. The work is done on `port/gpui` and lands as one pull request.
+Status: in progress, on the branch `gpui`. `main` stays as it is while the upstream pull request is open, so
+nothing from this port is merged into it.
 
 ## Scope: desktop only
 
