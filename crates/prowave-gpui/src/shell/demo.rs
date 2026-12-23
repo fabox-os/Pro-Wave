@@ -2,10 +2,9 @@
 //! (lot S): what the controls show and change, and a made-up signal for the meters.
 
 use prowave_document::fader::{lin_to_db, SCALE};
-use prowave_studio::send_menu::SendAct;
 use prowave_ui_kit::{Edit, MeterBallistics, SILENCE_DB};
 
-use super::choices::{Choice, PluginAct, Set, SlotAct};
+use super::choices::{Choice, PluginAct, SendAct, Set, SlotAct};
 use super::Pane;
 
 /// The three strips.

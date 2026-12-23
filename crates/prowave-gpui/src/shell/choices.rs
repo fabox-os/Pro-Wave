@@ -9,7 +9,8 @@ use prowave_engine::FxKind;
 use prowave_studio::keys;
 use prowave_studio::native_popup::Item;
 use prowave_studio::plugin_picker::{category, CATEGORIES};
-use prowave_studio::send_menu::{send_menu_items, SendAct};
+use prowave_studio::send_menu::send_menu_items;
+pub(super) use prowave_studio::send_menu::SendAct;
 use prowave_studio::tracks_area::{DragMode, Snap, TrackTool};
 use prowave_ui_kit::{Icon, MenuEntry};
 
