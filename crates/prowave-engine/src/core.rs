@@ -35,6 +35,7 @@ const MAX_VOICES: usize = 48;
 const AUTO_BLOCK: u32 = 32;
 
 mod auto_play;
+mod denormals;
 mod drum_pads;
 #[cfg(test)]
 mod drum_pads_tests;
@@ -44,13 +45,17 @@ mod expression_tests;
 mod latency;
 mod preview;
 pub use preview::Preview;
+mod pool;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod scenario_tests;
+mod slot;
+pub use pool::{available_threads, Pool, MAX_THREADS};
 mod segment;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod send_pdc_tests;
+use denormals::flush_denormals;
 use segment::Peaks;
 mod spatial;
 #[cfg(test)]
@@ -358,6 +363,8 @@ impl AudioClip {
 /// UI -> engine messages. Heap payloads are boxed so the queue slot stays small; the old
 /// payload travels back through the garbage queue so it is freed off the audio thread.
 pub enum Command {
+    /// The processing threads that mix from now on.
+    SetPool(Box<Pool>),
     /// Live Loops and the Remix FX.
     Live(prowave_live::Command),
     /// Prelisten a sound (`None` stops it); the one before is sent back to be dropped.
@@ -640,6 +647,7 @@ impl Command {
                 | Self::SetInput(_)
                 | Self::Spatial(_)
                 | Self::Preview(_)
+                | Self::SetPool(_)
         )
     }
 
@@ -666,6 +674,7 @@ pub struct CaptureSink {
 pub enum Garbage {
     /// Nothing to drop: a command that replaced nothing still gives its return slot back.
     Nothing,
+    Pool(Box<Pool>),
     Song(Box<Song>),
     Notes(Vec<NoteEvent>),
     Controls(Vec<ControlEvent>),
@@ -1112,6 +1121,8 @@ pub struct EngineCore {
     test_gain: f32,
     test_phase: f32,
     segment: segment::Segment,
+    /// The helpers that mix strips beside this thread.
+    pool: Option<Box<Pool>>,
 }
 
 /// Keeps an oscillator phase in 0..1. `fract` costs a `floorf` call per sample on baseline
@@ -1277,6 +1288,7 @@ impl EngineCore {
             test_gain: 0.0,
             test_phase: 0.0,
             segment: segment::Segment::new(),
+            pool: None,
         }
     }
 
@@ -1761,6 +1773,7 @@ impl EngineCore {
             owed = retires.then_some(self.trash.pushed);
             match cmd {
                 Command::Live(command) => self.live_command(command),
+                Command::SetPool(pool) => self.set_pool(pool),
                 Command::Preview(new) => {
                     if let Some(old) = std::mem::replace(&mut self.preview, new) {
                         let _ = self.trash.push(Garbage::Preview(old));
@@ -2822,38 +2835,10 @@ impl EngineCore {
     }
 }
 
-/// Treats the smallest floating-point numbers as zero on this thread. A decaying reverb or filter
-/// tail would otherwise reach them, where every operation can take many times as long, and nobody
-/// can hear them. Other processors keep their usual behaviour.
-#[inline]
-fn flush_denormals() {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: only sets the flush-to-zero and denormals-are-zero bits of this thread's control word.
-    #[allow(deprecated)]
-    unsafe {
-        use std::arch::x86_64::{_mm_getcsr, _mm_setcsr};
-        _mm_setcsr(_mm_getcsr() | 0x8040);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::routing::AutoTarget;
-
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn denormals_become_zero_on_the_audio_thread() {
-        use std::hint::black_box;
-        // Its own thread: the setting belongs to the thread and stays on it.
-        let thread = std::thread::spawn(|| {
-            let tiny = black_box(1e-40f32);
-            assert!(tiny * black_box(1.0) != 0.0, "a denormal before");
-            flush_denormals();
-            assert_eq!(tiny * black_box(1.0), 0.0, "zero after");
-        });
-        assert!(thread.join().is_ok());
-    }
 
     fn rig() -> (EngineCore, Producer<Command>, StateReader) {
         let (tx, rx) = rtrb::RingBuffer::new(64);

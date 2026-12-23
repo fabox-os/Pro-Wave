@@ -955,6 +955,7 @@ Create = Sukurti
 Details = Išsamiau
 Output Device = Išvesties įrenginys
 I/O Buffer Size = I/O buferio dydis
+Processing Threads = Apdorojimo gijos
 Default = Numatytasis
 Samples = mėginių
 Resulting Latency = Gautasis vėlinimas

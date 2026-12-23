@@ -15,6 +15,8 @@ const LANES: usize = MAX_SENDS + 1;
 
 /// A strip's signal and settings over one segment. Made off the audio thread.
 pub(super) struct StripJob {
+    /// Its place in the order the strips run.
+    pub index: usize,
     pub track: usize,
     pub frames: usize,
     pub route: Route,
@@ -49,6 +51,7 @@ impl StripJob {
     pub fn new() -> Box<Self> {
         let zeros = || vec![0.0; MAX_SEGMENT].into_boxed_slice();
         Box::new(Self {
+            index: 0,
             track: 0,
             frames: 0,
             route: Route::default(),

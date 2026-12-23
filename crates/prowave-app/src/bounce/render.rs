@@ -53,6 +53,7 @@ impl RenderJob {
     pub(super) fn new(project: Project, rate: u32, total: u64, tail: bool) -> Result<Self, String> {
         let mut engine = Engine::offline(rate).map_err(|e| e.to_string())?;
         engine.keep_overs();
+        engine.set_processing_threads(crate::audio_prefs::threads_in_force());
         let sync = EngineSync::new(engine, &project);
         Ok(Self {
             project,

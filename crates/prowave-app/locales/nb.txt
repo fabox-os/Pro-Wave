@@ -955,6 +955,7 @@ Create = Opprett
 Details = Detaljer
 Output Device = Utgangsenhet
 I/O Buffer Size = I/O-bufferstørrelse
+Processing Threads = Behandlingstråder
 Default = Standard
 Samples = samples
 Resulting Latency = Resulterende latens

@@ -1,8 +1,9 @@
-//! `prowave --mix-bench <folder> <tracks> <seconds> <plain|fx>`: makes a song of audio tracks over
+//! `prowave --mix-bench <folder> <tracks> <seconds> <plain|fx> [threads]`: makes a song of audio tracks over
 //! generated files, saves it once as `<folder>/project.prowave`, renders it offline as a bounce
 //! does into `<folder>/prowave.wav` and prints the time that took. `cargo xtask reaper-bench`
 //! renders the same files in REAPER. With `fx` every track has an EQ, a compressor and a send to
-//! a reverb. Use a new folder for another song: files already there are used again.
+//! a reverb. `threads` is the number of processing threads, Automatic without it. Use a new
+//! folder for another song: files already there are used again.
 use crate::model::{Insert, Project, Region, RegionParams, SendSlot, TrackKind};
 use prowave_engine::{AudioFile, FxKind};
 use std::ffi::OsString;
@@ -18,18 +19,29 @@ const BANDS: [(usize, f32, f32); 3] = [(1, 120.0, 3.0), (3, 1_000.0, -4.0), (6, 
 
 /// Runs the measurement if the command line asks for it; the process's exit code then.
 pub(crate) fn requested(args: &[OsString]) -> Option<i32> {
-    let [_, flag, folder, tracks, seconds, mode] = args else {
+    let [_, flag, folder, tracks, seconds, mode, rest @ ..] = args else {
         return None;
     };
-    if flag != ARG {
+    if flag != ARG || rest.len() > 1 {
         return None;
     }
     let number = |v: &OsString| v.to_str().and_then(|s| s.parse::<u32>().ok());
-    let done = match (number(tracks), number(seconds), mode.to_str()) {
-        (Some(tracks @ 1..=256), Some(seconds @ 1..=3600), Some(mode @ ("plain" | "fx"))) => {
+    // No thread count is Automatic; one that is no number is refused.
+    let threads = match rest.first() {
+        None => Some(None),
+        Some(v) => number(v).filter(|n| *n > 0).map(Some),
+    };
+    let done = match (number(tracks), number(seconds), mode.to_str(), threads) {
+        (
+            Some(tracks @ 1..=256),
+            Some(seconds @ 1..=3600),
+            Some(mode @ ("plain" | "fx")),
+            Some(threads),
+        ) => {
+            crate::audio_prefs::put_threads_in_force(threads);
             run(Path::new(folder), tracks, seconds, mode == "fx")
         }
-        _ => Err("usage: --mix-bench <folder> <tracks> <seconds> <plain|fx>".to_string()),
+        _ => Err("usage: --mix-bench <folder> <tracks> <seconds> <plain|fx> [threads]".to_string()),
     };
     Some(match done {
         Ok(()) => 0,
@@ -146,6 +158,7 @@ fn run(folder: &Path, tracks: u32, seconds: u32, fx: bool) -> Result<(), String>
     println!("frames={}", mix.len() / 2);
     println!("peak={peak:.4}");
     println!("mix_hash={:016x}", hash(&mix));
+    println!("threads={}", crate::audio_prefs::threads_in_force());
     println!("project={}", saved.display());
     Ok(())
 }
@@ -184,6 +197,27 @@ mod tests {
         assert!(loudest > 0.02, "{loudest}");
     }
 
+    /// The whole way of a bounce, with the Processing Threads setting in force. (The engine's
+    /// own scenarios force the number of helpers, whatever the machine.)
+    #[test]
+    fn a_bounce_is_the_same_with_any_processing_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let bits = |threads| {
+            crate::audio_prefs::put_threads_in_force(Some(threads));
+            let p = song(dir.path(), 3, 1, true).unwrap();
+            let done = AtomicU64::new(0);
+            let mix = crate::bounce::offline_mix(p, 0.0, 2.0, RATE, &done, &AtomicBool::new(false))
+                .unwrap()
+                .unwrap();
+            assert!(mix.iter().any(|s| s.abs() > 0.02));
+            hash(&mix)
+        };
+        let alone = bits(1);
+        assert_eq!(bits(2), alone);
+        assert_eq!(bits(4), alone);
+        crate::audio_prefs::put_threads_in_force(None);
+    }
+
     #[test]
     fn only_a_complete_command_line_runs_the_measurement() {
         let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
@@ -192,8 +226,14 @@ mod tests {
             requested(&args(&["prowave", "--open", "a", "b", "c", "d"])),
             None
         );
-        for bad in [["0", "1", "fx"], ["1", "0", "fx"], ["1", "1", "loud"]] {
-            let line = [&["prowave", ARG, "/nowhere"][..], &bad[..]].concat();
+        for bad in [
+            &["0", "1", "fx"][..],
+            &["1", "0", "fx"],
+            &["1", "1", "loud"],
+            &["1", "1", "fx", "0"],
+            &["1", "1", "fx", "all"],
+        ] {
+            let line = [&["prowave", ARG, "/nowhere"][..], bad].concat();
             assert_eq!(requested(&args(&line)), Some(1), "{bad:?}");
         }
     }

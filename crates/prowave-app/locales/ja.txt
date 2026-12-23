@@ -955,6 +955,7 @@ Create = 作成
 Details = 詳細
 Output Device = 出力デバイス
 I/O Buffer Size = I/Oバッファサイズ
+Processing Threads = 処理スレッド
 Default = デフォルト
 Samples = サンプル
 Resulting Latency = 結果のレイテンシ

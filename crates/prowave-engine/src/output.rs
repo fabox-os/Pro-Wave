@@ -1,7 +1,7 @@
 //! cpal output: owns the stream, the command producer and the shared state.
 use crate::core::{
-    dsp_load, AudioClip, ClipEdit, Command, EngineCore, EngineState, Garbage, MidiOutEvent, Shared,
-    StateReader,
+    dsp_load, AudioClip, ClipEdit, Command, EngineCore, EngineState, Garbage, MidiOutEvent, Pool,
+    Shared, StateReader,
 };
 use crate::disk::{AudioError, AudioFile, DiskThread, FileSpan};
 use crate::mtc::MtcMessage;
@@ -806,6 +806,15 @@ impl Engine {
             tracing::error!("engine command or reclamation queue full; command dropped");
         }
         ok
+    }
+
+    /// Mixes with `threads` processing threads from the next block (Logic: Processing
+    /// Threads), 1 being the audio thread alone; the mix is the same with any number. The
+    /// threads start here, not on the audio thread. `false` if the command queue had no room.
+    pub fn set_processing_threads(&mut self, threads: usize) -> bool {
+        let live = self.offline.is_none();
+        let realtime = live.then(|| (self.buffer_frames.unwrap_or(512), self.sample_rate));
+        self.send(Command::SetPool(Pool::new(threads, realtime)))
     }
 
     /// The MIDI the engine sends to external instruments, once: the app plays it out on the

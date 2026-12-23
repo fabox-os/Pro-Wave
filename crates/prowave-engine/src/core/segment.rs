@@ -10,6 +10,9 @@ use super::{finite_or_zero, run_chain, EngineCore, MASTER_TRACK};
 use crate::routing::{MAX_BUSES, MAX_SENDS};
 use std::sync::atomic::Ordering;
 
+/// The shortest segment worth sharing between threads: waking a helper costs more than a few
+/// frames of one strip.
+const SHARED_FRAMES: usize = 16;
 /// Frames times strips the segment's buffers hold: with more than 64 strips the segments get
 /// shorter.
 const ARENA: usize = 64 * MAX_SEGMENT;
@@ -38,7 +41,8 @@ pub(super) struct Segment {
     levels: Box<[[f32; MAX_SENDS]]>,
     /// What each bus carries: `bus * MAX_SEGMENT + frame`.
     bus: Box<[[f64; 2]]>,
-    job: Box<StripJob>,
+    /// The job the audio thread uses when it mixes alone (`None` only while it does).
+    job: Option<Box<StripJob>>,
 }
 
 impl Segment {
@@ -56,7 +60,7 @@ impl Segment {
             gains: vec![[0.0; 4]; ARENA].into_boxed_slice(),
             levels: vec![[0.0; MAX_SENDS]; ARENA].into_boxed_slice(),
             bus: vec![[0.0; 2]; MAX_BUSES * MAX_SEGMENT].into_boxed_slice(),
-            job: StripJob::new(),
+            job: Some(StripJob::new()),
         }
     }
 
@@ -94,11 +98,11 @@ fn carried(
 
 impl EngineCore {
     /// The strips with effects or sends, in the order they run.
-    fn strip_count(&self) -> usize {
+    pub(super) fn strip_count(&self) -> usize {
         self.complex.len() + self.fed.len() + self.aux.len()
     }
 
-    fn strip_at(&self, mut k: usize) -> usize {
+    pub(super) fn strip_at(&self, mut k: usize) -> usize {
         for list in [&self.complex, &self.fed] {
             match list.get(k) {
                 Some(&t) => return usize::from(t),
@@ -231,15 +235,24 @@ impl EngineCore {
     fn run_strips(&mut self) {
         let n = self.segment.len;
         let strips = self.strip_count();
-        for k in 0..strips {
-            let t = self.strip_at(k);
-            self.load_strip(k, t);
-            let super::segment::Segment { job, bus, .. } = &mut self.segment;
-            let last = (&self.key_l[..], &self.key_r[..]);
-            let top = self.bus_top;
-            job.run(|b, i| carried(bus, last, top, b, i.checked_sub(1)));
-            self.add_strip(t);
+        // Taken out while the strips run; moving the boxes allocates nothing.
+        let mut pool = self.pool.take();
+        match pool.as_deref_mut() {
+            Some(pool) if pool.threads() > 1 && strips > 1 && n >= SHARED_FRAMES => {
+                self.share_strips(pool, strips);
+            }
+            _ => {
+                if let Some(mut job) = self.segment.job.take() {
+                    for k in 0..strips {
+                        self.load_strip(&mut job, k);
+                        self.run_strip(&mut job);
+                        self.add_strip(&mut job);
+                    }
+                    self.segment.job = Some(job);
+                }
+            }
         }
+        self.pool = pool;
         if strips > 0 && n > 0 {
             for b in 0..self.bus_top {
                 let x = self.segment.bus[b * MAX_SEGMENT + n - 1];
@@ -252,13 +265,22 @@ impl EngineCore {
         }
     }
 
-    /// Hands strip `t`, `k`th in order, to the job.
-    fn load_strip(&mut self, k: usize, t: usize) {
+    /// Runs a loaded job on this thread, which has the buses the side chains listen to.
+    pub(super) fn run_strip(&self, job: &mut StripJob) {
+        let buses = &self.segment.bus;
+        let last = (&self.key_l[..], &self.key_r[..]);
+        let top = self.bus_top;
+        job.run(|b, i| carried(buses, last, top, b, i.checked_sub(1)));
+    }
+
+    /// Hands the `k`th strip in order to `job`.
+    pub(super) fn load_strip(&mut self, job: &mut StripJob, k: usize) {
+        let t = self.strip_at(k);
         let route = self.routes[t];
         let (gains, levels) = (self.gains_of(t), self.levels_of(t));
-        let segment = &mut self.segment;
+        let segment = &self.segment;
         let n = segment.len;
-        let job = &mut segment.job;
+        job.index = k;
         job.track = t;
         job.frames = n;
         job.route = route;
@@ -292,10 +314,11 @@ impl EngineCore {
         }
     }
 
-    /// Takes strip `t` back from the job and adds what it put out to the buses and the mix.
-    fn add_strip(&mut self, t: usize) {
+    /// Takes its strip back from a job that ran and adds what it put out to the buses and
+    /// the mix.
+    pub(super) fn add_strip(&mut self, job: &mut StripJob) {
         let segment = &mut self.segment;
-        let job = &mut segment.job;
+        let t = job.track;
         let n = job.frames;
         self.chains[t] = job.chain.take();
         self.pdc[t] = job.pdc.take();

@@ -345,11 +345,20 @@ fn bits(x: &[f32]) -> Vec<u32> {
 }
 
 /// What a render of the song puts out and what its tap heard, with segments of at most
-/// `segment` frames and callbacks of the sizes of `chunks`.
-fn play(extras: Extras, segment: usize, chunks: &[usize]) -> (Vec<u32>, Vec<u32>) {
+/// `segment` frames, `threads` processing threads and callbacks of the sizes of `chunks`.
+fn play(extras: Extras, segment: usize, threads: usize, chunks: &[usize]) -> (Vec<u32>, Vec<u32>) {
     let mut rig = Rig::new(20, extras);
     rig.core.segment.limit = segment;
+    rig.push(Command::SetPool(Pool::new(threads, None)));
     let out = rig.render(40_000, chunks);
+    let pool = rig.core.pool.as_ref().unwrap();
+    assert_eq!(pool.threads(), threads);
+    // Guards against a test that never leaves the audio thread. The early side chain makes
+    // every segment one frame long, which is not shared.
+    assert_eq!(
+        pool.sent > 0,
+        threads > 1 && segment > 1 && !extras.side_chain
+    );
     let mut heard = Vec::new();
     while let Some(Ok(frame)) = rig.tapped.as_mut().map(|t| t.pop()) {
         heard.extend(frame);
@@ -358,14 +367,16 @@ fn play(extras: Extras, segment: usize, chunks: &[usize]) -> (Vec<u32>, Vec<u32>
 }
 
 fn assert_segments_change_nothing(extras: Extras) {
-    let (frame_by_frame, heard) = play(extras, 1, &[512]);
+    let (frame_by_frame, heard) = play(extras, 1, 1, &[512]);
     assert!(frame_by_frame.iter().any(|&s| s != 0));
     assert_eq!(extras.tap.is_some(), heard.iter().any(|&s| s != 0));
-    for chunks in [&[512][..], &[480, 7, 1024, 256]] {
-        let (out, tapped) = play(extras, MAX_SEGMENT, chunks);
-        let differs = out.iter().zip(&frame_by_frame).position(|(a, b)| a != b);
-        assert_eq!(differs, None, "chunks {chunks:?}");
-        assert_eq!(tapped, heard, "tap, chunks {chunks:?}");
+    for threads in [1, 2, 4] {
+        for chunks in [&[512][..], &[480, 7, 1024, 256]] {
+            let (out, tapped) = play(extras, MAX_SEGMENT, threads, chunks);
+            let differs = out.iter().zip(&frame_by_frame).position(|(a, b)| a != b);
+            assert_eq!(differs, None, "{threads} threads, chunks {chunks:?}");
+            assert_eq!(tapped, heard, "tap, {threads} threads, chunks {chunks:?}");
+        }
     }
 }
 
@@ -396,4 +407,36 @@ fn side_chains_hear_the_same_frames_in_segments() {
             ..Extras::default()
         });
     }
+}
+
+#[test]
+fn sharing_the_strips_between_threads_does_not_allocate() {
+    let mut rig = Rig::new(
+        20,
+        Extras {
+            automation: true,
+            ..Extras::default()
+        },
+    );
+    rig.push(Command::SetPool(Pool::new(4, None)));
+    rig.push(Command::Play);
+    let mut out = vec![0.0; 1024];
+    for _ in 0..64 {
+        // The helpers check their own threads.
+        assert_no_alloc::assert_no_alloc(|| rig.core.process(&mut out));
+    }
+    assert!(rig.core.pool.as_ref().is_some_and(|p| p.sent > 0));
+}
+
+#[test]
+fn replacing_the_pool_sends_the_old_one_back() {
+    let (mut tx, rx) = rtrb::RingBuffer::new(8);
+    let (gtx, mut garbage) = rtrb::RingBuffer::new(8);
+    let mut core = EngineCore::new(SR, rx, gtx, Arc::new(Shared::new()));
+    for threads in [3, 1] {
+        assert!(tx.push(Command::SetPool(Pool::new(threads, None))).is_ok());
+        core.take_commands();
+    }
+    assert!(matches!(garbage.pop(), Ok(Garbage::Nothing)));
+    assert!(matches!(garbage.pop(), Ok(Garbage::Pool(old)) if old.threads() == 3));
 }

@@ -218,6 +218,14 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             });
             ui.end_row();
 
+            // A browser has no threads to mix with.
+            if cfg!(not(target_arch = "wasm32")) {
+                row_label(ui, tr("Processing Threads"));
+                let cores = prowave_engine::available_threads();
+                threads_popup(ui, &prefs, cores, &mut request);
+                ui.end_row();
+            }
+
             if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
                 row_label(ui, tr("Slipstream"));
                 let mut on = prefs.slipstream;
@@ -300,6 +308,40 @@ fn buffer_popup(
                     .clicked()
                 {
                     *request = Some(prefs.with_buffer(Some(n)));
+                }
+            }
+        })
+        .response
+}
+
+/// Logic's Processing Threads popup: Automatic, or a number up to the machine's `cores`.
+/// Returns the button's response.
+fn threads_popup(
+    ui: &mut egui::Ui,
+    prefs: &AudioPrefs,
+    cores: usize,
+    request: &mut Option<AudioPrefs>,
+) -> egui::Response {
+    // A number saved on a larger machine shows as the threads that run here.
+    let shown = prefs.threads.map_or_else(
+        || tr("Automatic").to_string(),
+        |n| crate::audio_prefs::threads_for(Some(n), cores).to_string(),
+    );
+    egui::ComboBox::from_id_salt("audio_processing_threads")
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(prefs.threads.is_none(), tr("Automatic"))
+                .clicked()
+            {
+                *request = Some(prefs.with_threads(None));
+            }
+            for n in 1..=cores as u32 {
+                if ui
+                    .selectable_label(prefs.threads == Some(n), n.to_string())
+                    .clicked()
+                {
+                    *request = Some(prefs.with_threads(Some(n)));
                 }
             }
         })
@@ -405,6 +447,7 @@ mod tests {
             device: Some("desk".into()),
             buffer: Some(128),
             slipstream: false,
+            threads: None,
         };
         s.audio_devices = vec![
             OutputDevice {
@@ -448,6 +491,33 @@ mod tests {
         // The whole tab draws with the lists and the info given above.
         h.frame(vec![], |ui| audio(ui, &mut s));
         assert!(s.audio_tab_open && s.audio_prefs.buffer == Some(128));
+    }
+
+    #[test]
+    fn choosing_a_thread_count_asks_for_it() {
+        let prefs = AudioPrefs::default().with_threads(Some(2));
+        let mut h = crate::ui_test::Harness::new(900.0, 600.0);
+        let mut request = None;
+        let mut button = egui::Rect::NOTHING;
+        let mut draw = |h: &mut crate::ui_test::Harness, request: &mut Option<AudioPrefs>| {
+            h.frame(vec![], |ui| {
+                button = threads_popup(ui, &prefs, 4, request).rect;
+            });
+            button
+        };
+        draw(&mut h, &mut request);
+        let at = draw(&mut h, &mut request);
+        h.click(at.center(), |ui| {
+            threads_popup(ui, &prefs, 4, &mut request);
+        });
+        draw(&mut h, &mut request);
+        assert!(egui::Popup::is_any_open(&h.ctx));
+        assert!(request.is_none(), "opening the popup changes nothing");
+        // Automatic is the first entry, just under the button.
+        h.click(egui::pos2(at.center().x, at.bottom() + 16.0), |ui| {
+            threads_popup(ui, &prefs, 4, &mut request);
+        });
+        assert_eq!(request, Some(prefs.with_threads(None)));
     }
 
     #[test]

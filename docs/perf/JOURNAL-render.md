@@ -83,3 +83,48 @@ same song gave the same hashes as after it.
   its instruction count were no worse: the noise of this machine on a 0.6 s render.
 
 **Accepted.**
+
+## 3. Parent 2, family: the strips on several threads
+
+A user requirement on top of the campaign: the number of threads follows Logic's "Processing
+Threads" (Settings > Audio: Automatic, then 1 to the number of cores), for live playback and
+bounce; 1 is the single-thread path of entry 2. Strips whose buses are complete run on any
+thread and are added in strip order, so the output does not depend on the count.
+
+Four designs, screened on the full songs with effects (hashes equal to the baseline for all):
+
+- **3a, a queue of two jobs per helper, fed one at a time by the audio thread.** 4 threads:
+  0.70x (slower) on 16x15, 2 threads 1.04x. Rejected.
+- **3b, a wave of strips shared out in advance by what each last took**, over single-producer
+  rings. 4 threads no better than 1 (16x60 4.89 against 4.05 s, 64x30 6.80 against 6.50 s);
+  helpers spinning longer did not settle it, nor did a fixed thread per strip. Timing inside
+  showed about 2 s of 5 spent waiting: a helper the hypervisor has not scheduled holds up the
+  strips dealt to it. Rejected.
+- **3c, longer segments** (up to 512, 1024, 2048 frames with render blocks to match): no
+  consistent gain at any thread count. Rejected.
+- **3d, a wave left in slots that any thread takes from** (`core/pool.rs`, `core/slot.rs`): a
+  late thread holds up only the strip it has. Each thread starts looking at its own place in
+  the wave, so strips tend to stay on a core. **Accepted.**
+
+The `unsafe` of 3d is one `Box` in an `AtomicPtr` (`core/slot.rs`, SAFETY notes, two tests,
+also run under Miri). Portable: without threads (a browser, or the setting at 1) the serial
+path runs and no slot is used.
+
+Best of 5, interleaved with the parent, built without LTO:
+
+| Song with effects | parent | 1 thread | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 16x60 | 3.71 | 3.96 | 3.50 | 3.48 | 3.51 |
+| 64x30 | 5.43 | 5.48 | 4.83 | 4.47 | 4.92 |
+
+Songs without effects have no strip to share: 64x30 plain over 12 pairs, parent best 2.09 s,
+one thread 2.06 s.
+
+The gain is small, at the limit of the noise on 16 tracks. Two reasons, both measured:
+
+- At one thread on 64x30, about half of the 6.3 s cannot be shared as the mixer stands: the
+  sources played frame by frame (about 1.9 s), handing each strip its input and adding its
+  output (0.6 s), and the reverb's Aux, which waits for every track (0.7 s).
+- The four virtual cores are not four cores: four independent renders side by side each take
+  1.25 to 1.4 times as long as one alone, and a small arithmetic loop scaled 1.8 times on four
+  threads.

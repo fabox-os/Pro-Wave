@@ -899,6 +899,7 @@ Create = Crea
 Details = Dettagli
 Output Device = Dispositivo di uscita
 I/O Buffer Size = Dimensione buffer I/O
+Processing Threads = Thread di elaborazione
 Default = Predefinito
 Samples = Campioni
 Resulting Latency = Latenza risultante
