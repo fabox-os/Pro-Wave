@@ -3,47 +3,12 @@
 pub(crate) use prowave_studio::keys::window::*;
 
 use super::command::{commands, find, Command};
-use super::dispatch::key_of;
 use super::keymap::{self, Keymap, DEFAULT_PRESET, NO_SINGLE_KEYS};
 use super::layouts::AZERTY;
-use super::{Key, Modifiers, Shortcut};
 use crate::egui_edge::KeyText;
 use crate::i18n::{tr, trf};
 use crate::UiState;
-use egui::{Context, Event};
-
-/// While a command waits for its key: takes the keys of this frame before anything else sees
-/// them. Called before the panels.
-pub fn capture(ctx: &Context, s: &mut UiState) {
-    let Some((id, add)) = s.key_commands.learning else {
-        return;
-    };
-    if !s.key_commands.open {
-        s.key_commands.learning = None;
-        return;
-    }
-    let pressed = ctx.input_mut(|i| {
-        let held = i.modifiers;
-        let pressed = i
-            .events
-            .iter()
-            .filter_map(|e| key_of(e, held))
-            .find(|(_, _, repeat)| !repeat);
-        i.events.retain(|e| {
-            !matches!(e, Event::Text(_) | Event::Key { .. }) && key_of(e, held).is_none()
-        });
-        pressed
-    });
-    let Some((key, modifiers, _)) = pressed else {
-        return;
-    };
-    s.key_commands.learning = None;
-    let modifiers = keymap::pressed(modifiers);
-    if key == Key::Escape && modifiers == Modifiers::NONE {
-        return;
-    }
-    s.key_commands.learn(id, Shortcut::new(modifiers, key), add);
-}
+use egui::Context;
 
 /// The name a command is listed under, with the submenu a menu entry is in.
 fn name_of(c: &Command) -> String {

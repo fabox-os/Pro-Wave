@@ -43,7 +43,7 @@ pub(crate) fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     if prowave_engine::write_wav(&wav, &stereo, rate as u32).is_err() {
         return;
     }
-    let pr = &mut app.project;
+    let pr = &mut app.session.project;
     pr.position_beats = 0.0;
     if import::import_audio(pr, &wav, &ctx.waker()).is_err() {
         return;
@@ -67,11 +67,11 @@ pub(crate) fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     groove::set_groove_track(pr, Some(t));
     pr.tracks[0].params.follow_groove = true;
     pr.selected_track = t;
-    app.ui.tracks.select_only(t, 0);
+    app.session.ui.tracks.select_only(t, 0);
     match kind {
-        "editor" => smart_tempo::open_editor(&app.project, &mut app.ui, t, 0),
-        "menu" => app.ui.tracks.shot_menu = Some((t, Some(0))),
-        "groove" => app.ui.tracks.shot_menu = Some((0, None)),
+        "editor" => smart_tempo::open_editor(&app.session.project, &mut app.session.ui, t, 0),
+        "menu" => app.session.ui.tracks.shot_menu = Some((t, Some(0))),
+        "groove" => app.session.ui.tracks.shot_menu = Some((0, None)),
         _ => {}
     }
 }
@@ -85,7 +85,7 @@ pub(crate) fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 pub(crate) fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     use model::{AutoMode, AutoTarget, Insert, SendSlot, TrackKind};
     use prowave_engine::FxKind;
-    let p = &mut app.project;
+    let p = &mut app.session.project;
     let aux = |p: &mut model::Project, name: &str, kind: FxKind, mix: usize| {
         let i = p.add_track(TrackKind::Aux);
         p.tracks[i].name = name.into();
@@ -211,11 +211,11 @@ pub(crate) fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     p.selected_track = grand_t;
     p.position_beats = 16.0;
     p.playing = true;
-    app.ui.show_mixer = true;
-    app.ui.bottom = Bottom::Mixer;
+    app.session.ui.show_mixer = true;
+    app.session.ui.bottom = Bottom::Mixer;
     match kind {
         "fx" | "hornet" | "vortex" | "plumbline" => {
-            app.ui.mixer.fx_window = Some((grand_t, 1));
+            app.session.ui.mixer.fx_window = Some((grand_t, 1));
             if kind == "plumbline" {
                 #[allow(deprecated)]
                 let id = egui::Id::new(("plumbline_window", grand_t, 1usize));
@@ -223,22 +223,22 @@ pub(crate) fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             }
         }
         "lantern" => {
-            app.ui.lantern.open = true;
+            app.session.ui.lantern.open = true;
             lantern::demo();
         }
 
-        "tidegauge" => app.ui.tidegauge.open = true,
+        "tidegauge" => app.session.ui.tidegauge.open = true,
         "tidegaugek" => {
-            app.ui.tidegauge.open = true;
-            app.ui.tidegauge.k_scale = Some(14);
+            app.session.ui.tidegauge.open = true;
+            app.session.ui.tidegauge.k_scale = Some(14);
         }
         // The Chartroom with "mix" typed.
         "chartroom" => {
-            chartroom::toggle(&mut app.ui.chartroom);
-            app.ui.chartroom.type_for_picture("mix");
+            chartroom::toggle(&mut app.session.ui.chartroom);
+            app.session.ui.chartroom.type_for_picture("mix");
         }
 
-        "skimmer" => app.ui.skimmer.open = true,
+        "skimmer" => app.session.ui.skimmer.open = true,
 
         "tideswing" | "riptide" | "breakwater" | "whitecap" => {
             let kind = match kind {
@@ -252,47 +252,48 @@ pub(crate) fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
                 insert.params[prowave_engine::riptide::idx::SHIFT] = 140.0;
                 insert.params[prowave_engine::riptide::idx::FEEDBACK] = 35.0;
             }
-            app.project.tracks[grand_t].inserts[1] = insert;
-            app.ui.mixer.fx_window = Some((grand_t, 1));
+            app.session.project.tracks[grand_t].inserts[1] = insert;
+            app.session.ui.mixer.fx_window = Some((grand_t, 1));
         }
-        "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
-        "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
-        "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),
-        "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
+        "eq" => app.session.ui.mixer.fx_window = Some((piano_t, 1)),
+        "multi" => app.session.ui.mixer.fx_window = Some((pad, 1)),
+        "chorus" => app.session.ui.mixer.fx_window = Some((pad, 0)),
+        "limiter" => app.session.ui.mixer.fx_window = Some((vocal, 1)),
         "delay" => {
             let echo = app
+                .session
                 .project
                 .tracks
                 .iter()
                 .position(|t| t.name == "Echo")
                 .unwrap_or(0);
-            app.ui.mixer.fx_window = Some((echo, 0));
+            app.session.ui.mixer.fx_window = Some((echo, 0));
         }
         "master" => {
             // The Mastering Glue preset on the Stereo Out strip.
             let mut glue = Insert::new(FxKind::Reverb);
             glue.params = space_designer_ui::mastering_preset(0);
-            app.project.master_inserts = vec![glue];
-            app.ui.mixer.fx_window = Some((mixer::MASTER_STRIP, 0));
+            app.session.project.master_inserts = vec![glue];
+            app.session.ui.mixer.fx_window = Some((mixer::MASTER_STRIP, 0));
         }
         "space" => {
-            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::Reverb)];
-            app.ui.mixer.fx_window = Some((bass, 0));
+            app.session.project.tracks[bass].inserts = vec![Insert::new(FxKind::Reverb)];
+            app.session.ui.mixer.fx_window = Some((bass, 0));
         }
         // A hosted plug-in's window: the first Audio Unit the system lists (macOS has its
         // own), since no plug-in file is certain to be installed.
         "plugin" => {
             if let Some(info) = prowave_plugin_host::scan_audio_units().first() {
                 let hosted = Insert::new_hosted(hosted_plugins::add(info, None));
-                app.project.tracks[bass].inserts = vec![hosted];
-                app.ui.mixer.fx_window = Some((bass, 0));
+                app.session.project.tracks[bass].inserts = vec![hosted];
+                app.session.ui.mixer.fx_window = Some((bass, 0));
             }
         }
-        "plugins" => app.ui.show_plugin_manager = true,
-        "newtrack" => app.ui.new_track.open(),
+        "plugins" => app.session.ui.show_plugin_manager = true,
+        "newtrack" => app.session.ui.new_track.open(),
         "auto" => {
-            app.ui.mixer.auto_editor.track = Some(piano_t);
-            app.ui.mixer.auto_editor.span = 72.0;
+            app.session.ui.mixer.auto_editor.track = Some(piano_t);
+            app.session.ui.mixer.auto_editor.span = 72.0;
         }
         _ => {}
     }

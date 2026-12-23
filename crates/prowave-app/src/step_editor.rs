@@ -21,7 +21,6 @@ use egui::{
     pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui,
     UiBuilder,
 };
-pub(crate) use live::hear;
 pub(crate) use values::EditMode;
 
 const BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);

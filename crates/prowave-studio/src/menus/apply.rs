@@ -7,7 +7,7 @@ pub(super) fn forget_region_selection(s: &mut crate::ViewState) {
     s.piano.selected.clear();
 }
 
-/// Runs a menu entry (File entries are queued in `ViewState::file_cmd` for `App`).
+/// Runs a menu entry (File entries are queued in `ViewState::file_cmd` for the interface).
 pub fn apply(label: &str, p: &mut Project, s: &mut crate::ViewState) {
     if let Some(f) = menu_features::of(label) {
         (f.apply)(label, p, s);

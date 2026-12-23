@@ -9,10 +9,10 @@ use prowave_document::chords;
 use prowave_document::{
     alternatives, apple_loops, aria_voice, arrangement, arrangement_ripple, audio_takes,
     event_edit, event_ops, fx_banks, groove_quantize, host, hosted_plugins, hydrogen_archive, i18n,
-    import, ir_files, logicx, midi_file, midi_fx, model, note_edit, pattern, piano_ops, plugins,
-    project_assets, project_io, recent_files, region_automation, rgb, sampler_load, scales,
-    score_import, settings_store, synth_use, track_delay, track_icons, transform,
-    transform_presets, trim, undo, waker,
+    import, ir_files, logicx, logicx_import, midi_file, midi_fx, model, note_edit, pattern,
+    piano_ops, plugins, project_assets, project_io, recent_files, region_automation, rex_import,
+    rgb, sampler_load, scales, score_import, settings_store, synth_use, track_delay, track_icons,
+    transform, transform_presets, trim, undo, waker,
 };
 
 pub mod aaf_export;
@@ -143,6 +143,7 @@ pub mod score_engrave;
 pub mod score_pane;
 pub mod semaphore;
 pub mod send_menu;
+pub mod session;
 pub mod session_player;
 pub mod share_song;
 pub mod shelf_kit;
@@ -177,6 +178,7 @@ pub mod take_menu;
 pub mod templates;
 pub mod tempo_list;
 pub mod tidegauge_ui;
+pub mod tidemark;
 pub mod tinge;
 pub mod to_sampler;
 pub mod tooltips;

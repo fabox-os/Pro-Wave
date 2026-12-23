@@ -10,6 +10,7 @@ use crate::waker::Waker;
 use crate::{file_commands, App};
 use eframe::wasm_bindgen::{JsCast, JsValue};
 use prowave_engine::memfs;
+use prowave_studio::session::Levels;
 use prowave_wasm::host;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -132,11 +133,11 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
     for arrived in INBOX.with(|inbox| std::mem::take(&mut *inbox.borrow_mut())) {
         take(app, arrived, ctx);
     }
-    if std::mem::take(&mut app.project.recording) {
-        app.ui.status = Some(tr("Recording is not available in the browser.").into());
+    if std::mem::take(&mut app.session.project.recording) {
+        app.session.ui.status = Some(tr("Recording is not available in the browser.").into());
     }
     if prowave_wasm::take_dialog_asked() {
-        app.ui.status = Some(
+        app.session.ui.status = Some(
             tr("File dialogs are not available in the browser: drag a file onto the window.")
                 .into(),
         );
@@ -151,7 +152,7 @@ pub(crate) fn frame(app: &mut App, ctx: &egui::Context) {
         }
         due
     }) {
-        host::set_unsaved(file_commands::content(&app.project) != app.saved);
+        host::set_unsaved(file_commands::content(&app.session.project) != app.session.saved);
     }
 }
 
@@ -160,10 +161,10 @@ fn sync_audio(app: &mut App, ctx: &egui::Context) {
     let error = host::audio_error();
     with_page(|page| {
         if let Some(values) = host::audio_state() {
-            page.link.incoming(&mut app.project, &values);
+            page.link.incoming(&mut app.session.project, &values);
             page.state = values;
         }
-        for out in page.link.outgoing(&app.project, now, memfs::get) {
+        for out in page.link.outgoing(&app.session.project, now, memfs::get) {
             match out {
                 Out::Media(path, bytes) => {
                     host::audio_send_media(&path.to_string_lossy(), &bytes);
@@ -173,14 +174,14 @@ fn sync_audio(app: &mut App, ctx: &egui::Context) {
         }
         if error != page.audio_error {
             page.audio_error = error.clone();
-            app.ui.status = Some(trf("No sound: {}. Check your audio device.", &[&error]));
+            app.session.ui.status = Some(trf("No sound: {}. Check your audio device.", &[&error]));
         }
     });
     let sounding = with_page(|page| {
         page.state.get(state::MASTER_L).is_some_and(|&v| v > 0.001)
             || page.state.get(state::MASTER_R).is_some_and(|&v| v > 0.001)
     });
-    if app.project.playing || sounding || !host::audio_running() {
+    if app.session.project.playing || sounding || !host::audio_running() {
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
@@ -194,13 +195,14 @@ pub(crate) fn audition(events: &[Audition]) {
     }
 }
 
-/// Puts the worklet's track meters into `meters` and returns the master's.
-pub(crate) fn fill_meters(meters: &mut crate::mixer::Meters, tracks: usize) -> Option<(f32, f32)> {
+/// The session's levels with the worklet's track and master meters in place.
+pub(crate) fn fill_meters(mut levels: Levels, tracks: usize) -> Levels {
     with_page(|page| {
         let (peaks, master) = Link::meters(&page.state, tracks);
-        meters.tracks = peaks;
-        meters.master = master;
-        Some(master)
+        levels.meters.tracks = peaks;
+        levels.meters.master = master;
+        levels.master_peaks = Some(master);
+        levels
     })
 }
 
@@ -224,17 +226,17 @@ fn take(app: &mut App, arrived: Arrived, ctx: &egui::Context) {
         Arrived::Saved(name, content) => {
             let path = Path::new(STORE).join(&name);
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                app.project.name = stem.to_string();
+                app.session.project.name = stem.to_string();
             }
-            app.ui.recent.add(&path);
-            app.path = Some(path);
+            app.session.ui.recent.add(&path);
+            app.session.path = Some(path);
             // What was stored counts as saved; later edits do not.
-            app.saved = *content;
-            app.saved.name = app.project.name.clone();
+            app.session.saved = *content;
+            app.session.saved.name = app.session.project.name.clone();
             // As on the desktop, a plain Save says nothing.
-            app.ui.status = None;
+            app.session.ui.status = None;
         }
-        Arrived::Failed(e) => app.ui.status = Some(e),
+        Arrived::Failed(e) => app.session.ui.status = Some(e),
     }
 }
 
@@ -252,13 +254,13 @@ fn replace_with(
     match storage::unpack(bytes, stem, waker) {
         Ok((p, warnings)) => {
             if let Some(path) = &path {
-                app.ui.recent.add(path);
+                app.session.ui.recent.add(path);
             }
-            app.replace(p, path);
-            app.ui.status =
+            app.session.replace(p, path);
+            app.session.ui.status =
                 (!warnings.is_empty()).then(|| trf("missing media: {}", &[&warnings.join(", ")]));
         }
-        Err(e) => app.ui.status = Some(trf("cannot open {}: {}", &[&file_name, &e])),
+        Err(e) => app.session.ui.status = Some(trf("cannot open {}: {}", &[&file_name, &e])),
     }
 }
 
@@ -271,17 +273,17 @@ fn dropped(app: &mut App, name: &str, bytes: Vec<u8>, ctx: &egui::Context) {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(prowave_project::EXTENSION));
     if bytes.len() > MAX_DROPPED || !(is_project || storage::can_import(&path)) {
-        app.ui.status = Some(tr("The browser version cannot open that file.").into());
+        app.session.ui.status = Some(tr("The browser version cannot open that file.").into());
         return;
     }
     memfs::insert(path.clone(), bytes);
-    app.ui.chooser = None;
+    app.session.ui.chooser = None;
     if is_project {
         // Asks about unsaved changes first, as Open Recent does.
-        app.ui.recent_pick = Some(path);
+        app.session.ui.recent_pick = Some(path);
         app.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
     } else {
-        app.ui.open_paths.push(path);
+        app.session.ui.open_paths.push(path);
     }
 }
 
@@ -321,7 +323,7 @@ pub(crate) fn open(app: &mut App, path: &Path) {
         replace_with(app, &bytes, &name, None, &ctx.waker());
     } else {
         let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-        app.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &missing]));
+        app.session.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &missing]));
     }
 }
 
@@ -359,7 +361,7 @@ pub(crate) fn ask_open() {
 
 /// File > Save As…: asks for the name.
 pub(crate) fn ask_name(app: &App) {
-    let name = app.project.name.clone();
+    let name = app.session.project.name.clone();
     with_page(|page| page.window = Some(Window::SaveAs(name)));
 }
 
@@ -381,14 +383,14 @@ fn file_name(name: &str) -> String {
 }
 
 fn store(app: &mut App, name: String, ctx: &egui::Context) {
-    let bytes = match storage::pack(&app.project) {
+    let bytes = match storage::pack(&app.session.project) {
         Ok(bytes) => bytes,
         Err(e) => {
-            app.ui.status = Some(trf("cannot save {}: {}", &[&name, &e]));
+            app.session.ui.status = Some(trf("cannot save {}: {}", &[&name, &e]));
             return;
         }
     };
-    let content = Box::new(file_commands::content(&app.project));
+    let content = Box::new(file_commands::content(&app.session.project));
     let ctx = ctx.clone();
     spawn_local(async move {
         match host::storage_write(&name, &bytes).await {
@@ -413,15 +415,15 @@ pub(crate) fn save_to(app: &mut App, path: &Path) -> bool {
 
 /// File > Save A Copy As…: hands the project file to the user.
 pub(crate) fn download(app: &mut App) -> bool {
-    let name = file_name(&app.project.name);
-    match storage::pack(&app.project) {
+    let name = file_name(&app.session.project.name);
+    match storage::pack(&app.session.project) {
         Ok(bytes) => {
             host::download_file(&name, &bytes);
-            app.ui.status = Some(trf("saved a copy: {}", &[&name]));
+            app.session.ui.status = Some(trf("saved a copy: {}", &[&name]));
             true
         }
         Err(e) => {
-            app.ui.status = Some(trf("cannot save {}: {}", &[&name, &e]));
+            app.session.ui.status = Some(trf("cannot save {}: {}", &[&name, &e]));
             false
         }
     }

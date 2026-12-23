@@ -1,69 +1,14 @@
-//! The interface of [`prowave_studio::rename_project`].
-pub(crate) use prowave_studio::rename_project::*;
+//! The Rename Project window; see [`prowave_studio::rename_project`].
 
-use crate::file_commands::{content, FileCmd};
-use crate::i18n::{tr, trf};
+#[cfg(test)]
+use crate::file_commands::content;
+use crate::file_commands::FileCmd;
+use crate::i18n::tr;
 use crate::model::Project;
 use crate::prompts::{self, Reply};
-use crate::{App, UiState};
-use std::path::{Path, PathBuf};
-
-/// The path `file` would have under `name`. An error if something else is there already.
-fn renamed_path(file: &Path, name: &str) -> Result<PathBuf, String> {
-    // Not `with_extension`: a name may have a dot in it.
-    let to = file.with_file_name(format!("{name}.{}", prowave_project::EXTENSION));
-    let same_file = || match (std::fs::canonicalize(file), std::fs::canonicalize(&to)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
-    if to != file && to.symlink_metadata().is_ok() && !same_file() {
-        return Err(trf("There is already a file named {}.", &[&name]));
-    }
-    Ok(to)
-}
-
-impl App {
-    /// Gives the project the name asked for.
-    pub(crate) fn rename_project(&mut self) {
-        let Some(name) = self.ui.file_menu.rename.pending.take() else {
-            return;
-        };
-        let was_saved = content(&self.project) == self.saved;
-        if let Some(old) = self.path.clone() {
-            let done = renamed_path(&old, &name).and_then(|new| {
-                std::fs::rename(&old, &new)
-                    .map(|()| new)
-                    .map_err(|e| e.to_string())
-            });
-            match done {
-                Ok(new) => {
-                    self.ui.recent.remove(&old);
-                    self.ui.recent.add(&new);
-                    self.path = Some(new);
-                }
-                Err(e) => {
-                    self.ui.file_menu.rename.window = Some(Naming {
-                        name,
-                        error: Some(e),
-                    });
-                    return;
-                }
-            }
-        }
-        self.project.name.clone_from(&name);
-        // The file's own name is what a project is called when it is opened again, so a saved
-        // project has no new unsaved change.
-        if self.path.is_some() {
-            self.saved.name.clone_from(&name);
-            if was_saved {
-                self.saved = content(&self.project);
-            }
-        }
-        // The autosaved copy names the old file.
-        self.tidemark_drop();
-        self.ui.status = Some(trf("renamed to {}", &[&name]));
-    }
-}
+#[cfg(test)]
+use crate::App;
+use crate::UiState;
 
 fn answer(s: &mut UiState, reply: Reply) {
     let Some(mut w) = s.file_menu.rename.window.take() else {
@@ -108,10 +53,10 @@ mod tests {
     use crate::file_commands::tests::app;
 
     fn rename(a: &mut App, name: &str) {
-        crate::menus::apply("Rename Project…", &mut a.project, &mut a.ui);
-        a.ui.file_menu.rename.window.as_mut().unwrap().name = name.into();
-        answer(&mut a.ui, Reply::Ok);
-        if let Some(cmd) = a.ui.file_cmd.take() {
+        crate::menus::apply("Rename Project…", &mut a.session.project, &mut a.session.ui);
+        a.session.ui.file_menu.rename.window.as_mut().unwrap().name = name.into();
+        answer(&mut a.session.ui, Reply::Ok);
+        if let Some(cmd) = a.session.ui.file_cmd.take() {
             a.run_file_cmd(cmd, &egui::Context::default());
         }
     }
@@ -124,9 +69,13 @@ mod tests {
         rename(&mut a, "New v2.0");
         let new = dir.path().join("New v2.0.prowave");
         assert!(new.is_file() && !dir.path().join("Old.prowave").exists());
-        assert_eq!(a.path.as_deref(), Some(new.as_path()));
-        assert_eq!(a.project.name, "New v2.0");
-        assert_eq!(content(&a.project), a.saved, "nothing left to save");
+        assert_eq!(a.session.path.as_deref(), Some(new.as_path()));
+        assert_eq!(a.session.project.name, "New v2.0");
+        assert_eq!(
+            content(&a.session.project),
+            a.session.saved,
+            "nothing left to save"
+        );
     }
 
     #[test]
@@ -135,25 +84,25 @@ mod tests {
         let mut a = app();
         std::fs::write(dir.path().join("Taken.prowave"), b"other").unwrap();
         assert!(a.save_to(&dir.path().join("Mine")));
-        a.project.tempo += 1.0;
+        a.session.project.tempo += 1.0;
         rename(&mut a, "Taken");
-        assert!(a.ui.file_menu.rename.is_open(), "says why");
-        assert_eq!(a.project.name, "Mine");
+        assert!(a.session.ui.file_menu.rename.is_open(), "says why");
+        assert_eq!(a.session.project.name, "Mine");
         assert_eq!(
             std::fs::read(dir.path().join("Taken.prowave")).unwrap(),
             b"other"
         );
 
         rename(&mut a, "Free");
-        assert_eq!(a.project.name, "Free");
-        assert_ne!(content(&a.project), a.saved);
+        assert_eq!(a.session.project.name, "Free");
+        assert_ne!(content(&a.session.project), a.session.saved);
     }
 
     #[test]
     fn an_unsaved_project_only_takes_the_name() {
         let mut a = app();
         rename(&mut a, "Sketch");
-        assert_eq!(a.project.name, "Sketch");
-        assert_eq!(a.path, None);
+        assert_eq!(a.session.project.name, "Sketch");
+        assert_eq!(a.session.path, None);
     }
 }

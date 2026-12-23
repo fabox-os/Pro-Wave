@@ -18,7 +18,7 @@ impl App {
             crate::web::pick(&midi_file::EXTENSIONS);
             return;
         }
-        let (p, s) = (&mut self.project, &mut self.ui);
+        let (p, s) = (&mut self.session.project, &mut self.session.ui);
         match cmd {
             midi_file::MidiCmd::Import => {
                 let picked = rfd::FileDialog::new()
@@ -93,18 +93,20 @@ impl App {
             return;
         };
         let result = match cmd {
-            ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, &path)
+            ImportCmd::MusicXml => score_import::import_musicxml(&mut self.session.project, &path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::GuitarPro => score_import::import_guitarpro(&mut self.project, &path)
+            ImportCmd::GuitarPro => {
+                score_import::import_guitarpro(&mut self.session.project, &path)
+                    .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()]))
+            }
+            ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.session.project, &path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.project, &path)
-                .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Rex => rex_import::import(&mut self.project, &path, &ctx.waker()),
-            ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
+            ImportCmd::Rex => rex_import::import(&mut self.session.project, &path, &ctx.waker()),
+            ImportCmd::LogicX => logicx_import::preview(&mut self.session.project, &path),
         };
-        self.ui.status = Some(match result {
+        self.session.ui.status = Some(match result {
             Ok(status) => {
-                self.history.record(&self.project);
+                self.session.history.record(&self.session.project);
                 status
             }
             Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
@@ -123,17 +125,18 @@ impl App {
         else {
             return;
         };
-        match import::import_audio(&mut self.project, &path, &ctx.waker()) {
+        match import::import_audio(&mut self.session.project, &path, &ctx.waker()) {
             Ok(()) => {
                 // The whole import is one undo step.
-                self.history.record(&self.project);
-                self.ui.status = Some(i18n::trf(
+                self.session.history.record(&self.session.project);
+                self.session.ui.status = Some(i18n::trf(
                     "imported {} tracks from {}",
                     &[&1, &path.display()],
                 ));
             }
             Err(e) => {
-                self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
+                self.session.ui.status =
+                    Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
             }
         }
     }
@@ -149,30 +152,30 @@ impl App {
             return;
         };
         if logicx::is_bundle(&path) {
-            match logicx::import_into(&mut self.project, &path, &ctx.waker()) {
+            match logicx::import_into(&mut self.session.project, &path, &ctx.waker()) {
                 Ok(report) => {
-                    self.ui.status = Some(i18n::trf(
+                    self.session.ui.status = Some(i18n::trf(
                         "imported {} tracks from {}",
                         &[&report.tracks, &path.display()],
                     ));
                     // The whole import is one undo step.
-                    self.history.record(&self.project);
-                    self.ui.logicx_report = Some(report);
+                    self.session.history.record(&self.session.project);
+                    self.session.ui.logicx_report = Some(report);
                 }
-                Err(e) => self.ui.status = Some(e),
+                Err(e) => self.session.ui.status = Some(e),
             }
             return;
         }
-        match garageband::import(&mut self.project, &path, &ctx.waker()) {
+        match garageband::import(&mut self.session.project, &path, &ctx.waker()) {
             Ok(n) => {
-                self.ui.status = Some(i18n::trf(
+                self.session.ui.status = Some(i18n::trf(
                     "imported {} tracks from {}",
                     &[&n, &path.display()],
                 ));
                 // The whole import is one undo step.
-                self.history.record(&self.project);
+                self.session.history.record(&self.session.project);
             }
-            Err(e) => self.ui.status = Some(e),
+            Err(e) => self.session.ui.status = Some(e),
         }
     }
 }

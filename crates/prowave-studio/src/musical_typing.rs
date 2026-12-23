@@ -63,6 +63,73 @@ pub enum Source {
     Mouse(Action),
 }
 
+/// A note key that went down or came up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEdge {
+    /// The key at that place on the keyboard.
+    pub key: Key,
+    pub pressed: bool,
+    pub repeat: bool,
+    /// Ctrl, Cmd or Alt is held: the press is for a key command.
+    pub modified: bool,
+}
+
+/// What Musical Typing hears of one tick's keyboard.
+#[derive(Clone, Default, Debug)]
+pub struct Typed {
+    /// The keys that went down or came up, in order.
+    pub edges: Vec<KeyEdge>,
+    /// The keys down now.
+    pub held: Vec<Key>,
+    /// A text field has the keyboard.
+    pub in_text: bool,
+}
+
+/// The semitone (from the lowest C) each note key plays.
+pub const NOTE_KEYS: [(Key, u8); 18] = [
+    (Key::A, 0),
+    (Key::W, 1),
+    (Key::S, 2),
+    (Key::E, 3),
+    (Key::D, 4),
+    (Key::F, 5),
+    (Key::T, 6),
+    (Key::G, 7),
+    (Key::Y, 8),
+    (Key::H, 9),
+    (Key::U, 10),
+    (Key::J, 11),
+    (Key::K, 12),
+    (Key::O, 13),
+    (Key::L, 14),
+    (Key::P, 15),
+    (Key::Semicolon, 16),
+    (Key::Quote, 17),
+];
+
+/// What the key `key` does, if anything.
+pub fn action_of(key: Key) -> Option<Action> {
+    if let Some((_, semi)) = NOTE_KEYS.iter().find(|(k, _)| *k == key) {
+        return Some(Action::Note(*semi));
+    }
+    Some(match key {
+        Key::Z => Action::OctaveDown,
+        Key::X => Action::OctaveUp,
+        Key::C => Action::VelocityDown,
+        Key::V => Action::VelocityUp,
+        Key::Num1 => Action::BendDown,
+        Key::Num2 => Action::BendUp,
+        Key::Num3 => Action::Modulation(0),
+        Key::Num4 => Action::Modulation(1),
+        Key::Num5 => Action::Modulation(2),
+        Key::Num6 => Action::Modulation(3),
+        Key::Num7 => Action::Modulation(4),
+        Key::Num8 => Action::Modulation(5),
+        Key::Tab => Action::Sustain,
+        _ => return None,
+    })
+}
+
 /// The state of Musical Typing.
 #[derive(Debug)]
 pub struct MusicalTyping {
@@ -151,6 +218,46 @@ impl MusicalTyping {
     /// Whether the note `semi` above the lowest C is held (for the window to light the key).
     pub fn is_down(&self, action: Action) -> bool {
         self.down.iter().any(|d| d.action == action)
+    }
+
+    /// Plays what the keys did since the last tick; nothing while the window is closed (a key
+    /// that was down then is let go).
+    pub fn read(&mut self, typed: &Typed) {
+        if !self.open {
+            if !self.down.is_empty() || !self.sustained.is_empty() {
+                self.release_all();
+            }
+            return;
+        }
+        // Typing in a text field is typing, not playing.
+        if typed.in_text {
+            self.release_all();
+            return;
+        }
+        for edge in &typed.edges {
+            let Some(action) = action_of(edge.key) else {
+                continue;
+            };
+            if edge.pressed {
+                // Ctrl, Cmd and Alt are for the app's own key commands (Ctrl+Z, Cmd+K…).
+                if edge.repeat || edge.modified {
+                    continue;
+                }
+                self.press(Source::Key(edge.key), action);
+            } else {
+                self.release(Source::Key(edge.key));
+            }
+        }
+        // A key that was let go while the window had no focus never sends its release: the
+        // keys that are no longer down are let go.
+        let held: Vec<Source> = self.down.iter().map(|d| d.source).collect();
+        for s in held {
+            if let Source::Key(k) = s {
+                if !typed.held.contains(&k) {
+                    self.release(s);
+                }
+            }
+        }
     }
 
     /// The live notes made since the last call.
