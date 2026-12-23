@@ -5,7 +5,8 @@ nothing from this port is merged into it.
 
 Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate), N3 (the
 `prowave-studio` crate), G1 (the skeleton: `prowave-ui-kit`, the shell in `prowave-gpui`, headless
-screenshots; see "What G1 built") and G2 (the controls; see "What G2 built").
+screenshots; see "What G1 built"), G2 (the controls; see "What G2 built") and G3 (menus and tooltips; see "What
+G3 built").
 
 ## Scope: desktop only
 
@@ -53,7 +54,7 @@ a native window except in tests.
   Inter has no ♯, ♭ or ♮: a view that needs them must draw them.
 - `crates/prowave-gpui`: the empty main window (`cargo run -p prowave-gpui`, `--editor` for the editor pane).
   Each area is one file under `src/shell/`, ready to move to `prowave-ui`. `layout.rs` says what a window of a
-  given size has room for. The menus and popups in `parts.rs` only draw: lot G3 replaces them.
+  given size has room for.
 - `cargo xtask shots [DIR] [--scene NAME] [--size WxH] [--scale S] [--check]`: the named scenes
   (`src/scenes.rs`) at 1920x1080, 1470x920, 1280x800 and 1024x700, into `target/shots`. It renders on lavapipe
   when Mesa has it, so that a GPU does not change the pictures. CI runs it on Linux with `--check`.
@@ -88,8 +89,7 @@ estimates.
   End and Backspace move a value control, one gesture per key press; Enter and Space work buttons and slots.
   A mouse press never takes the keyboard focus.
 - The shell is interactive on its own demo state (`shell/demo.rs`), which groups a gesture into one undo step
-  and feeds the meters a made-up signal while it plays. Lot S replaces it with the session. Until lot G3 a
-  click on an insert slot steps through a few effect names and a right click empties it.
+  and feeds the meters a made-up signal while it plays. Lot S replaces it with the session.
 - `cargo xtask shots DIR --scene controls` shows every control in every state. Gesture tests run on GPUI's
   test platform (`prowave-ui-kit/tests`, `prowave-gpui/tests/shell.rs`); `tests/states.rs` photographs live
   hover, press and drag on Linux (`Harness::shot_after`).
@@ -98,7 +98,7 @@ Not done, for later lots:
 
 - GPUI 0.3 cannot hide the pointer while a value is dragged, as the egui app and Logic do.
 - The pan knob's stereo width ring and its Balance / Stereo Pan menu, the Atmos panner knob, the gain
-  reduction and EQ thumbnails of a strip, tooltips (G3), a Control-click context menu on anything but a slot.
+  reduction and EQ thumbnails of a strip, a Control-click context menu on anything but a slot.
 - The meter beside a fader has ticks but no figures.
 - The readout texts repeat `prowave-app/src/drag_feedback.rs` (`shell/texts.rs`): move both to
   `prowave-studio` with the area logic (N5).
@@ -108,6 +108,50 @@ New strings for the i18n lot: Mute, Solo, Record Enable, Input Monitoring, Dim, 
 Sends, Audio FX, Input, Output, Peak level, Tempo, Beats per bar, Master volume, Velocity, Vertical Zoom,
 Horizontal Zoom, and the names of the control bar and toolbar buttons (`shell/control_bar.rs`,
 `shell/tracks.rs`, `shell/mixer.rs`).
+
+## What G3 built
+
+- `prowave-ui-kit/src/menu/`: menus as data (`MenuEntry`: item, submenu, separator, label; check mark, key
+  command, greyed). `PopupMenu` draws one: at a point (context menu), under a button (pull-down) or with the
+  chosen entry over the button (pop-up). `MenuHost` shows one at a time and gives the focus back.
+  `MenuButton` is the pop-up and pull-down button, `MenuBar` the bar drawn in the window, `native.rs` the
+  same tree as `gpui::Menu`s for macOS. `tooltip.rs` is the tooltip.
+- Behaviour: arrows, Home, End, Page Up and Down, Enter, Space, Escape (one level), type-ahead; submenus open
+  after 150 ms under the pointer; a press, drag and release picks; in the bar, the menu under the pointer
+  opens and Left and Right go round. A menu flips or slides to stay in the window and scrolls when too tall.
+  A click outside closes it, and so does leaving the window. F10 opens the bar.
+- The shell shows the menu tree of `prowave-studio`'s tables (`shell/menubar.rs`), with their translations,
+  key commands, check marks and greyed entries for a new project. The toolbar pop-ups and pull-down menus
+  and the menus of the Audio FX, send, input and output slots are in `shell/choices.rs`. A slot's menu
+  changes the demo state; a command only shows its name ("Chose: …") in the status line until lot S.
+- On macOS the menus go to the system menu bar (`cx.set_menus`), with About and Quit in the application
+  menu. Only keys held with Command are given to it, through a key context that never matches, so that the
+  menu shows them and runs them without the window binding them. A greyed entry uses an action nothing
+  handles.
+- `cargo xtask shots DIR --scene menus` shows every kind of entry and button; `menu-bar-file`,
+  `menu-bar-view`, `menu-plugins`, `menu-effect-slot`, `menu-send`, `menu-snap` and `tooltip` show the shell
+  with a menu or a tooltip up. Tests: `prowave-ui-kit/tests/menus.rs`, `prowave-gpui/tests/menus.rs`.
+
+**Where the look comes from.** Row height 24, separator 11, corner radius 8, padding 5, text inset 16, check
+column 19 and text size 13 points, and the dark colours of a menu, were read on the pictures
+"menus-groups-visual-treatment" and "menus-toggled-item" of Apple's Human Interface Guidelines
+(developer.apple.com, fetched 2026-12-23, kept out of git). They show a later macOS than the one Logic Pro 11
+was drawn for, which has smaller rows and corners. The menu bar height, the highlight's inset and radius,
+the gap before a key command, the narrowest menu, the tooltip, the status colour and the submenu delay are
+estimates; `theme.rs` and `metrics.rs` mark them.
+
+Not done, for later lots:
+
+- macOS was not run: the system menu bar, its key equivalents and its greyed entries are untested there.
+- The plug-in menu lists the built-in effects only, without the LADSPA and hosted plug-in scan or the recent
+  picks.
+- The light menu look (Option-click on Smart Controls), which that button's tooltip mentions.
+- No "safe triangle" towards an open submenu: crossing other rows for more than 150 ms switches it.
+- The menu bar has no Alt access keys, and the toolbar menus have no check marks that follow real state.
+- Stop and Solo in the control bar have no tooltip, as in the egui app.
+
+New strings for the i18n lot: "Chose: {}" (the status line, gone with lot S). The menu titles and entries
+use the existing translations; the accessibility names of the pop-up buttons are English.
 
 ## What N3 did differently from the plan
 
