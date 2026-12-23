@@ -47,6 +47,7 @@ pub const SCENES: &[Scene] = &[
         cx.new(|cx| Shell::new(session::editor(), cx)).into()
     }),
     scene("shell-tracks", tracks::build),
+    scene("shell-tracks-heavy", tracks::build_heavy),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
     scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
     scene("notes-10k", |_, cx| cx.new(|_| notes::Notes).into()),

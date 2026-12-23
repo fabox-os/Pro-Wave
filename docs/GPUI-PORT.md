@@ -268,16 +268,72 @@ demo data is gone, with its `--tracks` and `--editor` flags: the program takes t
 - Tests: `prowave-gpui/tests/{shell,menus,panes,files,sweep}.rs` run against a real session without an audio
   device. Scenes build fixed projects.
 
-Not drawn or not ported yet: regions and notes (lot V); the volume and pan controls of track headers; the
-Tempo and Signature lists; the Library, browsers, effect and instrument windows, dialogs and Settings; the
-update check. The new-track dialog is a pop-up of the track kinds. Keys pressed in a panel's own window do
-not reach the shell. The character a shifted key makes is known for a US layout only, and the media keys'
-names are not checked on a real keyboard. File dialogs were tried on Linux with a stand-in for `zenity`;
-they are not tried on Windows or macOS.
+Not drawn or not ported yet: the notes of the editors (lot V5); the Tempo and Signature lists; the Library,
+browsers, effect and instrument windows, dialogs and Settings; the update check. The new-track dialog is a
+pop-up of the track kinds. Keys pressed in a panel's own window do not reach the shell. The character a shifted
+key makes is known for a US layout only, and the media keys' names are not checked on a real keyboard. File
+dialogs were tried on Linux with a stand-in for `zenity`; they are not tried on Windows or macOS.
 
 New strings for the i18n lot, shown in English in every language: "{} is not available in this version yet",
-"Regions are not shown in this version yet", "Notes are not shown in this version yet", "This list is not
-shown in this version yet", "In use, not found:".
+"Notes are not shown in this version yet", "This list is not shown in this version yet", "In use, not found:".
+
+## What lots V2a and V2b built (the Tracks area)
+
+`prowave-gpui/src/shell/tracks/`: the menu bar, ruler, headers, lanes and scrollbars, with the tools. The
+editing each gesture does is in `prowave-studio::tracks_area` (and `prowave-document` for the model), which
+both interfaces call: `apply_ctx`, delete, repeat, locators, normalize, the pointer gestures, the tool clicks,
+the right-click menus, the rubber band, resize, copy-drag, moving across tracks, reordering, dropping files and
+the track icons' art. Every gesture is one undo step.
+
+- **Lanes** are one canvas under the scroll position, with only what shows painted: rows, grid, stack bands,
+  regions (notes, waveforms from the file's overview one column a point, fades, gain, loops, mute, names,
+  colours, take folders with their rows, track alternatives), the tools' boxes, the drop outline, the readouts
+  and the playhead.
+- **Frame cost** (`cargo xtask shots`, release build, layout and paint on the processor; this is not the time
+  the graphics card takes): the `shell-tracks` song 2.8 to 3.6 ms; `shell-tracks-heavy` (33 tracks, 385
+  regions, one of them a ten-minute recording) 9.8 ms at 1920x1080, 7.9 at 1470x920, 6.2 at 1280x800 and 5.2 at
+  1024x700. Frame times in a real window were not measured.
+- **Tests:** `tests/tracks.rs` and `tests/tracks_tools.rs` drive the area through GPUI's test context, with the
+  egui tests' names where the behaviour is the same. The egui tests of the area that test the studio's
+  functions stay where they are.
+
+**New in the GPUI interface** (the egui app does not do it): dragging a region's ends to resize it (past the
+last note the right end sets Clip Length and keeps the notes; the left end cuts as Split does); Option-drag to
+copy; moving a region to another track of the same kind; dragging a header to reorder tracks or drop them into
+a stack; the Pointer's rubber band; a file dropped on the lanes lands where it is dropped; the header column can
+be widened (240 points to start: the 172 of the metrics is too narrow for the slider and the knob); the header's
+volume is the track's level and ignores Sends on Faders. A Linux window manager may take Alt-drag for itself.
+
+**Controls of the egui area.**
+
+| egui control | GPUI |
+|---|---|
+| Back, Edit, Functions and View menus | there; Bounce in Place… is greyed (no window yet) |
+| Configure Track Header… | says it is not available yet (dialogs lot); hidden parts are honoured |
+| Live Loops, Tracks, Automation, Flex, Catch buttons | there; Live Loops, Automation and Flex are as in the shell before |
+| Tool and Command-click tool menus, with their icons | there |
+| Snap and Drag menus, Waveform Zoom, Horizontal Auto Zoom, both zoom sliders | there; narrow bars drop them in the egui order |
+| Add Track, Duplicate Track, Global Tracks buttons | there (global tracks themselves are lot V2c) |
+| Ruler: bars, cycle, punch, markers, playhead, red while recording | there |
+| Header: number, icon, name and rename, fold, M S R I, volume with meter, pan, stack marks | there; rows under 46 points drop the buttons, as egui does |
+| Header: click, Shift, Command selection; right-click menu; height by the lower edge, reset by double-click | there |
+| Master Track strip | there |
+| Lanes: click, Shift and Command selection, right-click menus, double-click for a Drummer region or the editor | there |
+| Every tool: Pointer, Pencil, Eraser, Text, Scissors, Glue, Solo, Mute, Zoom, Fade, Marquee, Flex, Gain, Slide, Rotate | there |
+| Automation Select and Automation Curve tools, automation lanes | lot V2c |
+| Take folders: open, swipe comping; track alternatives | there |
+| Show Spectrogram, Smart Tempo Editor… and other entries that open a window | say the window is not available yet |
+| Loops dragged from the Loop Browser | the browser is not ported; files dragged from outside are |
+| Scroll, pinch and wheel zoom, scrollbars, auto-scroll while playing | there |
+
+Left for V2c: the global tracks (tempo, marker, signature, chord, arrangement, movie) and automation.
+
+Seen in the egui app and left as it is: with the Slide or Rotate tool, each region's frame calls
+`tools::content_to`, which takes the drag under way even when it is another region's, as the code did before the
+move. From reading it, a drag then works only on the first region drawn (not reproduced by hand). The GPUI
+interface calls it for the dragged region only.
+
+New strings for the i18n lot: "Track header width".
 
 ## What N3 did differently from the plan
 

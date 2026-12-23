@@ -124,6 +124,13 @@ fn top(look: &Look) -> Div {
         .flex_shrink_0()
         .h(dp(m.ruler_h + m.marker_h))
         .children(look.view().view.track_header.then(|| corner(look)))
+        // As wide as the splitter under it, so that a beat lies under its number.
+        .children(
+            look.view()
+                .view
+                .track_header
+                .then(|| div().flex_shrink_0().w(dp(1.0)).bg(look.theme.header_line)),
+        )
         .child(
             div()
                 .id("ruler")
@@ -206,7 +213,6 @@ fn corner(look: &Look) -> Div {
         .w(dp(header_width(look)))
         .h_full()
         .bg(t.header)
-        .border_r_dp(1.0)
         .border_b_dp(1.0)
         .border_color(t.header_line)
         .child(add)

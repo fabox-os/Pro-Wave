@@ -5,7 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::{AnyView, App, AppContext, Window};
 use prowave_document::model::{
-    AudioRegion, CompSegment, Note, Project, Region, Take, TakeFolder, TrackAlternative, TrackKind,
+    AudioRegion, CompSegment, Note, Place, Project, Region, Take, TakeFolder, TrackAlternative,
+    TrackKind,
 };
 use prowave_engine::AudioFile;
 use prowave_studio::session::Session;
@@ -164,4 +165,43 @@ pub(super) fn session() -> Session {
 
 pub(super) fn build(_: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Shell::new(session(), cx)).into()
+}
+
+/// What the lanes are measured with: 32 tracks of 12 regions each, half of them recordings, and
+/// one recording of ten minutes, zoomed out so that many show at once.
+fn heavy() -> Session {
+    let mut p = Project::empty();
+    p.tracks.clear();
+    for i in 0..32 {
+        let audio_track = i % 2 == 1;
+        let kind = if audio_track {
+            TrackKind::Audio
+        } else {
+            TrackKind::Instrument
+        };
+        let t = p.add_track(kind);
+        for k in 0..12 {
+            let start = 1.0 + 4.0 * k as f32;
+            let made = if audio_track {
+                audio("Take", start, 4.0, (i * 31 + k) as u32)
+            } else {
+                let mut made = region("Phrase", start, 4.0);
+                made.notes = phrase(48 + i as u32 % 24, 5);
+                made
+            };
+            p.tracks[t].regions.push(made);
+        }
+    }
+    let long = p.add_track(TrackKind::Audio);
+    p.tracks[long].regions = vec![audio("Ten minutes", 1.0, 300.0, 7)];
+    p.move_track(long, Place::Before(0));
+    let mut session = super::session::over(p);
+    session.ui.show_mixer = false;
+    session.ui.tracks.row_h = 36.0;
+    session.ui.tracks.bar_w = 28.0;
+    session
+}
+
+pub(super) fn build_heavy(_: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| Shell::new(heavy(), cx)).into()
 }
