@@ -5,6 +5,7 @@
 //! A view keeps one [`Panels`] and draws it after its content, before its menus. A panel is
 //! opened with what builds its view; the view is built in the window it lives in.
 
+mod above;
 mod overlay;
 mod window;
 

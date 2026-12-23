@@ -6,7 +6,7 @@ use gpui::{
     Window, WindowBounds, WindowKind, WindowOptions,
 };
 
-use super::{Build, PanelSpec, Panels, Shown};
+use super::{above, Build, PanelSpec, Panels, Shown};
 use crate::{dp, Metrics, Theme, FONT_FAMILY};
 
 /// Closes a window once nothing is using it: a panel closes itself from its own button.
@@ -75,12 +75,13 @@ pub(super) fn open(
     let point = f32::from(rem) / 16.0;
     let of = |(w, h): (f32, f32)| size(px(w * point), px(h * point));
     let title = spec.title.clone();
+    // Over the middle of the window that opens it, on the same display.
+    let bounds = Bounds::centered_at(owner.bounds().center(), of(spec.size));
+    let display = owner.display(cx).map(|display| display.id());
+    let above = above::owner_of(owner);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            of(spec.size),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: display,
         window_min_size: Some(of(spec.min_size)),
         is_resizable: spec.resizable,
         is_minimizable: false,
@@ -88,7 +89,8 @@ pub(super) fn open(
             title: Some(title),
             ..Default::default()
         }),
-        kind: WindowKind::Normal,
+        // Stays in front of its parent, which GPUI takes to be the focused window.
+        kind: WindowKind::Floating,
         app_id: Some("studio.prowave.Studio".into()),
         ..Default::default()
     };
@@ -112,7 +114,10 @@ pub(super) fn open(
         cx.update(|cx| {
             panels.update(cx, |panels, cx| {
                 match (opened, panels.by_serial(serial)) {
-                    (Ok(handle), Some(panel)) => panel.shown = Shown::Window(Some(handle.into())),
+                    (Ok(handle), Some(panel)) => {
+                        panel.shown = Shown::Window(Some(handle.into()));
+                        above::keep_above(handle.into(), above, cx);
+                    }
                     // Closed while it was opening.
                     (Ok(handle), None) => remove(handle.into(), cx),
                     // The platform refused the window.

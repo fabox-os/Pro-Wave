@@ -6185,6 +6185,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "prowave-ui-kit",
+ "raw-window-handle",
  "unicode-segmentation",
 ]
 

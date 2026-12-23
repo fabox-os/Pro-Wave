@@ -219,6 +219,9 @@ drag-and-drop of selected text; no accessibility role.
 - `panel.rs`, `panel/`: `Panels`, the panel host. `PanelMode::Windows` opens one native window per panel,
   `PanelMode::Overlay` draws them inside the window (tests and screenshots), with a title to drag, a close
   button and a resize grip. `PanelSpec` names, sizes and limits one; `PanelEvent::Closed` reports it.
+  A panel's window stays in front of the window that opened it and opens over its middle (`panel/above.rs`
+  sets the owner on Windows, where GPUI ignores `WindowKind::Floating`). Checked on X11 with Openbox;
+  Wayland, Windows and macOS were not run.
 - `scroll.rs`: `Scrollbar`, `scrollbar` and `scroll_area`. `list.rs`: `virtual_list`, which builds only the
   rows in view. `control/splitter.rs`: `Splitter`, a value control like the others (drag, arrows, double click
   for the default) with `Grow` saying which way makes the pane larger.
