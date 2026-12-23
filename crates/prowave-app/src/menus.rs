@@ -12,6 +12,9 @@ use crate::undo::UndoCmd;
 use crate::Bottom;
 use egui::{pos2, vec2, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Sense, Stroke};
 
+mod language;
+use language::LANGUAGE;
+
 const FILE: &[&str] = &[
     "New…",
     "New from Template…",
@@ -347,28 +350,6 @@ const HELP: &[&str] = &[
     "Check for Updates Automatically",
     "-",
     "About Pro Wave",
-];
-
-/// Help > Language: every language, each named in its own language.
-const LANGUAGE: &[&str] = &[
-    "English (Default)",
-    "简体中文",
-    "日本語",
-    "Français",
-    "Deutsch",
-    "Español",
-    "Italiano",
-    "Português (Portugal)",
-    "Português (Brasil)",
-    "Filipino",
-    "Bahasa Indonesia",
-    "हिन्दी",
-    "Українська",
-    "Norsk",
-    "Svenska",
-    "Suomi",
-    "Polski",
-    "Lietuvių",
 ];
 
 /// The menus in bar order, used by the in-window bar and the macOS menu bar.
