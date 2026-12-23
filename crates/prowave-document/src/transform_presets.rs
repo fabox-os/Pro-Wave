@@ -40,7 +40,8 @@ impl OwnPresets {
     /// Reads the file the first time it is asked for.
     pub fn load(&mut self) {
         // Tests must not see the user's settings.
-        if !std::mem::replace(&mut self.loaded, true) && !cfg!(test) {
+        if !std::mem::replace(&mut self.loaded, true) && !cfg!(any(test, feature = "test-support"))
+        {
             self.list = read().map_or_else(Vec::new, |t| from_text(&t));
         }
     }
@@ -69,7 +70,7 @@ impl OwnPresets {
     }
 
     fn write(&self) {
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             return;
         }
         let Some(f) = file() else { return };

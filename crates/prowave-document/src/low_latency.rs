@@ -53,7 +53,7 @@ impl LowLatency {
 
     /// Best effort, as the audio output choice is saved. Tests write nothing.
     pub fn save(self) {
-        if cfg!(test) {
+        if cfg!(any(test, feature = "test-support")) {
             return;
         }
         let Some(file) = file() else { return };
