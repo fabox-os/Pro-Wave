@@ -87,17 +87,23 @@ impl std::fmt::Debug for Pool {
     }
 }
 
-/// Runs waiting strips until the pool is dropped. Asks the system to schedule this thread as
-/// an audio thread with `(frames, rate)` callbacks; a helper the system refuses runs at normal
-/// priority.
+/// Runs waiting strips until the pool is dropped. A live helper (`realtime` has the callback
+/// size in frames and the sample rate) asks the system to schedule it as an audio thread, and
+/// takes no strip if the system refuses: the audio thread waits for the strips helpers hold,
+/// and must not wait for a thread of normal priority.
 fn run_helper(shared: &Shared, place: (usize, usize), realtime: Option<(u32, u32)>) {
     flush_denormals();
-    #[cfg(target_os = "linux")]
-    let _priority = realtime.and_then(|(frames, rate)| {
-        audio_thread_priority::promote_current_thread_to_real_time(frames, rate).ok()
-    });
-    #[cfg(not(target_os = "linux"))]
-    let _ = realtime;
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    let _priority = match realtime.map(|(frames, rate)| {
+        audio_thread_priority::promote_current_thread_to_real_time(frames, rate)
+    }) {
+        Some(Err(_)) => return,
+        promoted => promoted,
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    if realtime.is_some() {
+        return;
+    }
     let (me, threads) = place;
     let stopped = || shared.stop.load(Ordering::Acquire);
     let spins = if realtime.is_some() {

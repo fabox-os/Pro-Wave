@@ -192,3 +192,17 @@ Processor time of the whole program, one run each: 16x60 4.4 s at 1 thread, 8.0 
 (baseline 9.2); 64x30 8.2, 12.4, 21.9 (baseline 15.4). One of these single runs had 4 threads
 slower than 1 on 64x30 (5.84 against 5.29 s): with a gain this small and a machine this noisy,
 a single run does not show it.
+
+## Review by the coordinator (2026-12-23)
+
+Parent: the final build above. Family: safety of live playback, not speed.
+
+- Helpers asked for real-time priority on Linux only. On macOS and Windows the audio thread, which
+  is real-time, could wait for a strip held by a helper of normal priority. Helpers now ask on the
+  three systems (`audio_thread_priority`, already a dependency on Linux), and a live helper that is
+  refused takes no strip: playback then mixes on the audio thread alone. Bouncing is unchanged.
+  Verdict: accepted as a fix; no measurement of live playback is possible here (no sound card).
+- Independent run of the baseline and this build in turns, best of 5 (best of 15 for 64x30 plain),
+  Automatic (4 threads), files identical to the baseline's: 16x60 plain 1.41 -> 1.24 s,
+  16x60 effects 9.74 -> 4.12 s, 64x30 plain 2.01 -> 1.84 s, 64x30 effects 13.83 -> 4.51 s.
+  A first series of 5 had 64x30 plain at 0.88x; 15 runs gave 1.08x (1.16x on one thread): noise.
