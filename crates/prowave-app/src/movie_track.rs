@@ -1,8 +1,10 @@
 //! The Movie track among the global tracks: pictures of the movie at their places in the song.
 //! A click moves the playhead there; a double-click opens the Video window.
+use crate::egui_edge::ContextWaker;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::movie_decode::{self, Frame, Info, Tools};
+use crate::waker::Waker;
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
 use egui::{pos2, Align2, Color32, ColorImage, FontId, Rect, Sense, Stroke, TextureHandle, Ui};
@@ -47,12 +49,12 @@ impl Drop for Strip {
 }
 
 impl Strip {
-    fn new(ctx: &egui::Context, tools: Tools, path: PathBuf, info: Info) -> Self {
+    fn new(waker: &Waker, tools: Tools, path: PathBuf, info: Info) -> Self {
         let shared: Shared = Arc::default();
-        let (theirs, ctx, movie) = (shared.clone(), ctx.clone(), path.clone());
+        let (theirs, waker, movie) = (shared.clone(), waker.clone(), path.clone());
         let _ = std::thread::Builder::new()
             .name("movie-track".into())
-            .spawn(move || make(&theirs, &tools, &movie, info, &ctx));
+            .spawn(move || make(&theirs, &tools, &movie, info, &waker));
         Self {
             path,
             shared,
@@ -95,7 +97,7 @@ fn make(
     tools: &Tools,
     path: &std::path::Path,
     info: Info,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) {
     let (queue, changed) = shared;
     let size = info.fit(movie_decode::THUMB_BOX);
@@ -119,7 +121,7 @@ fn make(
         q.wanted.retain(|m| *m != ms);
         q.done.push((ms, frame));
         drop(q);
-        ctx.request_repaint();
+        waker.wake();
     }
 }
 
@@ -184,7 +186,7 @@ pub(crate) fn show(
         }
     }
     let ctx = ui.ctx().clone();
-    let Some((info, tools)) = crate::movie_view::ready(&ctx, p, &mut s.movie) else {
+    let Some((info, tools)) = crate::movie_view::ready(&ctx.waker(), p, &mut s.movie) else {
         hint(tr("Reading the movie…"));
         return;
     };
@@ -195,7 +197,7 @@ pub(crate) fn show(
     let strip = s
         .movie
         .strip
-        .get_or_insert_with(|| Strip::new(&ctx, tools, path, info));
+        .get_or_insert_with(|| Strip::new(&ctx.waker(), tools, path, info));
     let tempo = p.tempo_map();
     let movie_time = |x: f32| tempo.seconds_at(beat_of(x)) - movie.start_secs;
     let x_at = |seconds: f64| x_of(tempo.beat_at(movie.start_secs + seconds));

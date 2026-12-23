@@ -12,7 +12,7 @@
 //! and mastering the selected region or the whole project without a file first.
 
 use crate::i18n::{tr, trf};
-use crate::model::Project;
+use crate::{egui_edge::ContextWaker, model::Project};
 use egui::{pos2, vec2, Align2, Color32, RichText, Sense, Stroke};
 use prowave_engine::capstone::{
     self as cap, lufs_reading as lufs, Ceiling, Config, Depth, Finish, Input, MatchError, Matched,
@@ -387,7 +387,7 @@ pub fn frame(c: &mut Capstone, p: &mut Project, ctx: &egui::Context) {
                 c.saving = None;
                 c.note = Some(match result {
                     Err(e) => trf("Cannot write {}: {}", &[&file_name(&path), &e]),
-                    Ok(()) if add => match crate::import::import_audio(p, &path, ctx) {
+                    Ok(()) if add => match crate::import::import_audio(p, &path, &ctx.waker()) {
                         Ok(()) => trf("Added {} as a new track", &[&file_name(&path)]),
                         Err(e) => trf("Cannot read {}: {}", &[&file_name(&path), &e]),
                     },

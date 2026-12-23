@@ -7,6 +7,7 @@ use super::notes::{self, LoopNotes};
 use crate::apple_loops::{self, LoopTags};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -118,7 +119,7 @@ pub fn add(p: &Project, s: &mut UiState, path: &Path, target: Target) {
 fn insert(
     p: &mut Project,
     s: &mut UiState,
-    ctx: &egui::Context,
+    waker: &Waker,
     job: &Job,
     ready: Ready,
 ) -> Result<(), String> {
@@ -132,7 +133,7 @@ fn insert(
     let (track, region) = match ready {
         Ready::Audio { file, link } => {
             let audio = prowave_engine::AudioFile::open(&file).map_err(|e| e.to_string())?;
-            let mut region = crate::import::region_at(p, audio, bar, name.clone(), ctx);
+            let mut region = crate::import::region_at(p, audio, bar, name.clone(), waker);
             // A loop made to fit is exactly its beats long.
             if let Some(beats) = link.as_ref().and_then(|l| l.beats) {
                 let from = f64::from(bar - 1.0);
@@ -190,7 +191,7 @@ fn instrument_track(p: &mut Project, s: &mut UiState, tags: &LoopTags, name: &st
 }
 
 /// Once per frame: adds the loops that are ready. Says whether the song changed.
-pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) -> bool {
+pub fn poll(p: &mut Project, s: &mut UiState, waker: &Waker, pointer_down: bool) -> bool {
     let mut changed = false;
     for job in std::mem::take(&mut s.browser.jobs) {
         let finished = match job.result.try_recv() {
@@ -201,21 +202,20 @@ pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) -> bool {
             Err(TryRecvError::Disconnected) => Err("the loop could not be read".to_string()),
             Ok(result) => result,
         };
-        match finished.and_then(|ready| insert(p, s, ctx, &job, ready)) {
+        match finished.and_then(|ready| insert(p, s, waker, &job, ready)) {
             Ok(()) => changed = true,
             Err(e) => s.status = Some(trf("cannot import {}: {}", &[&job.source.display(), &e])),
         }
     }
     if !s.browser.jobs.is_empty() {
         s.status = Some(tr("Matching the loop to the project…").to_string());
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        waker.wake_after(std::time::Duration::from_millis(50));
     } else if changed && s.status.as_deref() == Some(tr("Matching the loop to the project…")) {
         s.status = None;
     }
     // Loops already in the song keep following it. Nothing new is made while the pointer is
     // held, so that dragging a tempo does not make a copy of every value on the way.
-    let hold = ctx.input(|i| i.pointer.any_down());
-    super::follow::poll(p, s, ctx, hold);
+    super::follow::poll(p, s, waker, pointer_down);
     changed
 }
 
@@ -225,10 +225,10 @@ mod tests {
     use super::*;
 
     fn wait(p: &mut Project, s: &mut UiState) {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !s.browser.jobs.is_empty() && std::time::Instant::now() < deadline {
-            poll(p, s, &ctx);
+            poll(p, s, &waker, false);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(s.browser.jobs.is_empty(), "the loop was not ready in time");

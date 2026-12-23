@@ -8,9 +8,9 @@ use crate::audio_editor::file_ops::{
 };
 use crate::flex_edit::audio_of;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Audio Editor";
 const PLAIN: Modifiers = Modifiers::NONE;

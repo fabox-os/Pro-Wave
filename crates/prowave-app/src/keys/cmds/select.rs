@@ -2,9 +2,9 @@
 use super::common::{every_region, locator_bars, select, selection, span, EPS};
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Project, Region, TrackKind};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Selection";
 const SHIFT: Modifiers = Modifiers::SHIFT;

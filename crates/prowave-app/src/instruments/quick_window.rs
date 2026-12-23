@@ -2,6 +2,7 @@
 //! trimmed on its waveform and played Classic, One Shot or cut into Slices. The window of a Drum
 //! Machine pad (`pad_quick.rs`) is the same one on the pad's Quick Sampler.
 
+use crate::egui_edge::ContextWaker;
 use std::path::Path;
 
 use egui::{Color32, Ui};
@@ -177,7 +178,7 @@ pub(super) fn body(
         );
         return;
     }
-    let wave = match s.instruments.waves.get(ui.ctx(), &q.path) {
+    let wave = match s.instruments.waves.get(&ui.ctx().waker(), &q.path) {
         None => {
             ui.add_sized(WAVE_SIZE, egui::Spinner::new());
             return;

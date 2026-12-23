@@ -79,6 +79,7 @@ mod drummers;
 mod ebbtide;
 mod eddy;
 mod editor_pane;
+mod egui_edge;
 pub use editor_pane::Bottom;
 mod engine_sync;
 mod event_edit;
@@ -220,6 +221,7 @@ mod region_midi;
 mod rename_project;
 mod render_queue;
 mod rex_import;
+mod rgb;
 mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
@@ -310,12 +312,10 @@ mod updater;
 mod vamp;
 mod view_options;
 mod vortex_ui;
+mod waker;
 mod waterline;
-
-mod whirlpool;
-
 mod waymarks;
-
+mod whirlpool;
 mod widgets;
 mod window_chrome;
 // The browser build; its browserless parts are also tested on the desktop.
@@ -327,6 +327,7 @@ mod web_app;
 mod web_remote;
 mod window_commands;
 
+use egui_edge::ContextWaker;
 use model::Project;
 
 pub struct UiState {
@@ -778,7 +779,7 @@ impl App {
             self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
             return;
         }
-        if file_browser::open_other(&mut self.project, &mut self.ui, path, ctx) {
+        if file_browser::open_other(&mut self.project, &mut self.ui, path, &ctx.waker()) {
             self.history.record(&self.project);
             return;
         }
@@ -800,13 +801,15 @@ impl App {
             return;
         }
         if rex_import::is_supported_path(path) {
-            self.ui.status = Some(match rex_import::import(&mut self.project, path, ctx) {
-                Ok(status) => {
-                    self.history.record(&self.project);
-                    status
-                }
-                Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-            });
+            self.ui.status = Some(
+                match rex_import::import(&mut self.project, path, &ctx.waker()) {
+                    Ok(status) => {
+                        self.history.record(&self.project);
+                        status
+                    }
+                    Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
+                },
+            );
             return;
         }
         if score_import::is_supported_path(path) {
@@ -835,7 +838,7 @@ impl App {
             self.ui.status = Some(i18n::trf("not an audio file: {}", &[&path.display()]));
             return;
         }
-        if let Err(e) = import::import_audio(&mut self.project, path, ctx) {
+        if let Err(e) = import::import_audio(&mut self.project, path, &ctx.waker()) {
             self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]));
         }
     }
@@ -890,44 +893,6 @@ impl App {
             if let Some(sync) = self.sync.as_mut() {
                 sync.sync(&mut self.project);
             }
-        }
-    }
-
-    /// File > Import > Other Projects…: a Logic Pro `.logicx` project adds its tracks, with their
-    /// plug-ins and regions (see `logicx`); otherwise the audio files of a GarageBand bundle
-    /// become tracks (see `garageband`; the arrangement inside the project is not read yet).
-    fn import_band(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(i18n::tr("Other Projects…"))
-            .pick_folder()
-        else {
-            return;
-        };
-        if logicx::is_bundle(&path) {
-            match logicx::import_into(&mut self.project, &path, ctx) {
-                Ok(report) => {
-                    self.ui.status = Some(i18n::trf(
-                        "imported {} tracks from {}",
-                        &[&report.tracks, &path.display()],
-                    ));
-                    // The whole import is one undo step.
-                    self.history.record(&self.project);
-                    self.ui.logicx_report = Some(report);
-                }
-                Err(e) => self.ui.status = Some(e),
-            }
-            return;
-        }
-        match garageband::import(&mut self.project, &path, ctx) {
-            Ok(n) => {
-                self.ui.status = Some(i18n::trf(
-                    "imported {} tracks from {}",
-                    &[&n, &path.display()],
-                ));
-                // The whole import is one undo step.
-                self.history.record(&self.project);
-            }
-            Err(e) => self.ui.status = Some(e),
         }
     }
 
@@ -1157,10 +1122,12 @@ impl App {
             .map_or(48_000, |s| s.engine.sample_rate());
         let latency_us = self.ui.recording_delay.compensation_us(latency_us, rate);
         let s = &mut self.ui;
-        match s
-            .audio_rec
-            .update(&mut s.mixer.inputs, &mut self.project, latency_us, ctx)
-        {
+        match s.audio_rec.update(
+            &mut s.mixer.inputs,
+            &mut self.project,
+            latency_us,
+            &ctx.waker(),
+        ) {
             audio_rec::Outcome::Finished(kept, warning) => {
                 if kept.is_some() {
                     s.tracks.set_primary(kept);
@@ -1232,11 +1199,13 @@ impl eframe::App for App {
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
-        tracks_area::poll_normalize(&ctx, &mut self.project, &mut self.ui);
-        smart_tempo::poll(&ctx, &mut self.project, &mut self.ui);
-        flex_edit::poll(&ctx, &mut self.project, &mut self.ui);
-        aria_track::poll(&ctx, &mut self.project, &mut self.ui);
-        groove::poll(&ctx, &mut self.project, &mut self.ui);
+        let waker = ctx.waker();
+        let pointer_down = ctx.input(|i| i.pointer.any_down());
+        tracks_area::poll_normalize(&waker, &mut self.project, &mut self.ui);
+        smart_tempo::poll(&waker, &mut self.project, &mut self.ui);
+        flex_edit::poll(&waker, pointer_down, &mut self.project, &mut self.ui);
+        aria_track::poll(&waker, &mut self.project, &mut self.ui);
+        groove::poll(&waker, &mut self.project, &mut self.ui);
         groove_follow::poll(&mut self.project, &mut self.ui);
         if let Some(probe) = self.bench.as_mut() {
             if probe.frame(&ctx) {
@@ -1344,8 +1313,8 @@ impl eframe::App for App {
         let master_peaks = web::fill_meters(&mut meters, self.project.tracks.len());
         let p = &mut self.project;
         let s = &mut self.ui;
-        self.semaphore.tick(&ctx, p, s, &meters);
-        web_remote::tick(&ctx, p, &mut s.remote, &meters);
+        self.semaphore.tick(&waker, p, s, &meters);
+        web_remote::tick(&waker, ctx.input(|i| i.time), p, &mut s.remote, &meters);
 
         top_bar(ui, p, s);
         egui::Panel::top("control")
@@ -1455,10 +1424,11 @@ impl eframe::App for App {
             &mut self.ui,
             self.sync.as_mut().map(|s| &mut s.engine),
         );
-        let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &ctx);
+        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, &waker, escape);
         let engine = self.sync.as_mut().map(|s| &mut s.engine);
         loops::preview::drive(&self.project, &mut self.ui, engine);
-        if loops::poll(&mut self.project, &mut self.ui, &ctx) || movie_added {
+        if loops::poll(&mut self.project, &mut self.ui, &waker, pointer_down) || movie_added {
             self.history.record(&self.project);
         }
         self.watch_audio(&ctx);
@@ -1808,7 +1778,7 @@ fn main() -> eframe::Result {
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             // The plug-ins of the last run are listed at once, and the scan for new, changed and
             // removed ones runs in the background, as Logic does at every start.
-            hosted_plugins::set_repaint(&cc.egui_ctx);
+            hosted_plugins::set_waker(cc.egui_ctx.waker());
             hosted_plugins::scan(false);
             // Every start begins clean; the picture runs need something to show.
             let project = if shots_dir.is_some() || shot_out.is_some() {
@@ -1870,7 +1840,7 @@ fn main() -> eframe::Result {
                 frames_since_record: 0,
                 midi: (!measuring).then(midi_in::MidiIn::new),
                 midi_out,
-                mtc_in: (!measuring).then(|| mtc_in::MtcIn::new(cc.egui_ctx.clone())),
+                mtc_in: (!measuring).then(|| mtc_in::MtcIn::new(cc.egui_ctx.waker())),
                 clock_in: clock_in::ClockIn::default(),
                 clock_follow: clock_follow::ClockFollower::default(),
                 chase: mtc_in::Chase::default(),

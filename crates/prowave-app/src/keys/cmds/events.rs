@@ -3,9 +3,9 @@ use super::Reg;
 use crate::event_edit::{self, At, Column, Filter, Source};
 use crate::event_menus::Command as Edit;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Event List";
 const SHIFT: Modifiers = Modifiers::SHIFT;

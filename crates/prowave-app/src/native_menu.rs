@@ -7,7 +7,7 @@
 // Off macOS only the tests use the entry mapping.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 use crate::file_commands::FileCmd;
-use egui::Key;
+use crate::keys::Key;
 
 #[cfg(any(target_os = "macos", test))]
 mod report;
@@ -63,7 +63,7 @@ fn accel(label: &str) -> Option<Accel> {
         .and_then(|_| crate::menus::shortcut_of(label))
         .filter(|s| s.modifiers.command && !s.modifiers.alt && !s.modifiers.ctrl)
         .map(|s| Accel {
-            key: s.logical_key,
+            key: s.key,
             shift: s.modifiers.shift,
         })
 }
@@ -141,8 +141,8 @@ mod mac {
         }
     }
 
-    fn code(key: egui::Key) -> Option<Code> {
-        use egui::Key as K;
+    fn code(key: crate::keys::Key) -> Option<Code> {
+        use crate::keys::Key as K;
         const KEYS: [(K, Code); 36] = [
             (K::A, Code::KeyA),
             (K::B, Code::KeyB),

@@ -4,6 +4,7 @@ use crate::i18n::tr;
 use crate::menu_features::Feature;
 use crate::mixer::Meters;
 use crate::model::Project;
+use crate::waker::Waker;
 
 const LABELS: &[&str] = &["Web Remote…"];
 
@@ -18,5 +19,4 @@ pub(crate) const FEATURE: Feature = Feature {
 #[derive(Default)]
 pub struct Remote;
 
-pub(crate) fn tick(_ctx: &egui::Context, _p: &mut Project, _remote: &mut Remote, _meters: &Meters) {
-}
+pub(crate) fn tick(_: &Waker, _: f64, _: &mut Project, _: &mut Remote, _: &Meters) {}

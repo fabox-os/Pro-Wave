@@ -47,6 +47,7 @@ impl Delay {
 mod tests {
     use super::*;
     use crate::model::{Note, Region, TrackKind};
+    use crate::waker::Waker;
 
     fn project(delay_ms: i16) -> Project {
         let mut p = Project::empty();
@@ -95,7 +96,7 @@ mod tests {
     fn the_project_file_keeps_the_delay_in_range() {
         let read = |doc: &prowave_project::ProjectDoc| {
             let here = std::path::Path::new(".");
-            let (q, _) = crate::project_io::from_doc(doc, here, &egui::Context::default());
+            let (q, _) = crate::project_io::from_doc(doc, here, &Waker::default());
             q.tracks[0].params.delay_ms
         };
         let (mut doc, _) = crate::project_io::to_doc(&project(-20));

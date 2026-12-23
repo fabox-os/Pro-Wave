@@ -2,6 +2,7 @@
 //! through the app's rack and engine. Skipped where there is no C compiler.
 use crate::hosted_plugins::{self as plugins, Format, PluginInfo};
 use crate::model::{AutoMode, AutoTarget, Note, Project, Track, TrackKind};
+use crate::waker::Waker;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::OnceLock;
@@ -197,8 +198,7 @@ fn a_project_keeps_its_plug_in_instrument() {
         (saved.format.as_str(), saved.name.as_str()),
         ("CLAP", "Test Synth")
     );
-    let (read, _) =
-        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    let (read, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
     let again = read.tracks[0].hosted_instrument;
     assert_ne!(again, 0);
     assert!(plugins::info(again).is_some_and(|i| i.instrument && i.id == info.id));
@@ -257,8 +257,7 @@ fn a_move_of_an_instruments_parameter_is_written_and_kept() {
     assert_eq!(written, [(1.0, 0.5), (2.0, 0.5)]);
 
     let (doc, _) = crate::project_io::to_doc(&p);
-    let (read, _) =
-        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    let (read, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
     assert_eq!(read.tracks[0].auto.lane(lane), p.tracks[0].auto.lane(lane));
 
     // Another instrument in the slot: the parameters are not its, and their lanes go.
@@ -295,8 +294,7 @@ fn a_bus_feeds_a_plug_ins_side_chain_and_is_kept_with_the_song() {
     assert!(peak(&heard[4_800..23_000]) > 0.1, "{}", peak(&heard));
 
     let (doc, _) = crate::project_io::to_doc(&p);
-    let (read, _) =
-        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    let (read, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
     assert_eq!(read.tracks[1].inserts[0].side, 2);
 
     p.tracks[1].inserts[0].side = 0;
@@ -423,7 +421,6 @@ fn a_further_output_is_heard_on_its_aux_strip_and_kept_with_the_song() {
     assert!((331..=335).contains(&changes), "A 440: {changes}");
 
     let (doc, _) = crate::project_io::to_doc(&p);
-    let (read, _) =
-        crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+    let (read, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
     assert_eq!(read.tracks[0].hosted_outputs, [3]);
 }

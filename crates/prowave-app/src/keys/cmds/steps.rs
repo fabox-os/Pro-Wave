@@ -2,10 +2,10 @@
 use super::memory::StepCursor;
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Generator, Project};
 use crate::pattern::{Direction, PatternParams, PatternRow, MAX_ROWS, MAX_STEPS};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Step Sequencer";
 const ALT: Modifiers = Modifiers::ALT;

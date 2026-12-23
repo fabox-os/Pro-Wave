@@ -150,8 +150,8 @@ fn a_changed_key_runs_the_command_and_the_menus_print_it() {
     frame(&ctx, vec![press(Key::B, Modifiers::ALT)], &mut p, &mut s);
     assert_eq!(p.position_beats, 0.0);
     assert_eq!(
-        crate::menus::shortcut_of("Go to Beginning").map(|k| k.logical_key),
-        Some(Key::B)
+        crate::menus::shortcut_of("Go to Beginning").map(|k| k.key),
+        Some(super::Key::B)
     );
     keymap::set_current(Keymap::default());
 }
@@ -180,11 +180,11 @@ fn learning_a_key_in_the_window_saves_it() {
 fn the_default_keys_are_the_ones_the_menus_print() {
     assert_eq!(
         crate::menus::shortcut_of("Split at Playhead"),
-        Some(egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::T))
+        Some(Shortcut::new(super::Modifiers::COMMAND, super::Key::T))
     );
     assert_eq!(
         crate::menus::shortcut_of("Undo"),
-        Some(egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Z))
+        Some(Shortcut::new(super::Modifiers::COMMAND, super::Key::Z))
     );
     assert!(crate::menus::shortcut_of("Bounce and Join").is_none());
 }
@@ -194,7 +194,7 @@ fn the_default_keys_are_the_ones_the_menus_print() {
 #[test]
 fn no_two_commands_start_with_the_same_key_on_either_system() {
     for mac in [true, false] {
-        let mut used: Vec<(&super::command::Command, egui::KeyboardShortcut)> = Vec::new();
+        let mut used: Vec<(&super::command::Command, Shortcut)> = Vec::new();
         let mut clashes = Vec::new();
         for c in commands() {
             for key in super::defaults::keys_on(c, mac) {

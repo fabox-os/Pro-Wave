@@ -1,13 +1,13 @@
 //! Step Sequencer commands for the edit mode and the values of the steps.
 use super::steps::edit;
 use super::Reg;
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::pattern::MAX_STEPS;
 use crate::step_editor::grid::selected;
 use crate::step_editor::values::{faster, rotate_values as rotate_row_values, RATES};
 use crate::step_editor::EditMode;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const CMD: Modifiers = Modifiers::COMMAND;
 const ALT_SHIFT: Modifiers = Modifiers {

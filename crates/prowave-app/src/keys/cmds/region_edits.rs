@@ -132,7 +132,7 @@ fn toggle_flex(p: &mut Project, _: &mut UiState) {
         if !on {
             crate::flex_edit::set_mode(p, t, r, FlexMode::Monophonic);
         } else if flexed {
-            crate::flex_edit::remove(p, t, r, &egui::Context::default());
+            crate::flex_edit::remove(p, t, r, &crate::waker::Waker::default());
         }
     }
 }
@@ -157,7 +157,7 @@ fn new_files(p: &mut Project, s: &mut UiState) {
         let Some(file) = write_part(path, &dir, &name, start, start + len) else {
             continue;
         };
-        let fresh = crate::import::audio_region(file, &egui::Context::default());
+        let fresh = crate::import::audio_region(file, &crate::waker::Waker::default());
         if let Some(a) = p.tracks[t].regions[r].audio.as_mut() {
             (a.file, a.peaks) = (fresh.file, fresh.peaks);
             (a.start_frame, a.len_frames, a.follow) = (0, None, None);
@@ -260,6 +260,7 @@ fn with_audio_file(p: &mut Project, s: &mut UiState, request: Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     #[test]
     fn silence_is_found_between_the_sounds() {
@@ -280,7 +281,7 @@ mod tests {
         prowave_engine::write_wav(&path, &pcm, 8_000).unwrap();
         let mut p = Project::empty();
         let mut s = UiState::new();
-        crate::import::import_audio(&mut p, &path, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &path, &Waker::default()).unwrap();
         let t = p.tracks.len() - 1;
         s.tracks.select_only(t, 0);
         remove_silence(&mut p, &mut s);

@@ -1,6 +1,8 @@
 //! The instrument windows together: playing a loaded Sampler from MIDI notes after saving it
 //! as a patch, the windows drawing without changing anything, and dropped files.
 
+use crate::egui_edge::ContextWaker;
+use crate::waker::Waker;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -67,7 +69,7 @@ fn a_loaded_instrument_plays_from_midi_and_comes_back_from_its_patch() {
     assert!((pitch(&loaded, 57) - 220.0).abs() <= 4.0);
     // And the project keeps it.
     let (doc, _) = crate::project_io::to_doc(&p);
-    let (q, _) = crate::project_io::from_doc(&doc, Path::new("."), &egui::Context::default());
+    let (q, _) = crate::project_io::from_doc(&doc, Path::new("."), &Waker::default());
     assert_eq!(q.tracks[0].sampler, p.tracks[0].sampler);
     std::fs::remove_dir_all(dir).ok();
 }
@@ -124,7 +126,7 @@ fn a_midi_region_plays_the_loaded_sampler_through_the_engine() {
 /// Frames until the waveform of `path` is read.
 fn wait_for_wave(s: &mut UiState, h: &mut crate::ui_test::Harness, path: &Path) {
     for _ in 0..500 {
-        if s.instruments.waves.get(&h.ctx, path).is_some() {
+        if s.instruments.waves.get(&h.ctx.waker(), path).is_some() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

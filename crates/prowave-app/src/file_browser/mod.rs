@@ -10,6 +10,7 @@ mod row;
 mod scan;
 
 use crate::loops::preview::PreviewState;
+use crate::waker::Waker;
 use std::path::Path;
 
 /// Width of the pane.
@@ -77,11 +78,11 @@ pub fn open_other(
     p: &mut crate::model::Project,
     s: &mut crate::UiState,
     path: &Path,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> bool {
     match other_kind(path) {
         Some(Other::Movie) => s.status = Some(crate::movie::open(p, path)),
-        Some(Other::Patch) => crate::library::load_patch_file(p, s, path, ctx),
+        Some(Other::Patch) => crate::library::load_patch_file(p, s, path, waker),
         Some(Other::Project) => {
             s.recent_pick = Some(path.to_path_buf());
             s.file_cmd = Some(crate::file_commands::FileCmd::OpenRecent);

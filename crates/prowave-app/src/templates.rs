@@ -155,6 +155,7 @@ pub(crate) const FEATURE: Feature = Feature {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     #[test]
     fn a_template_is_saved_listed_and_opens_with_the_same_tracks() {
@@ -170,8 +171,8 @@ mod tests {
 
         let found = list_in(dir.path());
         assert_eq!(found, [dir.path().join("Band v1.2.prowave")]);
-        let ctx = egui::Context::default();
-        let (opened, warnings) = crate::project_io::open_project(&found[0], &ctx).unwrap();
+        let waker = Waker::default();
+        let (opened, warnings) = crate::project_io::open_project(&found[0], &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(opened.tracks.len(), p.tracks.len());
         assert_eq!(opened.tempo, 97.0);
@@ -188,9 +189,9 @@ mod tests {
         open(&mut p, &mut s);
         s.file_menu.template.window.as_mut().unwrap().name = "Mine".into();
         answer(&p, &mut s, Reply::Ok);
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let tempo = || {
-            crate::project_io::open_project(&dir.path().join("Mine.prowave"), &ctx)
+            crate::project_io::open_project(&dir.path().join("Mine.prowave"), &waker)
                 .unwrap()
                 .0
                 .tempo

@@ -1,13 +1,15 @@
 //! Running the key commands of one frame.
 use super::command::{self, commands, Action, Command, Scope};
-use super::{focus, keymap};
+use super::{focus, keymap, Key, Modifiers, Shortcut};
+use crate::egui_edge::{own_key, own_modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
+use egui::{Context, Event};
 
 /// The key a press event carries. Command-C, X and V arrive as clipboard events, which carry
 /// no modifiers: `held` are those down now.
-pub(super) fn key_of(e: &Event, held: Modifiers) -> Option<(Key, Modifiers, bool)> {
+pub(super) fn key_of(e: &Event, held: egui::Modifiers) -> Option<(Key, Modifiers, bool)> {
+    let held = own_modifiers(held);
     match e {
         Event::Key {
             key,
@@ -15,7 +17,7 @@ pub(super) fn key_of(e: &Event, held: Modifiers) -> Option<(Key, Modifiers, bool
             repeat,
             modifiers,
             ..
-        } => Some((*key, *modifiers, *repeat)),
+        } => Some((own_key(*key)?, own_modifiers(*modifiers), *repeat)),
         Event::Copy => Some((Key::C, with_command(held), false)),
         Event::Cut => Some((Key::X, with_command(held), false)),
         Event::Paste(_) => Some((Key::V, with_command(held), false)),
@@ -60,7 +62,7 @@ fn command_for(
     (key, modifiers, repeat): (Key, Modifiers, bool),
 ) -> Option<&'static Command> {
     let focus = focus::scope(p, s);
-    let allowed = |c: &Command, k: &KeyboardShortcut| {
+    let allowed = |c: &Command, k: &Shortcut| {
         (!frame.in_text || c.in_text)
             && (!frame.in_dialog || c.in_dialogs)
             && (!repeat || c.repeats)

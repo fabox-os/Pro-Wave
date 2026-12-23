@@ -5,6 +5,7 @@ use super::link::{LoopLink, Timeline};
 use super::place::loops_dir;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::waker::Waker;
 use crate::UiState;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -68,7 +69,7 @@ fn collect(state: &mut FollowState, status: &mut Option<String>) {
 
 /// Once per frame: makes and swaps in the copies of the loops that no longer fit. `hold`
 /// keeps new copies from being started (while something is being dragged).
-pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context, hold: bool) {
+pub fn poll(p: &mut Project, s: &mut UiState, waker: &Waker, hold: bool) {
     let mut changed = shift_notes(p);
     let had_jobs = s.browser.follow.busy();
     collect(&mut s.browser.follow, &mut s.status);
@@ -81,7 +82,7 @@ pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context, hold: bool) {
         let timeline = Timeline::of(p);
         for t in 0..p.tracks.len() {
             for r in 0..p.tracks[t].regions.len() {
-                changed |= follow_region(p, s, ctx, &timeline, (t, r), hold);
+                changed |= follow_region(p, s, waker, &timeline, (t, r), hold);
             }
         }
     }
@@ -91,7 +92,7 @@ pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context, hold: bool) {
     let message = tr("Matching the loop to the project…");
     if s.browser.follow.busy() {
         s.status = Some(message.to_string());
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        waker.wake_after(std::time::Duration::from_millis(50));
     } else if had_jobs && s.status.as_deref() == Some(message) {
         s.status = None;
     }
@@ -100,7 +101,7 @@ pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context, hold: bool) {
 fn follow_region(
     p: &mut Project,
     s: &mut UiState,
-    ctx: &egui::Context,
+    waker: &Waker,
     timeline: &Timeline,
     (t, r): (usize, usize),
     hold: bool,
@@ -148,7 +149,7 @@ fn follow_region(
             }
         }
     };
-    let copy = crate::import::audio_region(file, ctx);
+    let copy = crate::import::audio_region(file, waker);
     if let Some(a) = p.tracks[t].regions[r].audio.as_mut() {
         LoopLink::adopt(a, copy, &change);
     }

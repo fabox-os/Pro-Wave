@@ -1,4 +1,5 @@
 use super::*;
+use crate::waker::Waker;
 
 /// A project with a region of a one-second file and another file added but unused.
 fn project() -> (Project, UiState, PathBuf) {
@@ -12,7 +13,7 @@ fn project() -> (Project, UiState, PathBuf) {
     }
     let mut p = Project::empty();
     let mut s = UiState::new();
-    crate::import::import_audio(&mut p, &dir.join("kick.wav"), &egui::Context::default()).unwrap();
+    crate::import::import_audio(&mut p, &dir.join("kick.wav"), &Waker::default()).unwrap();
     add_file(&mut p, &mut s.browser.project_audio, &dir.join("extra.wav")).unwrap();
     (p, s, dir)
 }

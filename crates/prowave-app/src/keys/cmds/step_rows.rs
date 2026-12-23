@@ -3,12 +3,12 @@ use super::memory::StepCursor;
 use super::naming::{ask, What};
 use super::steps::{clamped, edit, pattern_of, region};
 use super::Reg;
+use crate::keys::{Key, Modifiers};
 use crate::model::{Generator, Project};
 use crate::pattern::{Direction, PatternParams, PatternRow, MAX_STEPS};
 use crate::step_editor::grid::selected;
 use crate::step_editor::values::faster;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const CMD: Modifiers = Modifiers::COMMAND;
 const CTRL: Modifiers = Modifiers::CTRL;

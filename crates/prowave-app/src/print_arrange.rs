@@ -19,10 +19,10 @@ fn bar_count(p: &Project) -> usize {
     (p.beats_to_bar(end) - 1e-6).ceil().clamp(8.0, 10_000.0) as usize
 }
 
-fn light(c: egui::Color32) -> Rgb {
+fn light(c: Rgb) -> Rgb {
     // Pale enough for black writing on it.
     let part = |v: u8| 255 - ((255 - u16::from(v)) * 2 / 5) as u8;
-    Rgb(part(c.r()), part(c.g()), part(c.b()))
+    Rgb(part(c.0), part(c.1), part(c.2))
 }
 
 /// The notes of a MIDI region as small dashes inside its box.

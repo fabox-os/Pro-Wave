@@ -1,9 +1,11 @@
 //! The movie on screen: the Video window (the picture at the playhead) and the Movie pane
 //! (a filmstrip over the movie's length). Pictures come from [`crate::movie_decode`].
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::movie::{self, MovieRef, MAX_START};
 use crate::movie_decode::{self, Decoder, Frame, Info, Tools, THUMB_BOX};
+use crate::waker::Waker;
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{
@@ -73,10 +75,10 @@ fn texture(ctx: &Context, name: &str, frame: &Frame) -> TextureHandle {
     ctx.load_texture(name, image, TextureOptions::LINEAR)
 }
 
-fn strip(ctx: &Context, tools: &Tools, path: &std::path::Path, info: Info) -> Thumbs {
+fn strip(waker: &Waker, tools: &Tools, path: &std::path::Path, info: Info) -> Thumbs {
     let made = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let (theirs, stopped, ctx) = (made.clone(), stop.clone(), ctx.clone());
+    let (theirs, stopped, waker) = (made.clone(), stop.clone(), waker.clone());
     let (tools, path) = (tools.clone(), path.to_path_buf());
     let _ = std::thread::Builder::new()
         .name("movie-thumbs".into())
@@ -92,7 +94,7 @@ fn strip(ctx: &Context, tools: &Tools, path: &std::path::Path, info: Info) -> Th
                     continue;
                 };
                 theirs.lock().unwrap_or_else(|e| e.into_inner()).push(frame);
-                ctx.request_repaint();
+                waker.wake();
             }
         });
     Thumbs {
@@ -130,7 +132,7 @@ impl Missing {
 }
 
 /// Brings what is loaded up to date with the project's movie.
-fn load(ctx: &Context, p: &Project, s: &mut MovieState) -> Result<Info, Missing> {
+fn load(waker: &Waker, p: &Project, s: &mut MovieState) -> Result<Info, Missing> {
     let Some(movie) = &p.movie else {
         s.loaded = None;
         return Err(Missing::NoMovie);
@@ -148,13 +150,13 @@ fn load(ctx: &Context, p: &Project, s: &mut MovieState) -> Result<Info, Missing>
     }
     let loaded = s.loaded.get_or_insert_with(|| {
         let info = Arc::new(OnceLock::new());
-        let (theirs, ctx) = (info.clone(), ctx.clone());
+        let (theirs, waker) = (info.clone(), waker.clone());
         let (tools, path_) = (tools.clone(), path.clone());
         let _ = std::thread::Builder::new()
             .name("movie-probe".into())
             .spawn(move || {
                 let _ = theirs.set(movie_decode::probe(&tools, &path_));
-                ctx.request_repaint();
+                waker.wake();
             });
         Loaded {
             path: path.clone(),
@@ -173,8 +175,8 @@ fn load(ctx: &Context, p: &Project, s: &mut MovieState) -> Result<Info, Missing>
 }
 
 /// What another view needs to draw the movie, once it has been read.
-pub(crate) fn ready(ctx: &Context, p: &Project, s: &mut MovieState) -> Option<(Info, Tools)> {
-    let info = load(ctx, p, s).ok()?;
+pub(crate) fn ready(waker: &Waker, p: &Project, s: &mut MovieState) -> Option<(Info, Tools)> {
+    let info = load(waker, p, s).ok()?;
     let tools = s.tools.as_ref()?.clone()?;
     Some((info, tools))
 }
@@ -268,7 +270,7 @@ fn start_control(ui: &mut Ui, p: &mut Project) {
 
 fn contents(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let ctx = ui.ctx().clone();
-    let info = match load(&ctx, p, &mut s.movie) {
+    let info = match load(&ctx.waker(), p, &mut s.movie) {
         Ok(info) => info,
         Err(missing) => {
             ui.vertical_centered(|ui| {
@@ -312,7 +314,7 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
     };
     let thumbs = loaded
         .thumbs
-        .get_or_insert_with(|| strip(&ctx, tools, &loaded.path, info));
+        .get_or_insert_with(|| strip(&ctx.waker(), tools, &loaded.path, info));
     {
         let made = thumbs.made.lock().unwrap_or_else(|e| e.into_inner());
         for frame in made.iter().skip(thumbs.textures.len()) {
@@ -359,7 +361,7 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
 pub(crate) fn pane(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let ctx = ui.ctx().clone();
     let area = ui.max_rect().shrink(8.0);
-    let info = match load(&ctx, p, &mut s.movie) {
+    let info = match load(&ctx.waker(), p, &mut s.movie) {
         Ok(info) => info,
         Err(missing) => {
             ui.vertical_centered(|ui| {

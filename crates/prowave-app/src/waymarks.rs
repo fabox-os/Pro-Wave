@@ -4,6 +4,7 @@
 //! Marker track does, and the marker at the playhead is the one drawn selected; a double-click
 //! renames the marker in place (Return keeps the name, Escape leaves it); right-click for Rename
 //! Marker and Delete Marker.
+use crate::egui_edge::ToColor32;
 use crate::event_list::{length_parts, position_in, ROW_H};
 use crate::i18n::tr;
 use crate::model::Project;
@@ -105,7 +106,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, area: Rect, top: f32) {
         g.rect_filled(
             Rect::from_min_size(row.left_top() + vec2(3.0, 4.0), vec2(5.0, ROW_H - 8.0)),
             1.0,
-            m.color,
+            m.color.color32(),
         );
         g.text(
             pos2(area.left() + COL_POS, row.center().y),

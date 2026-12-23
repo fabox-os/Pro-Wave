@@ -77,13 +77,14 @@ pub fn poll(p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::model::Note;
+    use crate::waker::Waker;
 
     fn settle(p: &mut Project, s: &mut UiState) {
-        let ctx = egui::Context::default();
+        let waker = crate::waker::Waker::default();
         let began = std::time::Instant::now();
         loop {
             poll(p, s);
-            flex_edit::poll(&ctx, p, s);
+            flex_edit::poll(&waker, false, p, s);
             if !s.flex.busy() {
                 break;
             }
@@ -101,7 +102,7 @@ mod tests {
         flex_edit::tests::write_clicks(&wav, &times, 2.5);
         let mut p = Project::empty();
         p.tempo = 120.0;
-        crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
         let t = p.tracks.len() - 1;
         p.tracks[t].regions[0].start_bar = 1.0;
         // A MIDI groove track whose off-beats are a twelfth of a beat late.

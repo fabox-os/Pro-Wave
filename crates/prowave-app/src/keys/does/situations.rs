@@ -15,6 +15,7 @@ use crate::pattern::Direction;
 use crate::region_automation::RegionLane;
 use crate::step_editor::EditMode;
 use crate::tracks_area::{DragMode, Snap, TrackTool};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::NoteShape;
 
@@ -88,7 +89,7 @@ fn arrangement(p: &mut Project, s: &mut UiState) {
         p.markers.push(Marker {
             beat: p.bar_to_beats(f64::from(i)),
             name: format!("M{i}"),
-            color: egui::Color32::GRAY,
+            color: crate::rgb::Rgb(160, 160, 160),
         });
     }
     p.chords
@@ -97,13 +98,13 @@ fn arrangement(p: &mut Project, s: &mut UiState) {
         start_bar: 8,
         len_bars: 2,
         name: "Chorus".into(),
-        color: egui::Color32::GRAY,
+        color: crate::rgb::Rgb(160, 160, 160),
     });
     p.arrangement.push(Section {
         start_bar: 1,
         len_bars: 2,
         name: "Verse".into(),
-        color: egui::Color32::GRAY,
+        color: crate::rgb::Rgb(160, 160, 160),
     });
     p.selected_track = 1;
     let start = p.region_start_beats(&p.tracks[1].regions[r]);
@@ -182,7 +183,7 @@ fn changed(p: &mut Project, s: &mut UiState) {
     p.live.quantize = crate::live::Quantize::Off;
     p.extras.screensets.slots.insert(1, layout);
     s.key_commands.memory.copied_screenset = Some(layout);
-    p.tracks[t].regions[r].params.color = Some(egui::Color32::RED);
+    p.tracks[t].regions[r].params.color = Some(crate::rgb::Rgb(255, 0, 0));
     s.key_commands.memory.zooms = [Some((55.0, 66.0)); 3];
     s.key_commands.memory.solos = vec![2];
     s.key_commands.memory.nudge = Nudge::Bar;
@@ -225,7 +226,7 @@ fn wav() -> &'static std::path::Path {
 
 /// An audio region selected, with the playhead inside.
 fn audio(p: &mut Project, s: &mut UiState) {
-    crate::import::import_audio(p, wav(), &egui::Context::default()).unwrap();
+    crate::import::import_audio(p, wav(), &Waker::default()).unwrap();
     let t = p.tracks.len() - 1;
     p.tracks[t].regions[0].start_bar = 2.0;
     p.tracks[t].regions[0].params.gain_db = 2.0;

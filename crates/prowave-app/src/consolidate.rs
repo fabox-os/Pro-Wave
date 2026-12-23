@@ -366,6 +366,7 @@ pub(crate) const FEATURE: Feature = Feature {
 mod tests {
     use super::*;
     use crate::model::{SamplerUse, SoundFontUse};
+    use crate::waker::Waker;
 
     fn instrument(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir.join("samples")).unwrap();
@@ -423,8 +424,8 @@ mod tests {
         let saved = crate::project_io::save_project(&p, &dir.path().join("Song")).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
         std::fs::remove_dir_all(&copies_in_media).unwrap();
-        let ctx = egui::Context::default();
-        let (back, warnings) = crate::project_io::open_project(&saved, &ctx).unwrap();
+        let waker = Waker::default();
+        let (back, warnings) = crate::project_io::open_project(&saved, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let sampler = back.tracks[0].sampler.as_ref().unwrap();
         assert!(sampler.source.path().is_file());

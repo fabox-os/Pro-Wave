@@ -4,7 +4,7 @@
 use super::command::{commands, find, Command};
 use super::defaults;
 use super::keymap::Keymap;
-use egui::{Key, KeyboardShortcut, Modifiers};
+use super::{Key, Modifiers, Shortcut};
 
 pub const AZERTY: &str = "French (AZERTY)";
 pub const QWERTZ: &str = "German (QWERTZ)";
@@ -35,7 +35,7 @@ const QWERTZ_STEP: [(&str, Modifiers, Key); 3] = [
 fn place(map: &mut Keymap, keys: &[(&str, Modifiers, Key)]) {
     for &(id, modifiers, key) in keys {
         if let Some(c) = find(id) {
-            map.set(c, &[KeyboardShortcut::new(modifiers, key)]);
+            map.set(c, &[Shortcut::new(modifiers, key)]);
         }
     }
 }
@@ -46,7 +46,7 @@ pub(super) fn azerty(map: &mut Keymap) {
     for c in commands() {
         for k in map.keys(c) {
             let shifted = k.modifiers | SHIFT;
-            let (modifiers, key) = match k.logical_key {
+            let (modifiers, key) = match k.key {
                 // The 4, 6 and 8 keys type ' - and ! (on a PC or on a Mac).
                 Key::Num4 => (k.modifiers, Key::Quote),
                 Key::Num6 => (k.modifiers, Key::Minus),
@@ -57,7 +57,7 @@ pub(super) fn azerty(map: &mut Keymap) {
                 _ => continue,
             };
             if !k.modifiers.shift {
-                add_if_free(map, c, KeyboardShortcut::new(modifiers, key));
+                add_if_free(map, c, Shortcut::new(modifiers, key));
             }
         }
     }
@@ -69,7 +69,7 @@ pub(super) fn qwertz(map: &mut Keymap) {
 }
 
 /// Gives `c` one more key, unless another command that runs where `c` does has it.
-fn add_if_free(map: &mut Keymap, c: &Command, key: KeyboardShortcut) {
+fn add_if_free(map: &mut Keymap, c: &Command, key: Shortcut) {
     let taken = !map.users(&key, c).is_empty() || defaults::keys_of(c).contains(&key);
     if !taken {
         let mut keys = map.keys(c);
@@ -82,7 +82,7 @@ fn add_if_free(map: &mut Keymap, c: &Command, key: KeyboardShortcut) {
 mod tests {
     use super::*;
 
-    fn keys(name: &str, id: &str) -> Vec<KeyboardShortcut> {
+    fn keys(name: &str, id: &str) -> Vec<Shortcut> {
         let map = Keymap::builtin(name).expect(name);
         map.keys(find(id).expect(id))
     }
@@ -90,23 +90,11 @@ mod tests {
     #[test]
     fn the_french_preset_reaches_the_digits_without_shift() {
         let four = keys(AZERTY, "screenset.recall_4");
-        assert!(
-            four.contains(&KeyboardShortcut::new(NONE, Key::Quote)),
-            "{four:?}"
-        );
+        assert!(four.contains(&Shortcut::new(NONE, Key::Quote)), "{four:?}");
         let six = keys(AZERTY, "screenset.recall_6");
-        assert!(
-            six.contains(&KeyboardShortcut::new(NONE, Key::Minus)),
-            "{six:?}"
-        );
-        assert_eq!(
-            keys(AZERTY, "step.c"),
-            [KeyboardShortcut::new(NONE, Key::Q)]
-        );
-        assert_eq!(
-            keys(QWERTZ, "step.g_sharp"),
-            [KeyboardShortcut::new(NONE, Key::Z)]
-        );
+        assert!(six.contains(&Shortcut::new(NONE, Key::Minus)), "{six:?}");
+        assert_eq!(keys(AZERTY, "step.c"), [Shortcut::new(NONE, Key::Q)]);
+        assert_eq!(keys(QWERTZ, "step.g_sharp"), [Shortcut::new(NONE, Key::Z)]);
     }
 
     #[test]

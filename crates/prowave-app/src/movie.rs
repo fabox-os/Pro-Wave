@@ -4,10 +4,10 @@
 //! the song it starts; the pictures are [`crate::movie_view`]'s and [`crate::movie_track`]'s.
 use crate::editor_pane::{self, Pane};
 use crate::i18n::{tr, trf};
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::movie_jobs::Kind;
-use egui::{Key, KeyboardShortcut, Modifiers};
 use prowave_project::MovieDoc;
 use std::path::Path;
 
@@ -54,10 +54,8 @@ pub(crate) const FEATURE: Feature = Feature {
     },
     // Logic's key command for Open Movie.
     shortcut: |label| {
-        (label == "Open Movie…").then_some(KeyboardShortcut::new(
-            Modifiers::COMMAND | Modifiers::ALT,
-            Key::O,
-        ))
+        (label == "Open Movie…")
+            .then_some(Shortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::O))
     },
     show: crate::movie_view::show,
 };

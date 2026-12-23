@@ -5,6 +5,7 @@
 //! was written and the regions are still the ones rendered.
 use crate::bounce::RegionContent;
 use crate::bounce_tracks::{self, Source};
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Project, Region, TrackKind};
@@ -363,7 +364,7 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         return;
     };
     s.status = Some(match end {
-        End::Done(files) => match place::place(p, &plan, &files, ctx) {
+        End::Done(files) => match place::place(p, &plan, &files, &ctx.waker()) {
             Ok(added) => {
                 s.tracks.clear_selection();
                 s.tracks.selected = added.first().copied();

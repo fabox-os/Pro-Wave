@@ -16,6 +16,9 @@ mod dispatch;
 #[cfg(test)]
 mod does;
 pub(crate) mod focus;
+mod key;
+#[cfg(test)]
+mod key_tests;
 mod keymap;
 mod layouts;
 mod window;
@@ -24,20 +27,21 @@ mod window;
 pub(crate) use command::commands;
 use command::find;
 pub(crate) use dispatch::{dispatch, ran, take};
+pub(crate) use key::{Key, Modifiers, Shortcut};
 pub(crate) use keymap::load_saved;
 pub(crate) use window::{capture, show, WindowState};
 
-use egui::KeyboardShortcut;
+use crate::egui_edge::KeyText;
 
 /// The first key of command `id` (a menu entry's label or a command's name), if it has one.
-pub(crate) fn shortcut_of(id: &str) -> Option<KeyboardShortcut> {
+pub(crate) fn shortcut_of(id: &str) -> Option<Shortcut> {
     let c = find(id)?;
     keymap::with(|m| m.keys(c).first().copied())
 }
 
 /// The first key of command `id` as menus print it, or nothing.
 pub(crate) fn hint(ctx: &egui::Context, id: &str) -> String {
-    shortcut_of(id).map_or_else(String::new, |k| ctx.format_shortcut(&k))
+    shortcut_of(id).map_or_else(String::new, |k| ctx.key_text(k))
 }
 
 #[cfg(test)]

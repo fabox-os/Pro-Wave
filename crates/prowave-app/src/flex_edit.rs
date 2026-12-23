@@ -14,8 +14,7 @@
 use crate::groove::Template;
 use crate::i18n::{tr, trf};
 use crate::model::{AudioRegion, Note, Project, Region, Track, TrackKind};
-use crate::scales::Scale;
-use crate::UiState;
+use crate::{scales::Scale, waker::Waker, UiState};
 use prowave_engine::{AudioFile, FlexMode, FlexParams, NoteShape, PitchShift, TempoMap, WarpPoint};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -360,7 +359,7 @@ pub fn toggle_keep_formants(p: &mut Project, t: usize, r: usize) {
 }
 
 /// Removes the Flex edits of a region: it plays its recording again.
-pub fn remove(p: &mut Project, t: usize, r: usize, ctx: &egui::Context) {
+pub fn remove(p: &mut Project, t: usize, r: usize, waker: &Waker) {
     let Some(a) = p
         .tracks
         .get_mut(t)
@@ -370,7 +369,7 @@ pub fn remove(p: &mut Project, t: usize, r: usize, ctx: &egui::Context) {
         return;
     };
     if let Some(f) = a.flex.take() {
-        *a = crate::import::audio_region(f.original, ctx);
+        *a = crate::import::audio_region(f.original, waker);
         p.song_rev += 1;
     }
 }
@@ -764,20 +763,20 @@ fn length_of(markers: &[WarpPoint], duration: f64) -> f64 {
 
 /// Applies the commands that finished and the sounds that are ready, and starts making the
 /// sound of edits that changed. Call once per frame.
-pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub fn poll(waker: &Waker, pointer_down: bool, p: &mut Project, s: &mut UiState) {
     // A drag that ended without the marker seeing its release (the region was deleted under
     // the pointer, say) must not keep the sound from being made.
-    if s.flex.marker_dragging && !ctx.input(|i| i.pointer.any_down()) {
+    if s.flex.marker_dragging && !pointer_down {
         s.flex.marker_dragging = false;
     }
     for (t, r) in std::mem::take(&mut s.flex.removals) {
-        remove(p, t, r, ctx);
+        remove(p, t, r, waker);
     }
     poll_tasks(p, s);
     start_renders(p, s);
-    poll_renders(ctx, p, s);
+    poll_renders(waker, p, s);
     if s.flex.busy() {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        waker.wake_after(std::time::Duration::from_millis(100));
     }
 }
 
@@ -1059,7 +1058,7 @@ fn render(edit: &FlexEdit, fingerprint: u64) -> Result<AudioFile, String> {
     AudioFile::open(&path).map_err(|e| e.to_string())
 }
 
-fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+fn poll_renders(waker: &Waker, p: &mut Project, s: &mut UiState) {
     let mut done = Vec::new();
     s.flex.renders.retain(|job| match job.result.try_recv() {
         Err(TryRecvError::Empty) => true,
@@ -1093,7 +1092,7 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 f.rendered = fp;
                 // A trimmed region keeps playing the same part of the new sound.
                 let (start_frame, len_frames) = (a.start_frame, a.len_frames);
-                *a = crate::import::audio_region(file.clone(), ctx);
+                *a = crate::import::audio_region(file.clone(), waker);
                 a.start_frame = start_frame;
                 a.len_frames = len_frames;
                 a.flex = Some(f);
@@ -1181,7 +1180,7 @@ pub(crate) mod tests {
     fn project_with(path: &std::path::Path) -> (Project, usize) {
         let mut p = Project::empty();
         p.tempo = 120.0;
-        crate::import::import_audio(&mut p, path, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, path, &Waker::default()).unwrap();
         // The region at bar 1, so seconds and beats are easy: half a second a beat.
         let t = p.tracks.len() - 1;
         p.tracks[t].regions[0].start_bar = 1.0;
@@ -1190,10 +1189,10 @@ pub(crate) mod tests {
 
     /// Polls until nothing is running.
     fn settle(p: &mut Project, s: &mut UiState) {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let began = web_time::Instant::now();
         loop {
-            poll(&ctx, p, s);
+            poll(&waker, false, p, s);
             if !s.flex.busy() {
                 break;
             }
@@ -1383,7 +1382,7 @@ pub(crate) mod tests {
             assert!(off < 0.012, "a hit at {o}");
         }
         // Removing the edit plays the recording again.
-        remove(&mut p, t, 0, &egui::Context::default());
+        remove(&mut p, t, 0, &Waker::default());
         let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
         assert!(a.flex.is_none());
         assert_eq!(a.file.path, original);

@@ -261,6 +261,7 @@ pub(crate) const FEATURE: Feature = Feature {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     fn wav(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -269,7 +270,7 @@ mod tests {
 
     fn region(path: &Path) -> Region {
         let file = prowave_engine::AudioFile::open(path).unwrap();
-        let audio = crate::import::audio_region(file, &egui::Context::default());
+        let audio = crate::import::audio_region(file, &Waker::default());
         Region::from_audio("take", 1.0, 1.0, audio)
     }
 

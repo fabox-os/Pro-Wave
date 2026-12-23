@@ -20,8 +20,10 @@
 //! answered. A folder left behind by a run that did not end that way (a crash) is offered at
 //! the next start: Recover opens it as an unsaved project of the file it belonged to, Discard
 //! deletes it with its recordings.
+use crate::egui_edge::ContextWaker;
 use crate::file_commands::{self, FileCmd};
 use crate::i18n::{tr, trf};
+use crate::waker::Waker;
 use crate::{project_io, App};
 use prowave_project::{MediaFile, ProjectDoc};
 use serde::{Deserialize, Serialize};
@@ -259,10 +261,7 @@ pub fn protected_media_dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Opens the copy `c`: the project, and warnings about audio that is gone.
-fn open(
-    c: &Candidate,
-    ctx: &egui::Context,
-) -> Result<(crate::model::Project, Vec<String>), String> {
+fn open(c: &Candidate, waker: &Waker) -> Result<(crate::model::Project, Vec<String>), String> {
     let bytes = std::fs::read(c.dir.join(DOC)).map_err(|e| e.to_string())?;
     let doc: ProjectDoc = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let files: HashMap<&str, &Path> = c
@@ -277,7 +276,7 @@ fn open(
             .get(zip)
             .map_or_else(|| c.dir.join("missing").join(zip), |p| p.to_path_buf())
     };
-    let (mut project, warnings) = project_io::from_doc_by(&doc, &resolve, ctx);
+    let (mut project, warnings) = project_io::from_doc_by(&doc, &resolve, waker);
     project.name.clone_from(&c.name);
     Ok((project, warnings))
 }
@@ -533,7 +532,7 @@ impl App {
     /// its own, so Save writes there. This run writes its own copy of it at once, and the old
     /// folder goes only after that.
     fn recover(&mut self, c: &Candidate, ctx: &egui::Context) {
-        match open(c, ctx) {
+        match open(c, &ctx.waker()) {
             Ok((project, warnings)) => {
                 self.replace(project, c.original.clone());
                 // Not what any file holds: unsaved until it is saved.

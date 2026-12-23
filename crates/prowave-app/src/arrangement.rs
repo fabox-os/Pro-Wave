@@ -4,7 +4,7 @@
 //! drawn and edited in `arrangement_track.rs`.
 use crate::arrangement_ripple::{self as ripple, Piece};
 use crate::model::{Project, MARKER_COLORS};
-use egui::Color32;
+use crate::rgb::Rgb;
 
 /// Logic's length of a new section, in bars.
 pub const NEW_LEN: u32 = 8;
@@ -19,7 +19,7 @@ pub struct Section {
     pub start_bar: u32,
     pub len_bars: u32,
     pub name: String,
-    pub color: Color32,
+    pub color: Rgb,
 }
 
 impl Section {
@@ -199,6 +199,7 @@ mod tests {
     use super::*;
     use crate::chords::Chord;
     use crate::model::{AutoTarget, Note, TrackKind};
+    use crate::waker::Waker;
 
     /// Three sections of two bars (A, B, C); a region, a marker and a chord at the start of
     /// each, a volume point in each.
@@ -254,8 +255,8 @@ mod tests {
         let (doc, _) = crate::project_io::to_doc(&p);
         let text = serde_json::to_string(&doc).unwrap();
         let back = serde_json::from_str(&text).unwrap();
-        let ctx = egui::Context::default();
-        let (loaded, _) = crate::project_io::from_doc(&back, std::path::Path::new("."), &ctx);
+        let waker = Waker::default();
+        let (loaded, _) = crate::project_io::from_doc(&back, std::path::Path::new("."), &waker);
         assert_eq!(loaded.arrangement, p.arrangement);
         assert_eq!(loaded.chords, p.chords);
         // A project saved before the two tracks has neither; nonsense is left out.
@@ -268,7 +269,7 @@ mod tests {
                 {"start_bar":2,"len_bars":0},{"start_bar":3,"len_bars":4294967295}]}"#,
         )
         .unwrap();
-        let (loaded, _) = crate::project_io::from_doc(&odd, std::path::Path::new("."), &ctx);
+        let (loaded, _) = crate::project_io::from_doc(&odd, std::path::Path::new("."), &waker);
         assert_eq!(loaded.chords.len(), 1);
         assert!(loaded.chords[0].root < 12 && loaded.chords[0].bass < Some(12));
         assert_eq!(loaded.arrangement.len(), 1);

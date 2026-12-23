@@ -3,12 +3,12 @@ use super::naming::{ask, What};
 use super::score::{change, selected_note};
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{
     Articulation, Beaming, Enharmonic, Forced, Note, NoteScore, Project, ScoreSign, SignKind,
 };
 use crate::score::page::ScoreSettings;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Score Editor";
 const PLAIN: Modifiers = Modifiers::NONE;

@@ -250,9 +250,9 @@ mod tests {
     fn same_colored_selects_the_regions_of_the_tracks_with_the_same_colour() {
         let dir = tempfile::tempdir().unwrap();
         let (mut p, mut s) = rig(dir.path());
-        p.tracks[0].color = egui::Color32::from_rgb(200, 90, 30);
-        p.tracks[1].color = egui::Color32::from_rgb(30, 120, 200);
-        p.tracks[2].color = egui::Color32::from_rgb(200, 90, 30);
+        p.tracks[0].color = crate::rgb::Rgb(200, 90, 30);
+        p.tracks[1].color = crate::rgb::Rgb(30, 120, 200);
+        p.tracks[2].color = crate::rgb::Rgb(200, 90, 30);
         p.tracks[2].regions = vec![region("N1", 1.0, 1.0)];
         s.tracks.select_only(0, 2);
         apply("Select Same Colored Regions", &mut p, &mut s);

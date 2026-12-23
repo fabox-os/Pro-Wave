@@ -29,6 +29,7 @@ pub use play::{fx, instrument, private_instances};
 pub use prowave_plugin_host::{Format, Instance, PluginInfo};
 pub use scan::{run_scan_if_requested, scan, Scan};
 
+use crate::waker::Waker;
 use lists::Lists;
 use prowave_engine::PLUGIN_BLOCK;
 use prowave_plugin_host as host;
@@ -73,7 +74,7 @@ struct Rack {
     revision: u64,
     scan: Scan,
     /// Asks for a new picture when the catalog changes, since the scan runs on another thread.
-    repaint: Option<egui::Context>,
+    waker: Waker,
 }
 
 impl Rack {
@@ -91,9 +92,7 @@ impl Rack {
     }
 
     fn wake(&self) {
-        if let Some(ctx) = &self.repaint {
-            ctx.request_repaint();
-        }
+        self.waker.wake();
     }
 
     /// Whether `slot` is in use but not installed here. Only once the scan has finished: while it
@@ -251,8 +250,8 @@ pub fn missing(plugin: u32) -> bool {
 
 /// The frame to ask for a new picture when the catalog changes during the scan. The app gives
 /// it once at start.
-pub fn set_repaint(ctx: &egui::Context) {
-    rack().repaint = Some(ctx.clone());
+pub fn set_waker(waker: Waker) {
+    rack().waker = waker;
 }
 
 /// Once a frame, on the UI thread: the main-thread work the loaded plug-ins asked for, and now
@@ -270,9 +269,7 @@ pub fn idle() {
         .filter_map(|(i, slot)| Some((i, slot.instance.clone()?)))
         .collect();
     if !instances.is_empty() {
-        if let Some(ctx) = &rack().repaint {
-            ctx.request_repaint_after(WATCH_EVERY);
-        }
+        rack().waker.wake_after(WATCH_EVERY);
     }
     for (index, instance) in &instances {
         instance.idle();

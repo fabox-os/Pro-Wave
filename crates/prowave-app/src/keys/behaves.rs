@@ -2,6 +2,7 @@
 use super::command::{commands, Action};
 use super::memory::Nudge;
 use crate::model::{Note, Project, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 
 fn run(id: &str, p: &mut Project, s: &mut UiState) {
@@ -142,7 +143,7 @@ fn a_region_start_trims_back_to_the_transient_before_it() {
     crate::flex_edit::tests::write_clicks(&dir, &[0.5, 1.5, 2.5], 4.0);
     let mut p = Project::empty();
     p.tempo = 120.0;
-    crate::import::import_audio(&mut p, &dir, &egui::Context::default()).unwrap();
+    crate::import::import_audio(&mut p, &dir, &Waker::default()).unwrap();
     let mut s = UiState::new();
     s.chooser = None;
     let t = p.tracks.len() - 1;

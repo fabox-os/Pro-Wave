@@ -3,9 +3,9 @@ use super::common::{select, selection};
 use super::naming::{ask, What};
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Project, Track, TrackKind};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Tracks";
 const SHIFT: Modifiers = Modifiers::SHIFT;

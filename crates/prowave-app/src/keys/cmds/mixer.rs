@@ -1,10 +1,10 @@
 //! Mixer and channel strip commands.
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::mixer::{CopiedStrip, MixerMode};
 use crate::model::{Project, Track, TrackKind};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Mixer";
 const SHIFT: Modifiers = Modifiers::SHIFT;

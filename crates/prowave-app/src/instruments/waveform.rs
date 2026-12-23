@@ -1,6 +1,7 @@
 //! The waveform of a sound, for Quick Sampler and the drum pads: decoded in the background
 //! (and shared with the instrument that plays it), drawn with the trimmed part bright.
 
+use crate::waker::Waker;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -51,7 +52,7 @@ pub struct Cache(HashMap<PathBuf, Slot>);
 
 impl Cache {
     /// The waveform of the file at `path`: `None` while it is being read.
-    pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<Result<Arc<Wave>, String>> {
+    pub fn get(&mut self, waker: &Waker, path: &Path) -> Option<Result<Arc<Wave>, String>> {
         let slot = self.0.entry(path.to_path_buf()).or_insert_with(|| {
             let (tx, rx) = channel();
             let file = path.to_path_buf();
@@ -71,7 +72,7 @@ impl Cache {
             match rx.try_recv() {
                 Ok(done) => *slot = Slot::Done(done),
                 Err(TryRecvError::Empty) => {
-                    crate::redraw::next_frame(ctx);
+                    waker.wake_after(crate::redraw::moving_interval());
                     return None;
                 }
                 Err(TryRecvError::Disconnected) => *slot = Slot::Done(Err("reader".into())),

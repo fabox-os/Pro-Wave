@@ -18,10 +18,12 @@ pub(crate) mod user;
 pub use catalog::CATEGORIES;
 pub(crate) use load::factory_patch;
 
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::track_icons::{draw_icon, track_icon};
+use crate::waker::Waker;
 use crate::widgets::{stroke, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
@@ -145,7 +147,7 @@ impl LibraryView {
 }
 
 /// Loads the clicked patch onto the selected track.
-fn load(p: &mut Project, s: &mut UiState, hit: &Hit, ctx: &egui::Context) {
+fn load(p: &mut Project, s: &mut UiState, hit: &Hit, waker: &Waker) {
     let v = &mut s.library;
     let result = match hit {
         Hit::Factory(c, pi) => {
@@ -153,7 +155,7 @@ fn load(p: &mut Project, s: &mut UiState, hit: &Hit, ctx: &egui::Context) {
             load::factory_patch(p, v, *c, *pi, &dir)
         }
         Hit::User(i) => match v.user_patches().get(*i).cloned() {
-            Some(patch) => user::load(&patch.path, ctx)
+            Some(patch) => user::load(&patch.path, waker)
                 .map(|strip| load::user_strip(p, v, &strip, &patch.path)),
             None => Ok(()),
         },
@@ -188,8 +190,8 @@ pub(crate) fn step_patch(p: &mut Project, s: &mut UiState, forward: bool) {
 }
 
 /// Loads a patch file picked outside the Library (All Files) onto the selected track.
-pub fn load_patch_file(p: &mut Project, s: &mut UiState, path: &Path, ctx: &egui::Context) {
-    match user::load(path, ctx) {
+pub fn load_patch_file(p: &mut Project, s: &mut UiState, path: &Path, waker: &Waker) {
+    match user::load(path, waker) {
         Ok(strip) => load::user_strip(p, &mut s.library, &strip, path),
         Err(e) => s.status = Some(trf("Cannot load the patch: {}", &[&e])),
     }
@@ -433,7 +435,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
     }
     if let Some(hit) = clicked {
-        load(p, s, &hit, ui.ctx());
+        load(p, s, &hit, &ui.ctx().waker());
     }
 
     // Footer: Revert / Delete / Save…

@@ -4,8 +4,10 @@
 //! the sound is worked out on a worker thread (`prowave_engine::ink`, fast Griffin–Lim),
 //! saved as a WAV file next to the recent projects and added as a new audio track at the
 //! playhead, and the Spectrogram window (Lookout) opens on it so the picture can be seen.
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::waker::Waker;
 use prowave_engine::{Canvas, InkSettings, PitchScale, MAX_INK_SECONDS};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -311,15 +313,15 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
             s.inkwave.dialog = Some(d);
         }
     }
-    poll(ctx, p, s);
+    poll(&ctx.waker(), p, s);
 }
 
 /// Finished paintings become audio tracks at the playhead.
-fn poll(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
+fn poll(waker: &Waker, p: &mut Project, s: &mut crate::UiState) {
     if s.inkwave.jobs.is_empty() {
         return;
     }
-    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    waker.wake_after(std::time::Duration::from_millis(100));
     let mut i = 0;
     while i < s.inkwave.jobs.len() {
         let done = match s.inkwave.jobs[i].result.try_recv() {
@@ -331,8 +333,9 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
             Err(TryRecvError::Disconnected) => Err("the painting stopped".into()),
         };
         let job = s.inkwave.jobs.remove(i);
-        let added = done
-            .and_then(|path| crate::import::import_audio(p, &path, ctx).map_err(|e| e.to_string()));
+        let added = done.and_then(|path| {
+            crate::import::import_audio(p, &path, waker).map_err(|e| e.to_string())
+        });
         match added {
             Ok(()) => {
                 let t = p.tracks.len() - 1;

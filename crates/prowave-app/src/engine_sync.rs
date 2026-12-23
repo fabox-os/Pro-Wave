@@ -1667,6 +1667,7 @@ impl EngineSync {
 mod tests {
     use super::*;
     use crate::model::{Note, RegionParams, TrackKind, TrackParams};
+    use crate::waker::Waker;
     use prowave_engine::TempoMap;
 
     /// An audio track with the given input and nothing else.
@@ -1680,7 +1681,7 @@ mod tests {
         Track {
             name: "t".into(),
             kind: TrackKind::Instrument,
-            color: egui::Color32::GREEN,
+            color: crate::rgb::Rgb(0, 255, 0),
             mute: false,
             solo: false,
             rec: false,
@@ -2196,9 +2197,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("loop.wav");
         crate::project_io::tests::write_wav(&wav);
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
-        crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &wav, &waker).unwrap();
         let before = audio_layout(&p);
         assert_eq!(before.clips.len(), 1);
 

@@ -1,5 +1,6 @@
 //! Show Inactive Track Alternatives: the versions of a track that are not playing, one lane
 //! each under its row. A click on a lane plays that version instead.
+use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Track};
 use crate::note_lines::draw_note_lines;
@@ -52,7 +53,7 @@ pub(crate) fn show(
             if !full.intersects(lanes) {
                 continue;
             }
-            let color = p.tracks[i].color.gamma_multiply(0.45);
+            let color = p.tracks[i].color.color32().gamma_multiply(0.45);
             g.rect_filled(full, 3.0, color);
             g.rect_stroke(
                 full,

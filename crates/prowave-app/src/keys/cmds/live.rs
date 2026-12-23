@@ -1,8 +1,8 @@
 //! Live Loops commands: scenes, the selected track's cells and the start grid.
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::live::{cells, Quantize};
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Live Loops";
 

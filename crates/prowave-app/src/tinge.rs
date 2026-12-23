@@ -5,8 +5,10 @@
 //! own colour keeps it when its track's colour changes; Color Regions by Track Color takes it
 //! away again. The window stays open while you work, and each click changes the project in one
 //! go, so each is one undo step. The colour is saved with the region in the project file.
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::Project;
+use crate::rgb::Rgb;
 use crate::track_dialogs::TRACK_COLORS;
 use crate::UiState;
 use egui::{vec2, Color32, Sense, Stroke, StrokeKind};
@@ -25,7 +27,7 @@ fn targets(p: &Project, s: &UiState) -> Vec<(usize, usize)> {
 
 /// The colour the window marks as current: that of the first selected region (its own, or its
 /// track's), or the selected track's.
-pub(crate) fn current(p: &Project, s: &UiState) -> Option<Color32> {
+pub(crate) fn current(p: &Project, s: &UiState) -> Option<Rgb> {
     match targets(p, s).first() {
         Some(&(t, r)) => {
             let track = &p.tracks[t];
@@ -37,7 +39,7 @@ pub(crate) fn current(p: &Project, s: &UiState) -> Option<Color32> {
 
 /// A colour picked in the window: the selected regions take it, or, with none selected, the
 /// selected track. Returns whether anything changed.
-pub(crate) fn give_color(p: &mut Project, s: &UiState, color: Color32) -> bool {
+pub(crate) fn give_color(p: &mut Project, s: &UiState, color: Rgb) -> bool {
     let regions = targets(p, s);
     if regions.is_empty() {
         let Some(t) = p.tracks.get_mut(p.selected_track) else {
@@ -90,7 +92,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     for (k, color) in TRACK_COLORS.into_iter().enumerate() {
                         let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 22.0), Sense::click());
                         let g = ui.painter();
-                        g.rect_filled(rect, 3.0, color);
+                        g.rect_filled(rect, 3.0, color.color32());
                         g.rect_stroke(
                             rect,
                             3.0,
@@ -130,6 +132,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use crate::waker::Waker;
 
     /// Two instrument tracks with two regions on the first and one on the second.
     fn rig() -> (Project, UiState) {
@@ -185,13 +188,10 @@ mod tests {
         let purple = TRACK_COLORS[3];
         p.tracks[0].regions[1].params.color = Some(purple);
         let (doc, _) = crate::project_io::to_doc(&p);
-        assert_eq!(
-            doc.tracks[0].regions[1].color,
-            Some([purple.r(), purple.g(), purple.b()])
-        );
+        assert_eq!(doc.tracks[0].regions[1].color, Some(purple.to_array()));
         assert_eq!(doc.tracks[0].regions[0].color, None);
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(q.tracks[0].regions[1].params.color, Some(purple));
         assert_eq!(q.tracks[0].regions[0].params.color, None);
     }

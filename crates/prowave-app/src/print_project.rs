@@ -1,9 +1,11 @@
 //! File > Print: the arrangement and the selected track's score as a PDF, laid out on the paper
 //! of File > Page Setup…, to keep or to hand to the system's printing (`lp` on macOS and Linux,
 //! the "Print" verb on Windows).
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::Project;
+use crate::waker::Waker;
 use crate::{pdf, print_arrange, print_score, UiState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -100,14 +102,14 @@ fn send(s: &mut UiState, pdf: &[u8]) {
     }
 }
 
-fn poll(ctx: &egui::Context, s: &mut UiState) {
+fn poll(waker: &Waker, s: &mut UiState) {
     let Some(sending) = &s.file_menu.print.sending else {
         return;
     };
     let done = match sending.try_recv() {
         Ok(done) => done,
         Err(TryRecvError::Empty) => {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            waker.wake_after(std::time::Duration::from_millis(100));
             return;
         }
         Err(TryRecvError::Disconnected) => Err(String::new()),
@@ -120,7 +122,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
 }
 
 fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    poll(ctx, s);
+    poll(&ctx.waker(), s);
     let Some(mut parts) = s.file_menu.print.dialog else {
         return;
     };

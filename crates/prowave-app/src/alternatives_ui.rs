@@ -300,6 +300,7 @@ pub(crate) const FEATURE: Feature = Feature {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     fn name_it(s: &mut UiState, new_name: &str) {
         match s.file_menu.alternatives.ask.as_mut() {
@@ -342,14 +343,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("take.wav");
         crate::project_io::tests::write_wav(&wav);
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         p.tempo = 100.0;
         assert!(alternatives::create(&mut p, "With audio"));
         p.tempo = 80.0;
         let t = p.add_track(crate::model::TrackKind::Audio);
         let audio =
-            crate::import::audio_region(prowave_engine::AudioFile::open(&wav).unwrap(), &ctx);
+            crate::import::audio_region(prowave_engine::AudioFile::open(&wav).unwrap(), &waker);
         p.tracks[t]
             .regions
             .push(crate::model::Region::from_audio("take", 1.0, 1.0, audio));
@@ -358,7 +359,7 @@ mod tests {
         let saved = crate::project_io::save_project(&p, &dir.path().join("Song")).unwrap();
         std::fs::remove_file(&wav).unwrap();
 
-        let (mut back, warnings) = crate::project_io::open_project(&saved, &ctx).unwrap();
+        let (mut back, warnings) = crate::project_io::open_project(&saved, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(back.alternatives.names(), ["Main", "With audio"]);
         assert_eq!((back.alternatives.current(), back.tempo), (0, 100.0));
@@ -371,7 +372,7 @@ mod tests {
         assert!(audio.file.path.is_file(), "from inside the project");
         // Saving what was just opened changes nothing.
         assert!(alternatives::switch(&mut back, 0));
-        let (first, _) = crate::project_io::open_project(&saved, &ctx).unwrap();
+        let (first, _) = crate::project_io::open_project(&saved, &waker).unwrap();
         assert_eq!(
             crate::file_commands::content(&back).alternatives.len(),
             crate::file_commands::content(&first).alternatives.len()

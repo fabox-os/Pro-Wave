@@ -226,7 +226,7 @@ fn replace(p: &mut Project, (t, r): At, file: AudioFile) {
     let Some(a) = p.tracks[t].regions[r].audio.as_mut() else {
         return;
     };
-    let fresh = crate::import::audio_region(file, &egui::Context::default());
+    let fresh = crate::import::audio_region(file, &crate::waker::Waker::default());
     (a.file, a.peaks) = (fresh.file, fresh.peaks);
     a.follow = None;
     p.song_rev += 1;

@@ -611,7 +611,7 @@ mod tests {
         harness.settle(|ui| show(ui.ctx(), &mut p, &mut s));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while s.flex.busy() {
-            flex_edit::poll(&harness.ctx, &mut p, &mut s);
+            flex_edit::poll(&crate::waker::Waker::default(), false, &mut p, &mut s);
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

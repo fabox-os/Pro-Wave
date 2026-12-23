@@ -7,15 +7,15 @@
 //! Menu entries that are not implemented yet are shown disabled.
 use crate::drag_feedback::{drag_feedback, pan_text, volume_text};
 use crate::i18n::{tr, trf};
-use crate::model::HeaderPart;
-use crate::model::{Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::model::{HeaderPart, Project, Region, Track, TrackKind, STACK_COLOR};
 use crate::note_lines::draw_note_lines;
 use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
+use crate::waker::Waker;
 use crate::widgets::{
     context_click, context_menu, menu_title, popup_button, stroke, BLUE, BTN_BG, TEXT, TEXT_DIM,
 };
-use crate::{Bottom, UiState};
+use crate::{egui_edge::ToColor32, Bottom, UiState};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect, Sense,
     Shape, Stroke, StrokeKind, Ui,
@@ -2059,7 +2059,7 @@ pub(crate) fn start_normalize(p: &Project, s: &mut UiState, track: usize, region
 }
 
 /// Applies the Normalize Region Gain scans that have finished. Call once per frame.
-pub fn poll_normalize(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub fn poll_normalize(waker: &Waker, p: &mut Project, s: &mut UiState) {
     use std::sync::mpsc::TryRecvError;
     if s.tracks.normalize_jobs.is_empty() {
         return;
@@ -2100,7 +2100,7 @@ pub fn poll_normalize(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         // Clears "Normalizing…" (or shows what went wrong).
         s.status = message;
     } else {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        waker.wake_after(std::time::Duration::from_millis(100));
     }
 }
 
@@ -2296,7 +2296,7 @@ fn draw_take_folder(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        region.params.color.unwrap_or(track.color)
+        region.params.color.unwrap_or(track.color).color32()
     };
     let fill = if silenced {
         Color32::from_rgb(0x2e, 0x2e, 0x30)
@@ -2511,7 +2511,7 @@ fn draw_region(
     let base = if region.params.mute {
         Color32::from_gray(0x6a)
     } else {
-        region.params.color.unwrap_or(track.color)
+        region.params.color.unwrap_or(track.color).color32()
     };
     let body = if recording {
         // The region being recorded is red until the recording stops.
@@ -3088,7 +3088,7 @@ fn header(
         let x = hdr.left() + NUM_W + 6.0 + f32::from(p.tracks[i].indent - 1) * INDENT_W + 5.0;
         g.line_segment(
             [pos2(x, hdr.top()), pos2(x, hdr.bottom())],
-            Stroke::new(1.0, STACK_COLOR),
+            Stroke::new(1.0, STACK_COLOR.color32()),
         );
     }
     let icon = Rect::from_min_size(
@@ -4536,11 +4536,11 @@ mod row_tests {
 
     /// Runs `poll_normalize` until the scan is over (it reads the file on another thread).
     fn wait_for_normalize(p: &mut Project, s: &mut UiState) {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let began = web_time::Instant::now();
         while !s.tracks.normalize_jobs.is_empty() {
             assert!(began.elapsed().as_secs() < 10, "the scan never finished");
-            poll_normalize(&ctx, p, s);
+            poll_normalize(&waker, p, s);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -4550,7 +4550,7 @@ mod row_tests {
         let wav = dir.path().join("take.wav");
         write_square_wav(&wav, amp);
         let mut p = Project::empty();
-        crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
         (p, dir)
     }
 

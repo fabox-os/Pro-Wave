@@ -1,6 +1,7 @@
 //! The user's own patches: `.pwpatch` files in the patch folder of the config folder, listed
 //! under "User Patches" and found by the search.
 use crate::model::{Project, Track, TrackKind};
+use crate::waker::Waker;
 use prowave_project::{PatchDoc, ProjectDoc, PATCH_EXTENSION};
 use std::path::{Path, PathBuf};
 
@@ -73,13 +74,13 @@ fn write(dir: &Path, name: &str, track: prowave_project::TrackDoc) -> Result<Pat
 }
 
 /// The track (strip only) a patch file describes. Its values are checked as those of a project.
-pub fn load(path: &Path, ctx: &egui::Context) -> Result<Track, String> {
+pub fn load(path: &Path, waker: &Waker) -> Result<Track, String> {
     let patch = prowave_project::load_patch(path).map_err(|e| e.to_string())?;
     let doc = ProjectDoc {
         tracks: vec![patch.track],
         ..ProjectDoc::default()
     };
-    let (mut p, _) = crate::project_io::from_doc(&doc, Path::new(""), ctx);
+    let (mut p, _) = crate::project_io::from_doc(&doc, Path::new(""), waker);
     if p.tracks.is_empty() {
         return Err("no strip in the patch".into());
     }
@@ -128,7 +129,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["My Clav"]
         );
-        let got = load(&path_of(dir.path(), "My Clav"), &egui::Context::default()).expect("load");
+        let got = load(&path_of(dir.path(), "My Clav"), &Waker::default()).expect("load");
         assert_eq!(got.name, "My Clav");
         assert_eq!(
             (got.volume_db, got.pan, got.sends.clone()),
@@ -138,17 +139,13 @@ mod tests {
         assert_eq!(got.synth, t.synth);
         assert!(got.regions.is_empty());
         std::fs::write(dir.path().join("broken.pwpatch"), b"{").expect("write");
-        assert!(load(
-            &dir.path().join("broken.pwpatch"),
-            &egui::Context::default()
-        )
-        .is_err());
+        assert!(load(&dir.path().join("broken.pwpatch"), &Waker::default()).is_err());
     }
 
     #[test]
     fn the_sampler_patches_survive_saving() {
         let dir = tempfile::tempdir().expect("dir");
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         for (category, name) in [
             ("Vintage Mellotron", "Tape Flutes"),
             ("Quick Sampler", "Sliced Breakbeat"),
@@ -160,7 +157,7 @@ mod tests {
             let voice = crate::library::factory::voice(category, name);
             crate::library::factory::install(&mut t, &voice, dir.path()).expect("install");
             save(dir.path(), name, &t).expect("save");
-            let got = load(&path_of(dir.path(), name), &ctx).expect("load");
+            let got = load(&path_of(dir.path(), name), &waker).expect("load");
             assert_eq!(
                 crate::instrument_slot::current(&got),
                 crate::instrument_slot::current(&t),

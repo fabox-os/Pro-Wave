@@ -70,6 +70,7 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use crate::waker::Waker;
     use crate::Bottom;
 
     fn audio_project(dir: &std::path::Path) -> (Project, UiState, usize) {
@@ -85,9 +86,9 @@ mod tests {
         prowave_engine::write_wav(&path, &samples, 48_000).unwrap();
         let mut p = Project::demo();
         let t = p.add_track(TrackKind::Audio);
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         p.selected_track = t;
-        crate::import::import_audio(&mut p, &path, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &path, &waker).unwrap();
         let t = p.tracks.iter().position(|t| {
             t.regions
                 .iter()

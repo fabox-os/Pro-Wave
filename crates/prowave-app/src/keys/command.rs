@@ -1,5 +1,5 @@
 //! The list of every command: the menu entries, and the commands that are only keys.
-use super::{actions, cmds};
+use super::{actions, cmds, Key, Modifiers};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
@@ -54,8 +54,8 @@ pub enum Action {
 /// A key a command starts with.
 #[derive(Clone, Copy)]
 pub struct DefaultKey {
-    pub modifiers: egui::Modifiers,
-    pub key: egui::Key,
+    pub modifiers: Modifiers,
+    pub key: Key,
     /// Logic's Control keys: only on a Mac, where Control is not the Command key.
     pub mac_only: bool,
 }

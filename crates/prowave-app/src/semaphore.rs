@@ -13,9 +13,8 @@
 //!   one frame at a time, through the same functions the menus and the mixer use, so a call does
 //!   what the click does (Undo works, the project is marked as changed, the engine follows on the
 //!   next frame). Nothing here reaches the audio thread.
-use crate::mixer::Meters;
-use crate::model::Project;
-use crate::UiState;
+use crate::{mixer::Meters, model::Project};
+use crate::{waker::Waker, UiState};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -79,7 +78,7 @@ struct Client {
 type Clients = Arc<Mutex<HashMap<u64, Client>>>;
 
 /// The window's context, to wake it when a request comes in while nothing else redraws it.
-type Wake = Arc<OnceLock<egui::Context>>;
+type Wake = Arc<OnceLock<Waker>>;
 
 /// The running interface.
 pub struct Server {
@@ -373,8 +372,8 @@ fn serve(stream: TcpStream, id: u64, tx: Sender<Call>, clients: Clients, token: 
                             break;
                         }
                         // The window may be idle: wake it to run the request.
-                        if let Some(ctx) = wake.get() {
-                            ctx.request_repaint();
+                        if let Some(waker) = wake.get() {
+                            waker.wake();
                         }
                         match answer.recv_timeout(ANSWER_WITHIN) {
                             Ok(true) => None,
@@ -520,8 +519,8 @@ fn execute(
 }
 
 /// `"#rrggbb"`.
-fn hex(c: egui::Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+fn hex(c: crate::rgb::Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
 }
 
 fn transport_json(p: &Project) -> Value {
@@ -683,7 +682,7 @@ pub struct Semaphore {
 impl Semaphore {
     /// Once per frame: starts or stops the server to match what the user chose, and runs what came
     /// in.
-    pub fn tick(&mut self, ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Meters) {
+    pub fn tick(&mut self, waker: &Waker, p: &mut Project, s: &mut UiState, meters: &Meters) {
         match (s.control_on, self.server.is_some()) {
             (true, false) => match Server::start(0, info_path()) {
                 Ok(server) => {
@@ -700,7 +699,7 @@ impl Semaphore {
         }
         if let Some(server) = self.server.as_mut() {
             // Lets the client threads wake the window when a request comes in.
-            let _ = server.wake.set(ctx.clone());
+            let _ = server.wake.set(waker.clone());
             server.pump(p, s, meters);
         }
     }

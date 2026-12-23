@@ -8,6 +8,7 @@ use crate::i18n::tr;
 use crate::menu_features::Feature;
 use crate::model::{AudioRegion, Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::scales::{self, Scale};
+use crate::waker::Waker;
 use crate::UiState;
 use egui::Ui;
 use prowave_engine::FlexMode;
@@ -108,7 +109,7 @@ impl AudioEditorState {
     }
 
     /// The loudness curve of the recording at `path`, read in the background.
-    pub(crate) fn strength(&mut self, ctx: &egui::Context, file: &Path) -> Option<&[f32]> {
+    pub(crate) fn strength(&mut self, waker: &Waker, file: &Path) -> Option<&[f32]> {
         if self.strength.as_ref().is_none_or(|s| s.path != file) {
             let (tx, rx) = channel();
             let path = file.to_path_buf();
@@ -135,7 +136,7 @@ impl AudioEditorState {
                     strength.job = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    waker.wake_after(std::time::Duration::from_millis(100));
                     return None;
                 }
                 Err(_) => strength.job = None,

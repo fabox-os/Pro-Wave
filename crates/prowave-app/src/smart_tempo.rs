@@ -11,6 +11,7 @@ use crate::i18n::{tr, trf};
 use crate::model::{Project, TempoPoint, MAX_BPM, MIN_BPM};
 use crate::smart_tempo_beats::Beats;
 pub use crate::smart_tempo_editor::{contents, show, Editor};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::{Analysis, AudioFile, STRENGTH_RATE};
 use std::path::PathBuf;
@@ -342,7 +343,7 @@ pub fn fit_tempo(p: &mut Project, beats: &[f64]) -> Option<f32> {
 }
 
 /// Applies the analyses that have finished. Call once per frame.
-pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub fn poll(waker: &Waker, p: &mut Project, s: &mut UiState) {
     poll_all(p, s);
     if s.tracks.tempo_jobs.is_empty() {
         return;
@@ -409,7 +410,7 @@ pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if s.tracks.tempo_jobs.is_empty() {
         s.status = message;
     } else {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        waker.wake_after(std::time::Duration::from_millis(100));
     }
 }
 
@@ -478,14 +479,14 @@ mod tests {
     }
 
     fn wait(p: &mut Project, s: &mut UiState) {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let began = std::time::Instant::now();
         while !s.tracks.tempo_jobs.is_empty() {
             assert!(
                 began.elapsed().as_secs() < 20,
                 "the analysis never finished"
             );
-            poll(&ctx, p, s);
+            poll(&waker, p, s);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -495,7 +496,7 @@ mod tests {
         let wav = dir.path().join("loop.wav");
         write_clicks(&wav, bpm, 12.0);
         let mut p = Project::empty();
-        crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
         let t = p.tracks.len() - 1;
         (p, dir, t)
     }
@@ -544,7 +545,7 @@ mod tests {
         bytes[44..].fill(0);
         std::fs::write(&wav, bytes).unwrap();
         let mut p = Project::empty();
-        crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
         let (t, mut s) = (p.tracks.len() - 1, UiState::new());
         let before = p.tempo;
         start(&p, &mut s, t, 0, true);
@@ -623,7 +624,7 @@ mod tests {
         let began = std::time::Instant::now();
         while s.tracks.tempo_all.is_some() {
             assert!(began.elapsed().as_secs() < 30);
-            poll(&egui::Context::default(), &mut p, &mut s);
+            poll(&Waker::default(), &mut p, &mut s);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let said = s.status.clone().unwrap_or_default();

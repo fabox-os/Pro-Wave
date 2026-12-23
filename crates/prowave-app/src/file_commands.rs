@@ -2,10 +2,9 @@
 //! native dialogs (rfd), key commands and the "save changes?" and "revert?" prompts.
 mod reveal;
 use crate::i18n::{tr, trf};
-use crate::model::Project;
-use crate::start_screen::Template;
-use crate::{project_io, App};
-use egui::{Key, KeyboardShortcut, Modifiers};
+use crate::keys::{Key, Modifiers, Shortcut};
+use crate::{egui_edge::ContextWaker, project_io, App};
+use crate::{model::Project, start_screen::Template};
 use prowave_project::ProjectDoc;
 pub use reveal::{open_external, reveal};
 use rfd::FileDialog;
@@ -38,7 +37,7 @@ pub enum FileCmd {
 impl FileCmd {
     /// Logic's key commands: Cmd+N, Cmd+O, Cmd+S, Shift+Cmd+S (Ctrl on Windows/Linux). The
     /// other commands are menu-only.
-    pub fn shortcut(self) -> Option<KeyboardShortcut> {
+    pub fn shortcut(self) -> Option<Shortcut> {
         let (modifiers, key) = match self {
             FileCmd::New => (Modifiers::COMMAND, Key::N),
             FileCmd::Open => (Modifiers::COMMAND, Key::O),
@@ -53,7 +52,7 @@ impl FileCmd {
             | FileCmd::Rename
             | FileCmd::Quit => return None,
         };
-        Some(KeyboardShortcut::new(modifiers, key))
+        Some(Shortcut::new(modifiers, key))
     }
 
     /// The File menu entry that runs this command.
@@ -287,7 +286,7 @@ impl App {
             self.open_logicx(path, ctx);
             return;
         }
-        match project_io::open_project(path, ctx) {
+        match project_io::open_project(path, &ctx.waker()) {
             Ok((p, warnings)) => {
                 self.replace(p, Some(path.to_path_buf()));
                 self.ui.recent.add(path);
@@ -305,7 +304,7 @@ impl App {
 
     /// Makes a new, untitled project from a saved template.
     pub(crate) fn new_from_saved(&mut self, template: &Path, ctx: &egui::Context) {
-        match project_io::open_project(template, ctx) {
+        match project_io::open_project(template, &ctx.waker()) {
             Ok((mut p, warnings)) => {
                 p.name = "Untitled".into();
                 self.replace(p, None);
@@ -322,7 +321,7 @@ impl App {
     /// Makes a new project from a Logic Pro bundle. The project has no file, so Save asks where
     /// to put it: the bundle is never written to.
     fn open_logicx(&mut self, path: &Path, ctx: &egui::Context) {
-        match crate::logicx::new_project(path, ctx) {
+        match crate::logicx::new_project(path, &ctx.waker()) {
             Ok((p, report)) => {
                 let tracks = report.tracks;
                 self.replace(p, None);
@@ -440,6 +439,7 @@ impl App {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     pub(crate) fn app() -> App {
         let project = Project::demo();
@@ -486,7 +486,7 @@ pub(crate) mod tests {
         assert_eq!(FileCmd::from_menu("Bounce"), None);
         assert_eq!(FileCmd::from_menu("Close Project"), Some(FileCmd::Close));
         let save_as = FileCmd::SaveAs.shortcut().unwrap();
-        assert!(save_as.modifiers.shift && save_as.logical_key == Key::S);
+        assert!(save_as.modifiers.shift && save_as.key == Key::S);
         assert!(!FileCmd::Save.shortcut().unwrap().modifiers.shift);
         assert_eq!(
             FileCmd::from_menu("Save A Copy As…"),
@@ -664,7 +664,7 @@ pub(crate) mod tests {
         assert_eq!(a.ui.recent.paths(), recent.as_slice());
 
         // The copy holds the current state, tempo included.
-        let (opened, _) = project_io::open_project(&copy, &egui::Context::default()).unwrap();
+        let (opened, _) = project_io::open_project(&copy, &Waker::default()).unwrap();
         assert_eq!(opened.tempo, a.project.tempo);
         assert_eq!(opened.name, "Backup");
     }

@@ -113,6 +113,7 @@ pub fn draw_repeats(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use crate::model::{Note, Project, TrackKind};
+    use crate::waker::Waker;
 
     /// One instrument track with a region of `bars` bars at bar 1 holding one note at its start.
     fn rig(bars: f32) -> Project {
@@ -183,12 +184,12 @@ mod tests {
         let (doc, _) = crate::project_io::to_doc(&p);
         assert_eq!(doc.tracks[0].regions[0].loop_beats, 8.0);
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(q.tracks[0].regions[0].params.loop_beats, 8.0);
         // A wild saved value is put right.
         let mut odd = doc.clone();
         odd.tracks[0].regions[0].loop_beats = f32::NAN;
-        let (r, _) = crate::project_io::from_doc(&odd, dir.path(), &egui::Context::default());
+        let (r, _) = crate::project_io::from_doc(&odd, dir.path(), &Waker::default());
         assert_eq!(r.tracks[0].regions[0].params.loop_beats, 0.0);
         p.tracks[0].regions[0].params.mute = true;
         assert!(starts(&p).is_empty());

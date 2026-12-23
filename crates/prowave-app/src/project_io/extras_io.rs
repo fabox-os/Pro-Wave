@@ -414,6 +414,7 @@ pub(super) fn project_from_doc(
 mod tests {
     use super::*;
     use crate::model::Project;
+    use crate::waker::Waker;
 
     #[test]
     fn extras_come_back_from_the_project_file() {
@@ -473,9 +474,9 @@ mod tests {
         };
 
         let (doc, _) = crate::project_io::to_doc(&p);
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let (back, warnings) =
-            crate::project_io::from_doc(&doc, std::path::Path::new("/nonexistent"), &ctx);
+            crate::project_io::from_doc(&doc, std::path::Path::new("/nonexistent"), &waker);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(back.extras, p.extras);
         let region = &back.tracks[1].regions[r];

@@ -18,7 +18,7 @@ use crate::tracks_area::{snap_step, snap_to, Snap};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, slider_h, BLUE, BTN_BG, TEXT, TEXT_DIM,
 };
-use crate::UiState;
+use crate::{egui_edge::ToColor32, UiState};
 use crate::{piano_handles, piano_lane, piano_ops};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -735,7 +735,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         (r.name.clone(), r.start_bar, p.region_len_beats(r) as f32)
     };
     let track_name = p.tracks[ti].name.clone();
-    let region_color = region_bar_color(p.tracks[ti].color);
+    let region_color = region_bar_color(p.tracks[ti].color.color32());
     let position = p.position_beats - origin;
 
     // Layout.

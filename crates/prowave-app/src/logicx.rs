@@ -14,11 +14,12 @@
 //! has an effect for gives that effect with its default settings, and the rest are listed in the
 //! report. The report window says what was carried over and what was not.
 
-use crate::hosted_plugins::{self, Format, PluginInfo};
+use crate::hosted_plugins::{self, find as find_plugin, Format, PluginInfo};
 use crate::i18n::{tr, trf};
 use crate::model::{
     Insert, Note, Project, Region, RegionParams, Track, TrackKind, MAX_BPM, MIN_BPM,
 };
+use crate::waker::Waker;
 use prowave_engine::{AudioFile, FxKind};
 use prowave_logicx_import as logic;
 use std::fmt::Write as _;
@@ -67,10 +68,10 @@ pub fn is_bundle(path: &Path) -> bool {
 /// project's tempo and time signature are taken when `p` has no regions yet, as a Standard MIDI
 /// File import does; otherwise they stay, and the report says so. Errors when the project does
 /// not read or has no track Pro Wave can use, and then `p` is not changed.
-pub fn import_into(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Report, String> {
+pub fn import_into(p: &mut Project, path: &Path, waker: &Waker) -> Result<Report, String> {
     let full = read(path)?;
     let media = media_dir(path);
-    let mut report = map_into(p, &full, media.as_deref(), ctx, &hosted_plugins::find);
+    let mut report = map_into(p, &full, media.as_deref(), waker, &hosted_plugins::find);
     // A plug-in is looked up in the catalog as it is at this moment: while the scan runs, one
     // that is installed may not be in it yet.
     if hosted_plugins::scan_status() != hosted_plugins::Scan::Done && !report.missing.is_empty() {
@@ -84,14 +85,14 @@ pub fn import_into(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<
 
 /// A new project made from the Logic Pro project at `path`. It has no file yet, so Save asks
 /// where to put it: the bundle itself is never written.
-pub fn new_project(path: &Path, ctx: &egui::Context) -> Result<(Project, Report), String> {
+pub fn new_project(path: &Path, waker: &Waker) -> Result<(Project, Report), String> {
     let full = read(path)?;
     let mut p = Project::empty();
     p.tracks.clear();
     p.selected_track = 0;
     p.name = full.info.name.clone();
     let media = media_dir(path);
-    let report = map_into(&mut p, &full, media.as_deref(), ctx, &hosted_plugins::find);
+    let report = map_into(&mut p, &full, media.as_deref(), waker, &find_plugin);
     Ok((p, report))
 }
 
@@ -164,7 +165,7 @@ fn map_into(
     p: &mut Project,
     full: &logic::FullProject,
     media: Option<&Path>,
-    ctx: &egui::Context,
+    waker: &Waker,
     lookup: Lookup<'_>,
 ) -> Report {
     let mut report = Report::default();
@@ -236,7 +237,7 @@ fn map_into(
             };
             track
                 .regions
-                .push(audio_region_of(p, record, audio, tpq, ctx, &mut unread));
+                .push(audio_region_of(p, record, audio, tpq, waker, &mut unread));
             played.push(rel.to_string());
         }
         regions_made |= !track.regions.is_empty();
@@ -265,7 +266,7 @@ fn map_into(
         if p.tracks.len() >= prowave_engine::MAX_TRACKS {
             break;
         }
-        if let Some(track) = audio_track(p, record, file, tpq, media, ctx, &mut report) {
+        if let Some(track) = audio_track(p, record, file, tpq, media, waker, &mut report) {
             played.push(file.to_string());
             regions_made = true;
             p.tracks.push(track);
@@ -510,7 +511,7 @@ fn audio_region_of(
     record: &logic::AudioRegion,
     audio: AudioFile,
     tpq: u32,
-    ctx: &egui::Context,
+    waker: &Waker,
     unread: &mut Unread,
 ) -> Region {
     if record.start_tick.is_none() {
@@ -535,7 +536,7 @@ fn audio_region_of(
         notes: Vec::new(),
         controls: Vec::new(),
         folder: None,
-        audio: Some(crate::import::audio_region(audio, ctx)),
+        audio: Some(crate::import::audio_region(audio, waker)),
         params: RegionParams::default(),
         generated: None,
         aria: None,
@@ -551,7 +552,7 @@ fn audio_track(
     file: &str,
     tpq: u32,
     media: Option<&Path>,
-    ctx: &egui::Context,
+    waker: &Waker,
     report: &mut Report,
 ) -> Option<Track> {
     let audio = open_audio(file, media, report)?;
@@ -563,7 +564,7 @@ fn audio_track(
     let mut track = Track::new(name, TrackKind::Audio);
     // Only a record the reader placed gets here (see `map_into`), so no position is unread.
     let mut placed = Unread::default();
-    track.regions = vec![audio_region_of(p, record, audio, tpq, ctx, &mut placed)];
+    track.regions = vec![audio_region_of(p, record, audio, tpq, waker, &mut placed)];
     Some(track)
 }
 
@@ -807,7 +808,7 @@ mod tests {
 
     /// Maps `full` onto `p` with no plug-ins installed and no media folder.
     fn map(p: &mut Project, full: &logic::FullProject) -> Report {
-        map_into(p, full, None, &egui::Context::default(), &nothing)
+        map_into(p, full, None, &Waker::default(), &nothing)
     }
 
     #[test]
@@ -919,7 +920,7 @@ mod tests {
             &mut p,
             &project(vec![inst]),
             None,
-            &egui::Context::default(),
+            &Waker::default(),
             &installed,
         );
         let insert = p.tracks[0].inserts[0];
@@ -958,7 +959,7 @@ mod tests {
             &mut p,
             &project(vec![inst]),
             None,
-            &egui::Context::default(),
+            &Waker::default(),
             &nothing,
         );
         let insert = p.tracks[0].inserts[0];
@@ -1226,13 +1227,7 @@ mod tests {
             audio_record("Take 2_bip.2", Some("Audio Files/Take 2.wav"), None, frames),
         ];
         let mut p = empty();
-        let report = map_into(
-            &mut p,
-            &full,
-            Some(&media),
-            &egui::Context::default(),
-            &nothing,
-        );
+        let report = map_into(&mut p, &full, Some(&media), &Waker::default(), &nothing);
         let placed: Vec<(&str, &str, f32)> = p
             .tracks
             .iter()
@@ -1300,8 +1295,8 @@ mod tests {
     #[ignore = "needs the project at /Users/maximerandazzo/Downloads/Projet.logicx"]
     fn the_real_project_keeps_its_notes_audio_plug_in_and_settings() {
         let path = Path::new("/Users/maximerandazzo/Downloads/Projet.logicx");
-        let ctx = egui::Context::default();
-        let (p, report) = new_project(path, &ctx).unwrap_or_else(|e| panic!("{e}"));
+        let waker = Waker::default();
+        let (p, report) = new_project(path, &waker).unwrap_or_else(|e| panic!("{e}"));
         // Checks the imported tracks and returns the plug-in settings of Inst 1.
         let check = |p: &Project| -> Vec<u8> {
             let inst = p
@@ -1352,7 +1347,7 @@ mod tests {
         let saved = crate::project_io::save_project(&p, &dir.path().join("Projet.prowave"))
             .unwrap_or_else(|e| panic!("{e}"));
         let (again, _) =
-            crate::project_io::open_project(&saved, &ctx).unwrap_or_else(|e| panic!("{e}"));
+            crate::project_io::open_project(&saved, &waker).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(check(&again), state, "the same after saving and reloading");
     }
 }

@@ -6,12 +6,13 @@
 //! like File > Import > Audio File.
 
 use crate::model::Project;
+use crate::waker::Waker;
 use std::path::Path;
 
 /// Adds an audio track for each audio file of the GarageBand project at `path`, and returns how
 /// many were added. The project's own tempo and signature are left alone, as when importing
 /// tracks from another project in Logic.
-pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<usize, String> {
+pub fn import(p: &mut Project, path: &Path, waker: &Waker) -> Result<usize, String> {
     let bundle = prowave_garageband_import::detect(path)?;
     let summary = prowave_garageband_import::summary(&bundle)?;
     let prowave_garageband_import::Bundle::Folder { root, .. } = &bundle else {
@@ -25,7 +26,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<usize
         if !crate::import::is_audio_path(&file) {
             continue;
         }
-        crate::import::import_audio(p, &file, ctx).map_err(|e| format!("{}: {e}", media.path))?;
+        crate::import::import_audio(p, &file, waker).map_err(|e| format!("{}: {e}", media.path))?;
         imported += 1;
     }
     if imported == 0 {
@@ -82,10 +83,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let path = band(dir.path());
         assert!(prowave_garageband_import::detect(&path).is_ok());
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut project = Project::empty();
         let before = project.tracks.len();
-        let added = import(&mut project, &path, &ctx).unwrap_or_else(|e| panic!("{e}"));
+        let added = import(&mut project, &path, &waker).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(added, 1);
         assert_eq!(project.tracks.len(), before + 1);
         let track = project.tracks.last().unwrap_or_else(|| panic!("a track"));
@@ -98,9 +99,9 @@ mod tests {
     fn a_folder_that_is_not_a_project_is_an_error() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         assert!(prowave_garageband_import::detect(dir.path()).is_err());
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut project = Project::empty();
-        assert!(import(&mut project, dir.path(), &ctx).is_err());
+        assert!(import(&mut project, dir.path(), &waker).is_err());
     }
 
     #[test]
@@ -116,9 +117,9 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         zip.finish().unwrap_or_else(|e| panic!("{e}"));
         assert!(prowave_garageband_import::detect(&path).is_ok());
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut project = Project::empty();
-        let error = import(&mut project, &path, &ctx).unwrap_err();
+        let error = import(&mut project, &path, &waker).unwrap_err();
         assert!(error.contains("zip"), "{error}");
     }
 }
