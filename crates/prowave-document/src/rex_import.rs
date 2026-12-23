@@ -196,7 +196,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(dir)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, target_arch = "wasm32")))]
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir(dir)
 }
@@ -206,6 +206,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// temporary directory (a symlink, say) is never written through. On Unix the directory is
 /// private (0700). The file is intentionally kept after import because the regions keep a
 /// path-backed `AudioFile`.
+#[cfg(not(target_arch = "wasm32"))]
 fn temporary_wav(source: &Path) -> std::io::Result<std::path::PathBuf> {
     use std::hash::{BuildHasher, Hasher};
     let stem = source

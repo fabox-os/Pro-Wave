@@ -18,6 +18,8 @@ pub fn search_paths() -> Vec<PathBuf> {
 
 pub(super) fn default_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    // No system below matches the browser build, which then never writes the list.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut paths = Vec::new();
     #[cfg(target_os = "linux")]
     {

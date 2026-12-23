@@ -3,6 +3,7 @@
 //! differently: dropped files, projects in the browser's storage and downloads.
 use super::link::{state, Link, Out, ToWorklet};
 use super::storage;
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::piano_roll::Audition;
 use crate::waker::Waker;
@@ -211,7 +212,13 @@ fn take(app: &mut App, arrived: Arrived, ctx: &egui::Context) {
             }
         }),
         Arrived::Read(name, bytes) => {
-            replace_with(app, &bytes, &name, Some(Path::new(STORE).join(&name)), ctx);
+            replace_with(
+                app,
+                &bytes,
+                &name,
+                Some(Path::new(STORE).join(&name)),
+                &ctx.waker(),
+            );
         }
         Arrived::Saved(name, content) => {
             let path = Path::new(STORE).join(&name);
@@ -310,7 +317,7 @@ pub(crate) fn open(app: &mut App, path: &Path) {
         read(name, ctx);
     } else if let Some(bytes) = memfs::get(path) {
         // A dropped project has no place in the storage yet: Save asks for one.
-        replace_with(app, &bytes, &name, None, ctx);
+        replace_with(app, &bytes, &name, None, &ctx.waker());
     } else {
         let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
         app.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &missing]));
