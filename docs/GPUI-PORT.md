@@ -89,8 +89,8 @@ a native window except in tests.
   
   | Crate | Content | Depends on |
   |---|---|---|
-  | `prowave-document` | model, `project_io`, import/export, region and note editing, undo, `Rgb` | engine, project; no UI |
-  | `prowave-studio` | `Session` (tick), `ViewState` (one file per area), commands, keymap, menu tables, enabled/apply, i18n and locales, engine sync, recorder, bounce, MIDI, remote, semaphore, shot scenes, CLI flags | document; no UI |
+  | `prowave-document` | model, `project_io`, import/export, region and note editing, undo, `Rgb`, i18n and locales, plug-in and asset registries | engine, project, format readers; no UI |
+  | `prowave-studio` | `Session` (tick), `ViewState` (one file per area), commands, keymap, menu tables, enabled/apply, engine sync, recorder, bounce, MIDI, remote, semaphore, shot scenes, CLI flags | document; no UI |
   | `prowave-ui-kit` | theme and metrics, scale, controls, popups, text field, panel host, scroll and list, icons | gpui |
   | `prowave-ui` | one directory per area | studio, kit |
   | `prowave-gpui` (binary) | platform glue | ui |
