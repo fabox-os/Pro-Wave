@@ -1,0 +1,210 @@
+# GPUI port: plan and experiment results
+
+Status: in progress. The work is done on `port/gpui` and lands as one pull request.
+
+## Experiments run so far
+
+- **E0, workspace: passed with one constraint.** `gpui_platform` cannot sit beside egui: its web part pins
+  `unicode-properties =0.1.3` and egui 0.37 needs 0.1.4. During coexistence, depend on `gpui` and on the
+  per-system crates (`gpui_platform_linux`, `_macos`, `_windows`), as `crates/prowave-gpui` does. `cargo deny`
+  passes; the lockfile goes from 635 to 916 packages while both interfaces exist. GPUI needs Rust 1.100.1
+  (`gpui-macros` does not build on 1.97). The toolchain is not pinned yet: build with `cargo +1.100.1`.
+- **E1, web: passed for drawing and clicks.** A GPUI page built on stable `wasm32-unknown-unknown` runs in
+  headless Chromium through the WebGL2 fallback, and a click is received. The browser gives GPUI no fonts:
+  bundle them (`cx.text_system().add_fonts`). With one Latin font bundled, Latin, Greek, Cyrillic and Arabic
+  draw; Chinese, Japanese, Korean and Hindi draw as boxes and need their own fonts. The probe page is 13.9 MB
+  of wasm (4.1 MB gzipped). Not tried: Firefox, a real WebGPU adapter, file drop, IME, and loading beside the
+  AudioWorklet (which cannot share a lockfile with egui: test it once egui is gone, or keep the audio module
+  separate).
+- **E2 (pixels and speed) and E3 (real macOS and Windows): not run yet.**
+
+---
+
+# Plan
+  
+  Unless stated otherwise, paths are under `crates/prowave-app/src/` and line counts are `wc -l`, tests included. Nothing was edited, built or run.
+  
+  ## 0. Decide before starting
+  1. **Target Logic version.** I recommend Logic Pro 11 (as `AGENTS.md` says), with older versions used only to fill gaps. The spike theme was sampled from Logic Pro X, a lighter grey than the current app.
+  2. **Reference images stay out of git**, because they are Apple artwork. Commit only measured sizes and colours.
+  3. **Resizing.** `ui_scale.rs` zooms the whole UI below 1480 pt. Logic reflows panels instead. Replace the auto-zoom with reflow, and keep View > Bigger/Smaller.
+  4. **Accepted losses**, unless someone wants to fund them:
+     - OpenBSD/NetBSD builds (issue #79): `gpui_platform` only covers Linux and FreeBSD.
+     - Screen reader support on web: none seen in `gpui_platform_web` `window.rs`.
+  5. **Pixel-for-pixel limits.** SF Pro is only available on macOS. Elsewhere, bundle Inter (OFL). Icons are our own by design.
+  
+  ## 1. Inventory
+  About 74k lines are in view-bearing files. 218 files (54k lines) never mention egui. About 1,460 tests exist.
+  
+  | Area (lines) | Surfaces and widgets | Files |
+  |---|---|---|
+  | Shell (5.0k) | Main layout, window chrome and resize edges, toolbar, Note Pad, Quick Help, Project Chooser, prompts | `main.rs` (2110; `App::ui` is around 1226-1610), `window_chrome`, `side_panes`, `start_screen`, `editor_pane`, `widgets`, `theme`, `ui_scale`, `customize_toolbar`, `tooltips`, `graphics` |
+  | Menus (3.3k) | 9 menus, macOS system bar, native popups | `menus.rs` (1677), `menus/`, `native_menu` (483+397), `native_popup` (527), `menu_features` |
+  | Control bar (2.2k) | Transport, LCD, meters, Go To, Quick Access, low latency | `transport.rs` (1208), `goto_position`, `quick_access` |
+  | Tracks (13.8k) | Ruler, headers, regions, tools, global tracks (tempo, marker, signature, chord, arrangement, movie), automation, takes, track dialogs, Live Loops | `tracks_area.rs` (5296), `track_icons` (1021), `automation*.rs`, `*_track.rs`, `tracks_tools`, `new_track_dialog`, `stack_dialog`, `track_dialogs`, `live/window` |
+  | Mixer (5.0k) | Strips, slots, fader, meter, pan, floating Mixer window, groups, Atmos panner | `mixer.rs` (3429), `mixer_window`, `group_editor`, `pan_puck`, `atmos/{panner,window}` |
+  | Inspector (2.1k) | Region and track inspector, Smart Controls | `inspector.rs` (1421), `smart_controls`, `smart_mapping` |
+  | Editors (11.6k) | Piano Roll, Score, Step Sequencer and lanes, Audio/Flex, Smart Tempo, Event/Tempo lists, Transform, MIDI FX and Scripter | `piano_roll.rs` (1852), `piano_*`, `score/`, `step_editor*`, `audio_editor*`, `smart_tempo_*`, `event_list`, `tempo_list`, `transform_ui`, `midi_fx_ui` |
+  | Browsers (3.7k) | Library, Loop and File browsers, project audio, Chartroom (command search), Drum Vault, Skimmer | `library/`, `file_browser/`, `project_audio/window`, `chartroom`, `shelf_ui`, `skimmer_ui`, `sound_library` |
+  | Effect windows (17.5k) | Plug-in frame, generic knobs and graphs, about 25 custom faces, Lantern, Tidegauge, Capstone, Crest and similar tools | `fx_ui.rs` (2561), `space_designer_ui` (1982), `plumbline_ui` (1350), `hornet_ui`, `vortex_ui`, `fxp_*`, `channel_eq_*`, `compressor_ui`, `chorus_ui`, `tape_delay_ui` |
+  | Instruments (5.7k) | Synth views, Sampler, Quick Sampler, Drum Kit, Plugin Manager, Musical Typing, Aria | `synth_*`, `instruments/*_window`, `zone_ui`, `plugin_manager`, `musical_typing`, `aria_track` |
+  | Dialogs (3.9k plus small ones) | Settings, bounce, export, page setup, Key Commands, updater, recovery and save prompts, Web Remote, undo history, About | `project_settings`, `bounce_dialog`, `keys/window`, `movie_view`, `updater.rs` (window from ~1209), `tidemark`, `export_*`, `consolidate`, `clean_up`, `signing`, `web_remote`, `web/page` |
+  
+  **Widget demand** (occurrences):
+  
+  | Widget | Count | Widget | Count |
+  |---|---|---|---|
+  | buttons | 234 | window sites (`Window`) | 71 |
+  | selectable | 172 | combo boxes | 69 |
+  | checkboxes | 82 | scroll areas | 48 |
+  | drag values | 80 | grids | 38 |
+  | hover texts | 77 | sliders | 38 |
+  | context and menu buttons | 66 | text fields (4 multiline) | 34 |
+  | painter lines in 71 files | 255 | modals | 20 |
+  
+  ### Non-UI code tangled with egui (what makes this hard)
+  - **`App::ui` is the application's main loop** (`main.rs`). It does polling, engine sync, automation, group propagation, MIDI, recording, bounce, key dispatch and undo. `track_history` finds the end of a gesture from egui pointer events. GPUI has no per-frame call, so this must become `Session::tick`.
+  - **`UiState`** (`main.rs:332`) is used by 218 files, including all key commands. Its parts are view types defined inside view files: `TracksView`, `MixerView`, `PianoView`, `Meters`, `Audition`, `Bottom`.
+  - **`Color32` in the data model**: `model.rs`, `project_io.rs`, `import.rs`, `semaphore.rs` (1557 uses in 114 files overall).
+  - **`egui::Context` used as a waker** by background jobs: `import.rs`, `flex_edit`, `smart_tempo`, `loops/*`, `audio_rec`, `hosted_plugins`, `web_remote` (431 uses in 159 files).
+  - **State kept in egui memory** (`data_mut` 54, `get_temp` 32, `insert_temp` 44): mostly `marker_track`, `signature_track`, `hornet_ui`, `plumbline_ui` (pitch history), `channel_eq_ui`, and the "key command ran" flag in `keys/dispatch.rs`.
+  - **Keys.** `keys/{command,keymap,defaults,layouts,dispatch}` use `egui::Key` and `Modifiers`. Users' `key-commands.json` stores egui key names, so the neutral key type must keep those names exactly.
+  - **`menu_features::Feature.show`** has the type `fn(&egui::Context, …)`. This ties menu logic to window drawing.
+  - **Editing logic inside view files**:
+    - `tracks_area`: `apply_ctx`, delete, repeat, locators, normalize.
+    - `mixer`: fader law, `apply_insert`, `paste_strips`.
+    - `inspector`: `use_sampler`, `use_soundfont_file`.
+    - `fx_ui`: parameter text formatting, also used by `web_remote/plugins.rs`.
+  
+  ## 2. Target architecture
+  
+  | Crate | Content | Depends on |
+  |---|---|---|
+  | `prowave-document` | model, `project_io`, import/export, region and note editing, undo, `Rgb` | engine, project; no UI |
+  | `prowave-studio` | `Session` (tick), `ViewState` (one file per area), commands, keymap, menu tables, enabled/apply, i18n and locales, engine sync, recorder, bounce, MIDI, remote, semaphore, shot scenes, CLI flags | document; no UI |
+  | `prowave-ui-kit` | theme and metrics, scale, controls, popups, text field, panel host, scroll and list, icons | gpui |
+  | `prowave-ui` | one directory per area | studio, kit |
+  | `prowave-gpui` (binary) | platform glue | ui |
+  
+  - **Coexistence: two binaries, not cargo features.** `prowave-app` (egui) keeps working on the same studio crate, and `prowave-gpui` grows beside it. At the end, delete the egui code, give the new binary the `prowave-app` name and binary `prowave`, so CI, `dist/` and xtask keep working.
+  - **Line budget trap.** `xtask/line-budget.txt` is keyed by path, so a moved file over 550 lines counts as new and fails. `model.rs` (2416 counted), `project_io.rs` (3011) and `engine_sync.rs` (1665) must be split in the same lot that moves them.
+  - **Status trap.** `xtask/src/status/menus.rs` reads `crates/prowave-app/src/menus.rs` as text. Update it in the lot that moves the menus.
+  
+  ### Platform rules
+  | Topic | Approach |
+  |---|---|
+  | Scale | GPUI has no app-wide zoom. From day one, all sizes go through rem-based `dp()`, painters included. |
+  | Keyboard | Keep our own dispatcher, fed by a root keystroke interceptor. Use GPUI actions only for menus (`RunCommand{id}`). |
+  | Menus | macOS: `cx.set_menus`, replacing `muda` for the bar; keep `muda` for popups only if native NSMenu context menus are wanted. Elsewhere, draw them: Linux only stores menus, and web is a no-op. |
+  | Windows and dialogs | One `PanelHost`: native window on desktop, in-window overlay on web (one window only) and in tests. |
+  | Plug-in editors | Already separate windows in the plug-in process (`prowave-plugin-host/src/{mac,x11,win32}.rs`). Only focus and key behaviour need checking. |
+  | File dialogs | Keep `rfd` and its `prowave_wasm` stand-in. GPUI's file prompts fail on web. |
+  | Drag and drop | GPUI `ExternalPaths` on desktop. On web, write our own DOM listener. |
+  | Fonts | Bundle Latin and Cyrillic. Use system fallback for CJK and Hindi. Web uses the browser canvas fallback. |
+  | Text input | GPUI has no widget. Write one on `EntityInputHandler`, starting from `gpui-0.3.0/examples/input.rs`. Add no third-party widget library. |
+  | Screenshot flags | `render_to_image` is `test-support` only, so `--screenshot` and `--layout-shots` need a dev feature or tool binary. |
+  | Web Remote | Server and page are toolkit-free (`prowave-remote`, `web_remote/`). Only the desktop window and the tick move. |
+  
+  ### How screenshots work today
+  - There are no golden tests.
+  - `bench.rs` offers `--layout-shots` (1920×1080, 1470×920, 1280×800, 1024×700) and `--screenshot`.
+  - `PROWAVE_SHOT_SCENE` scenes (`main.rs`, `screenshot_scenes.rs`) apply only under `--layout-shots`.
+  - CI only uploads the pictures from macOS and Windows.
+  - UI behaviour tests feed egui events (`ui_test.rs`, `read_response(id)`). About 400 tests sit in files that do this (upper bound).
+  
+  ## 3. Lots (one agent each)
+  
+  **Rules for parallel work**
+  - Only the integrator edits `Cargo.toml`, `Cargo.lock`, `line-budget.txt`, the root view and `lib.rs`.
+  - The skeleton lot creates every module stub, so view lots touch only their own directory, view-state file and goldens.
+  - New strings go in a list for the i18n lot.
+  - Lots merge into `port/gpui`, followed by one final PR.
+  
+  **Standard proofs**
+  - **N (neutral lots):** `cargo xtask check`; egui layout shots before and after match within tolerance; `cargo tree` shows no egui or gpui in document or studio.
+  - **V (view lots):**
+    - The egui tests of that area, ported under the same names (`VisualTestContext` with `debug_selector`/`debug_bounds`).
+    - A control checklist: every egui control of the area exists.
+    - Headless goldens of its scenes at the 4 sizes.
+    - Measured-geometry asserts against the Logic metrics table.
+    - A side-by-side review against the egui shot and the Logic reference.
+  
+  | Lot | Content | After | Parallel | Proof |
+  |---|---|---|---|---|
+  | E0-E3 | Experiments (section 4) | - | yes | go/no-go note |
+  | N1 | `Rgb`, `Waker`, neutral key types (touches ~114 files) | E | serial | N, plus a key-file compatibility test |
+  | N2 | Create document crate, split big files | N1 | serial | N, plus project round-trips |
+  | N3 | Create studio crate, `ViewState`, commands, menu data, `Feature.show` replaced by a window registry | N2 | serial | N, `keys/does.rs`, `xtask status` unchanged |
+  | N4 | `Session::tick` and explicit gesture end for undo | N3 | serial | N, plus new tick and undo tests |
+  | N5a-e | Per area (tracks, mixer, editors, fx, instruments and dialogs): move logic and egui-memory state out | N4 | 5 in parallel | N |
+  | G1 | Skeleton, theme and metrics, `dp`, fonts, icons, headless harness, `cargo xtask shots` | E | with N lots | same golden byte-identical twice; runs on lavapipe in CI |
+  | G2 | Button, toggle, knob, fader, meter, drag value, slot | G1 | G2-G5 | gesture tests and state gallery goldens |
+  | G3 | Menu, context menu, combo, tooltip, menu bar | G1 | | keyboard navigation and clipping tests |
+  | G4 | Text field, single and multiline, IME, clipboard | G1 | | marked-text and selection tests |
+  | G5 | Panel host, scroll, virtual list, splitter, table | G1 | | resize and focus tests |
+  | S | Shell: layout and reflow, key routing, tick driver, chrome, close and save, drop, CLI flags | N4, G2-G5 | serial | key table test through GPUI; resize goldens |
+  | V1 | Control bar and toolbar | S, N5 | all V in parallel | V |
+  | V2a, V2b, V2c | Tracks: ruler and headers; regions and tools; global tracks and automation (split the files first) | | | V |
+  | V3 | Mixer | | | V |
+  | V4 | Inspector and Smart Controls | | | V |
+  | V5 | Piano Roll | | | V |
+  | V6 | Score | | | V |
+  | V7 | Step, Audio/Flex, Smart Tempo editors | | | V |
+  | V8 | Lists, Transform, MIDI FX, Scripter | | | V |
+  | V9 | Library, browsers, chooser, Chartroom | | | V |
+  | V10 | Plug-in frame, generic controls and graphs | first of the fx lots | | V |
+  | V11a, b, c | Custom effect faces in three batches | V10 | | V |
+  | V12 | Special tool windows (Lantern, Shelf, Capstone, Crest and others) | V10 | | V |
+  | V13 | Instrument windows, Plugin Manager, Musical Typing | | | V, including key-up tests |
+  | V14 | Settings, Key Commands, track dialogs | | | V |
+  | V15 | Bounce, export, prompts, updater, recovery | | | V |
+  | V16 | Live Loops and movie | | | V |
+  | P1 | macOS: menu bar, `muda` popups, icon, open-without-focus | V | P in parallel | port `.github/scripts/macos_app_check.sh`; Mac CI shots |
+  | P2 | Windows: build, chrome, IME | V | | Windows CI and bench |
+  | P3 | Web and Web Remote | V | | `xtask wasm-check` and `web`; Playwright on Chromium and Firefox repeating `docs/WEB.md` (drop, play, bounce, OPFS reload); remote tests |
+  | P4 | Linux X11 and Wayland, accessibility | V | | Xvfb and Wayland smoke tests |
+  | Q1 | 19 languages | V | | overflow and missing-glyph tests (replaces the one in `i18n.rs`) |
+  | Q2 | Fidelity pass and performance | P | | full golden set, `cargo xtask bench` limits |
+  | Z | Delete egui, `eframe`, `winit` and old tests; rename; update CI, xtask, `deny.toml`, docs | all | serial | `cargo tree` has no egui; all checks on 3 operating systems and web |
+  
+  ## 4. Risks and experiments
+  
+  ### Checked in the local 0.3.0 sources
+  - Headless screenshots are supported: `HeadlessAppContext` plus `WgpuHeadlessRenderer`, which accepts software adapters.
+  - `CosmicTextSystem::new_without_system_fonts` allows deterministic fonts.
+  - IME hooks and AccessKit are present.
+  - There is no text input widget.
+  - Gradients are linear with two stops and there is no radial gradient, so glossy knobs need layered quads or our own SVG art.
+  - `paint_svg` is a tinted mask, so colour art goes through `img`.
+  - Images in the atlas (movie frames, spectrograms) must be released explicitly.
+  - Goldens made on Linux (cosmic-text and wgpu) do not prove the macOS look (CoreText and Metal). Windows uses D3D11, so `graphics.rs` fallback logic no longer applies.
+  
+  ### Web, from docs.rs (`gpui_platform_web` 0.3.0 is not in the local registry)
+  - One window only; no menus; file prompts return errors.
+  - File drop is swallowed (`preventDefault` only).
+  - IME is partial: the candidate window is not positioned.
+  - WebGPU with WebGL2 fallback.
+  - The default `multithreaded` feature must be off.
+  - It enables `parking_lot/nightly`. I believe this only matters with wasm atomics, but that is unverified.
+  - GPUI appends its own canvas to `body`, while `crates/prowave-wasm/web/index.html` provides `#prowave`.
+  
+  macOS and Windows backend behaviour was not checked: those sources are not local.
+  
+  ### Experiments, before committing
+  - **E0 workspace (cheap, do first).** Add gpui beside eframe on Rust 1.100.1; local default is 1.97, so pin it in `rust-toolchain.toml`. Check resolution (wgpu 30 and 31, two accesskit versions), `cargo deny`, new clippy lints, build time and binary size against the 50 MB limit.
+  - **E1 web (biggest kill risk).** A GPUI canvas and text field on stable `wasm32`, inside the current page plus AudioWorklet double instantiation. GPUI registers actions with `inventory`, so check that constructors run and the worklet still instantiates. Also check CJK and Hindi text, WebGL2 and our own file drop. If it fails, the choice is to keep egui for web or drop the single-UI goal.
+  - **E2 pixels and speed.** A headless channel strip plus a 10k-note Piano Roll on lavapipe: determinism, simulated drag, `dp` scaling, frame time and memory. Compare one strip against a Logic reference.
+  - **E3 desktop, on real macOS and Windows (CI at least).** Build (Metal shaders, `fxc`), 238 menu entries with check, disabled and accelerators without double-firing, non-US layouts (AZERTY, Cyrillic), Japanese IME, a second window, a plug-in editor focused over the app, and a `muda` popup from a GPUI window.
+  
+  ### Other risks
+  - N1 to N4 are serial and touch most of the crate. Freeze UI work on `main` while they run.
+  - A single PR of this size cannot really be reviewed. The per-lot proofs are the review.
+  - Test porting is large. Do not delete an egui test until its GPUI twin passes.
+  
+  ### Critical Files for Implementation
+  - crates/prowave-app/src/main.rs
+  - crates/prowave-app/src/model.rs
+  - crates/prowave-app/src/keys/dispatch.rs
+  - crates/prowave-app/src/menu_features.rs
+  - xtask/src/lines.rs
+</agent-message>
