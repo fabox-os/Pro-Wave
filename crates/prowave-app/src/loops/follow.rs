@@ -7,6 +7,7 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::waker::Waker;
 use crate::UiState;
+use prowave_document::loops::shift_notes;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -32,20 +33,6 @@ impl FollowState {
     pub fn busy(&self) -> bool {
         !self.jobs.is_empty()
     }
-}
-
-/// Transposes the software-instrument loops to the project key. Says whether one moved.
-pub(crate) fn shift_notes(p: &mut Project) -> bool {
-    let key = p.key;
-    let mut moved = false;
-    for region in p.tracks.iter_mut().flat_map(|t| &mut t.regions) {
-        let shift = region.params.loop_key.map_or(0, |k| k.shift_to(key) as i8);
-        if region.params.loop_shift != shift {
-            region.params.loop_shift = shift;
-            moved = true;
-        }
-    }
-    moved
 }
 
 fn collect(state: &mut FollowState, status: &mut Option<String>) {

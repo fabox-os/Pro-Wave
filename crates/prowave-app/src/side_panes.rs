@@ -7,8 +7,7 @@ pub const NOTES_WIDTH: f32 = 260.0;
 /// Height of the Toolbar row.
 pub const TOOLBAR_HEIGHT: f32 = 30.0;
 
-/// The longest note a project keeps, in characters.
-pub const MAX_NOTES: usize = 100_000;
+pub use prowave_document::project_io::MAX_NOTES;
 
 /// The Toolbar under the control bar (Logic: View > Show Toolbar), with the entries chosen
 /// in View > Customize Toolbar….

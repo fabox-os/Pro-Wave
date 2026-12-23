@@ -2,9 +2,9 @@
 //! from the front, and the puck that is where the track plays. Dragging it is automation
 //! like any other control: in Touch and Latch it is written while the project plays.
 
-use super::lanes::{axis_text, move_puck};
-use super::sync::placeable;
+use super::placeable;
 use super::window::role_choice;
+use super::{axis_text, move_puck};
 use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoTarget, Project, Track};
 use egui::{pos2, vec2, Color32, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};

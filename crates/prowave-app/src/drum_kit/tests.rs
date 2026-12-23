@@ -1,4 +1,7 @@
 use super::*;
+use crate::instruments::quick::QuickMode;
+use crate::sampler_load::SamplerSource;
+use prowave_engine::drum_machine::{DrumMachine, PadKind};
 use prowave_engine::sampler::defaults;
 
 fn wav(frames: usize) -> Vec<u8> {

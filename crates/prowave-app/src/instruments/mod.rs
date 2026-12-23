@@ -6,28 +6,18 @@
 //! the changes into the engine while it plays.
 
 pub mod common;
-pub mod docs;
-pub mod exs;
-mod exs_settings;
-pub mod import;
 mod kit_window;
 mod map_view;
-pub mod mapping;
-pub mod pad_docs;
 pub mod pad_quick;
-pub mod patch;
-pub mod quick;
 pub(crate) mod quick_ops;
 mod quick_slicing;
 mod quick_wave;
 mod quick_window;
 pub use quick_window::load as load_quick;
 mod record;
-pub mod sample_scan;
 #[cfg(test)]
 pub(crate) use sampler_window::Tab as SamplerTab;
 mod sampler_window;
-pub mod sfz;
 mod synth_ui;
 pub mod waveform;
 pub(crate) mod zone_ops;
@@ -35,6 +25,9 @@ mod zone_ui;
 #[cfg(test)]
 pub use zone_ui::LOOP_NAMES;
 
+pub(crate) use prowave_document::instruments::{
+    import, mapping, pad_docs, patch, quick, sample_scan,
+};
 use std::path::Path;
 
 use crate::menu_features::Feature;

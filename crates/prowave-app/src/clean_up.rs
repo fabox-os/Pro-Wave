@@ -265,7 +265,7 @@ mod tests {
 
     fn wav(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        crate::project_io::tests::write_wav(path);
+        prowave_document::test_support::write_wav(path);
     }
 
     fn region(path: &Path) -> Region {

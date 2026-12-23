@@ -1,10 +1,10 @@
 //! Projects without a file system: a `.prowave` archive made from, and read into, media held
 //! in memory. The bytes are the desktop's file format.
+pub(crate) use crate::host::fresh_folder;
 use crate::model::Project;
 use crate::waker::Waker;
 use prowave_engine::memfs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::Path;
 
 /// The archive of a project.
 pub(crate) fn pack(p: &Project) -> Result<Vec<u8>, String> {
@@ -19,13 +19,6 @@ pub(crate) fn can_import(path: &Path) -> bool {
         || crate::midi_file::is_midi_path(path)
         || crate::score_import::is_supported_path(path)
         || crate::rex_import::is_supported_path(path)
-}
-
-/// A folder in memory that no other import or open uses.
-pub(crate) fn fresh_folder(kind: &str) -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    Path::new("/web").join(kind).join(n.to_string())
 }
 
 /// The project of an archive, named `name`, and warnings about media that could not be read.

@@ -5,132 +5,13 @@ use crate::automation;
 use crate::i18n::{tr, trf};
 use crate::mixer::lin_to_db;
 use crate::model::{AutoTarget, Insert, Project, Track};
-use prowave_engine::deepwater::{self, DEEPWATER_PARAMS};
-use prowave_engine::{epiano, sampler, FxKind, ParamInfo};
+pub(crate) use prowave_document::smart_targets::*;
+use prowave_engine::deepwater::DEEPWATER_PARAMS;
+use prowave_engine::{FxKind, ParamInfo};
 
 /// The fader's range in dB.
 const MIN_DB: f32 = -60.0;
 const MAX_DB: f32 = 6.0;
-
-/// Whose controls are shown: a track's or the Stereo Out's.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scope {
-    Track(usize),
-    Master,
-}
-
-/// The instruments with dials of their own.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Instrument {
-    EPiano,
-    Sampler,
-    Deepwater,
-}
-
-impl Instrument {
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Instrument::EPiano => "epiano",
-            Instrument::Sampler => "sampler",
-            Instrument::Deepwater => "deepwater",
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Instrument::EPiano => "Electric Piano",
-            Instrument::Sampler => "Sampler",
-            Instrument::Deepwater => "Deepwater",
-        }
-    }
-
-    pub(crate) fn dials(self) -> usize {
-        match self {
-            Instrument::EPiano => epiano::PARAMS,
-            Instrument::Sampler => sampler::PARAMS,
-            Instrument::Deepwater => deepwater::PARAMS,
-        }
-    }
-
-    /// The instrument a track plays, when it has dials.
-    pub(crate) fn of(t: &Track) -> Option<Self> {
-        if t.drums.is_some() || t.acoustic.is_some() {
-            None
-        } else if t.deepwater.is_some() {
-            Some(Instrument::Deepwater)
-        } else if t.sampler.is_some() {
-            Some(Instrument::Sampler)
-        } else {
-            t.epiano.map(|_| Instrument::EPiano)
-        }
-    }
-
-    fn dial_info(self, dial: usize) -> Option<ParamInfo> {
-        let info = |name, min, max, default, unit, log| ParamInfo {
-            name,
-            min,
-            max,
-            default,
-            unit,
-            log,
-        };
-        match self {
-            Instrument::EPiano => epiano::DIALS
-                .get(dial)
-                .map(|d| info(d.name, d.min, d.max, d.default, d.unit, false)),
-            Instrument::Sampler => sampler::DIALS
-                .get(dial)
-                .map(|d| info(d.name, d.min, d.max, d.default, d.unit, false)),
-            Instrument::Deepwater => DEEPWATER_PARAMS.get(dial).map(|d| {
-                let log = matches!(
-                    dial,
-                    deepwater::DEEPWATER_DECAY
-                        | deepwater::DEEPWATER_RELEASE
-                        | deepwater::DEEPWATER_HIGH_PASS
-                );
-                let default = deepwater::defaults().get(dial).copied().unwrap_or(d.lo);
-                info(d.name, d.lo, d.hi, default, d.unit, log)
-            }),
-        }
-    }
-}
-
-/// One thing a knob can move.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Target {
-    Volume,
-    Pan,
-    Send(u8),
-    /// Parameter `param` of the effect in insert `slot`, when that is still a `kind`.
-    Fx {
-        slot: u8,
-        kind: FxKind,
-        param: u8,
-    },
-    Dial {
-        instrument: Instrument,
-        dial: u8,
-    },
-}
-
-pub(crate) fn inserts(p: &Project, scope: Scope) -> &[Insert] {
-    match scope {
-        Scope::Track(t) => p.tracks.get(t).map_or(&[], |t| &t.inserts),
-        Scope::Master => &p.master_inserts,
-    }
-}
-
-/// How many parameters the effect has.
-pub(crate) fn param_count(ins: &Insert) -> usize {
-    let count = if ins.hosted != 0 {
-        crate::hosted_plugins::param_count(ins.hosted)
-    } else if let Some(id) = ins.plugin {
-        crate::plugins::info(id).map_or(0, |i| i.controls.len())
-    } else {
-        ins.kind.params().len()
-    };
-    count.min(256)
-}
 
 /// The name of the effect in `ins`, as the plug-in windows show it.
 fn effect_name(ins: &Insert) -> String {
@@ -495,22 +376,8 @@ pub fn value_text(p: &Project, scope: Scope, target: Target) -> String {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::model::{AutoMode, EPianoUse, SendSlot, TrackKind};
-
-    /// A project with an Electric Piano track that has effects and a send.
-    pub(crate) fn piano() -> (Project, Scope) {
-        let mut p = Project::demo();
-        let t = p.add_track(TrackKind::Instrument);
-        p.tracks[t].epiano = Some(EPianoUse::default());
-        p.tracks[t].inserts = vec![Insert::new(FxKind::Compressor), Insert::new(FxKind::Reverb)];
-        p.tracks[t].sends = vec![SendSlot {
-            bus: Some(1),
-            level: 0.5,
-            pre: false,
-            tap: Default::default(),
-        }];
-        (p, Scope::Track(t))
-    }
+    use crate::model::AutoMode;
+    use prowave_document::test_support::piano;
 
     #[test]
     fn every_target_reads_back_what_was_written() {

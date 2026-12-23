@@ -5,7 +5,7 @@ use crate::i18n::{tr, trf};
 use crate::keys::{Key, Modifiers, Shortcut};
 use crate::{egui_edge::ContextWaker, project_io, App};
 use crate::{model::Project, start_screen::Template};
-use prowave_project::ProjectDoc;
+pub use prowave_document::project_io::{content, content_with_media};
 pub use reveal::{open_external, reveal};
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
@@ -68,20 +68,6 @@ impl FileCmd {
             _ => None,
         }
     }
-}
-
-/// What gets saved, minus state that changes on its own (playhead, selected track), so that
-/// playing or clicking around does not count as an unsaved change.
-pub fn content(p: &Project) -> ProjectDoc {
-    content_with_media(p).0
-}
-
-/// [`content`] and the audio files the document names.
-pub fn content_with_media(p: &Project) -> (ProjectDoc, Vec<prowave_project::MediaFile>) {
-    let (mut doc, media) = project_io::to_doc(p);
-    doc.position_beats = 0.0;
-    doc.selected_track = 0;
-    (doc, media)
 }
 
 fn dialog() -> FileDialog {

@@ -7,7 +7,6 @@
 //! keeps the whole channel strip of the selected track (level, sends, effects, MIDI FX and
 //! instrument) as a patch of your own, listed under User Patches. Revert restores what the
 //! track had before. Patch names are Pro Wave's own.
-pub(crate) mod catalog;
 pub(crate) mod factory;
 mod load;
 mod presets;
@@ -15,8 +14,9 @@ mod rows;
 pub(crate) mod samples;
 pub(crate) mod user;
 
-pub use catalog::CATEGORIES;
 pub(crate) use load::factory_patch;
+pub(crate) use prowave_document::library::catalog;
+pub use prowave_document::library::CATEGORIES;
 
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
