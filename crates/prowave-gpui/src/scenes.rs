@@ -1,5 +1,6 @@
 //! The views the screenshot tool can photograph, by name.
 
+mod controls;
 mod gallery;
 mod notes;
 
@@ -25,6 +26,10 @@ pub const SCENES: &[Scene] = &[
     Scene {
         name: "gallery",
         build: |cx| cx.new(|_| gallery::Gallery).into(),
+    },
+    Scene {
+        name: "controls",
+        build: |cx| cx.new(|_| controls::Controls).into(),
     },
     Scene {
         name: "notes-10k",
