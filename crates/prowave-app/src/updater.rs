@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// The GitHub repository releases come from.
-pub const REPO: &str = "fabox-os/Pro-Wave";
+pub const REPO: &str = "RandazzoMaxime/Pro-Wave";
 /// How long to wait between two automatic checks.
 const CHECK_EVERY_SECS: u64 = 6 * 60 * 60;
 /// The most a release file may weigh (a safety limit; the packages are about 6 to 12 MB).
