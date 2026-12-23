@@ -1,7 +1,9 @@
 //! File > Import and Export > Selection as MIDI File: the entries that ask for a file. A
 //! browser has no file dialog that answers at once, so there the chosen file arrives later and
 //! is imported like a dropped one (see `web`).
-use crate::{i18n, import, logicx_import, midi_file, model, rex_import, score_import, App};
+use crate::egui_edge::ContextWaker;
+use crate::{garageband, i18n, import, logicx, logicx_import, midi_file, model, rex_import};
+use crate::{score_import, App};
 
 /// The audio files File > Import > Audio File offers.
 const AUDIO: [&str; 12] = [
@@ -97,7 +99,7 @@ impl App {
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
             ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.project, &path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Rex => rex_import::import(&mut self.project, &path, ctx),
+            ImportCmd::Rex => rex_import::import(&mut self.project, &path, &ctx.waker()),
             ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
         };
         self.ui.status = Some(match result {
@@ -121,7 +123,7 @@ impl App {
         else {
             return;
         };
-        match import::import_audio(&mut self.project, &path, ctx) {
+        match import::import_audio(&mut self.project, &path, &ctx.waker()) {
             Ok(()) => {
                 // The whole import is one undo step.
                 self.history.record(&self.project);
@@ -133,6 +135,44 @@ impl App {
             Err(e) => {
                 self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
             }
+        }
+    }
+
+    /// File > Import > Other Projects…: a Logic Pro `.logicx` project adds its tracks, with their
+    /// plug-ins and regions (see `logicx`); otherwise the audio files of a GarageBand bundle
+    /// become tracks (see `garageband`; the arrangement inside the project is not read yet).
+    pub(crate) fn import_band(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(i18n::tr("Other Projects…"))
+            .pick_folder()
+        else {
+            return;
+        };
+        if logicx::is_bundle(&path) {
+            match logicx::import_into(&mut self.project, &path, &ctx.waker()) {
+                Ok(report) => {
+                    self.ui.status = Some(i18n::trf(
+                        "imported {} tracks from {}",
+                        &[&report.tracks, &path.display()],
+                    ));
+                    // The whole import is one undo step.
+                    self.history.record(&self.project);
+                    self.ui.logicx_report = Some(report);
+                }
+                Err(e) => self.ui.status = Some(e),
+            }
+            return;
+        }
+        match garageband::import(&mut self.project, &path, &ctx.waker()) {
+            Ok(n) => {
+                self.ui.status = Some(i18n::trf(
+                    "imported {} tracks from {}",
+                    &[&n, &path.display()],
+                ));
+                // The whole import is one undo step.
+                self.history.record(&self.project);
+            }
+            Err(e) => self.ui.status = Some(e),
         }
     }
 }

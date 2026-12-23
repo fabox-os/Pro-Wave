@@ -6,6 +6,7 @@
 //! audio bin. All decoding and file I/O happen here, never on the audio thread.
 
 use crate::model::{Project, Region, RegionParams};
+use crate::waker::Waker;
 use std::path::Path;
 
 /// Whether a dropped or command-line file is a REX loop.
@@ -22,7 +23,7 @@ const REX_PPQ: u64 = 15_360;
 
 /// Reads a `.rx2`/`.rex` loop and adds one audio track with a region per slice. Returns a status
 /// line describing what was imported.
-pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<String, String> {
+pub fn import(p: &mut Project, path: &Path, waker: &Waker) -> Result<String, String> {
     // A file picked or dropped into the browser is held in memory.
     let bytes = match prowave_engine::memfs::get(path) {
         Some(bytes) => bytes.to_vec(),
@@ -86,7 +87,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
         let len_bars = (p.beats_to_bar(end_beat - 1e-9) - start_bar0)
             .ceil()
             .clamp(1.0, MAX_BAR - start_bar0);
-        let mut audio = crate::import::audio_region(file.clone(), ctx);
+        let mut audio = crate::import::audio_region(file.clone(), waker);
         audio.start_frame = start as u64;
         audio.len_frames = Some((end - start) as u64);
         p.tracks[ti].regions.push(Region {
@@ -108,7 +109,7 @@ pub fn import(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<Strin
         // A loop with no slice table at all still plays as one region, as GarageBand does with a
         // REX file whose slices were lost. Muted slices never reach here: they are not replaced
         // by the whole loop.
-        let mut audio = crate::import::audio_region(file, ctx);
+        let mut audio = crate::import::audio_region(file, waker);
         audio.len_frames = Some(rex.frame_count() as u64);
         let start_bar = p.beats_to_bar(p.position_beats).floor() as f32 + 1.0;
         let len_bars = p.beats_to_bar(rex.duration_seconds() * bps).ceil().max(1.0) as f32;
@@ -257,7 +258,7 @@ mod tests {
         std::fs::write(&path, bytes).expect("write the test loop");
 
         let mut p = Project::empty();
-        let status = import(&mut p, &path, &egui::Context::default()).expect("import the loop");
+        let status = import(&mut p, &path, &Waker::default()).expect("import the loop");
         let _ = std::fs::remove_file(&path);
 
         assert!(status.contains("2 REX slices"));
@@ -343,7 +344,7 @@ mod tests {
         let mut p = Project::empty();
         let tracks = p.tracks.len();
         let tempo = p.tempo;
-        let result = import(&mut p, &path, &egui::Context::default());
+        let result = import(&mut p, &path, &Waker::default());
         let _ = std::fs::remove_file(&path);
 
         assert!(result.is_err(), "an all-muted loop is refused");
@@ -361,7 +362,7 @@ mod tests {
         std::fs::write(&path, &bytes).expect("write the loop");
 
         let mut p = Project::empty();
-        let status = import(&mut p, &path, &egui::Context::default()).expect("import the loop");
+        let status = import(&mut p, &path, &Waker::default()).expect("import the loop");
         let _ = std::fs::remove_file(&path);
 
         assert!(status.contains("1 REX slices"), "status: {status}");

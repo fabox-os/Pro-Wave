@@ -1,6 +1,7 @@
 //! The Live Loops window: the toolbar, the grid and the Remix FX pads.
 use super::control::Queued;
 use super::{add, cell, pads, set_cell, Mode, Quantize, MAX_SCENES};
+use crate::egui_edge::ContextWaker;
 use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
@@ -20,7 +21,7 @@ fn cell_width(s: &UiState) -> f32 {
 }
 
 pub(super) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    add::poll(p, s, ctx);
+    add::poll(p, s, &ctx.waker());
     if !s.live.open {
         release_all(p, s);
         return;

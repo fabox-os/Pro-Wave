@@ -1,12 +1,14 @@
 //! File > Bounce > Tracks in Place… (Logic's Bounce Track in Place, also in the Mix menu):
 //! renders each selected track to audio on a new audio track below it, and leaves, mutes or
 //! deletes the original. The render is offline; nothing changes unless every file was written.
+use crate::egui_edge::ContextWaker;
 use crate::export_tracks;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Project, Region, Track, TrackKind};
 use crate::output_ui::normalize_name;
 use crate::render_queue::{self, End, Job, RenderQueue};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_export::Normalize;
 use std::path::{Path, PathBuf};
@@ -230,7 +232,7 @@ fn place(
     p: &mut Project,
     plan: &Plan,
     files: &[PathBuf],
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<Vec<usize>, String> {
     if files.len() != plan.tracks.len() || !plan.tracks.iter().all(|t| unchanged(p, t)) {
         return Err(tr("the tracks changed during the bounce; bounce again").to_string());
@@ -238,7 +240,7 @@ fn place(
     let mut regions = Vec::new();
     for (planned, file) in plan.tracks.iter().zip(files) {
         let audio = prowave_engine::AudioFile::open(file).map_err(|e| e.to_string())?;
-        let audio = crate::import::audio_region(audio, ctx);
+        let audio = crate::import::audio_region(audio, waker);
         let start_bar = p.beats_to_bar(planned.start_beat);
         let len_bars = crate::bounce_regions::bars_of(p, planned.start_beat, &audio.file);
         let name = file
@@ -305,7 +307,7 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         return;
     };
     s.status = Some(match end {
-        End::Done(files) => match place(p, &plan, &files, ctx) {
+        End::Done(files) => match place(p, &plan, &files, &ctx.waker()) {
             Ok(added) => {
                 s.tracks.clear_selection();
                 s.tracks.track_extra = added.iter().skip(1).copied().collect();
@@ -515,7 +517,7 @@ mod tests {
         };
         assert_eq!(selected(&p, &s), [0]);
         let files = [PathBuf::from("/nowhere.wav")];
-        assert!(place(&mut p, &plan, &files, &egui::Context::default()).is_err());
+        assert!(place(&mut p, &plan, &files, &Waker::default()).is_err());
         assert_eq!(p.tracks.len(), 2);
     }
 }

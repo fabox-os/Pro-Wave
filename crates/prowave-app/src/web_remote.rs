@@ -6,6 +6,7 @@ use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::mixer::Meters;
 use crate::model::Project;
+use crate::waker::Waker;
 use prowave_remote::{lan_address, Server};
 use serde_json::json;
 use std::net::{IpAddr, Ipv4Addr};
@@ -86,12 +87,12 @@ fn strings() -> String {
 }
 
 impl Remote {
-    fn start(&mut self, ctx: &egui::Context) {
+    fn start(&mut self, waker: &Waker) {
         let bind = self
             .bind
             .unwrap_or_else(|| lan_address().unwrap_or(Ipv4Addr::LOCALHOST).into());
-        let wake = ctx.clone();
-        match Server::start(bind, PORT, Arc::new(move || wake.request_repaint())) {
+        let wake = waker.clone();
+        match Server::start(bind, PORT, Arc::new(move || wake.wake())) {
             Ok(server) => {
                 tracing::info!("web remote at {}", server.url());
                 self.server = Some(server);
@@ -108,9 +109,9 @@ impl Remote {
 
 /// Once per frame: starts or stops the server to match the user's choice, carries out the
 /// devices' requests and sends them what changed.
-pub(crate) fn tick(ctx: &egui::Context, p: &mut Project, remote: &mut Remote, meters: &Meters) {
+pub(crate) fn tick(waker: &Waker, now: f64, p: &mut Project, remote: &mut Remote, meters: &Meters) {
     match (remote.on, remote.server.is_some()) {
-        (true, false) => remote.start(ctx),
+        (true, false) => remote.start(waker),
         (false, true) => remote.server = None,
         _ => {}
     }
@@ -135,7 +136,6 @@ pub(crate) fn tick(ctx: &egui::Context, p: &mut Project, remote: &mut Remote, me
         (remote.state, remote.meters) = Default::default();
         remote.pushed = f64::MIN;
     }
-    let now = ctx.input(|i| i.time);
     let sounding = meters.master.0.max(meters.master.1) > 0.001;
     if now - remote.pushed >= PUSH_EVERY {
         remote.pushed = now;
@@ -150,10 +150,10 @@ pub(crate) fn tick(ctx: &egui::Context, p: &mut Project, remote: &mut Remote, me
             remote.meters = levels;
         }
     } else {
-        ctx.request_repaint_after(Duration::from_secs_f64(PUSH_EVERY));
+        waker.wake_after(Duration::from_secs_f64(PUSH_EVERY));
     }
     if p.playing || sounding {
-        ctx.request_repaint_after(Duration::from_secs_f64(PUSH_EVERY));
+        waker.wake_after(Duration::from_secs_f64(PUSH_EVERY));
     }
 }
 
@@ -217,22 +217,22 @@ mod tests {
 
     #[test]
     fn the_remote_is_off_until_turned_on_and_off_again_stops_it() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         let mut remote = Remote {
             bind: Some(Ipv4Addr::LOCALHOST.into()),
             ..Remote::default()
         };
-        tick(&ctx, &mut p, &mut remote, &Meters::default());
+        tick(&waker, 0.0, &mut p, &mut remote, &Meters::default());
         assert!(remote.server.is_none(), "off by default");
         remote.on = true;
-        tick(&ctx, &mut p, &mut remote, &Meters::default());
+        tick(&waker, 0.0, &mut p, &mut remote, &Meters::default());
         let server = remote.server.as_ref().unwrap();
         assert!(server.addr().ip().is_loopback());
         assert_eq!(server.code().len(), 6);
         let addr = server.addr();
         remote.on = false;
-        tick(&ctx, &mut p, &mut remote, &Meters::default());
+        tick(&waker, 0.0, &mut p, &mut remote, &Meters::default());
         assert!(remote.server.is_none());
         std::thread::sleep(Duration::from_millis(100));
         assert!(std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err());

@@ -3,6 +3,7 @@
 use super::link::{state, ToWorklet};
 use crate::engine_sync::EngineSync;
 use crate::model::Project;
+use crate::waker::Waker;
 use prowave_engine::{Command, Engine};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ pub(crate) struct Player {
     sync: EngineSync,
     project: Project,
     /// What the media paths of a document are loaded from.
-    ctx: egui::Context,
+    waker: Waker,
     /// The interface's song revision of the last project taken.
     song: Option<u64>,
     ack: u32,
@@ -36,7 +37,7 @@ impl Player {
         Ok(Self {
             sync,
             project,
-            ctx: egui::Context::default(),
+            waker: Waker::default(),
             song: None,
             ack: 0,
             blocks: 0,
@@ -56,7 +57,7 @@ impl Player {
                 let paths: HashMap<String, PathBuf> = media.into_iter().collect();
                 let resolve = |zip: &str| paths.get(zip).cloned().unwrap_or_default();
                 let (mut next, _missing) =
-                    crate::project_io::from_doc_by(&doc, &resolve, &self.ctx);
+                    crate::project_io::from_doc_by(&doc, &resolve, &self.waker);
                 // `EngineSync` rebuilds the song when this changes: whenever the interface's
                 // does, and for the first project.
                 next.song_rev = self.project.song_rev;
@@ -272,7 +273,7 @@ mod tests {
         let held = PathBuf::from("/web/imports/player-test/tone.wav");
         prowave_engine::memfs::insert(held.clone(), std::fs::read(&wav).unwrap());
         let mut project = Project::empty();
-        crate::import::import_audio(&mut project, &held, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut project, &held, &Waker::default()).unwrap();
         let mut pair = Pair::new(project);
         pair.run(32);
         pair.project.playing = true;

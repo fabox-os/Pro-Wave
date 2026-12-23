@@ -14,6 +14,7 @@ use crate::model::{
     MAX_COUNT_IN_BARS, MAX_REGION_GAIN, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_REGION_GAIN,
     MIN_TUNING_HZ,
 };
+use crate::waker::Waker;
 mod automation_doc;
 mod extras_io;
 use crate::rgb::Rgb;
@@ -840,8 +841,8 @@ fn aria_from_doc(d: &prowave_project::AriaDoc) -> crate::aria_voice::AriaPart {
     }
 }
 
-pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Project, Vec<String>) {
-    from_doc_by(doc, &|zip_path| media_dir.join(zip_path), ctx)
+pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, waker: &Waker) -> (Project, Vec<String>) {
+    from_doc_by(doc, &|zip_path| media_dir.join(zip_path), waker)
 }
 
 /// [`from_doc`] with `resolve` telling where each of the document's media paths (`media/…`) is on
@@ -849,11 +850,11 @@ pub fn from_doc(doc: &ProjectDoc, media_dir: &Path, ctx: &egui::Context) -> (Pro
 pub fn from_doc_by(
     doc: &ProjectDoc,
     resolve: &dyn Fn(&str) -> PathBuf,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> (Project, Vec<String>) {
     // Consolidated assets are inside the project file.
     let doc = &crate::project_assets::resolve(doc, resolve);
-    let (mut p, mut warnings) = project_of(doc, resolve, ctx);
+    let (mut p, mut warnings) = project_of(doc, resolve, waker);
     crate::loops::shift_notes(&mut p);
     let slots = doc
         .alternatives
@@ -863,7 +864,7 @@ pub fn from_doc_by(
             name: a.name.chars().take(100).collect(),
             stored: a.doc.as_ref().map(|d| {
                 // An alternative's own list is ignored: there is one list.
-                let (mut other, missing) = project_of(d, resolve, ctx);
+                let (mut other, missing) = project_of(d, resolve, waker);
                 crate::loops::shift_notes(&mut other);
                 other.name.clone_from(&p.name);
                 warnings.extend(missing);
@@ -881,7 +882,7 @@ pub fn from_doc_by(
 fn region_of(
     r: &RegionDoc,
     resolve: &dyn Fn(&str) -> PathBuf,
-    ctx: &egui::Context,
+    waker: &Waker,
     opened: &mut HashMap<String, Option<AudioFile>>,
     warnings: &mut Vec<String>,
 ) -> Option<Region> {
@@ -903,7 +904,7 @@ fn region_of(
                 }
             });
             let f = file.as_ref()?;
-            let mut a = audio_region(f.clone(), ctx);
+            let mut a = audio_region(f.clone(), waker);
             a.flex = r
                 .flex
                 .as_ref()
@@ -920,7 +921,7 @@ fn region_of(
             return None;
         }
         match AudioFile::open(resolve(zip_path)) {
-            Ok(f) => Some(audio_region(f, ctx)),
+            Ok(f) => Some(audio_region(f, waker)),
             Err(e) => {
                 warnings.push(format!("{zip_path}: {e}"));
                 None
@@ -986,7 +987,7 @@ fn region_of(
 fn project_of(
     doc: &ProjectDoc,
     resolve: &dyn Fn(&str) -> PathBuf,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> (Project, Vec<String>) {
     let mut warnings = Vec::new();
     let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
@@ -995,12 +996,12 @@ fn project_of(
         let t = &*crate::fx_upgrade::track(t);
         let mut regions = Vec::new();
         for r in &t.regions {
-            if let Some(region) = region_of(r, resolve, ctx, &mut opened, &mut warnings) {
+            if let Some(region) = region_of(r, resolve, waker, &mut opened, &mut warnings) {
                 regions.push(region);
             }
         }
         let live = crate::live::doc::cells_of(&t.live, |r| {
-            region_of(r, resolve, ctx, &mut opened, &mut warnings)
+            region_of(r, resolve, waker, &mut opened, &mut warnings)
         });
         tracks.push(Track {
             name: t.name.clone(),
@@ -1109,7 +1110,7 @@ fn project_of(
                 })
                 .collect(),
             extra: extras_io::track_from_doc(t.extra.as_ref(), |r| {
-                region_of(r, resolve, ctx, &mut opened, &mut warnings)
+                region_of(r, resolve, waker, &mut opened, &mut warnings)
             }),
         });
     }
@@ -1436,11 +1437,11 @@ pub fn save_project(p: &Project, path: &Path) -> Result<PathBuf, prowave_project
 /// Opens a project file; returns the project and warnings about media that could not be read.
 pub fn open_project(
     path: &Path,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<(Project, Vec<String>), prowave_project::ProjectError> {
     let media_dir = media_dir_for(path);
     let doc = prowave_project::load(path, &media_dir)?;
-    let (mut p, warnings) = from_doc(&doc, &media_dir, ctx);
+    let (mut p, warnings) = from_doc(&doc, &media_dir, waker);
     if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
         p.name = stem.to_string();
     }
@@ -1480,7 +1481,7 @@ pub(crate) mod tests {
         p.tracks[0].midi_bank = Some(3);
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.midi_clock_out.as_deref(), Some("Clock Box"));
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.midi_clock_out.as_deref(), Some("Clock Box"));
         assert_eq!(
             (q.tracks[0].midi_program, q.tracks[0].midi_bank),
@@ -1491,7 +1492,7 @@ pub(crate) mod tests {
         bad.tracks[0].midi_program = Some(200);
         bad.tracks[0].midi_bank = Some(60000);
         bad.midi_clock_out = Some(String::new());
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!(
             (r.tracks[0].midi_program, r.tracks[0].midi_bank),
             (Some(127), Some(16383))
@@ -1499,7 +1500,7 @@ pub(crate) mod tests {
         assert_eq!(r.midi_clock_out, None, "an empty port name is no port");
         p.midi_clock_in = Some("Clock Source".into());
         let (doc2, _) = to_doc(&p);
-        let (q2, _) = from_doc(&doc2, Path::new("."), &egui::Context::default());
+        let (q2, _) = from_doc(&doc2, Path::new("."), &Waker::default());
         assert_eq!(q2.midi_clock_in.as_deref(), Some("Clock Source"));
     }
 
@@ -1517,7 +1518,7 @@ pub(crate) mod tests {
             doc.header_hidden,
             vec!["pan".to_string(), "volume".to_string()]
         );
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].icon, Some(IconKind::Guitar));
         assert!(q.show_master_track);
         assert_eq!(q.header_hidden, vec![HeaderPart::Pan, HeaderPart::Volume]);
@@ -1531,15 +1532,11 @@ pub(crate) mod tests {
         odd.tracks[0].icon = Some("spaceship".into());
         odd.header_hidden = vec!["volume".into(), "nonsense".into()];
         odd.show_master_track = false;
-        let (r, _) = from_doc(&odd, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&odd, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].icon, None);
         assert_eq!(r.header_hidden, vec![HeaderPart::Volume]);
         assert!(!r.show_master_track);
-        let (old, _) = from_doc(
-            &ProjectDoc::default(),
-            Path::new("."),
-            &egui::Context::default(),
-        );
+        let (old, _) = from_doc(&ProjectDoc::default(), Path::new("."), &Waker::default());
         assert!(!old.show_master_track && old.header_hidden.is_empty());
     }
 
@@ -1555,7 +1552,7 @@ pub(crate) mod tests {
         p.master_inserts = vec![glue, comp];
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.master_fx.len(), 2);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.master_inserts, p.master_inserts);
         // They count as a change to save.
         assert_ne!(
@@ -1563,11 +1560,7 @@ pub(crate) mod tests {
             crate::file_commands::content(&Project::empty())
         );
         // A file from before has none.
-        let (old, _) = from_doc(
-            &ProjectDoc::default(),
-            Path::new("."),
-            &egui::Context::default(),
-        );
+        let (old, _) = from_doc(&ProjectDoc::default(), Path::new("."), &Waker::default());
         assert!(old.master_inserts.is_empty());
     }
 
@@ -1580,7 +1573,7 @@ pub(crate) mod tests {
         p.tuning_hz = 432.0;
         p.midi_in_port = Some("Keys".into());
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.click_volume_db, -20.0);
         assert!(!q.click_accent);
         assert_eq!(q.count_in_bars, 3);
@@ -1594,7 +1587,7 @@ pub(crate) mod tests {
                 ..ProjectDoc::default()
             },
             Path::new("."),
-            &egui::Context::default(),
+            &Waker::default(),
         );
         assert_eq!(old.click_volume_db, DEFAULT_CLICK_DB);
         assert!(old.click_accent);
@@ -1605,13 +1598,13 @@ pub(crate) mod tests {
         bad.click_volume_db = Some(f32::NAN);
         bad.tuning_hz = Some(9000.0);
         bad.count_in_bars = 200;
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!(r.click_volume_db, DEFAULT_CLICK_DB);
         assert_eq!(r.tuning_hz, MAX_TUNING_HZ);
         assert_eq!(r.count_in_bars, MAX_COUNT_IN_BARS);
         bad.click_volume_db = Some(50.0);
         bad.tuning_hz = Some(f32::INFINITY);
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!((r.click_volume_db, r.tuning_hz), (0.0, 440.0));
     }
 
@@ -1627,7 +1620,7 @@ pub(crate) mod tests {
         let (doc, media) = to_doc(&p);
         assert_eq!(doc.tracks[0].vca, Some(1));
         let _ = media;
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[1].kind, TrackKind::Vca);
         assert_eq!(q.tracks[0].vca, Some(1));
         assert_eq!(q.tracks[1].volume_db, -4.0);
@@ -1636,10 +1629,10 @@ pub(crate) mod tests {
         bad.tracks[0].vca = Some(2);
         bad.tracks[2].vca = Some(2);
         bad.tracks[1].vca = Some(1);
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert!(r.tracks.iter().all(|t| t.vca.is_none()));
         bad.tracks[0].vca = Some(99);
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].vca, None);
     }
 
@@ -1657,7 +1650,7 @@ pub(crate) mod tests {
             p.tracks.last_mut().unwrap().input = input;
         }
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let inputs: Vec<InputSource> = q.tracks.iter().map(|t| t.input).collect();
         assert_eq!(
             inputs,
@@ -1682,7 +1675,7 @@ pub(crate) mod tests {
             bad.tracks[1].input_bus = bus;
             bad.tracks[1].input = 2;
             bad.tracks[1].input_stereo = false;
-            let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+            let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
             assert_eq!(r.tracks[1].input, InputSource::Mono(2), "bus {bus}");
         }
     }
@@ -1696,12 +1689,12 @@ pub(crate) mod tests {
         p.tracks[0].input = InputSource::Mono(3);
         p.tracks[1].input = InputSource::Stereo(2);
         let (mut doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].input, InputSource::Mono(3));
         assert_eq!(q.tracks[1].input, InputSource::Stereo(2));
         // A damaged or hand-edited file cannot ask for a channel that cannot exist.
         doc.tracks[1].input = u16::MAX;
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let top = prowave_engine::MAX_INPUT_CHANNELS as u16 - 2;
         assert_eq!(r.tracks[1].input, InputSource::Stereo(top));
     }
@@ -1719,18 +1712,18 @@ pub(crate) mod tests {
             doc.tracks[0].epiano.as_ref().map(Vec::len),
             Some(prowave_engine::epiano::PARAMS)
         );
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].epiano, Some(EPianoUse { params: dials }));
         // Too few numbers: the rest start at their defaults. Wild ones are clamped.
         doc.tracks[0].epiano = Some(vec![9.0, f32::NAN]);
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let e = r.tracks[0].epiano.expect("a piano");
         assert_eq!(e.params[0], 1.0);
         assert_eq!(e.params[1], prowave_engine::epiano::DIALS[1].default);
         assert_eq!(e.params[2], prowave_engine::epiano::DIALS[2].default);
         // A project without one has none.
         doc.tracks[0].epiano = None;
-        let (n, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (n, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(n.tracks[0].epiano, None);
     }
 
@@ -1750,7 +1743,7 @@ pub(crate) mod tests {
             Some("/irs/cathedral.wav")
         );
         assert_eq!(doc.tracks[0].fx[1].ir_file, None);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].inserts[0].ir_file, Some(file));
         assert_eq!(
             q.master_inserts[0].ir_file,
@@ -1760,12 +1753,12 @@ pub(crate) mod tests {
         // A file named on another effect, or an empty path, is dropped.
         doc.tracks[0].fx[1].ir_file = Some("/irs/cathedral.wav".into());
         doc.tracks[0].fx[0].ir_file = Some("  ".into());
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].inserts[0].ir_file, None);
         assert_eq!(r.tracks[0].inserts[1].ir_file, None);
         // An old project has none.
         doc.tracks[0].fx[0].ir_file = None;
-        let (o, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (o, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(o.tracks[0].inserts[0].ir_file, None);
     }
 
@@ -1779,7 +1772,7 @@ pub(crate) mod tests {
         let mut p = Project::empty();
         p.tracks[0].inserts = vec![tune];
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].inserts, vec![tune]);
     }
 
@@ -1824,7 +1817,7 @@ pub(crate) mod tests {
             doc.tracks[ti].regions[0].audio, None,
             "the sound is not saved"
         );
-        let (q, warnings) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, warnings) = from_doc(&doc, Path::new("."), &Waker::default());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(q.tracks[ti].kind, TrackKind::Aria);
         let r = &q.tracks[ti].regions[0];
@@ -1840,7 +1833,7 @@ pub(crate) mod tests {
         d.female = f32::NAN;
         d.vibrato_rate = 1.0e9;
         d.lyrics = "la ".repeat(100_000);
-        let (w, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (w, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let a = w.tracks[ti].regions[0].aria.as_ref().unwrap();
         assert_eq!(a.voice.female, 0.0);
         assert_eq!(a.voice.vibrato_rate, 9.0);
@@ -1869,14 +1862,14 @@ pub(crate) mod tests {
             Some("saved")
         );
         assert!(doc.tracks[0].fx[1].plugin.is_none());
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].inserts[0].plugin, Some(id));
         assert_eq!(q.tracks[0].inserts[0].params[0], 0.75);
         assert_eq!(q.tracks[0].inserts[1].plugin, None);
         // A "Plug-in" with no plug-in named, or a plug-in named on another effect, is dropped.
         doc.tracks[0].fx[0].plugin = None;
         doc.tracks[0].fx[1].plugin = to_doc(&p).0.tracks[0].fx[0].plugin.clone();
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert!(r.tracks[0].inserts.is_empty());
     }
 
@@ -1894,7 +1887,7 @@ pub(crate) mod tests {
         p.tracks.push(t);
         p.tracks.push(Track::new("Drums", TrackKind::Instrument));
         let (mut doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(
             q.tracks[0].soundfont,
             Some(SoundFontUse {
@@ -1906,11 +1899,11 @@ pub(crate) mod tests {
         assert_eq!(q.tracks[1].soundfont, None);
         // An empty path is no SoundFont, and a hand-edited program cannot leave the MIDI range.
         doc.tracks[0].soundfont = Some("  ".into());
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].soundfont, None);
         doc.tracks[0].soundfont = Some("/sf/GM.sf2".into());
         doc.tracks[0].soundfont_program = 200;
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].soundfont.as_ref().map(|s| s.program), Some(127));
     }
 
@@ -1924,7 +1917,7 @@ pub(crate) mod tests {
         p.tracks.push(t);
         p.tracks.push(Track::new("Piano", TrackKind::Instrument));
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].kind, TrackKind::ExternalMidi);
         assert_eq!(q.tracks[0].midi_port.as_deref(), Some("USB MIDI Interface"));
         assert_eq!(q.tracks[0].midi_channel, 10);
@@ -1938,7 +1931,7 @@ pub(crate) mod tests {
         bad.tracks[0].midi_channel = 99;
         bad.tracks[1].midi_channel = 0;
         bad.tracks[0].midi_port = Some(String::new());
-        let (r, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!(
             (r.tracks[0].midi_channel, r.tracks[1].midi_channel),
             (16, 1)
@@ -1953,7 +1946,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|(bar, num, den)| SigChangeDoc { bar, num, den })
             .collect();
-        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (p, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let got: Vec<(u32, u8, u8)> = p
             .sig_changes
             .iter()
@@ -1975,7 +1968,7 @@ pub(crate) mod tests {
                 ramp: true,
             })
             .collect();
-        let (p, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (p, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let got: Vec<(f64, f32)> = p.tempo_changes.iter().map(|t| (t.beat, t.bpm)).collect();
         assert_eq!(got, vec![(8.0, 990.0), (64.0, 90.0)]);
         assert!(
@@ -2027,7 +2020,7 @@ pub(crate) mod tests {
         );
         assert!(r[d].pattern.is_none() && r[q].drummer.is_none());
         assert_eq!(r[q].pattern.as_ref().map(|x| x.rate.as_str()), Some("1/8T"));
-        let (back, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (back, _) = from_doc(&doc, Path::new("."), &Waker::default());
         for ri in [d, q] {
             let (a, b) = (
                 &p.tracks[drums].regions[ri],
@@ -2069,7 +2062,7 @@ pub(crate) mod tests {
             parts: 255,
             ..Default::default()
         });
-        let (fixed, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (fixed, _) = from_doc(&bad, Path::new("."), &Waker::default());
         match fixed.tracks[drums].regions[q]
             .generated
             .as_ref()
@@ -2122,7 +2115,7 @@ pub(crate) mod tests {
         ];
         let (mut doc, _) = to_doc(&p);
         assert_eq!(doc.tracks[0].midi_fx[0].kind, "arpeggiator");
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].midi_fx, p.tracks[0].midi_fx);
         assert!(q.tracks[1].midi_fx.is_empty(), "older files have none");
         doc.tracks[0].midi_fx.insert(
@@ -2132,7 +2125,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         );
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].midi_fx, p.tracks[0].midi_fx);
     }
 
@@ -2145,7 +2138,7 @@ pub(crate) mod tests {
         p.set_tempo_ramp(0, true);
         p.set_tempo_ramp(1, true);
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert!(q.tempo_ramp && q.tempo_changes[0].ramp && !q.tempo_changes[1].ramp);
         assert_eq!(q.tempo_points(), p.tempo_points());
         assert_eq!(q.tempo_at(8.0), 120.0, "halfway up the first curve");
@@ -2160,7 +2153,7 @@ pub(crate) mod tests {
         p.mtc_in = Some("In Port".into());
         let (doc, _) = to_doc(&p);
         assert_eq!(doc.smpte_rate, "29.97df");
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.smpte_rate, SmpteRate::Fps29_97Drop);
         assert_eq!(q.smpte_start, [10, 5, 3, 7]);
         assert_eq!(q.mtc_out.as_deref(), Some("Out Port"));
@@ -2174,7 +2167,7 @@ pub(crate) mod tests {
         bad.smpte_rate = "48".into();
         bad.smpte_start = [99, 99, 99, 99];
         bad.mtc_out = Some(String::new());
-        let (q, _) = from_doc(&bad, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&bad, Path::new("."), &Waker::default());
         assert_eq!(q.smpte_rate, SmpteRate::Fps25);
         assert_eq!(q.smpte_start, [23, 59, 59, 24]);
         assert_eq!(q.mtc_out, None);
@@ -2191,11 +2184,11 @@ pub(crate) mod tests {
     #[test]
     fn flex_edits_and_the_groove_track_are_saved_and_made_again() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::empty();
         let wav = dir.path().join("take.wav");
         write_wav(&wav);
-        crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &wav, &waker).unwrap();
         let t = p.tracks.len() - 1;
         crate::flex_edit::set_mode(&mut p, t, 0, prowave_engine::FlexMode::Slicing);
         {
@@ -2220,7 +2213,7 @@ pub(crate) mod tests {
         crate::groove::set_groove_track(&mut p, Some(t));
         p.tracks[0].params.follow_groove = true;
         let path = save_project(&p, &dir.path().join("flex")).unwrap();
-        let (q, warnings) = open_project(&path, &ctx).unwrap();
+        let (q, warnings) = open_project(&path, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let a = q.tracks[t].regions[0].audio.as_ref().unwrap();
         let f = a.flex.as_ref().unwrap();
@@ -2240,11 +2233,11 @@ pub(crate) mod tests {
     #[test]
     fn the_part_of_a_file_that_a_split_region_plays_is_saved_and_opened() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::empty();
         let wav = dir.path().join("take.wav");
         write_wav(&wav);
-        crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &wav, &waker).unwrap();
         let t = p.tracks.len() - 1;
         {
             let a = p.tracks[t].regions[0].audio.as_mut().unwrap();
@@ -2252,7 +2245,7 @@ pub(crate) mod tests {
             a.len_frames = Some(2_000);
         }
         let path = save_project(&p, &dir.path().join("split")).unwrap();
-        let (q, warnings) = open_project(&path, &ctx).unwrap();
+        let (q, warnings) = open_project(&path, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let a = q.tracks[t].regions[0].audio.as_ref().unwrap();
         assert_eq!((a.start_frame, a.len_frames), (1_000, Some(2_000)));
@@ -2263,7 +2256,7 @@ pub(crate) mod tests {
         use crate::model::{AutoMode, AutoTarget, Insert};
         use prowave_engine::FxKind;
         let dir = tempfile::tempdir().unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         let mut eq = Insert::new(FxKind::ChannelEq);
         eq.params[14] = 7.5; // Peak 2 gain
@@ -2310,7 +2303,7 @@ pub(crate) mod tests {
         assert!(p.assign_group(1, Some(g)));
         assert!(p.assign_group(2, Some(g)));
         let path = save_project(&p, &dir.path().join("fx")).unwrap();
-        let (q, warnings) = open_project(&path, &ctx).unwrap();
+        let (q, warnings) = open_project(&path, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let t = &q.tracks[1];
         assert_eq!(t.inserts, p.tracks[1].inserts);
@@ -2350,7 +2343,7 @@ pub(crate) mod tests {
         doc.tracks[1].sends.clear();
         doc.tracks[1].send_bus = Some(4);
         doc.tracks[1].send_level = 0.9;
-        let old = from_doc(&doc, dir.path(), &ctx).0;
+        let old = from_doc(&doc, dir.path(), &waker).0;
         assert_eq!(
             old.tracks[1].inserts.len(),
             4,
@@ -2374,7 +2367,7 @@ pub(crate) mod tests {
             param: 1,
             points: vec![vec![0.0, 0.5, 0.0]],
         }];
-        let old = from_doc(&doc, dir.path(), &ctx).0;
+        let old = from_doc(&doc, dir.path(), &waker).0;
         let eq = old.tracks[1].inserts[0];
         assert_eq!(
             (eq.params[6], eq.params[14], eq.params[13]),
@@ -2447,7 +2440,7 @@ pub(crate) mod tests {
             .collect();
         doc.tracks[1].group = Some(500);
         doc.tracks[2].group = Some(3);
-        let q = from_doc(&doc, dir.path(), &ctx).0;
+        let q = from_doc(&doc, dir.path(), &waker).0;
         let t = &q.tracks[1];
         assert!(t.inserts.len() <= prowave_engine::MAX_INSERTS);
         assert_eq!(
@@ -2536,7 +2529,7 @@ pub(crate) mod tests {
     #[test]
     fn save_and_open_round_trip_the_demo_with_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         p.tempo = 101.0;
         p.add_tempo_change(32.0, 140.0);
@@ -2557,7 +2550,7 @@ pub(crate) mod tests {
         p.tracks[3].height = 2.5;
         let wav = dir.path().join("loop.wav");
         write_wav(&wav);
-        crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &wav, &waker).unwrap();
         // The same file used twice is embedded once.
         let dup = p.tracks.last().unwrap().regions[0].clone();
         p.tracks.last_mut().unwrap().regions.push(Region {
@@ -2569,7 +2562,7 @@ pub(crate) mod tests {
         assert_eq!(file.extension().unwrap(), "prowave");
         assert_eq!(to_doc(&p).1.len(), 1);
 
-        let (q, warnings) = open_project(&file, &ctx).unwrap();
+        let (q, warnings) = open_project(&file, &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(q.name, "song");
         assert_eq!((q.tempo, q.cycle), (101.0, true));
@@ -2617,7 +2610,7 @@ pub(crate) mod tests {
         }
         let first_new = p.tracks.len() - 3;
         let (doc, _) = to_doc(&p);
-        let (back, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (back, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let got: Vec<_> = back.tracks[first_new..]
             .iter()
             .map(|t| (t.name.as_str(), t.kind, t.indent, t.folded))
@@ -2648,7 +2641,7 @@ pub(crate) mod tests {
             }],
             ..ProjectDoc::default()
         };
-        let (p, warnings) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let (p, warnings) = from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(p.tracks.len(), 1);
         assert!(p.tracks[0].regions.is_empty());
         assert_eq!(warnings.len(), 1);
@@ -2696,7 +2689,7 @@ pub(crate) mod tests {
             ..ProjectDoc::default()
         };
         let media = dir.path().join("media_root");
-        let (p, warnings) = from_doc(&doc, &media, &egui::Context::default());
+        let (p, warnings) = from_doc(&doc, &media, &Waker::default());
         assert_eq!(p.sig, (1, 4));
         assert_eq!((p.cycle_start, p.cycle_end), (0.0, 0.0));
         let t = &p.tracks[0];
@@ -2772,7 +2765,7 @@ pub(crate) mod tests {
         r.folder = Some(folder.clone());
 
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let got = &q.tracks[0].regions[0];
         let f = got.folder.as_ref().expect("the folder is back");
         assert_eq!(f.takes, folder.takes);
@@ -2791,12 +2784,12 @@ pub(crate) mod tests {
         p.notes = "Second verse: double the vocal".into();
         p.tracks[0].output = 2;
         let (mut doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.notes, p.notes);
         assert_eq!(q.tracks[0].output, 2);
         doc.tracks[0].output = 2000;
         doc.notes = "x".repeat(crate::side_panes::MAX_NOTES + 10);
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(r.tracks[0].output, 0, "no such bus");
         assert_eq!(r.notes.len(), crate::side_panes::MAX_NOTES);
     }
@@ -2827,7 +2820,7 @@ pub(crate) mod tests {
             ),
             ("audio", "/s/pad.wav", 48, true)
         );
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(q.tracks[0].sampler, p.tracks[0].sampler);
         for (kind, source) in [
             ("sfz", SamplerSource::Sfz("/s/kit.sfz".into())),
@@ -2839,7 +2832,7 @@ pub(crate) mod tests {
                 params: vec![99.0, 1e9],
                 ..Default::default()
             });
-            let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+            let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
             let s = r.tracks[0].sampler.clone().expect("a sampler");
             assert_eq!(s.source, source);
             // Wild dials are clamped and missing ones start at their defaults.
@@ -2862,11 +2855,11 @@ pub(crate) mod tests {
                 },
                 ..Default::default()
             });
-            let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+            let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
             assert_eq!(r.tracks[0].sampler, None, "{bad:?}");
         }
         doc.tracks[0].sampler = None;
-        let (n, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (n, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(n.tracks[0].sampler, None);
     }
 
@@ -2887,7 +2880,7 @@ pub(crate) mod tests {
             (saved.pads[1].kind.as_str(), saved.pads[1].sample.as_deref()),
             ("Sample", Some("/kits/snap.wav"))
         );
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(
             q.tracks[0].drums,
             Some(kit),
@@ -2914,7 +2907,7 @@ pub(crate) mod tests {
                 },
             ],
         });
-        let (r, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (r, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let k = r.tracks[0].drums.clone().expect("a kit");
         let s0 = k.pads[0].settings;
         assert_eq!(
@@ -2934,7 +2927,7 @@ pub(crate) mod tests {
             "a missing pad is the starting pad"
         );
         doc.tracks[0].drums = None;
-        let (n, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (n, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(n.tracks[0].drums, None);
     }
 
@@ -2951,7 +2944,7 @@ pub(crate) mod tests {
             instrument: false,
         };
         use prowave_engine::FxKind;
-        let here = (Path::new("."), egui::Context::default());
+        let here = (Path::new("."), Waker::default());
         let mut p = Project::demo();
         let mut hosted =
             crate::model::Insert::new_hosted(plugins::add(&info, Some(vec![0, 1, 254])));
@@ -3011,6 +3004,7 @@ pub(crate) mod tests {
 mod stack_io_tests {
     use super::{from_doc, to_doc};
     use crate::model::{Project, Track, TrackKind};
+    use crate::waker::Waker;
     use prowave_project::{ProjectDoc, TrackDoc, TrackKindDoc};
     use std::path::Path;
 
@@ -3047,7 +3041,7 @@ mod stack_io_tests {
         p.create_track_stack(&[3, 4], true);
         p.tracks[0].volume_db = -4.5;
         let (doc, _) = to_doc(&p);
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert_eq!(shape(&q), shape(&p));
         assert_eq!(q.tracks[0].volume_db, -4.5, "a folder's level is kept");
         let sub = q
@@ -3072,7 +3066,7 @@ mod stack_io_tests {
             }],
             ..ProjectDoc::default()
         };
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         assert!(
             !q.tracks[0].summing_stack,
             "no bus of its own, so not a Summing Stack"
@@ -3120,7 +3114,7 @@ mod stack_io_tests {
             aux_bus: 300,
             ..track("E", TrackKindDoc::Aux, 0)
         });
-        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let (q, _) = from_doc(&doc, Path::new("."), &Waker::default());
         let got: Vec<(String, u8, bool, u16, u16)> = q
             .tracks
             .iter()
@@ -3180,7 +3174,7 @@ mod stack_io_tests {
                 });
         }
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = from_doc(&doc, dir.path(), &Waker::default());
         let got = &q.tracks[0].regions[0].controls;
         assert_eq!(got[..events.len()], events[..]);
         assert_eq!(got.len(), events.len() + 1);
@@ -3201,7 +3195,7 @@ mod stack_io_tests {
         p.tracks[1].synth = Some(alchemy.clone());
         let (doc, _) = to_doc(&p);
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(q.tracks[0].synth, Some(beat));
         assert_eq!(q.tracks[1].synth, Some(alchemy));
 
@@ -3234,7 +3228,7 @@ mod stack_io_tests {
         assert_eq!(saved.sample, "kick.wav");
         assert_eq!(saved.params.len(), dw::PARAMS);
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(q.tracks[0].deepwater.as_ref().unwrap().params, params);
         assert_eq!(
             q.tracks[0].deepwater.as_ref().unwrap().sample.as_deref(),
@@ -3247,7 +3241,7 @@ mod stack_io_tests {
             sample: String::new(),
             params: vec![9999.0, f32::NAN],
         });
-        let (r, _) = from_doc(&odd, dir.path(), &egui::Context::default());
+        let (r, _) = from_doc(&odd, dir.path(), &Waker::default());
         let d = r.tracks[0].deepwater.as_ref().unwrap();
         assert_eq!(d.sample, None);
         assert_eq!(d.params[0], dw::DEEPWATER_PARAMS[0].hi);
@@ -3255,7 +3249,7 @@ mod stack_io_tests {
         assert_eq!(d.params[2], dw::defaults()[2]);
 
         odd.tracks[0].deepwater = None;
-        let (n, _) = from_doc(&odd, dir.path(), &egui::Context::default());
+        let (n, _) = from_doc(&odd, dir.path(), &Waker::default());
         assert!(n.tracks[0].deepwater.is_none());
     }
 

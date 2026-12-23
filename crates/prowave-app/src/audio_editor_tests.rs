@@ -9,7 +9,7 @@ use crate::Bottom;
 fn project(wav: &std::path::Path) -> (Project, UiState, usize) {
     let mut p = Project::empty();
     p.tempo = 120.0;
-    crate::import::import_audio(&mut p, wav, &egui::Context::default()).unwrap();
+    crate::import::import_audio(&mut p, wav, &Waker::default()).unwrap();
     let t = p.tracks.len() - 1;
     p.tracks[t].regions[0].start_bar = 1.0;
     p.selected_track = t;
@@ -19,10 +19,10 @@ fn project(wav: &std::path::Path) -> (Project, UiState, usize) {
 }
 
 fn settle(p: &mut Project, s: &mut UiState) {
-    let ctx = egui::Context::default();
+    let waker = crate::waker::Waker::default();
     let began = std::time::Instant::now();
     loop {
-        flex_edit::poll(&ctx, p, s);
+        flex_edit::poll(&waker, false, p, s);
         if !s.flex.busy() {
             break;
         }
@@ -117,10 +117,10 @@ fn a_trimmed_region_still_quantizes_onto_the_grid() {
 fn transients_and_flex_markers_are_edited_by_hand() {
     let dir = tempfile::tempdir().unwrap();
     let (mut p, mut s, t) = project(&clicks(dir.path()));
-    let ctx = egui::Context::default();
+    let waker = Waker::default();
     let began = std::time::Instant::now();
     let list = loop {
-        let list = crate::audio_editor_wave::transients(&mut s, &ctx, &p, (t, 0));
+        let list = crate::audio_editor_wave::transients(&mut s, &waker, &p, (t, 0));
         if !list.is_empty() {
             break list;
         }

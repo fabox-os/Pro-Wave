@@ -4,6 +4,7 @@ use super::{bars_of, Destination, Options, Plan, Planned};
 use crate::bounce_tracks::{self, Source};
 use crate::i18n::tr;
 use crate::model::{Project, Region};
+use crate::waker::Waker;
 use std::path::{Path, PathBuf};
 
 fn unchanged(p: &Project, planned: &Planned) -> bool {
@@ -21,11 +22,11 @@ fn audio_region(
     p: &Project,
     planned: &Planned,
     file: &Path,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<Region, String> {
     let audio = prowave_engine::AudioFile::open(file).map_err(|e| e.to_string())?;
     let len_bars = bars_of(p, planned.start_beat, &audio);
-    let audio = crate::import::audio_region(audio, ctx);
+    let audio = crate::import::audio_region(audio, waker);
     let start_bar = (p.beats_to_bar(planned.start_beat) + 1.0) as f32;
     let mut region = Region::from_audio(&planned.name, start_bar, len_bars, audio);
     let source = planned
@@ -45,7 +46,7 @@ pub(super) fn place(
     p: &mut Project,
     plan: &Plan,
     files: &[PathBuf],
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<Vec<(usize, usize)>, String> {
     let planned: Vec<&Planned> = match plan {
         Plan::InPlace { regions, .. } => regions.iter().collect(),
@@ -57,7 +58,7 @@ pub(super) fn place(
     let made: Vec<Region> = planned
         .iter()
         .zip(files)
-        .map(|(one, file)| audio_region(p, one, file, ctx))
+        .map(|(one, file)| audio_region(p, one, file, waker))
         .collect::<Result<_, _>>()?;
     let added = match plan {
         Plan::InPlace { options, .. } if options.destination == Destination::NewTrack => {

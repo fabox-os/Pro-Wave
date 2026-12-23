@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::model::{Note, TrackKind};
+use crate::waker::Waker;
 
 #[test]
 fn notes_and_length_stretch_to_the_locators_and_the_next_region() {
@@ -37,7 +38,7 @@ fn recorded_audio_is_stretched_with_flex_markers() {
     let path = std::env::temp_dir().join(format!("prowave-stretch-{}.wav", std::process::id()));
     prowave_engine::write_wav(&path, &vec![0.1; 96_000 * 2], 48_000).unwrap();
     let mut p = Project::empty();
-    crate::import::import_audio(&mut p, &path, &egui::Context::default()).unwrap();
+    crate::import::import_audio(&mut p, &path, &Waker::default()).unwrap();
     let t = p.tracks.len() - 1;
     let before = p.region_end_beats(&p.tracks[t].regions[0]);
     (p.cycle_start, p.cycle_end) = (0.0, before * 2.0);

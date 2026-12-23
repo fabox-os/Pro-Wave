@@ -1,5 +1,7 @@
 //! The Track Inspector's MIDI In Port, MIDI In Channel and Flex Mode rows.
 
+use crate::egui_edge::ContextWaker;
+use crate::waker::Waker;
 use egui::{pos2, vec2, Painter, Rect, Ui};
 use prowave_engine::FlexMode;
 
@@ -70,12 +72,7 @@ pub(crate) fn midi_rows(
 
 /// Sets audio track `ti`'s Flex mode. A mode turns Flex on for its regions with that
 /// algorithm. Off turns it off where nothing was edited; regions with Flex edits keep them.
-pub(crate) fn set_flex_mode(
-    p: &mut Project,
-    ti: usize,
-    mode: Option<FlexMode>,
-    ctx: &egui::Context,
-) {
+pub(crate) fn set_flex_mode(p: &mut Project, ti: usize, mode: Option<FlexMode>, waker: &Waker) {
     let Some(t) = p.tracks.get_mut(ti) else {
         return;
     };
@@ -97,7 +94,7 @@ pub(crate) fn set_flex_mode(
         }
         // `remove` goes back to the whole recording: keep the part the region plays.
         let part = (a.start_frame, a.len_frames);
-        crate::flex_edit::remove(p, ti, r, ctx);
+        crate::flex_edit::remove(p, ti, r, waker);
         if let Some(a) = p.tracks[ti].regions[r].audio.as_mut() {
             (a.start_frame, a.len_frames) = part;
         }
@@ -113,13 +110,13 @@ pub(crate) fn flex_row(ui: &Ui, g: &Painter, c: &Columns, y: &mut f32, p: &mut P
     if let Some(resp) = popup(ui, g, field(c, *y), "flex", shown, true) {
         egui::Popup::menu(&resp).show(|ui| {
             if ui.selectable_label(now.is_none(), tr("Off")).clicked() {
-                set_flex_mode(p, ti, None, ui.ctx());
+                set_flex_mode(p, ti, None, &ui.ctx().waker());
                 ui.close();
             }
             for mode in FlexMode::ALL {
                 let text = crate::flex_edit::mode_label(mode);
                 if ui.selectable_label(now == Some(mode), text).clicked() {
-                    set_flex_mode(p, ti, Some(mode), ui.ctx());
+                    set_flex_mode(p, ti, Some(mode), &ui.ctx().waker());
                     ui.close();
                 }
             }
@@ -147,8 +144,8 @@ mod tests {
             let r = crate::model::Region::from_audio("a", bar, 1.0, audio.clone());
             p.tracks[t].regions.push(r);
         }
-        let ctx = egui::Context::default();
-        set_flex_mode(&mut p, t, Some(FlexMode::Slicing), &ctx);
+        let waker = Waker::default();
+        set_flex_mode(&mut p, t, Some(FlexMode::Slicing), &waker);
         let mode = |p: &Project, r: usize| {
             let audio = p.tracks[t].regions[r].audio.as_ref().unwrap();
             audio.flex.as_ref().map(|f| f.mode)
@@ -161,7 +158,7 @@ mod tests {
             dst: 0.06,
         };
         edited.flex.as_mut().unwrap().markers.push(marker);
-        set_flex_mode(&mut p, t, None, &ctx);
+        set_flex_mode(&mut p, t, None, &waker);
         assert_eq!(mode(&p, 0), None);
         assert_eq!(mode(&p, 1), Some(FlexMode::Slicing));
     }
@@ -174,7 +171,7 @@ mod tests {
         p.tracks[0].params.flex_mode = Some(FlexMode::Speed);
         let (doc, _) = crate::project_io::to_doc(&p);
         let here = std::path::Path::new(".");
-        let (q, _) = crate::project_io::from_doc(&doc, here, &egui::Context::default());
+        let (q, _) = crate::project_io::from_doc(&doc, here, &Waker::default());
         assert_eq!(q.tracks[0].midi_in_port.as_deref(), Some("Pads"));
         assert_eq!(q.tracks[0].params.midi_in_channel, 10);
         assert_eq!(q.tracks[0].params.flex_mode, Some(FlexMode::Speed));

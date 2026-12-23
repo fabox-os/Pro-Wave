@@ -13,6 +13,7 @@
 use crate::aria_voice::{self, AriaNote, AriaPart, AriaVoice};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Region, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::AudioFile;
 use std::collections::HashMap;
@@ -108,13 +109,13 @@ fn adopt(p: &mut Project) {
 }
 
 /// Starts the sounds that are wanted, and takes in the ones that are made. Call once a frame.
-pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub fn poll(waker: &Waker, p: &mut Project, s: &mut UiState) {
     adopt(p);
-    poll_renders(ctx, p, s);
-    start_renders(ctx, p, s);
+    poll_renders(waker, p, s);
+    start_renders(waker, p, s);
 }
 
-fn start_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+fn start_renders(waker: &Waker, p: &mut Project, s: &mut UiState) {
     static CLEANED: std::sync::Once = std::sync::Once::new();
     let mut live: Vec<(usize, usize)> = Vec::new();
     let mut wanted: Vec<(usize, usize, u64)> = Vec::new();
@@ -141,7 +142,7 @@ fn start_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 continue;
             }
             if entry.1.elapsed() < SETTLE {
-                ctx.request_repaint_after(SETTLE);
+                waker.wake_after(SETTLE);
                 continue;
             }
             wanted.push((ti, ri, fp));
@@ -203,11 +204,11 @@ fn render(line: &[AriaNote], voice: &AriaVoice, fingerprint: u64) -> Result<Audi
     AudioFile::open(&path).map_err(|e| e.to_string())
 }
 
-fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+fn poll_renders(waker: &Waker, p: &mut Project, s: &mut UiState) {
     let mut done = Vec::new();
     s.aria.renders.retain(|job| match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            waker.wake_after(Duration::from_millis(100));
             true
         }
         Err(TryRecvError::Disconnected) => false,
@@ -235,7 +236,7 @@ fn poll_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     continue;
                 }
                 let region = &mut p.tracks[ti].regions[ri];
-                region.audio = Some(crate::import::audio_region(file.clone(), ctx));
+                region.audio = Some(crate::import::audio_region(file.clone(), waker));
                 if let Some(a) = region.aria.as_mut() {
                     a.rendered = fp;
                 }
@@ -433,13 +434,13 @@ mod tests {
 
     #[test]
     fn a_region_of_an_aria_track_is_made_a_part_and_the_sound_is_made_and_played() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = project_with(region(&[(0.0, 1.0, 57)], "ah"));
         p.tracks[0].regions[0].aria = None;
         let mut s = UiState::new();
         let begun = Instant::now();
         loop {
-            poll(&ctx, &mut p, &mut s);
+            poll(&waker, &mut p, &mut s);
             if p.tracks[0].regions[0].audio.is_some() {
                 break;
             }
@@ -458,7 +459,7 @@ mod tests {
         p.tracks[0].regions[0].notes.clear();
         let begun = Instant::now();
         while p.tracks[0].regions[0].audio.is_some() {
-            poll(&ctx, &mut p, &mut s);
+            poll(&waker, &mut p, &mut s);
             assert!(begun.elapsed().as_secs() < 10);
             std::thread::sleep(Duration::from_millis(20));
         }

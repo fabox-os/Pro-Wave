@@ -9,6 +9,7 @@
 
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Region, TrackKind};
+use crate::waker::Waker;
 use prowave_engine::{AudioFile, Capture, InputSource};
 use std::path::PathBuf;
 
@@ -183,7 +184,7 @@ fn apply_take(
     start: f64,
     file: AudioFile,
     latency_frames: u64,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) {
     // The take sounds late by the delay of the output and the input, so the region starts that
     // far into the file.
@@ -195,7 +196,7 @@ fn apply_take(
     let region = &mut p.tracks[t].regions[r];
     region.name = name;
     region.len_bars = len_bars;
-    let mut audio = crate::import::audio_region(file, ctx);
+    let mut audio = crate::import::audio_region(file, waker);
     audio.start_frame = skip;
     region.audio = Some(audio);
     p.song_rev += 1;
@@ -274,7 +275,7 @@ fn apply_punch(
     file: AudioFile,
     latency_frames: u64,
     (punch_in, punch_out): (f64, f64),
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> bool {
     let tempo = p.tempo_map();
     let rate = f64::from(file.sample_rate.max(1));
@@ -296,7 +297,7 @@ fn apply_punch(
     region.name = name;
     region.place_recorded(start_bar + 1.0);
     region.len_bars = len_bars;
-    let mut audio = crate::import::audio_region(file, ctx);
+    let mut audio = crate::import::audio_region(file, waker);
     audio.start_frame = first;
     audio.len_frames = Some(len);
     region.audio = Some(audio);
@@ -393,7 +394,7 @@ impl AudioRecorder {
         choice: &mut InputChoice,
         p: &mut Project,
         latency_us: u32,
-        ctx: &egui::Context,
+        waker: &Waker,
     ) -> Outcome {
         let changed = choice.take_changed();
         let wanted = needs_input(p);
@@ -413,7 +414,7 @@ impl AudioRecorder {
         }
         if let Some(at) = self.retry {
             self.failed = web_time::Instant::now() < at;
-            ctx.request_repaint_after(RETRY);
+            waker.wake_after(RETRY);
         }
         let mut error = None;
         if wanted && self.capture.is_none() && !self.failed {
@@ -491,7 +492,7 @@ impl AudioRecorder {
         } else if record {
             self.grow(p);
         } else {
-            return self.finish(p, ctx);
+            return self.finish(p, waker);
         }
         error.map_or(Outcome::Nothing, Outcome::Failed)
     }
@@ -570,7 +571,7 @@ impl AudioRecorder {
         }
     }
 
-    fn finish(&mut self, p: &mut Project, ctx: &egui::Context) -> Outcome {
+    fn finish(&mut self, p: &mut Project, waker: &Waker) -> Outcome {
         p.recording = false;
         let (mut kept, mut warning) = (None, None);
         for take in std::mem::take(&mut self.takes) {
@@ -609,11 +610,11 @@ impl AudioRecorder {
                             }
                             match take.punch {
                                 Some(punch) => {
-                                    keep = apply_punch(p, &take, file, latency, punch, ctx);
+                                    keep = apply_punch(p, &take, file, latency, punch, waker);
                                 }
                                 None => {
                                     apply_take(
-                                        p, take.track, region, take.start, file, latency, ctx,
+                                        p, take.track, region, take.start, file, latency, waker,
                                     );
                                 }
                             }
@@ -751,9 +752,9 @@ mod tests {
         p.recording = true;
         let mut rec = AudioRecorder::default();
         rec.wait_for_input();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut choice = InputChoice::default();
-        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &waker), Outcome::Nothing);
         assert!(
             !rec.listening() && !p.recording,
             "Record is refused meanwhile"
@@ -826,7 +827,7 @@ mod tests {
         let rev = p.song_rev;
         assert!(is_open(&p, 0, 0));
         let file = AudioFile::open(&path).unwrap();
-        apply_take(&mut p, 0, 0, 4.0, file, 0, &egui::Context::default());
+        apply_take(&mut p, 0, 0, 4.0, file, 0, &Waker::default());
         let region = &p.tracks[0].regions[0];
         assert_eq!(region.name, "Vox");
         assert!((region.len_bars - 1.0).abs() < 1e-3, "{}", region.len_bars);
@@ -880,8 +881,7 @@ mod tests {
         assert!(comp.file.path.ends_with("Comp.wav"));
         let saved = dir.path().join("Takes.prowave");
         let saved = crate::project_io::save_project(&p, &saved).unwrap();
-        let loaded = crate::project_io::open_project(&saved, &egui::Context::default()).unwrap();
-        let q = loaded.0;
+        let (q, _) = crate::project_io::open_project(&saved, &Waker::default()).unwrap();
         let region = &q.tracks[0].regions[0];
         let folder = region.folder.as_ref().unwrap();
         assert_eq!(folder.takes.len(), 3);
@@ -916,14 +916,14 @@ mod tests {
         };
         // 100 ms of delay: the punch starts 2 s in and lasts 2 s.
         let file = AudioFile::open(&path).unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         assert!(apply_punch(
             &mut p,
             &take,
             file.clone(),
             4_800,
             (4.0, 8.0),
-            &ctx
+            &waker
         ));
         let region = &p.tracks[0].regions[0];
         assert_eq!((region.start_bar, region.len_bars), (2.0, 1.0));
@@ -934,7 +934,7 @@ mod tests {
         );
         // Stopped before punch in: nothing is left.
         take.start = 0.0;
-        assert!(!apply_punch(&mut p, &take, file, 0, (16.0, 20.0), &ctx));
+        assert!(!apply_punch(&mut p, &take, file, 0, (16.0, 20.0), &waker));
     }
 
     /// A two second file with a delay of `latency` frames.
@@ -954,7 +954,7 @@ mod tests {
         });
         let file = AudioFile::open(&path).unwrap();
         let frames = file.frames;
-        apply_take(&mut p, 0, 0, 0.0, file, latency, &egui::Context::default());
+        apply_take(&mut p, 0, 0, 0.0, file, latency, &Waker::default());
         (p, frames)
     }
 
@@ -993,7 +993,7 @@ mod tests {
     #[test]
     #[ignore = "needs an audio input and output device"]
     fn records_with_the_engine_playing() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = project(&[TrackKind::Audio]);
         p.tracks[0].name = "Vox".into();
         p.tracks[0].rec = true;
@@ -1004,7 +1004,7 @@ mod tests {
         let mut frame = |p: &mut Project, rec: &mut AudioRecorder, choice: &mut InputChoice| {
             sync.sync(p);
             let latency = sync.engine.state().output_latency_us;
-            let out = rec.update(choice, p, latency, &ctx);
+            let out = rec.update(choice, p, latency, &waker);
             if let Some(feed) = rec.take_feed() {
                 sync.engine
                     .send(prowave_engine::Command::SetInput(Some(feed)));
@@ -1065,19 +1065,19 @@ mod tests {
     #[test]
     #[ignore = "needs an audio input device"]
     fn records_from_the_real_input() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = project(&[TrackKind::Audio]);
         p.tracks[0].name = "Vox".into();
         p.tracks[0].rec = true;
         let (mut rec, mut choice) = (AudioRecorder::default(), InputChoice::default());
-        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &waker), Outcome::Nothing);
         assert!(rec.listening(), "arming opens the input");
 
         p.position_beats = 4.0;
         p.recording = true;
         p.playing = true;
         for _ in 0..50 {
-            assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+            assert_eq!(rec.update(&mut choice, &mut p, 0, &waker), Outcome::Nothing);
             std::thread::sleep(std::time::Duration::from_millis(20));
             p.position_beats += 0.04;
         }
@@ -1088,7 +1088,7 @@ mod tests {
         );
 
         p.playing = false;
-        let outcome = rec.update(&mut choice, &mut p, 0, &ctx);
+        let outcome = rec.update(&mut choice, &mut p, 0, &waker);
         assert_eq!(outcome, Outcome::Finished(Some((0, 0)), None));
         assert!(!p.recording && !rec.active());
         let region = &p.tracks[0].regions[0];
@@ -1099,7 +1099,7 @@ mod tests {
         assert_eq!(region.name, "Vox");
 
         p.tracks[0].rec = false;
-        rec.update(&mut choice, &mut p, 0, &ctx);
+        rec.update(&mut choice, &mut p, 0, &waker);
         assert!(!rec.listening(), "the input closes when nothing wants it");
     }
 }

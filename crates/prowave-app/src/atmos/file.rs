@@ -82,6 +82,7 @@ pub(crate) fn apply_doc(p: &mut Project, doc: Option<&AtmosDoc>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     #[test]
     fn the_room_is_saved_and_loaded_and_bad_files_are_made_safe() {
@@ -100,8 +101,8 @@ mod tests {
         };
         t.auto.set_point(AutoTarget::Position { axis: 2 }, 1.0, 0.5);
         let (doc, _) = crate::project_io::to_doc(&p);
-        let ctx = egui::Context::default();
-        let (q, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &ctx);
+        let waker = Waker::default();
+        let (q, _) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &waker);
         assert_eq!(q.atmos, p.atmos);
         assert_eq!(q.tracks[1].params.spatial, p.tracks[1].params.spatial);
         assert_eq!(q.tracks[1].auto.spatial, p.tracks[1].auto.spatial);

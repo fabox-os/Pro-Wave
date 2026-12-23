@@ -2,9 +2,11 @@
 //! into Vocals, Drums, Bass and Other on new tracks of one folder stack, and mutes the region.
 //! The separation is classic signal processing, not a trained model (`prowave_engine::stems`
 //! says what that means); the window says so too. It runs on a worker thread.
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::{Project, Region, Track, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::stems::{split, Stem};
 use prowave_engine::{write_wav, AudioFile};
@@ -234,7 +236,7 @@ fn place(
     p: &mut Project,
     source: &Source,
     files: &[(Stem, PathBuf)],
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<(), String> {
     let mut regions = Vec::new();
     for (stem, path) in files {
@@ -253,7 +255,7 @@ fn place(
                 folder: None,
                 generated: None,
                 aria: None,
-                audio: Some(crate::import::audio_region(file, ctx)),
+                audio: Some(crate::import::audio_region(file, waker)),
                 params,
                 ..Default::default()
             },
@@ -284,7 +286,7 @@ fn place(
 }
 
 /// Takes the files of a finished job into the project.
-fn collect(p: &mut Project, s: &mut UiState, ctx: &egui::Context) {
+fn collect(p: &mut Project, s: &mut UiState, waker: &Waker) {
     let window = &mut s.stems;
     if !window.job.as_ref().is_some_and(|j| j.handle.is_finished()) {
         return;
@@ -301,7 +303,7 @@ fn collect(p: &mut Project, s: &mut UiState, ctx: &egui::Context) {
         window.error = result.err();
         return;
     };
-    match place(p, source, files, ctx) {
+    match place(p, source, files, waker) {
         Ok(()) => window.target = None,
         Err(e) => window.error = Some(e),
     }
@@ -346,7 +348,7 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.stems.is_open() {
         return;
     }
-    collect(p, s, ctx);
+    collect(p, s, &ctx.waker());
     let mut open = s.stems.is_open();
     if !open {
         return;
@@ -383,7 +385,7 @@ mod tests {
         write_wav(&wav, &samples, 48_000).unwrap();
         let mut p = Project::empty();
         p.tracks.clear();
-        crate::import::import_audio(&mut p, &wav, &egui::Context::default()).unwrap();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
         let mut s = UiState::new();
         s.tracks.select_only(0, 0);
         (p, s)
@@ -412,7 +414,7 @@ mod tests {
         let source = s.stems.target.clone().unwrap();
         p.tracks[0].regions.clear();
         let files = vec![(Stem::Bass, source.path.clone())];
-        assert!(place(&mut p, &source, &files, &egui::Context::default()).is_err());
+        assert!(place(&mut p, &source, &files, &Waker::default()).is_err());
         assert_eq!(p.tracks.len(), 1);
     }
 
@@ -424,10 +426,10 @@ mod tests {
         let source = s.stems.target.clone().unwrap();
         let keep = [true, true, true, false];
         s.stems.job = Some(start(source, keep, dir.path().join("stems")).unwrap());
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let until = Instant::now() + Duration::from_secs(120);
         while s.stems.job.is_some() && Instant::now() < until {
-            collect(&mut p, &mut s, &ctx);
+            collect(&mut p, &mut s, &waker);
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(s.stems.error, None);

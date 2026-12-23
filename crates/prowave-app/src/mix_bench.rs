@@ -4,6 +4,7 @@
 //! renders the same files in REAPER. With `fx` every track has an EQ, a compressor and a send to
 //! a reverb. `threads` is the number of processing threads, Automatic without it. Use a new
 //! folder for another song: files already there are used again.
+use crate::egui_edge::ContextWaker;
 use crate::model::{Insert, Project, Region, RegionParams, SendSlot, TrackKind};
 use prowave_engine::{AudioFile, FxKind};
 use std::ffi::OsString;
@@ -101,7 +102,7 @@ fn song(folder: &Path, tracks: u32, seconds: u32, fx: bool) -> Result<Project, S
             notes: Vec::new(),
             controls: Vec::new(),
             folder: None,
-            audio: Some(crate::import::audio_region(file, &ctx)),
+            audio: Some(crate::import::audio_region(file, &ctx.waker())),
             params: RegionParams::default(),
             generated: None,
             aria: None,

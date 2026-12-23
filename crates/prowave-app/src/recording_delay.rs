@@ -2,6 +2,8 @@
 //! loopback cable, as the Ping button of Logic's I/O plug-in does. The value is added to the
 //! delays the audio system reports when a recording is lined up with the song.
 
+use crate::egui_edge::ContextWaker;
+use crate::waker::Waker;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
@@ -93,11 +95,11 @@ impl RecordingDelay {
         output: Option<String>,
         input: Option<String>,
         buffer: Option<u32>,
-        ctx: &Context,
+        waker: &Waker,
     ) {
         let (tx, rx) = std::sync::mpsc::channel();
         let channel = self.channel;
-        let ctx = ctx.clone();
+        let waker = waker.clone();
         let spawned = std::thread::Builder::new()
             .name("prowave-loopback".into())
             .spawn(move || {
@@ -109,7 +111,7 @@ impl RecordingDelay {
                 );
                 // The window may be gone.
                 let _ = tx.send(found);
-                ctx.request_repaint();
+                waker.wake();
             });
         self.result = None;
         match spawned {
@@ -213,7 +215,7 @@ pub(crate) fn window(ctx: &Context, p: &Project, s: &mut UiState) {
         let output = s.audio_prefs.device.clone();
         let input = s.mixer.inputs.effective().map(String::from);
         let buffer = s.audio_prefs.buffer;
-        s.recording_delay.start(output, input, buffer, ctx);
+        s.recording_delay.start(output, input, buffer, &ctx.waker());
     }
 }
 

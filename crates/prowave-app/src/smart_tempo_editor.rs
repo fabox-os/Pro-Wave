@@ -2,11 +2,13 @@
 //! over the waveform, with the tempo curve under it. A click adds a beat, a drag moves one, a
 //! right-click deletes one and a double-click makes one the downbeat; ×2 ÷2 fix a tempo read
 //! as twice or half. The project (or the region) is then made to follow the beats.
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::smart_tempo::{self, audio_of, fit_tempo};
 use crate::smart_tempo_beats::Beats;
 use crate::smart_tempo_canvas::{canvas, CanvasView};
+use crate::waker::Waker;
 use crate::UiState;
 use egui::{vec2, Ui};
 use prowave_engine::{Analysis, STRENGTH_RATE};
@@ -301,12 +303,12 @@ pub(crate) fn analyse_tracks(p: &Project, s: &mut UiState) {
     }
 }
 
-fn poll_tracks(ctx: &egui::Context, s: &mut UiState) {
+fn poll_tracks(waker: &Waker, s: &mut UiState) {
     let multi = &mut s.tracks.tempo_editor.multi;
     let Some(job) = &multi.job else { return };
     match job.try_recv() {
         Err(TryRecvError::Empty) => {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            waker.wake_after(std::time::Duration::from_millis(100));
         }
         Err(TryRecvError::Disconnected) => multi.job = None,
         Ok(found) => {
@@ -323,7 +325,7 @@ fn poll_tracks(ctx: &egui::Context, s: &mut UiState) {
 }
 
 fn multitrack_view(ui: &mut Ui, p: &mut Project, s: &mut UiState) -> Option<Action> {
-    poll_tracks(ui.ctx(), s);
+    poll_tracks(&ui.ctx().waker(), s);
     let num = usize::from(p.sig.0.max(1));
     let mut action = None;
     let e = &mut s.tracks.tempo_editor;
@@ -396,14 +398,14 @@ mod tests {
     #[test]
     fn the_tracks_chosen_are_heard_together() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::empty();
         let mut s = UiState::new();
         for (name, times) in [("a.wav", 0.5), ("b.wav", 0.25)] {
             let wav = dir.path().join(name);
             let times: Vec<f64> = (1..20).map(|k| k as f64 * times).collect();
             crate::flex_edit::tests::write_clicks(&wav, &times, 10.0);
-            crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
+            crate::import::import_audio(&mut p, &wav, &waker).unwrap();
         }
         let first = p.tracks.len() - 2;
         s.tracks.tempo_editor.multitrack = true;
@@ -411,7 +413,7 @@ mod tests {
         analyse_tracks(&p, &mut s);
         let began = std::time::Instant::now();
         while s.tracks.tempo_editor.multi.job.is_some() {
-            poll_tracks(&ctx, &mut s);
+            poll_tracks(&waker, &mut s);
             assert!(began.elapsed().as_secs() < 60);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

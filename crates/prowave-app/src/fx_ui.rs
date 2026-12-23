@@ -2122,6 +2122,7 @@ fn plumbline_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], a
 mod tests {
     use super::*;
     use crate::model::Insert;
+    use crate::waker::Waker;
 
     #[test]
     fn plumbline_shows_its_notes_and_its_settings_in_words() {
@@ -2368,7 +2369,7 @@ mod tests {
         let (doc, _) = crate::project_io::to_doc(&p);
         assert_eq!(doc.tracks[0].fx[0].kind, "Pult EQ");
         let (back, _) =
-            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 
@@ -2401,7 +2402,7 @@ mod tests {
         let (doc, _) = crate::project_io::to_doc(&p);
         assert_eq!(doc.tracks[0].fx[0].kind, "Kestrel EQ");
         let (back, _) =
-            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 
@@ -2445,7 +2446,7 @@ mod tests {
         let (doc, _) = crate::project_io::to_doc(&p);
         assert_eq!(doc.tracks[0].fx[0].kind, "Hornet Compressor");
         let (back, _) =
-            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 
@@ -2481,7 +2482,7 @@ mod tests {
         assert_eq!(doc.tracks[0].fx[0].kind, "Mosaic Decimator");
         assert_eq!(doc.tracks[0].fx[1].kind, "Dustbowl Lo-Fi");
         let (back, _) =
-            crate::project_io::from_doc(&doc, std::path::Path::new("."), &egui::Context::default());
+            crate::project_io::from_doc(&doc, std::path::Path::new("."), &Waker::default());
         assert_eq!(back.tracks[0].inserts, p.tracks[0].inserts);
     }
 

@@ -5,6 +5,7 @@
 //! same speed; this is "chase", not a sample-locked slave).
 
 use crate::model::Project;
+use crate::waker::Waker;
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use prowave_engine::{MtcDecoder, MtcEvent};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
@@ -42,11 +43,11 @@ pub struct MtcIn {
     tx: SyncSender<(MtcEvent, Instant)>,
     rx: Receiver<(MtcEvent, Instant)>,
     last_try: Option<Instant>,
-    ctx: egui::Context,
+    waker: Waker,
 }
 
 impl MtcIn {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(waker: Waker) -> Self {
         // Bounded: a device that floods the port cannot fill the memory while the app is busy.
         let (tx, rx) = sync_channel(QUEUE);
         Self {
@@ -55,7 +56,7 @@ impl MtcIn {
             tx,
             rx,
             last_try: None,
-            ctx,
+            waker,
         }
     }
 
@@ -92,7 +93,7 @@ impl MtcIn {
         else {
             return;
         };
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
         let mut decoder = MtcDecoder::new();
         match input.connect(
             &port,
@@ -100,7 +101,7 @@ impl MtcIn {
             move |_stamp, msg, _| {
                 if let Some(event) = decoder.feed(msg) {
                     let _ = tx.try_send((event, Instant::now()));
-                    ctx.request_repaint();
+                    waker.wake();
                 }
             },
             (),

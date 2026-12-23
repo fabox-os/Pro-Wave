@@ -6,8 +6,10 @@
 //! Undo can still point at it), and the region is switched over to it when it is ready. The
 //! original file is kept, and Undo brings it back. The region keeps its place, its length and
 //! its parameters. A region made with Flex editing is refused: its sound comes from the edit.
+use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::{AudioRegion, Project};
+use crate::waker::Waker;
 use crate::UiState;
 use egui::{RichText, Slider};
 use prowave_engine::skimmer::{clean, Report, Settings};
@@ -123,13 +125,13 @@ fn start(p: &Project, s: &mut UiState, track: usize, region: usize) {
 }
 
 /// Puts a finished cleaning into its region, if the region still has the file it was made from.
-fn finish(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+fn finish(waker: &Waker, p: &mut Project, s: &mut UiState) {
     let Some(job) = s.skimmer.job.as_ref() else {
         return;
     };
     let outcome = match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            waker.wake_after(Duration::from_millis(100));
             return;
         }
         Err(TryRecvError::Disconnected) => Err("the cleaning stopped".to_string()),
@@ -161,7 +163,7 @@ fn finish(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 .audio
                 .as_ref()
                 .map_or((0, None), |a| (a.start_frame, a.len_frames));
-            let mut audio: AudioRegion = crate::import::audio_region(file, ctx);
+            let mut audio: AudioRegion = crate::import::audio_region(file, waker);
             audio.start_frame = start_frame;
             audio.len_frames = len_frames;
             region.audio = Some(audio);
@@ -173,7 +175,7 @@ fn finish(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 }
 
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    finish(ctx, p, s);
+    finish(&ctx.waker(), p, s);
     if !s.skimmer.open {
         return;
     }
@@ -301,10 +303,10 @@ mod tests {
         let stereo: Vec<f32> = damaged.iter().flat_map(|v| [*v, *v]).collect();
         prowave_engine::write_wav(&source, &stereo, rate).unwrap();
 
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         let file = AudioFile::open(&source).unwrap();
-        let mut audio = crate::import::audio_region(file, &ctx);
+        let mut audio = crate::import::audio_region(file, &waker);
         audio.start_frame = 1_000;
         audio.len_frames = Some(50_000);
         p.tracks[0].regions[0].audio = Some(audio);
@@ -316,7 +318,7 @@ mod tests {
         start(&p, &mut s, 0, 0);
         assert!(s.skimmer.job.is_some());
         for _ in 0..600 {
-            finish(&ctx, &mut p, &mut s);
+            finish(&waker, &mut p, &mut s);
             if s.skimmer.job.is_none() {
                 break;
             }
@@ -354,7 +356,7 @@ mod tests {
 
     #[test]
     fn a_cleaning_is_dropped_when_the_region_was_changed_meanwhile() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let mut p = Project::demo();
         let mut s = UiState::new();
         let (tx, result) = channel();
@@ -372,7 +374,7 @@ mod tests {
         let file = AudioFile::open(&path).unwrap();
         tx.send(Ok((file, Report::default()))).unwrap();
         let rev = p.song_rev;
-        finish(&ctx, &mut p, &mut s);
+        finish(&waker, &mut p, &mut s);
         assert!(s.skimmer.job.is_none());
         assert_eq!(p.song_rev, rev, "nothing was swapped in");
         assert!(p.tracks[0].regions[0].audio.is_none());

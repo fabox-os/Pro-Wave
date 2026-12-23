@@ -3,6 +3,7 @@ use super::link::saved;
 use super::place::{add, poll, Target};
 use crate::model::{Project, TrackKind};
 use crate::project_io;
+use crate::waker::Waker;
 use crate::UiState;
 
 /// The project as it opens from what saving it now would write.
@@ -14,18 +15,18 @@ fn reopen(p: &Project) -> Project {
             .find(|m| m.zip_path == zip)
             .map_or_else(|| zip.into(), |m| m.source.clone())
     };
-    project_io::from_doc_by(&doc, &resolve, &egui::Context::default()).0
+    project_io::from_doc_by(&doc, &resolve, &Waker::default()).0
 }
 
 /// Runs frames until the loops have been placed and matched.
 fn settle(p: &mut Project, s: &mut UiState) {
-    let ctx = egui::Context::default();
+    let waker = Waker::default();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        poll(p, s, &ctx);
+        poll(p, s, &waker, false);
         if s.browser.jobs.is_empty() && !s.browser.follow.busy() {
             // One more frame: a finished copy is swapped in on the next one.
-            poll(p, s, &ctx);
+            poll(p, s, &waker, false);
             if !s.browser.follow.busy() {
                 return;
             }
@@ -220,9 +221,9 @@ fn a_software_instrument_loop_follows_the_key_and_stays_editable() {
 fn nothing_is_started_while_the_pointer_is_held() {
     let (_dir, mut p, mut s, _track) = song("Wave Beat 01");
     p.tempo = 90.0;
-    let ctx = egui::Context::default();
-    super::follow::poll(&mut p, &mut s, &ctx, true);
+    let waker = Waker::default();
+    super::follow::poll(&mut p, &mut s, &waker, true);
     assert!(!s.browser.follow.busy());
-    super::follow::poll(&mut p, &mut s, &ctx, false);
+    super::follow::poll(&mut p, &mut s, &waker, false);
     assert!(s.browser.follow.busy());
 }

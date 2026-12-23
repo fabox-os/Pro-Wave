@@ -5,6 +5,7 @@ use super::link::{state, Link, Out, ToWorklet};
 use super::storage;
 use crate::i18n::{tr, trf};
 use crate::piano_roll::Audition;
+use crate::waker::Waker;
 use crate::{file_commands, App};
 use eframe::wasm_bindgen::{JsCast, JsValue};
 use prowave_engine::memfs;
@@ -234,13 +235,13 @@ fn replace_with(
     bytes: &[u8],
     file_name: &str,
     path: Option<PathBuf>,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) {
     let stem = Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled");
-    match storage::unpack(bytes, stem, ctx) {
+    match storage::unpack(bytes, stem, waker) {
         Ok((p, warnings)) => {
             if let Some(path) = &path {
                 app.ui.recent.add(path);

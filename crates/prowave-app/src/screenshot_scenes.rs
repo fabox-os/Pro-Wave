@@ -1,5 +1,6 @@
 //! Sets up the scenes the screenshot mode pictures.
 use super::*;
+use crate::egui_edge::ContextWaker;
 
 /// The Flex and Smart Tempo layout pictures (`PROWAVE_SHOT_SCENE=flex…`): a drum loop on an
 /// audio track, made in the temporary folder, with Flex markers, a Flex Pitch MIDI track and
@@ -44,7 +45,7 @@ pub(crate) fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     }
     let pr = &mut app.project;
     pr.position_beats = 0.0;
-    if import::import_audio(pr, &wav, ctx).is_err() {
+    if import::import_audio(pr, &wav, &ctx.waker()).is_err() {
         return;
     }
     let t = pr.tracks.len() - 1;

@@ -1,5 +1,6 @@
 //! What Project Audio does with the files.
 use super::View;
+use crate::egui_edge::ContextWaker;
 use crate::flex_edit::recording_path;
 use crate::i18n::{tr, trf};
 use crate::model::{AudioRegion, Project, TrackKind};
@@ -150,7 +151,7 @@ pub(crate) fn add_region(p: &mut Project, s: &mut UiState) {
             let t = audio_track(p);
             let bar = p.beats_to_bar(p.position_beats) as f32 + 1.0;
             let region =
-                crate::import::region_at(p, audio, bar, file.name, &egui::Context::default());
+                crate::import::region_at(p, audio, bar, file.name, &crate::waker::Waker::default());
             p.tracks[t].regions.push(region);
             s.tracks.select_only(t, p.tracks[t].regions.len() - 1);
             p.selected_track = t;
@@ -236,7 +237,7 @@ pub(crate) fn write_part(
 
 /// Points every region that plays `old` at `new`, moving their start by `cut` frames.
 fn repoint(p: &mut Project, old: &Path, new: &AudioFile, cut: u64) {
-    let fresh = crate::import::audio_region(new.clone(), &egui::Context::default());
+    let fresh = crate::import::audio_region(new.clone(), &crate::waker::Waker::default());
     for region in p.tracks.iter_mut().flat_map(|t| &mut t.regions) {
         let Some(a) = region.audio.as_mut() else {
             continue;
@@ -409,7 +410,7 @@ pub(crate) fn import_info(p: &mut Project, s: &mut UiState, path: &Path) {
         let t = audio_track(p);
         let ctx = egui::Context::default();
         let rate = f64::from(audio.sample_rate.max(1));
-        let mut region = crate::import::region_at(p, audio, bar, title, &ctx);
+        let mut region = crate::import::region_at(p, audio, bar, title, &ctx.waker());
         let from = p.bar_to_beats(f64::from(bar - 1.0));
         let end = p.tempo_map().advance(from, len as f64 / rate);
         region.len_bars = (p.beats_to_bar(end) - f64::from(bar - 1.0)) as f32;

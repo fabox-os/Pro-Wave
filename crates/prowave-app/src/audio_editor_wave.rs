@@ -2,9 +2,11 @@
 //! markers. Times here are seconds into the file the region plays (the made sound of a Flex
 //! edit).
 use crate::audio_editor::View;
+use crate::egui_edge::ContextWaker;
 use crate::flex_edit::{self, FlexEdit};
 use crate::i18n::tr;
 use crate::model::Project;
+use crate::waker::Waker;
 use crate::UiState;
 use egui::{pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use prowave_engine::WarpPoint;
@@ -69,7 +71,7 @@ pub fn trim(p: &mut Project, (t, r): (usize, usize), from: f64, to: f64) {
 /// recording.
 pub(crate) fn transients(
     s: &mut UiState,
-    ctx: &egui::Context,
+    waker: &Waker,
     p: &Project,
     (t, r): (usize, usize),
 ) -> Vec<(f64, f64)> {
@@ -82,7 +84,7 @@ pub(crate) fn transients(
         None => {
             let sensitivity = edit.map_or(0.5, |f| f.sensitivity);
             let path = flex_edit::recording_path(a);
-            match s.audio_editor.strength(ctx, path) {
+            match s.audio_editor.strength(waker, path) {
                 Some(strength) => prowave_engine::transients(strength, sensitivity),
                 None => return Vec::new(),
             }
@@ -193,7 +195,7 @@ pub(crate) fn canvas(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r:
     let flex_view = s.audio_editor.view == View::FlexTime;
     let editing_transients = s.audio_editor.edit_transients;
     let list = if flex_view || editing_transients {
-        transients(s, ui.ctx(), p, (t, r))
+        transients(s, &ui.ctx().waker(), p, (t, r))
     } else {
         Vec::new()
     };

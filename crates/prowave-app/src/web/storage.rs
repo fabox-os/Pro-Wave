@@ -1,6 +1,7 @@
 //! Projects without a file system: a `.prowave` archive made from, and read into, media held
 //! in memory. The bytes are the desktop's file format.
 use crate::model::Project;
+use crate::waker::Waker;
 use prowave_engine::memfs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -31,14 +32,14 @@ pub(crate) fn fresh_folder(kind: &str) -> PathBuf {
 pub(crate) fn unpack(
     bytes: &[u8],
     name: &str,
-    ctx: &egui::Context,
+    waker: &Waker,
 ) -> Result<(Project, Vec<String>), String> {
     let (doc, media) = prowave_project::from_bytes(bytes).map_err(|e| e.to_string())?;
     let folder = fresh_folder("projects");
     for (path, data) in media {
         memfs::insert(folder.join(path), data);
     }
-    let (mut p, warnings) = crate::project_io::from_doc(&doc, &folder, ctx);
+    let (mut p, warnings) = crate::project_io::from_doc(&doc, &folder, waker);
     p.name = name.to_string();
     Ok((p, warnings))
 }
@@ -50,7 +51,7 @@ mod tests {
 
     #[test]
     fn a_project_with_audio_survives_the_browser_storage() {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("take.wav");
         prowave_engine::write_wav(&wav, &[0.25; 9600], 48_000).unwrap();
@@ -58,10 +59,10 @@ mod tests {
         memfs::insert(held.clone(), std::fs::read(&wav).unwrap());
         let mut p = Project::demo();
         p.tempo = 97.0;
-        crate::import::import_audio(&mut p, &held, &ctx).unwrap();
+        crate::import::import_audio(&mut p, &held, &waker).unwrap();
         let bytes = pack(&p).unwrap();
 
-        let (back, warnings) = unpack(&bytes, "Stored", &ctx).unwrap();
+        let (back, warnings) = unpack(&bytes, "Stored", &waker).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!((back.name.as_str(), back.tempo), ("Stored", 97.0));
         assert_eq!(back.tracks.len(), p.tracks.len());
@@ -73,6 +74,6 @@ mod tests {
         // Its audio is held anew, so the first copy can go.
         memfs::remove(&held);
         assert!(prowave_engine::AudioFile::open(&audio.file.path).is_ok());
-        assert!(unpack(b"junk", "x", &ctx).is_err());
+        assert!(unpack(b"junk", "x", &waker).is_err());
     }
 }

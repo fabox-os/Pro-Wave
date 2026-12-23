@@ -132,6 +132,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use crate::waker::Waker;
 
     /// Two instrument tracks with two regions on the first and one on the second.
     fn rig() -> (Project, UiState) {
@@ -190,7 +191,7 @@ mod tests {
         assert_eq!(doc.tracks[0].regions[1].color, Some(purple.to_array()));
         assert_eq!(doc.tracks[0].regions[0].color, None);
         let dir = tempfile::tempdir().unwrap();
-        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &egui::Context::default());
+        let (q, _) = crate::project_io::from_doc(&doc, dir.path(), &Waker::default());
         assert_eq!(q.tracks[0].regions[1].params.color, Some(purple));
         assert_eq!(q.tracks[0].regions[0].params.color, None);
     }

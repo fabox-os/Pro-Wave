@@ -7,6 +7,7 @@
 //! read in the background whenever its regions or the tempo change. Following MIDI tracks are
 //! moved as they play; following audio tracks get Flex markers (see `groove_follow`).
 use crate::model::{Project, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::NoteEvent;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -201,11 +202,11 @@ fn audio_key(p: &Project, i: usize) -> u64 {
 }
 
 /// Keeps the audio groove track's hits up to date. Call once per frame.
-pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub fn poll(waker: &Waker, p: &mut Project, s: &mut UiState) {
     if let Some((key, rx)) = &s.groove.job {
         match rx.try_recv() {
             Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                waker.wake_after(std::time::Duration::from_millis(100));
                 return;
             }
             Err(TryRecvError::Disconnected) => s.groove.job = None,

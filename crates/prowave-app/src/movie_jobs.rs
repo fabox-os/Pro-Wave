@@ -5,6 +5,7 @@ use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::movie_decode::{self, Tools};
 use crate::movie_ffmpeg::{self, Failure};
+use crate::waker::Waker;
 use crate::UiState;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -204,7 +205,7 @@ pub fn run_asked(p: &Project, s: &mut UiState) {
 fn add_audio(
     p: &mut Project,
     s: &mut UiState,
-    ctx: &egui::Context,
+    waker: &Waker,
     file: &Path,
     song_secs: f64,
 ) -> Result<(), Failure> {
@@ -215,7 +216,7 @@ fn add_audio(
     let beat = p.tempo_map().beat_at(song_secs);
     let bar = p.beats_to_bar(beat) as f32 + 1.0;
     let name = tr("Movie audio").to_string();
-    let region = crate::import::region_at(p, audio, bar, name.clone(), ctx);
+    let region = crate::import::region_at(p, audio, bar, name.clone(), waker);
     let track = p.add_track(TrackKind::Audio);
     p.tracks[track].name = name;
     p.tracks[track].regions.push(region);
@@ -250,18 +251,18 @@ fn add_cuts(p: &mut Project, s: &mut UiState, start: f64, cuts: &[f64]) -> usize
 }
 
 /// Once per frame: takes the result of the running job. Says whether the song changed.
-pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) -> bool {
+pub fn poll(p: &mut Project, s: &mut UiState, waker: &Waker, escape: bool) -> bool {
     let Some(job) = s.movie.job.take() else {
         return false;
     };
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if escape {
         job.cancel.store(true, Ordering::Release);
     }
     let result = match job.result.try_recv() {
         Err(TryRecvError::Empty) => {
             s.status = Some(job.kind.progress().to_string());
             s.movie.job = Some(job);
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            waker.wake_after(std::time::Duration::from_millis(100));
             return false;
         }
         Err(TryRecvError::Disconnected) => Err(Failure::Failed),
@@ -277,7 +278,7 @@ pub fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) -> bool {
         Ok(Done::Exported(out)) => Ok(trf("Exported to {}", &[&out.display()])),
         // Another movie, or another project, since the job started.
         Ok(_) if start.is_none() => Err(Failure::Cancelled),
-        Ok(Done::Audio(file, song_secs)) => add_audio(p, s, ctx, &file, song_secs).map(|()| {
+        Ok(Done::Audio(file, song_secs)) => add_audio(p, s, waker, &file, song_secs).map(|()| {
             changed = true;
             tr("Movie audio added").to_string()
         }),
@@ -356,12 +357,12 @@ mod tests {
 
     /// Runs a job to its end; whether it changed the song, and what it said.
     fn done(p: &mut Project, s: &mut UiState, kind: Kind, out: Option<PathBuf>) -> (bool, String) {
-        let ctx = egui::Context::default();
+        let waker = Waker::default();
         start(p, s, kind, out);
         assert!(s.movie.job.is_some(), "it starts");
         let started = Instant::now();
         loop {
-            let changed = poll(p, s, &ctx);
+            let changed = poll(p, s, &waker, false);
             if s.movie.job.is_none() {
                 return (changed, s.status.clone().unwrap_or_default());
             }

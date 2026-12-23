@@ -1,3 +1,4 @@
+use crate::waker::Waker;
 use std::path::Path;
 
 use prowave_engine::drum_machine::PADS;
@@ -122,8 +123,8 @@ fn the_pads_tracks_and_their_strips_are_saved_with_the_project() {
     p.tracks[kick].inserts = vec![Insert::new(prowave_engine::FxKind::Gate)];
     p.tracks[i].folded = false;
     let (doc, _) = crate::project_io::to_doc(&p);
-    let ctx = egui::Context::default();
-    let (q, warnings) = crate::project_io::from_doc(&doc, Path::new(""), &ctx);
+    let waker = Waker::default();
+    let (q, warnings) = crate::project_io::from_doc(&doc, Path::new(""), &waker);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(q.tracks.len(), p.tracks.len());
     assert!(crate::drum_tracks::is_drum_stack(&q.tracks[i]) && !q.tracks[i].folded);
@@ -148,8 +149,8 @@ fn an_older_project_gets_its_pads_tracks_with_their_strips() {
         ..InsertDoc::default()
     }];
     kick.sends = vec![PadSendDoc { bus: 9, level: 0.3 }];
-    let ctx = egui::Context::default();
-    let (q, _) = crate::project_io::from_doc(&doc, Path::new(""), &ctx);
+    let waker = Waker::default();
+    let (q, _) = crate::project_io::from_doc(&doc, Path::new(""), &waker);
     let kick = q.pad_track(i, 0).expect("kick's track");
     let t = &q.tracks[kick];
     assert_eq!((t.volume_db, t.pan, t.mute), (-5.0, 0.5, true));

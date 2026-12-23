@@ -3,6 +3,7 @@
 use super::{set_cell, LiveCell, Mode};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Region, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -102,7 +103,7 @@ fn beats_of(seconds: f64, bpm: f64, tagged: Option<u32>) -> f64 {
 
 fn insert(
     p: &mut Project,
-    ctx: &egui::Context,
+    waker: &Waker,
     job: &CellJob,
     file: &Path,
     tagged: Option<u32>,
@@ -116,7 +117,7 @@ fn insert(
         .and_then(|n| n.to_str())
         .unwrap_or("Loop")
         .to_string();
-    let region = crate::import::region_at(p, audio, 1.0, name, ctx);
+    let region = crate::import::region_at(p, audio, 1.0, name, waker);
     let cell = LiveCell {
         region,
         mode: Mode::default(),
@@ -127,7 +128,7 @@ fn insert(
 }
 
 /// Once per frame: fills the cells whose files are ready.
-pub(super) fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) {
+pub(super) fn poll(p: &mut Project, s: &mut UiState, waker: &Waker) {
     for job in std::mem::take(&mut s.live.jobs) {
         let finished = match job.result.try_recv() {
             Err(TryRecvError::Empty) => {
@@ -137,12 +138,12 @@ pub(super) fn poll(p: &mut Project, s: &mut UiState, ctx: &egui::Context) {
             Err(TryRecvError::Disconnected) => Err("the loop could not be read".to_string()),
             Ok(result) => result,
         };
-        let added = finished.and_then(|(file, beats)| insert(p, ctx, &job, &file, beats));
+        let added = finished.and_then(|(file, beats)| insert(p, waker, &job, &file, beats));
         if let Err(e) = added {
             s.status = Some(trf("cannot import {}: {}", &[&job.source.display(), &e]));
         }
     }
     if !s.live.jobs.is_empty() {
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        waker.wake_after(std::time::Duration::from_millis(50));
     }
 }

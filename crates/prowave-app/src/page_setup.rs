@@ -166,6 +166,7 @@ pub(crate) const FEATURE: Feature = Feature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
 
     #[test]
     fn the_setup_is_saved_with_the_project() {
@@ -182,11 +183,8 @@ mod tests {
             margin_mm: 20.0,
         };
         let (doc, _) = crate::project_io::to_doc(&p);
-        let (back, _) = crate::project_io::from_doc_by(
-            &doc,
-            &|_| Default::default(),
-            &egui::Context::default(),
-        );
+        let (back, _) =
+            crate::project_io::from_doc_by(&doc, &|_| Default::default(), &Waker::default());
         assert_eq!(back.page, p.page);
         let (w, h, _) = back.page.page();
         assert!(w < h);

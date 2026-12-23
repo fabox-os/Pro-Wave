@@ -1,4 +1,5 @@
 use super::*;
+use crate::waker::Waker;
 
 #[test]
 fn edits_change_only_the_chosen_frames() {
@@ -47,7 +48,7 @@ fn project() -> (Project, UiState) {
     let pcm: Vec<f32> = (0..16_000).map(|i| (i / 2) as f32 / 16_000.0).collect();
     prowave_engine::write_wav(&path, &pcm, 8_000).unwrap();
     let mut p = Project::empty();
-    crate::import::import_audio(&mut p, &path, &egui::Context::default()).unwrap();
+    crate::import::import_audio(&mut p, &path, &Waker::default()).unwrap();
     let t = p.tracks.len() - 1;
     let mut s = UiState::new();
     s.tracks.select_only(t, 0);

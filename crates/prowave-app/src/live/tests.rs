@@ -1,6 +1,7 @@
 use super::control::{Op, Queued, State};
 use super::*;
 use crate::model::{Note, RegionParams, TrackKind};
+use crate::waker::Waker;
 use crate::UiState;
 
 /// A grid on the demo song at 120 BPM in 4/4: a four beat loop of notes on the first
@@ -234,8 +235,8 @@ fn cells_and_settings_are_saved_with_the_project() {
     p.live.quantize = Quantize::Quarter;
     p.live.scenes = 12;
     let (doc, _) = crate::project_io::to_doc(&p);
-    let ctx = egui::Context::default();
-    let (back, warnings) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &ctx);
+    let waker = Waker::default();
+    let (back, warnings) = crate::project_io::from_doc(&doc, std::path::Path::new("."), &waker);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(back.live, p.live);
     let cell = cell(&back, t, 5).unwrap();
@@ -266,7 +267,7 @@ fn an_audio_cell_is_read_cut_turned_and_recorded_from_its_place_in_the_file() {
         .flat_map(|i| [i as f32 / frames as f32; 2])
         .collect();
     prowave_engine::write_wav(&path, &samples, 48_000).unwrap();
-    let ctx = egui::Context::default();
+    let waker = Waker::default();
     let mut p = Project::demo();
     p.tempo = 120.0;
     p.tempo_changes.clear();
@@ -274,7 +275,7 @@ fn an_audio_cell_is_read_cut_turned_and_recorded_from_its_place_in_the_file() {
     p.playing = false;
     let t = p.add_track(TrackKind::Audio);
     let file = prowave_engine::AudioFile::open(&path).unwrap();
-    let mut region = crate::import::region_at(&p, file, 1.0, "Ramp".into(), &ctx);
+    let mut region = crate::import::region_at(&p, file, 1.0, "Ramp".into(), &waker);
     region.params.reverse = true;
     let loop_cell = LiveCell {
         region,
@@ -330,7 +331,7 @@ fn what_is_clicked_is_heard_from_the_engine_until_the_cell_is_cleared() {
         .flat_map(|i| [(i as f32 * 0.05).sin() * 0.5; 2])
         .collect();
     prowave_engine::write_wav(&path, &tone, 48_000).unwrap();
-    let ctx = egui::Context::default();
+    let waker = Waker::default();
     let (mut p, _, notes) = grid();
     for t in &mut p.tracks {
         t.regions.clear();
@@ -339,7 +340,7 @@ fn what_is_clicked_is_heard_from_the_engine_until_the_cell_is_cleared() {
     p.count_in = false;
     let audio = p.add_track(TrackKind::Audio);
     let file = prowave_engine::AudioFile::open(&path).unwrap();
-    let region = crate::import::region_at(&p, file, 1.0, "Tone".into(), &ctx);
+    let region = crate::import::region_at(&p, file, 1.0, "Tone".into(), &waker);
     let loop_cell = LiveCell {
         region,
         mode: Mode::StartStop,
