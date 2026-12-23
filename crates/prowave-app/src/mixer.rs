@@ -11,6 +11,7 @@
 //! drawn but not functional yet.
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
+pub(crate) use prowave_document::fader::*;
 use crate::drag_feedback::{
     drag_feedback, pan_number, pan_text, send_db_text, send_text, volume_text,
 };
@@ -60,10 +61,6 @@ const MASTER_PINK: Color32 = Color32::from_rgb(0xb0, 0x3c, 0x9a);
 /// Logic's green Input slot of a software instrument (Instrument and Drummer tracks).
 const INSTRUMENT_GREEN: Color32 = Color32::from_rgb(0x2e, 0x8b, 0x3c);
 
-/// Fader/meter scale marks in dB, top to bottom (Logic's channel strip scale).
-const SCALE: [f32; 11] = [
-    6.0, 3.0, 0.0, -3.0, -6.0, -10.0, -15.0, -20.0, -30.0, -40.0, -60.0,
-];
 pub(crate) const FILTERS: [&str; 8] = [
     "Audio",
     "Inst",
@@ -219,37 +216,6 @@ pub enum StripKey {
 
 fn id(ns: &'static str, key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique((ns, key))
-}
-
-/// 0 (bottom, -60 dB and below) .. 1 (top, +6 dB).
-pub(crate) fn db_to_frac(db: f32) -> f32 {
-    if db >= SCALE[0] {
-        return 1.0;
-    }
-    let n = SCALE.len() - 1;
-    for i in 0..n {
-        let (hi, lo) = (SCALE[i], SCALE[i + 1]);
-        if db <= hi && db >= lo {
-            let idx = i as f32 + (hi - db) / (hi - lo);
-            return 1.0 - idx / n as f32;
-        }
-    }
-    0.0
-}
-
-pub(crate) fn frac_to_db(f: f32) -> f32 {
-    let n = SCALE.len() - 1;
-    let idx = ((1.0 - f.clamp(0.0, 1.0)) * n as f32).min(n as f32 - 1e-4);
-    let i = idx.floor() as usize;
-    SCALE[i] + (SCALE[i + 1] - SCALE[i]) * (idx - i as f32)
-}
-
-pub(crate) fn lin_to_db(x: f32) -> f32 {
-    if x <= 1e-6 {
-        -120.0
-    } else {
-        20.0 * x.log10()
-    }
 }
 
 /// Shortens `text` with a trailing "…" so it fits in `max_w` (Logic truncates strip names).

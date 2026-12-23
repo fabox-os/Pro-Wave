@@ -4846,6 +4846,55 @@ mod selection_tests {
         assert!(v.is_selected(0, 1) && v.is_selected(2, 0));
         assert!(!v.is_selected(0, 0));
     }
+
+    /// Four instrument tracks named a, b, c, d.
+    fn four() -> crate::model::Project {
+        let mut p = crate::model::Project::empty();
+        p.tracks = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| crate::model::Track::new(*n, crate::model::TrackKind::Instrument))
+            .collect();
+        p
+    }
+
+    #[test]
+    fn track_selection_by_click_shift_and_command() {
+        let mut p = four();
+        let mut v = TracksView::default();
+        v.click_track(&mut p, 1, false, false);
+        assert_eq!((p.selected_track, v.selected_tracks(&p)), (1, vec![1]));
+        v.click_track(&mut p, 3, true, false);
+        assert_eq!(
+            v.selected_tracks(&p),
+            vec![1, 2, 3],
+            "Shift selects the range"
+        );
+        v.click_track(&mut p, 2, false, true);
+        assert_eq!(v.selected_tracks(&p), vec![1, 3], "Command takes one out");
+        v.click_track(&mut p, 0, false, true);
+        assert_eq!(v.selected_tracks(&p), vec![0, 1, 3], "Command adds one");
+        v.click_track(&mut p, 0, false, false);
+        assert_eq!(
+            v.selected_tracks(&p),
+            vec![0],
+            "a plain click selects one track"
+        );
+    }
+
+    #[test]
+    fn a_stack_is_made_from_the_selected_tracks_in_order() {
+        let mut p = four();
+        let mut v = TracksView::default();
+        v.click_track(&mut p, 0, false, false);
+        v.click_track(&mut p, 3, false, true);
+        let picked = v.selected_tracks(&p);
+        assert_eq!(picked, [0, 3]);
+        p.create_track_stack(&picked, false);
+        assert_eq!(
+            p.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["Folder 1", "a", "d", "b", "c"]
+        );
+    }
 }
 
 #[cfg(test)]

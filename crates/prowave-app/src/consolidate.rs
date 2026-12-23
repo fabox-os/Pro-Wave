@@ -370,7 +370,7 @@ mod tests {
 
     fn instrument(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir.join("samples")).unwrap();
-        crate::project_io::tests::write_wav(&dir.join("samples/a.wav"));
+        prowave_document::test_support::write_wav(&dir.join("samples/a.wav"));
         let sfz = dir.join("Keys.sfz");
         std::fs::write(&sfz, "<region> sample=samples/a.wav\n").unwrap();
         sfz

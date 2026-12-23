@@ -342,7 +342,7 @@ mod tests {
     fn alternatives_are_saved_in_the_project_file_with_their_audio() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("take.wav");
-        crate::project_io::tests::write_wav(&wav);
+        prowave_document::test_support::write_wav(&wav);
         let waker = Waker::default();
         let mut p = Project::demo();
         p.tempo = 100.0;

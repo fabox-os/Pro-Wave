@@ -1,7 +1,7 @@
 //! Mix > Dolby Atmos…: the room on or off, what the monitoring plays of it, and how each
 //! track goes into it (Logic: Project Settings > Spatial Audio and the Atmos plug-in).
 
-use super::sync::{objects, placeable};
+use super::{objects, placeable};
 use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::model::Project;

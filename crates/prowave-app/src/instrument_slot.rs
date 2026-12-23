@@ -367,4 +367,33 @@ mod tests {
         pick(&mut t, Instrument::SoundFont);
         assert!(t.soundfont.is_some());
     }
+
+    /// An Instrument track with the starting Drum Machine kit.
+    fn drum_project() -> (crate::model::Project, usize) {
+        let mut p = crate::model::Project::empty();
+        let i = p.add_track(TrackKind::Instrument);
+        p.tracks[i].drums = Some(crate::drum_kit::DrumsUse::new());
+        assert!(p.sync_pad_tracks());
+        (p, i)
+    }
+
+    #[test]
+    fn a_pads_track_given_an_instrument_plays_that_and_leaves_the_pad_empty() {
+        let (mut p, i) = drum_project();
+        let kick = p.pad_track(i, 0).expect("kick");
+        assert_eq!(
+            current(&p.tracks[kick]),
+            Instrument::Pad
+        );
+        pick(
+            &mut p.tracks[kick],
+            Instrument::ElectricPiano,
+        );
+        assert!(p.sync_pad_tracks());
+        assert_eq!(p.tracks[kick].pad, None);
+        assert!(p.tracks[kick].epiano.is_some());
+        let kit = p.tracks[i].drums.as_ref().expect("a kit");
+        assert_eq!(kit.pads[0].settings.kind, prowave_engine::drum_machine::PadKind::Empty);
+        assert_eq!(p.pad_track(i, 0), None);
+    }
 }

@@ -169,4 +169,21 @@ mod tests {
             assert_eq!(got.epiano, t.epiano, "{name}");
         }
     }
+
+    #[test]
+    fn a_patch_of_a_drum_machine_keeps_its_pads_strips() {
+        let mut p = crate::model::Project::empty();
+        let i = p.add_track(crate::model::TrackKind::Instrument);
+        p.tracks[i].drums = Some(crate::drum_kit::DrumsUse::new());
+        assert!(p.sync_pad_tracks());
+        let kick = p.pad_track(i, 0).expect("kick");
+        p.tracks[kick].volume_db = -7.0;
+        let dir = tempfile::tempdir().expect("dir");
+        let path = save_track(dir.path(), "Kit", &p, i).expect("save");
+        let strips = pad_strips(&path).expect("a drum patch");
+        assert_eq!(strips.pads[0].level_db, -7.0);
+        p.tracks[kick].volume_db = 0.0;
+        crate::instruments::pad_docs::strips_from(&mut p, i, &strips);
+        assert_eq!(p.tracks[kick].volume_db, -7.0);
+    }
 }

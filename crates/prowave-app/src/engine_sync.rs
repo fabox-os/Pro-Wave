@@ -1,4 +1,5 @@
 //! Bridges the UI project model to `prowave-engine` using only `Command`s (never direct mutation).
+pub(crate) use prowave_document::playback::*;
 use crate::drum_kit::DrumsUse;
 use crate::model::{Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track};
 use crate::model::{TrackKind, NOTE_CHANNEL};
@@ -9,7 +10,7 @@ use crate::pdc::pdc_plan;
 use crate::track_delay::Delay;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
-    NoteEvent, Pdc, Route, SendDelays, SendSpec, SfPlayer, Song, SynthPatch, TrackMix,
+    NoteEvent, Pdc, Route, SendDelays, SfPlayer, Song, SynthPatch, TrackMix,
     MAX_MONITORS, MAX_TRACKS,
 };
 
@@ -212,43 +213,6 @@ fn monitors_of(p: &Project) -> Vec<MonitorTrack> {
         .collect()
 }
 
-/// Where track `i`'s signal goes: its sends, for an Aux strip the bus it listens to, and for an
-/// audio track monitoring a bus the bus it hears.
-pub(crate) fn route_of(p: &Project, i: usize) -> Route {
-    let Some(t) = p.tracks.get(i) else {
-        return Route::default();
-    };
-    // An audio track whose input is a bus hears it while its I button is on (as a device input
-    // is heard), through the strip that is fed from the bus. So does a Drum Machine's track,
-    // which adds what its pads' tracks play into the bus.
-    let pads = crate::drum_tracks::is_drum_stack(t);
-    let input_bus = match t.input {
-        _ if pads => t.aux_bus,
-        InputSource::Bus(bus) if t.kind == TrackKind::Audio && t.monitor => bus,
-        _ => 0,
-    };
-    let mut route = Route {
-        bus_in: if pads { 0 } else { p.aux_bus_of(i) },
-        input_bus,
-        output: t.output,
-        ..Route::default()
-    };
-    // An Aux strip does not send (a loop through the buses would never end).
-    if t.kind != TrackKind::Aux {
-        for (slot, s) in route.sends.iter_mut().zip(&t.sends) {
-            if let Some(bus) = s.bus {
-                *slot = SendSpec {
-                    bus,
-                    level: s.level,
-                    pre: s.pre,
-                    tap: s.tap,
-                };
-            }
-        }
-    }
-    route.sanitized()
-}
-
 /// The new bank of the effect in `slot` of `track`.
 fn bank_command(track: u16, slot: usize, insert: &Insert) -> Command {
     Command::SetFxBank {
@@ -334,66 +298,6 @@ fn mixes(p: &Project) -> Vec<Mix> {
     (0..p.tracks.len().min(MAX_TRACKS))
         .map(|i| mix_of(p, i))
         .collect()
-}
-
-/// Notes of one MIDI region as the engine should play them, with the Region Inspector
-/// (quantize, transpose, velocity) and Track Inspector (transpose, velocity, key and
-/// velocity limits) applied non-destructively, as Logic does on playback.
-pub(crate) fn region_notes(
-    t: &Track,
-    r: &Region,
-    origin: f64,
-    track: u16,
-    grooves: &[crate::groove::Saved],
-) -> Vec<NoteEvent> {
-    // An Aria track's notes are sung (its regions' sound plays); they are not played.
-    if t.kind == TrackKind::Aria {
-        return Vec::new();
-    }
-    region_notes_with_source(t, r, origin, track, grooves)
-        .map(|(event, _)| event)
-        .collect()
-}
-
-/// [`region_notes`], each event with the note it comes from, as the region plays it.
-pub(crate) fn region_notes_with_source(
-    t: &Track,
-    r: &Region,
-    origin: f64,
-    track: u16,
-    grooves: &[crate::groove::Saved],
-) -> impl Iterator<Item = (NoteEvent, crate::model::Note)> {
-    let (rp, tp) = (r.params, t.params);
-    let played = rp.midi.play(&r.notes, rp.quantize, grooves);
-    played.into_iter().filter_map(move |n| {
-        let start = n.start;
-        let pitch =
-            n.pitch as i32 + rp.transpose as i32 + rp.loop_shift as i32 + tp.transpose as i32;
-        let vel = (n.vel as i32 + rp.velocity as i32 + tp.velocity as i32).clamp(1, 127);
-        let in_keys = (tp.key_limit.0 as i32..=tp.key_limit.1 as i32).contains(&pitch);
-        let in_vels = (tp.vel_limit.0 as i32..=tp.vel_limit.1 as i32).contains(&vel);
-        (in_keys && in_vels && (0..=127).contains(&pitch)).then_some((
-            NoteEvent {
-                start_beat: origin + start as f64,
-                end_beat: origin + (start + n.len) as f64,
-                pitch: pitch as u8,
-                vel: vel as u8,
-                track,
-            },
-            n,
-        ))
-    })
-}
-
-/// Region Inspector > Clip Length: the region's own notes end where it ends.
-pub(crate) fn clip_length(p: &Project, r: &Region, notes: &mut Vec<NoteEvent>) {
-    if r.params.midi.clip_length {
-        let end = p.region_end_beats(r);
-        notes.retain(|n| n.start_beat < end - 1e-9);
-        notes
-            .iter_mut()
-            .for_each(|n| n.end_beat = n.end_beat.min(end));
-    }
 }
 
 /// Every unmuted region on an engine track, with its engine track number and start beat
@@ -2196,7 +2100,7 @@ mod tests {
     fn only_audio_changes_need_a_full_song_rebuild() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("loop.wav");
-        crate::project_io::tests::write_wav(&wav);
+        prowave_document::test_support::write_wav(&wav);
         let waker = Waker::default();
         let mut p = Project::demo();
         crate::import::import_audio(&mut p, &wav, &waker).unwrap();
@@ -2327,5 +2231,41 @@ mod tests {
         let mut d = a;
         d.params[prowave_engine::sd::WET] = -20.0;
         assert_eq!(ir_key(&a), ir_key(&d));
+    }
+
+    /// An Instrument track with one note in bar 2 and a track delay.
+    fn delayed(delay_ms: i16) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.tempo = 120.0;
+        p.tempo_changes.clear();
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].regions = vec![Region {
+            name: "part".into(),
+            start_bar: 2.0,
+            len_bars: 1.0,
+            notes: vec![crate::model::Note {
+                start: 0.0,
+                len: 1.0,
+                pitch: 60,
+                vel: 100,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        p.tracks[t].params.delay_ms = delay_ms;
+        p
+    }
+
+    #[test]
+    fn a_tracks_notes_come_later_or_earlier_by_its_delay() {
+        let at = |ms| {
+            let n = song_notes(&delayed(ms))[0];
+            (n.start_beat, n.end_beat)
+        };
+        assert_eq!(at(0), (4.0, 5.0));
+        // 250 ms is half a beat at 120 BPM.
+        assert_eq!(at(250), (4.5, 5.5));
+        assert_eq!(at(-250), (3.5, 4.5));
     }
 }

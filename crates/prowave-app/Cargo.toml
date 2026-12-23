@@ -40,25 +40,15 @@ winit = { version = "0.30.13", default-features = false, features = [
     "wayland-csd-adwaita",
 ] }
 egui = "0.37"
-prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
 prowave-document = { version = "0.1.0", path = "../prowave-document" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
 prowave-export = { version = "0.1.0", path = "../prowave-export" }
-prowave-garageband-import = { version = "0.1.0", path = "../prowave-garageband-import" }
-prowave-guitarpro = { version = "0.1.0", path = "../prowave-guitarpro" }
-prowave-hydrogen-import = { version = "0.1.0", path = "../prowave-hydrogen-import" }
 prowave-instruments = { version = "0.1.0", path = "../prowave-instruments" }
-prowave-ladspa = { version = "0.1.0", path = "../prowave-ladspa" }
-prowave-logicx-import = { version = "0.1.0", path = "../prowave-logicx-import" }
 prowave-midi = { version = "0.1.0", path = "../prowave-midi" }
-prowave-musicxml = { version = "0.1.0", path = "../prowave-musicxml" }
-prowave-mxl = { version = "0.1.0", path = "../prowave-mxl" }
-prowave-rex = { version = "0.1.0", path = "../prowave-rex" }
 prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
 prowave-project = { version = "0.1.0", path = "../prowave-project" }
 prowave-sfz = { version = "0.1.0", path = "../prowave-sfz" }
-prowave-stretch = { version = "0.1.0", path = "../prowave-stretch" }
 prowave-exs = { version = "0.1.0", path = "../prowave-exs" }
 prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
@@ -75,7 +65,6 @@ serde_json = "1.0.154"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-rhai = { version = "1", features = ["no_module"] }
 
 # Desktop only: files dialogs, MIDI ports, plug-ins, the updater.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
