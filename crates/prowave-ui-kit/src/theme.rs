@@ -1,0 +1,112 @@
+//! Colours as data. Each one says where it comes from: *measured* on Apple's public Logic Pro 11
+//! screenshot of the Mixer and Tracks area (apple.com/logic-pro, "mixing" picture, fetched
+//! 2026-12-23; the image is not in this repository), or *estimated* (not visible there; from the
+//! current egui theme or chosen to match).
+
+use gpui::{Global, Rgba};
+
+/// An opaque colour from `0xRRGGBB`.
+pub const fn hex(rgb: u32) -> Rgba {
+    Rgba {
+        r: ((rgb >> 16) & 0xff) as f32 / 255.0,
+        g: ((rgb >> 8) & 0xff) as f32 / 255.0,
+        b: (rgb & 0xff) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+macro_rules! theme {
+    ($($(#[$doc:meta])* $name:ident: $rgb:literal,)+) => {
+        /// The colours of the interface.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Theme {
+            $($(#[$doc])* pub $name: Rgba,)+
+        }
+
+        impl Theme {
+            /// The Logic Pro 11 look.
+            pub const LOGIC: Theme = Theme { $($name: hex($rgb)),+ };
+
+            /// Every colour with its name, for the gallery.
+            pub fn swatches(&self) -> Vec<(&'static str, Rgba)> {
+                vec![$((stringify!($name), self.$name)),+]
+            }
+        }
+    };
+}
+
+theme! {
+    // Control bar (measured).
+    control_bar: 0x9b9b9b,
+    control_group: 0x929292,
+    control_selected: 0x5c5c5c,
+    control_icon: 0x333333,
+    control_icon_selected: 0xf0f0f0,
+    control_line: 0x6e6e6e,
+    play_on: 0x178127,
+    record: 0xcc291a,
+    lcd_bg: 0x21222a,
+    lcd_text: 0xdde6f7,
+    /// The small captions under the LCD's figures (estimated).
+    lcd_label: 0x8a93a6,
+    lcd_dim: 0x3a3d46,
+
+    // Tracks area (measured, except the grid lines).
+    toolbar: 0x3f3f3f,
+    button: 0x4f4f4f,
+    button_line: 0x333333,
+    button_on: 0x2365b1,
+    ruler: 0x2d2d2d,
+    ruler_text: 0xc8c8c8,
+    ruler_tick: 0x6a6a6a,
+    marker_lane: 0x2d3e52,
+    header: 0x4d4d4d,
+    header_line: 0x333333,
+    header_button: 0x5c5c5c,
+    grid: 0x282a2c,
+    /// Estimated.
+    grid_line: 0x3b3f42,
+    /// Estimated.
+    grid_beat: 0x323537,
+    playhead: 0xa8b0c8,
+    focus_line: 0x74acf4,
+
+    // Mixer (measured).
+    mixer_bg: 0x4d4d4d,
+    strip_line: 0x3f3f3f,
+    label: 0xb0b0b0,
+    slot_empty: 0x474747,
+    slot_input: 0x555555,
+    slot_output: 0x5b5b5b,
+    insert: 0x2066ac,
+    field: 0x323232,
+    group_text: 0xaa9443,
+    meter_bg: 0x2f2f2f,
+    meter_green: 0x3ed157,
+    peak_green: 0x58a068,
+    pan_body: 0x333333,
+    pan_dot: 0x4fd766,
+    fader_track: 0x303030,
+    fader_cap: 0xb0b4b3,
+    fader_cap_dark: 0x6f7272,
+    strip_audio: 0x315bd1,
+    strip_output: 0x1197bf,
+    strip_master: 0x8a3fc8,
+    armed_green: 0x41d859,
+
+    // Shared.
+    text: 0xf0f0f0,
+    text_dim: 0x9a9a9a,
+    /// The inspector (estimated; Logic draws it like the track headers).
+    inspector: 0x4a4a4a,
+    inspector_head: 0x575757,
+    /// Piano Roll rows (estimated, from the current app and the spike).
+    roll_white: 0x2b2d30,
+    roll_black: 0x222426,
+    key_white: 0xd8d8d8,
+    key_black: 0x242424,
+    /// The line between two panes.
+    split: 0x161616,
+}
+
+impl Global for Theme {}

@@ -1,0 +1,90 @@
+//! Pro Wave's own icons, never Apple's artwork: 16 x 16 SVG masks that GPUI tints.
+
+use gpui::{svg, Rgba, Styled, Svg};
+
+use crate::dp;
+
+macro_rules! icons {
+    ($($name:ident => $file:literal),+ $(,)?) => {
+        /// One of the icons.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Icon { $($name),+ }
+
+        impl Icon {
+            pub const ALL: &'static [Icon] = &[$(Icon::$name),+];
+
+            /// Its path in [`crate::Assets`].
+            pub fn path(self) -> &'static str {
+                match self { $(Icon::$name => concat!("icons/", $file, ".svg")),+ }
+            }
+
+            fn bytes(self) -> &'static [u8] {
+                match self {
+                    $(Icon::$name => include_bytes!(concat!("../assets/icons/", $file, ".svg"))),+
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    AudioTrack => "audio-track",
+    Automation => "automation",
+    BackUp => "back-up",
+    Browsers => "browsers",
+    Catch => "catch",
+    ChevronDown => "chevron-down",
+    ChevronRight => "chevron-right",
+    ChevronUpDown => "chevron-up-down",
+    Crosshair => "crosshair",
+    Cycle => "cycle",
+    DuplicateTrack => "duplicate-track",
+    Editors => "editors",
+    Flex => "flex",
+    Forward => "forward",
+    HideTracks => "hide-tracks",
+    Inspector => "inspector",
+    Keyboard => "keyboard",
+    Library => "library",
+    ListEditors => "list-editors",
+    LiveLoops => "live-loops",
+    Loops => "loops",
+    Metronome => "metronome",
+    Mixer => "mixer",
+    Mono => "mono",
+    NotePad => "note-pad",
+    Output => "output",
+    Pencil => "pencil",
+    Play => "play",
+    Plus => "plus",
+    Pointer => "pointer",
+    Power => "power",
+    QuickHelp => "quick-help",
+    Record => "record",
+    Rewind => "rewind",
+    SmartControls => "smart-controls",
+    Solo => "solo",
+    Stop => "stop",
+    ToBeginning => "to-beginning",
+    Toolbar => "toolbar",
+    TracksView => "tracks-view",
+    Waveform => "waveform",
+    ZoomHorizontal => "zoom-horizontal",
+    ZoomVertical => "zoom-vertical",
+}
+
+pub(crate) fn svg_bytes(path: &str) -> Option<&'static [u8]> {
+    Icon::ALL
+        .iter()
+        .find(|icon| icon.path() == path)
+        .map(|icon| icon.bytes())
+}
+
+/// An icon `size` points square, in `color`.
+pub fn icon(icon: Icon, size: f32, color: Rgba) -> Svg {
+    svg()
+        .path(icon.path())
+        .size(dp(size))
+        .flex_shrink_0()
+        .text_color(color)
+}

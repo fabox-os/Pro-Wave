@@ -1,0 +1,27 @@
+//! What every Pro Wave view is drawn with: colours and sizes as data, lengths that scale with the
+//! interface, the embedded fonts, our own icons, and screenshots with no display server.
+
+mod assets;
+mod icon;
+mod metrics;
+mod scale;
+mod theme;
+
+#[cfg(all(feature = "headless", any(target_os = "linux", target_os = "freebsd")))]
+pub mod headless;
+
+pub use assets::{load_fonts, Assets, FONT_FAMILY};
+pub use icon::{icon, Icon};
+pub use metrics::Metrics;
+pub use scale::{dp, set_ui_scale, DpStyled, Painter};
+pub use theme::{hex, Theme};
+
+use gpui::App;
+
+/// Loads the fonts and installs the theme and metrics. Call it once, before the first window;
+/// the application must also have been given [`Assets`] so that the icons are found.
+pub fn init(cx: &mut App) {
+    load_fonts(cx);
+    cx.set_global(Theme::LOGIC);
+    cx.set_global(Metrics::LOGIC);
+}
