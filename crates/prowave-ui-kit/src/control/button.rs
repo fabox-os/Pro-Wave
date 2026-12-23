@@ -347,6 +347,14 @@ impl RenderOnce for Button {
             .track_focus(&focus)
             .hover(move |style| style.bg(over))
             .active(move |style| style.bg(down))
+            // Enter and Space press the button (GPUI clicks it as the key comes up) and do
+            // nothing else around it.
+            .on_key_down(|event, _, cx| {
+                let key = &event.keystroke;
+                if !key.modifiers.modified() && matches!(key.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                }
+            })
             .on_click(move |_, window, cx| {
                 if let Some(click) = &click {
                     click(window, cx);

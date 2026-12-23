@@ -1,14 +1,19 @@
 //! The interface of [`prowave_studio::mixer`].
+pub(crate) use prowave_studio::mixer::edit::*;
+pub(crate) use prowave_studio::mixer::slot_menus::*;
 pub(crate) use prowave_studio::mixer::*;
 
 use crate::drag_feedback::{
     drag_feedback, pan_number, pan_text, send_db_text, send_text, volume_text,
 };
 use crate::i18n::{tr, trf};
-use crate::model::{AutoMode, AutoTarget, Insert, Project, SendSlot, TrackKind, MAX_SENDS};
+#[cfg(test)]
+use crate::model::AutoTarget;
+use crate::model::{AutoMode, Project, SendSlot, TrackKind, MAX_SENDS};
 use crate::native_popup::Item;
+#[cfg(test)]
 use crate::plugin_ui_prefs::PluginUiMode;
-use crate::send_menu::{apply_send, own_pan, send_menu_items, set_send_level};
+use crate::send_menu::{apply_send, own_pan, send_menu_items};
 use crate::widgets::{
     back_chevron, menu_title, popup_button, stroke, todo_item, BLUE, TEXT, TEXT_DIM,
 };
@@ -567,18 +572,6 @@ pub fn panel_height(room: f32, p: &Project, v: &MixerView) -> f32 {
     usual.max(min_panel_height(p, v)).min(room.max(0.0))
 }
 
-/// The Aux strips and the bus each listens to, as (bus, name) for the send menus' "Bus N › name"
-/// lines. An Aux past the last bus listens to none and is left out.
-fn aux_bus_names(p: &Project) -> Vec<(u16, String)> {
-    p.tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.kind == TrackKind::Aux)
-        .map(|(i, t)| (p.aux_bus_of(i), t.name.clone()))
-        .filter(|(bus, _)| *bus != 0)
-        .collect()
-}
-
 /// The strip's send slots, one per row: the sends it has, then one empty slot to add another.
 /// `x`, `w` and `top` place the rows (see [`Rows`]).
 #[allow(clippy::too_many_arguments)]
@@ -708,28 +701,6 @@ fn send_slot(
     keep
 }
 
-/// What the user chose in an Audio FX slot's menu.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum InsertAct {
-    Add(Insert),
-    Replace(Insert),
-    Remove,
-    Bypass,
-    Open,
-    /// A hosted plug-in as its sliders (Logic: View > Controls) instead of its own window.
-    Controls,
-    Move(isize),
-}
-
-/// The effects of strip `i` (a track, or [`MASTER_STRIP`]).
-fn strip_inserts(p: &Project, i: usize) -> &[Insert] {
-    if i == MASTER_STRIP {
-        &p.master_inserts
-    } else {
-        p.tracks.get(i).map_or(&[], |t| &t.inserts)
-    }
-}
-
 /// The fill of a filled Audio FX slot. Bypass or silence wins over a missing plug-in: a slot
 /// that makes no sound is grey whether or not its plug-in is installed.
 fn insert_fill(off: bool, missing: bool) -> Color32 {
@@ -854,120 +825,6 @@ fn insert_slot(
     }
     if let Some(act) = act {
         apply_insert(p, v, i, k, act);
-    }
-}
-
-/// What a choice in the plug-in menu of an Audio FX slot does: on a filled slot a plug-in
-/// replaces the one there and "No Plug-in" removes it. The choice joins the recent ones.
-fn plugin_choice(
-    v: &mut MixerView,
-    choice: crate::plugin_picker::Choice,
-    filled: bool,
-) -> InsertAct {
-    match choice {
-        crate::plugin_picker::Choice::NoPlugin => InsertAct::Remove,
-        crate::plugin_picker::Choice::Pick(pick) => {
-            crate::plugin_picker::remember(&mut v.recent_picks, pick.clone());
-            let insert = pick_insert(pick);
-            if filled {
-                InsertAct::Replace(insert)
-            } else {
-                InsertAct::Add(insert)
-            }
-        }
-    }
-}
-
-/// The right-click menu of a filled Audio FX slot: the actions Logic's slot menu has no place
-/// for.
-fn slot_menu_items(fx: Insert, k: usize, count: usize) -> Vec<Item<InsertAct>> {
-    let mut items = vec![Item::action(tr("Open"), InsertAct::Open)];
-    if fx.hosted != 0 {
-        items.push(Item::action(tr("Controls"), InsertAct::Controls));
-    }
-    items.push(Item::checked(tr("Bypass"), fx.bypass, InsertAct::Bypass));
-    items.push(Item::action(tr("Move Up"), InsertAct::Move(-1)).enabled(k > 0));
-    items.push(Item::action(tr("Move Down"), InsertAct::Move(1)).enabled(k + 1 < count));
-    items.push(Item::Separator);
-    items.push(Item::action(tr("Remove"), InsertAct::Remove));
-    items
-}
-
-/// A new effect for a picker choice: one of Pro Wave's own, or a hosted plug-in, which joins
-/// the session's rack (`crate::hosted_plugins`).
-pub(crate) fn pick_insert(pick: crate::plugin_picker::Pick) -> Insert {
-    match pick {
-        crate::plugin_picker::Pick::Effect(kind) => Insert::new(kind),
-        crate::plugin_picker::Pick::Plugin(id) => Insert::new_plugin(id),
-        crate::plugin_picker::Pick::Hosted(info) => {
-            Insert::new_hosted(crate::hosted_plugins::add(&info, None))
-        }
-    }
-}
-
-/// Carries out what the user chose in the menu of Audio FX slot `k` of track `i`. Choices that
-/// do not fit (a slot that is not there) do nothing.
-fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: InsertAct) {
-    // The Stereo Out strip has effects but no automation lanes.
-    let (inserts, mut auto) = if i == MASTER_STRIP {
-        (&mut p.master_inserts, None)
-    } else {
-        let Some(t) = p.tracks.get_mut(i) else {
-            return;
-        };
-        (&mut t.inserts, Some(&mut t.auto))
-    };
-    let filled = k < inserts.len();
-    match act {
-        InsertAct::Add(insert) => {
-            if inserts.len() < prowave_engine::MAX_INSERTS {
-                inserts.push(insert);
-                v.fx_window = Some((i, inserts.len() - 1));
-            }
-        }
-        InsertAct::Replace(insert) if filled => {
-            inserts[k] = insert;
-            if let Some(a) = auto.as_mut() {
-                a.insert_replaced(k);
-            }
-        }
-        InsertAct::Remove if filled => {
-            inserts.remove(k);
-            if let Some(a) = auto.as_mut() {
-                a.insert_removed(k);
-            }
-            v.fx_window = match v.fx_window {
-                Some((t, s)) if t == i && s == k => None,
-                Some((t, s)) if t == i && s > k => Some((t, s - 1)),
-                other => other,
-            };
-        }
-        InsertAct::Bypass if filled => inserts[k].bypass = !inserts[k].bypass,
-        InsertAct::Open if filled => {
-            v.fx_window = Some((i, k));
-            v.plugin_view_override = None;
-        }
-        InsertAct::Controls if filled => {
-            v.fx_window = Some((i, k));
-            v.plugin_view_override = Some(PluginUiMode::Sliders);
-        }
-        InsertAct::Move(d) if filled => {
-            let to = k as isize + d;
-            if to < 0 || to as usize >= inserts.len() {
-                return;
-            }
-            let to = to as usize;
-            inserts.swap(k, to);
-            if let Some(a) = auto.as_mut() {
-                a.insert_swapped(k, to);
-            }
-            if v.fx_window == Some((i, k)) {
-                v.fx_window = Some((i, to));
-            } else if v.fx_window == Some((i, to)) {
-                v.fx_window = Some((i, k));
-            }
-        }
-        _ => {}
     }
 }
 
@@ -1123,7 +980,7 @@ pub fn channel_strip(
     let selected = matches!(key, StripKey::Track(i)
         if i == p.selected_track || v.also_selected.contains(&i));
     let inactive = matches!(key, StripKey::Track(i)
-        if p.is_muted(i) || crate::tracks_area::silenced_by_solo(p, i));
+        if silent(p, i));
     // Named before the strip borrows its sends mutably: the send menus name the buses.
     let aux = aux_bus_names(p);
     let (plug, plug_text) = if inactive {
@@ -1174,7 +1031,6 @@ pub fn channel_strip(
         ),
         StripKey::Master => (tr("Master").to_string(), MASTER_PINK, vec![], None),
     };
-    let beat = p.position_beats;
     let eq_params = match key {
         StripKey::Track(i) => p.tracks[i]
             .inserts
@@ -1302,10 +1158,7 @@ pub fn channel_strip(
             // An Aux strip takes its signal from a bus: it has no sends of its own.
             StripKey::Track(i) if p.tracks[i].kind != TrackKind::Aux => {
                 let area = row(r.sends, 16.0);
-                let buses = |t: &crate::model::Track| -> Vec<Option<u16>> {
-                    t.sends.iter().map(|s| s.bus).collect()
-                };
-                let before = buses(&p.tracks[i]);
+                let before = send_buses(p, i);
                 let fader = (p.tracks[i].volume_db, p.tracks[i].pan);
                 send_slots(
                     ui,
@@ -1320,15 +1173,7 @@ pub fn channel_strip(
                     &mut v.sends_on_faders,
                     fader,
                 );
-                // A send that was just pointed at a bus nothing listens to gets its Aux strip,
-                // as in Logic. Only a change made here does: a project that came with such a
-                // send keeps it as it is.
-                let after = buses(&p.tracks[i]);
-                if after != before {
-                    for bus in after.into_iter().flatten() {
-                        p.add_aux_for_bus(bus);
-                    }
-                }
+                add_auxes_for_new_sends(p, i, &before);
             }
             StripKey::StereoOut => slot(g, row(r.sends, 16.0), "", SLOT_EMPTY, TEXT),
             _ => {}
@@ -1435,8 +1280,8 @@ pub fn channel_strip(
         StripKey::Track(i) if crate::atmos::knob(ui, g, pan_c, p, i) => {}
         StripKey::Track(i) => {
             let t = &p.tracks[i];
-            let shown = crate::automation::shown_value(t, AutoTarget::Pan, beat);
-            let editable = crate::automation::editable(t, AutoTarget::Pan);
+            let shown = shown_pan(p, i);
+            let editable = pan_free(p, i);
             // The Inspector's knob also prints its value over its face while it is dragged.
             let in_knob = name_style == NameStyle::Plain;
             let knob_id = id(ns, (key, "pan"));
@@ -1453,18 +1298,10 @@ pub fn channel_strip(
                 p.tracks[i].stereo_width = mode;
             }
             if let Some(value) = m.value {
-                let delta = value - shown;
-                crate::automation::moved(&mut p.tracks[i], AutoTarget::Pan, value);
-                for j in p.group_mates(i, |g| g.pan) {
-                    let to = p.tracks[j].pan + delta;
-                    crate::automation::moved(&mut p.tracks[j], AutoTarget::Pan, to);
-                }
+                move_pan(p, i, value);
             }
             if m.stopped {
-                let playing = p.playing;
-                for j in std::iter::once(i).chain(p.group_mates(i, |g| g.pan)) {
-                    crate::automation::released(&mut p.tracks[j], AutoTarget::Pan, beat, playing);
-                }
+                release_pan(p, i);
             }
         }
         _ => {
@@ -1474,27 +1311,8 @@ pub fn channel_strip(
 
     // Volume (dB) and peak-hold readouts.
     // Sends on Faders: the fader sets the strip's send to that bus instead of its level.
-    let send_bus = match key {
-        StripKey::Track(i) if !matches!(p.tracks[i].kind, TrackKind::Aux | TrackKind::Vca) => {
-            v.sends_on_faders
-        }
-        _ => None,
-    };
-    let send_db = |sends: &[SendSlot], bus: u16| {
-        let level = sends
-            .iter()
-            .find(|s| s.bus == Some(bus))
-            .map_or(0.0, |s| s.level);
-        lin_to_db(prowave_engine::send_gain(level)).max(-60.0)
-    };
-    let vol_db = match key {
-        StripKey::Track(i) => match send_bus {
-            Some(bus) => send_db(&p.tracks[i].sends, bus),
-            None => crate::automation::shown_value(&p.tracks[i], AutoTarget::Volume, beat),
-        },
-        StripKey::StereoOut => lin_to_db(p.master_vol).max(-60.0),
-        StripKey::Master => 0.0,
-    };
+    let send_bus = fader_bus(p, v, key);
+    let vol_db = fader_db(p, v, key);
     let peaks = match key {
         StripKey::Track(i) => meters.tracks.get(i).copied().unwrap_or((0.0, 0.0)),
         _ => meters.master,
@@ -1536,13 +1354,7 @@ pub fn channel_strip(
         pos2(sx, r.fader_top),
         pos2(strip.right() - 4.0, strip.bottom() - 26.0 - name_h),
     );
-    let fader_free = match key {
-        StripKey::Track(i) => {
-            send_bus.is_some() || crate::automation::editable(&p.tracks[i], AutoTarget::Volume)
-        }
-        StripKey::StereoOut => true,
-        StripKey::Master => false,
-    };
+    let free = fader_free(p, v, key);
     // A fader that sets a send says so in its label.
     let tip: fn(f32) -> String = if send_bus.is_some() {
         send_db_text
@@ -1555,33 +1367,16 @@ pub fn channel_strip(
         fader_area,
         id(ns, (key, "fader")),
         vol_db,
-        fader_free,
+        free,
         peaks,
         inactive,
         tip,
     );
     if let Some(db) = moved.value {
-        match key {
-            StripKey::Track(i) => match send_bus {
-                Some(bus) => set_send_level(&mut p.tracks[i].sends, bus, db),
-                None => {
-                    let delta = db - vol_db;
-                    crate::automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);
-                    for j in p.group_mates(i, |g| g.volume) {
-                        let to = p.tracks[j].volume_db + delta;
-                        crate::automation::moved(&mut p.tracks[j], AutoTarget::Volume, to);
-                    }
-                }
-            },
-            StripKey::StereoOut => p.master_vol = 10f32.powf(db / 20.0).min(2.0),
-            StripKey::Master => {}
-        }
+        move_fader(p, v, key, db);
     }
-    if let (true, StripKey::Track(i), None) = (moved.stopped, key, send_bus) {
-        let playing = p.playing;
-        for j in std::iter::once(i).chain(p.group_mates(i, |g| g.volume)) {
-            crate::automation::released(&mut p.tracks[j], AutoTarget::Volume, beat, playing);
-        }
+    if moved.stopped {
+        release_fader(p, v, key);
     }
 
     // M / S
@@ -1647,62 +1442,12 @@ pub fn channel_strip(
 /// The strip's Group slot: the mix group of the track, else the VCA track that moves its level
 /// (empty for none). Click to pick a mix group, make a new one, change what the group moves
 /// together, or pick one of the project's VCA tracks.
-/// Selects every audio track's strip.
-fn select_audio_strips(p: &mut Project, extra: &mut Vec<usize>) {
-    let mut audio = (0..p.tracks.len()).filter(|&i| p.tracks[i].kind == TrackKind::Audio);
-    if let Some(first) = audio.next() {
-        *extra = audio.collect();
-        p.selected_track = first;
-    }
-}
-
-/// Every selected strip takes the copied settings, as in Logic.
-fn paste_strips(p: &mut Project, c: &CopiedStrip, onto: &[usize]) {
-    for &i in onto {
-        if let Some(t) = p.tracks.get_mut(i) {
-            c.paste(t);
-        }
-    }
-}
-
 /// A strip's Setting slot: copy, paste or clear what is on the strip.
 fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
-    // 0 copies the strip, 1 pastes the copied one, 2 resets it.
     let can_paste = v.copied.is_some();
-    let choice = crate::native_popup::menu(&resp, || {
-        vec![
-            Item::action(tr("Copy Channel Strip"), 0u8),
-            Item::action(tr("Paste Channel Strip"), 1u8).enabled(can_paste),
-            Item::Separator,
-            Item::action(tr("Reset Channel Strip"), 2u8),
-        ]
-    });
-    let t = &mut p.tracks[i];
-    match choice {
-        Some(0) => {
-            v.copied = Some(CopiedStrip {
-                inserts: t.inserts.clone(),
-                sends: t.sends.clone(),
-                volume_db: t.volume_db,
-                pan: t.pan,
-            });
-        }
-        Some(1) => {
-            if let Some(c) = v.copied.clone() {
-                t.inserts = c.inserts;
-                t.sends = c.sends;
-                t.volume_db = c.volume_db;
-                t.pan = c.pan;
-            }
-        }
-        Some(2) => {
-            t.inserts.clear();
-            t.sends.clear();
-            t.volume_db = 0.0;
-            t.pan = 0.0;
-        }
-        _ => {}
+    if let Some(pick) = crate::native_popup::menu(&resp, || setting_items(can_paste)) {
+        apply_setting(p, v, i, pick);
     }
 }
 
@@ -1728,57 +1473,10 @@ fn output_slot(
         return;
     }
     let resp = ui.interact(r, id, Sense::click());
-    // Stereo Out (0), then the buses as the send menu lists them: 32, then submenus of 32.
-    let choice = crate::native_popup::menu(&resp, || {
-        let mut items = vec![Item::checked(tr("Stereo Out"), current == 0, 0u16)];
-        items.extend(bus_pages(|b| {
-            Item::checked(trf("Bus {}", &[&b]), current == b, b)
-        }));
-        items
-    });
+    let choice = crate::native_popup::menu(&resp, || output_items(current));
     if let Some(bus) = choice {
         p.tracks[i].output = bus;
     }
-}
-
-/// The lines of an audio track's Input menu that say what it records (not the device): No
-/// Input, the mono inputs, the stereo pairs as Logic names them ("Input 1 + 2"), then the Bus
-/// submenu. `make` is what picking a line means.
-fn source_items<A: Clone>(
-    current: InputSource,
-    channels: u16,
-    make: impl Fn(InputSource) -> A,
-) -> Vec<Item<A>> {
-    let line = |s: InputSource, text: String| Item::checked(text, current == s, make(s));
-    let mut items = vec![line(InputSource::None, tr("No Input").to_string())];
-    if channels > 0 {
-        items.push(Item::Separator);
-        items.extend(
-            (0..channels).map(|c| line(InputSource::Mono(c), trf("Input {}", &[&(c + 1)]))),
-        );
-    }
-    let pairs: Vec<u16> = (0..channels.saturating_sub(1)).step_by(2).collect();
-    if !pairs.is_empty() {
-        items.push(Item::Separator);
-        items.extend(pairs.into_iter().map(|c| {
-            line(
-                InputSource::Stereo(c),
-                trf("Input {}", &[&format!("{} + {}", c + 1, c + 2)]),
-            )
-        }));
-    }
-    items.push(Item::Separator);
-    items.push(Item::sub(
-        tr("Bus"),
-        bus_pages(|b| {
-            Item::checked(
-                trf("Bus {}", &[&b]),
-                current == InputSource::Bus(b),
-                make(InputSource::Bus(b)),
-            )
-        }),
-    ));
-    items
 }
 
 /// An audio strip's Input slot: what the track records (No Input, a device input or a bus) and,
@@ -1811,47 +1509,9 @@ fn input_slot(
     if resp.clicked() {
         inputs.refresh();
     }
-    let channels = inputs.channels();
-    let (mut picked, mut device) = (None, None);
-    /// A line of the input menu: an input of the track, or the device itself (`None`: the
-    /// system's default).
-    #[derive(Clone)]
-    enum Pick {
-        Source(InputSource),
-        Device(Option<String>),
-    }
-    let choice = crate::native_popup::menu(&resp, || {
-        let mut items = source_items(source, channels, Pick::Source);
-        items.push(Item::Separator);
-        let mut devices = vec![Item::checked(
-            tr("System Default"),
-            inputs.device.is_none(),
-            Pick::Device(None),
-        )];
-        for d in &inputs.devices {
-            let on = inputs.device.as_deref() == Some(d.id.as_str());
-            devices.push(Item::checked(
-                d.name.clone(),
-                on,
-                Pick::Device(Some(d.id.clone())),
-            ));
-        }
-        if inputs.devices.is_empty() {
-            devices.push(Item::Label(tr("No audio input found").to_string()));
-        }
-        items.push(Item::sub(tr("Input Device"), devices));
-        items
-    });
-    match choice {
-        Some(Pick::Source(s)) => picked = Some(s),
-        Some(Pick::Device(d)) => device = Some(d),
-        None => {}
-    }
-    if let Some(s) = picked {
-        p.tracks[i].input = s;
-    }
-    if let Some(d) = device {
-        inputs.pick(d);
+    let choice = crate::native_popup::menu(&resp, || input_items(source, inputs));
+    if let Some(pick) = choice {
+        apply_input(p, inputs, i, pick);
     }
 }
 
@@ -1885,15 +1545,6 @@ fn instrument_slot(
     }
 }
 
-/// The lines of an Aux strip's Input menu: the Bus submenu only (an Aux takes a bus, never a
-/// device input), with the bus it listens to checked.
-fn aux_bus_items(current: u16) -> Vec<Item<u16>> {
-    vec![Item::sub(
-        tr("Bus"),
-        bus_pages(|b| Item::checked(trf("Bus {}", &[&b]), current == b, b)),
-    )]
-}
-
 /// An Aux strip's Input slot: the bus it listens to ("Bus N"). Picking a bus makes it listen to
 /// that bus, as Logic's Aux inputs do.
 fn aux_input_slot(
@@ -1918,29 +1569,6 @@ fn aux_input_slot(
     }
 }
 
-/// The lines of an External MIDI strip's port menu: No Port, then the MIDI output ports the
-/// system has. A port that is gone stays on the list, checked, so that its name is not lost.
-fn port_items<A: Clone>(
-    current: Option<&str>,
-    ports: &[String],
-    make: impl Fn(Option<String>) -> A,
-) -> Vec<Item<A>> {
-    let mut items = vec![Item::checked(tr("No Port"), current.is_none(), make(None))];
-    if let Some(name) = current {
-        if !ports.iter().any(|p| p == name) {
-            items.push(Item::checked(name, true, make(Some(name.to_string()))));
-        }
-    }
-    items.extend(ports.iter().map(|name| {
-        Item::checked(
-            name.clone(),
-            current == Some(name.as_str()),
-            make(Some(name.clone())),
-        )
-    }));
-    items
-}
-
 /// The port menu of an External MIDI strip's slot (the slot itself is drawn by the caller).
 fn port_menu(ui: &Ui, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
     let resp = ui.interact(r, id, Sense::click());
@@ -1954,11 +1582,7 @@ fn port_menu(ui: &Ui, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
 }
 
 fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui::Id) {
-    let group = p.tracks[i].group.filter(|g| *g < p.groups.len());
-    let name = match group {
-        Some(g) => p.groups[g].name.clone(),
-        None => p.vca_of(i).map(|v| v.name.clone()).unwrap_or_default(),
-    };
+    let name = group_name(p, i);
     let fill = if name.is_empty() {
         SLOT_EMPTY
     } else {
@@ -1971,107 +1595,9 @@ fn group_slot(ui: &Ui, g: &Painter, r: Rect, p: &mut Project, i: usize, id: egui
         fill,
         TEXT,
     );
-    let vcas: Vec<(usize, String)> = p
-        .tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.kind == TrackKind::Vca)
-        .map(|(j, t)| (j, t.name.clone()))
-        .collect();
     let resp = ui.interact(r, id, Sense::click());
-    let current = p.tracks[i].vca;
-    let mut picked = None;
-    let mut group_pick: Option<Option<usize>> = None;
-    let mut new_group = false;
-    let mut delete = None;
-    let names: Vec<String> = p.groups.iter().map(|g| g.name.clone()).collect();
-    /// A line of the Group menu.
-    #[derive(Clone, Copy)]
-    enum Pick {
-        Group(Option<usize>),
-        NewGroup,
-        /// One of the things a group moves together: volume, pan, mute, solo (0 to 3).
-        Link(u8),
-        Delete(usize),
-        Vca(Option<usize>),
-    }
-    let links = group.map(|k| {
-        let g = &p.groups[k];
-        [g.volume, g.pan, g.mute, g.solo]
-    });
-    let choice = crate::native_popup::menu(&resp, || {
-        let mut items = vec![Item::checked(
-            tr("No Group"),
-            group.is_none(),
-            Pick::Group(None),
-        )];
-        for (k, name) in names.iter().enumerate() {
-            items.push(Item::checked(
-                name.clone(),
-                group == Some(k),
-                Pick::Group(Some(k)),
-            ));
-        }
-        items.push(Item::action(tr("New Group"), Pick::NewGroup));
-        if let (Some(k), Some(links)) = (group, links) {
-            let settings = ["Volume", "Pan", "Mute", "Solo"]
-                .into_iter()
-                .zip(links)
-                .enumerate()
-                .map(|(n, (name, on))| Item::checked(tr(name), on, Pick::Link(n as u8)))
-                .collect();
-            items.push(Item::sub(tr("Group Settings"), settings));
-            items.push(Item::action(tr("Delete Group"), Pick::Delete(k)));
-        }
-        if !vcas.is_empty() {
-            items.push(Item::Separator);
-            items.push(Item::checked(
-                tr("No VCA"),
-                current.is_none(),
-                Pick::Vca(None),
-            ));
-            for (j, name) in &vcas {
-                items.push(Item::checked(
-                    name.clone(),
-                    current == Some(*j),
-                    Pick::Vca(Some(*j)),
-                ));
-            }
-        }
-        items
-    });
-    match choice {
-        Some(Pick::Group(pick)) => group_pick = Some(pick),
-        Some(Pick::NewGroup) => new_group = true,
-        Some(Pick::Link(n)) => {
-            if let Some(g) = group.and_then(|k| p.groups.get_mut(k)) {
-                let flag = match n {
-                    0 => &mut g.volume,
-                    1 => &mut g.pan,
-                    2 => &mut g.mute,
-                    _ => &mut g.solo,
-                };
-                *flag = !*flag;
-            }
-        }
-        Some(Pick::Delete(k)) => delete = Some(k),
-        Some(Pick::Vca(vca)) => picked = Some(vca),
-        None => {}
-    }
-    if let Some(vca) = picked {
-        p.assign_vca(i, vca);
-    }
-    if let Some(pick) = group_pick {
-        p.assign_group(i, pick);
-    }
-    if new_group {
-        let n = p.groups.len() + 1;
-        if let Some(k) = p.add_group(&format!("Group {n}")) {
-            p.assign_group(i, Some(k));
-        }
-    }
-    if let Some(k) = delete {
-        p.delete_group(k);
+    if let Some(pick) = crate::native_popup::menu(&resp, || group_items(p, i)) {
+        apply_group(p, i, pick);
     }
 }
 
@@ -2144,11 +1670,7 @@ fn toolbar(ui: &Ui, p: &mut Project, s: &mut UiState, bar: Rect) {
             ui.close();
         }
         if ui.button(tr("Create Group…")).clicked() {
-            let n = p.groups.len() + 1;
-            if let Some(k) = p.add_group(&format!("Group {n}")) {
-                let sel = p.selected_track;
-                p.assign_group(sel, Some(k));
-            }
+            new_group(p, p.selected_track);
             ui.close();
         }
     });
@@ -2460,7 +1982,7 @@ use strip_keys::strip_keys;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin_ui_prefs::PluginUiMode;
+    use crate::model::Insert;
     use egui::PointerButton;
     use prowave_engine::FxKind;
 

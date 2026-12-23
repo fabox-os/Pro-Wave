@@ -40,7 +40,7 @@ pub fn entries() -> Vec<MenuEntry> {
     ]
 }
 
-fn bar_entries(index: usize) -> Vec<MenuEntry> {
+fn bar_entries(index: usize, _: &gpui::App) -> Vec<MenuEntry> {
     match index {
         0 => vec![
             MenuEntry::item("save", "Save"),

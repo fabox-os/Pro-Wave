@@ -50,11 +50,7 @@ const TOOL_MENU_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2d);
 const TOOL_ROW_LIT: Color32 = Color32::from_rgb(20, 70, 190);
 const TOOL_ROW_TEXT: Color32 = Color32::from_rgb(0xd2, 0xd2, 0xd2);
 
-/// True when another track is soloed and `track` is not: it is silent until solo is released
-/// (Logic plays only soloed tracks and greys the others' regions).
-pub(crate) fn silenced_by_solo(p: &Project, track: usize) -> bool {
-    p.tracks.get(track).is_some() && !p.is_soloed(track) && p.any_solo()
-}
+pub(crate) use prowave_studio::mixer::edit::silenced_by_solo;
 
 /// A region while it is being recorded.
 const RECORDING_FILL: Color32 = Color32::from_rgb(86, 14, 14);
@@ -3586,17 +3582,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             stroke(TEXT),
             StrokeKind::Middle,
         );
-        if dr.clicked() && !p.duplicate_drum_stack(p.selected_track, true) {
-            if let Some(t) = p.tracks.get(p.selected_track).cloned() {
-                p.tracks.insert(p.selected_track + 1, t.without_pad());
-                p.vca_inserted(p.selected_track + 1);
-                // The copy keeps its VCA (the shift above also moved the copy's own entry).
-                let copy = p.selected_track + 1;
-                let vca = p.tracks[p.selected_track].vca;
-                p.tracks[copy].vca = vca;
-                p.selected_track += 1;
-                p.song_rev += 1;
-            }
+        if dr.clicked() {
+            prowave_studio::track_dialogs::duplicate_selected_track(p);
         }
         let gt = Rect::from_center_size(
             pos2(corner.right() - 18.0, corner.center().y),

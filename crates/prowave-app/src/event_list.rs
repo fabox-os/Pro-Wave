@@ -14,11 +14,13 @@ use crate::tempo_list::{self, Kind};
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
+#[cfg(test)]
+use prowave_studio::list_text::position_parts;
+use prowave_studio::list_text::{control_type, controller_name, note_name, time_text, typed_text};
+pub(crate) use prowave_studio::list_text::{length_parts, position_in};
 
 pub const WIDTH: f32 = 330.0;
 pub(crate) const ROW_H: f32 = 17.5;
-const TICKS_PER_BEAT: i64 = 960;
-const TICKS_PER_DIVISION: i64 = 240;
 
 const BG: Color32 = Color32::from_rgb(33, 33, 33);
 const TAB_ON: Color32 = Color32::from_rgb(64, 64, 64);
@@ -27,83 +29,6 @@ const FILTER_BG: Color32 = Color32::from_rgb(66, 66, 66);
 const FILTER_BLUE: Color32 = Color32::from_rgb(29, 74, 134);
 const FILTER_TEXT: Color32 = Color32::from_rgb(190, 214, 245);
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
-
-/// A position as minutes, seconds and thousandths.
-fn time_text(p: &Project, beats: f64) -> String {
-    let ms = (p.tempo_map().seconds_at(beats) * 1000.0).round().max(0.0) as u64;
-    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
-}
-
-/// Logic's position "bar beat division" and the ticks, from a position in beats.
-fn position_parts(beats: f64, bpb: f64) -> ([i64; 3], i64) {
-    let total = (beats * TICKS_PER_BEAT as f64).round().max(0.0) as i64;
-    let per_bar = ((bpb * TICKS_PER_BEAT as f64).round() as i64).max(1);
-    let rem = total % per_bar;
-    let in_beat = rem % TICKS_PER_BEAT;
-    (
-        [
-            total / per_bar + 1,
-            rem / TICKS_PER_BEAT + 1,
-            in_beat / TICKS_PER_DIVISION + 1,
-        ],
-        in_beat % TICKS_PER_DIVISION + 1,
-    )
-}
-
-/// [`position_parts`] for a position in the song: bars have the length of their signature.
-pub(crate) fn position_in(p: &Project, beats: f64) -> ([i64; 3], i64) {
-    let bar0 = p.beats_to_bar(beats).floor();
-    let (mut parts, tick) = position_parts(beats - p.bar_to_beats(bar0), p.bar_len(bar0 as u32));
-    parts[0] += bar0 as i64;
-    (parts, tick)
-}
-
-/// A length as Logic shows it: bars, beats, divisions and ticks, all counted from zero.
-pub(crate) fn length_parts(len: f64, bpb: f64) -> [i64; 4] {
-    let total = (len * TICKS_PER_BEAT as f64).round().max(0.0) as i64;
-    let per_bar = ((bpb * TICKS_PER_BEAT as f64).round() as i64).max(1);
-    let rem = total % per_bar;
-    let in_beat = rem % TICKS_PER_BEAT;
-    [
-        total / per_bar,
-        rem / TICKS_PER_BEAT,
-        in_beat / TICKS_PER_DIVISION,
-        in_beat % TICKS_PER_DIVISION,
-    ]
-}
-
-/// Logic names the octaves so that pitch 60 is C3.
-fn note_name(pitch: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[(pitch % 12) as usize],
-        (pitch / 12) as i32 - 2
-    )
-}
-
-/// What the Length/Info column says for a controller.
-fn controller_name(num: u8) -> String {
-    match num {
-        crate::recorder::SUSTAIN => tr("Sustain").to_string(),
-        n => format!("{} {n}", tr("Controller")),
-    }
-}
-
-/// The type of a controller-kind event: a controller, pitch bend, channel pressure or SysEx.
-fn control_type(num: u8) -> String {
-    match num {
-        PITCH_BEND => tr("Pitch Bend").to_string(),
-        CHANNEL_PRESSURE => tr("Aftertouch").to_string(),
-        NOTE_CHANNEL => tr("MIDI Channel").to_string(),
-        POLY_PRESSURE => tr("Poly Aftertouch").to_string(),
-        PROGRAM_CHANGE => tr("Progr. Change").to_string(),
-        SYSEX_BYTE => tr("Syst. Exclusive").to_string(),
-        _ => tr("Control").to_string(),
-    }
-}
 
 /// Index of the first event the playhead has not reached yet: the line goes above it.
 fn playhead_row(events: &[Event], position: f64) -> usize {
@@ -436,34 +361,6 @@ fn column_at(x: f32) -> Option<Column> {
 /// Pixels of dragging that change a value by one step.
 const DRAG_PX: f32 = 4.0;
 
-/// The text of a cell, as typing into it starts.
-fn cell_text(p: &Project, s: &UiState, e: &Event, column: Column) -> Option<String> {
-    let position = |beats| {
-        let ([bar, beat, div], tick) = position_in(p, beats);
-        format!("{bar} {beat} {div} {tick}")
-    };
-    let ((t, r), source) = e.at;
-    let region = p.tracks.get(t)?.regions.get(r)?;
-    let value = event_edit::value(region, source, column);
-    let number = || value.map(|v| format!("{v}"));
-    match column {
-        Column::Position => Some(position(e.beats)),
-        Column::Channel => Some(format!("{}", e.chan + 1)),
-        Column::Length if e.control => None,
-        Column::Length if s.lists.end_positions => Some(position(e.beats + e.len)),
-        Column::Length => {
-            let l = length_parts(e.len, p.bar_len_at(e.beats));
-            Some(format!("{} {} {} {}", l[0], l[1], l[2], l[3]))
-        }
-        Column::Num if !e.control || e.pitch == POLY_PRESSURE => value.map(|v| note_name(v as u8)),
-        Column::Num => number(),
-        Column::Val if matches!(e.pitch, NOTE_CHANNEL | PROGRAM_CHANGE) && e.control => {
-            value.map(|v| format!("{}", v as i64 + 1))
-        }
-        Column::Val => number(),
-    }
-}
-
 /// The text field of the value being typed, over its cell.
 fn typing_field(ui: &mut Ui, p: &mut Project, s: &mut UiState, events: &[Event], list: Rect) {
     let Some(mut typing) = s.lists.typing.take() else {
@@ -542,8 +439,8 @@ fn edit_rows(
     if resp.double_clicked() {
         if let Some(pt) = resp.interact_pointer_pos() {
             if let (Some(e), Some(column)) = (row_at(pt.y), column_at(pt.x - left)) {
-                s.lists.typing =
-                    cell_text(p, s, e, column).map(|text| Typing::new(e.at, column, text));
+                s.lists.typing = typed_text(p, e, column, s.lists.end_positions)
+                    .map(|text| Typing::new(e.at, column, text));
             }
         }
     }

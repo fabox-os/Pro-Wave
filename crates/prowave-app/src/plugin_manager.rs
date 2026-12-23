@@ -22,6 +22,7 @@ use crate::plugin_ui_prefs::PluginUiMode;
 use crate::plugins;
 use crate::vamp;
 use crate::UiState;
+use prowave_studio::plugin_list::{installed, not_found, vendors, Entry};
 
 const ROW: f32 = 18.0;
 /// The widths of the Type, Manufacturer and Latency columns; Name takes the rest.
@@ -75,85 +76,6 @@ fn row(ui: &mut egui::Ui, used: Use, cells: [egui::RichText; 4]) {
     });
 }
 
-/// The plug-ins the project uses that are not installed here, once each: name and format.
-fn not_found(p: &Project) -> Vec<(String, String)> {
-    let mut found: Vec<(String, String)> = Vec::new();
-    let inserts = p
-        .tracks
-        .iter()
-        .flat_map(|t| t.inserts.iter())
-        .chain(p.master_inserts.iter());
-    for insert in inserts {
-        let used = if insert.hosted != 0 && hosted_plugins::missing(insert.hosted) {
-            hosted_plugins::info(insert.hosted).map(|i| (i.name, i.format.name().to_string()))
-        } else if let Some(id) = insert.plugin {
-            plugins::lookup(id)
-                .filter(|r| plugins::resolve_library(r).is_none())
-                .map(|r| (r.name, "LADSPA".to_string()))
-        } else {
-            None
-        };
-        if let Some(used) = used {
-            if !found.contains(&used) {
-                found.push(used);
-            }
-        }
-    }
-    found
-}
-
-/// One plug-in of the table, whatever its format.
-struct Entry {
-    name: String,
-    format: String,
-    vendor: String,
-    latency: String,
-    /// A CLAP, VST3, LV2 or Audio Unit plug-in, which can be turned off.
-    hosted: Option<hosted_plugins::PluginInfo>,
-}
-
-/// Everything installed: hosted plug-ins, LADSPA effects and Vamp analysers, by manufacturer.
-fn entries(
-    hosted: &[hosted_plugins::PluginInfo],
-    ladspa: &plugins::Catalog,
-    vamp_catalog: &vamp::Catalog,
-) -> Vec<Entry> {
-    let loaded = hosted_plugins::loaded();
-    let mut all: Vec<Entry> = hosted
-        .iter()
-        .map(|info| Entry {
-            latency: loaded
-                .iter()
-                .find(|(name, format, _)| name == &info.name && *format == info.format)
-                .map_or(String::new(), |(_, _, samples)| samples.to_string()),
-            name: info.name.clone(),
-            format: if info.instrument {
-                format!("{} · {}", info.format.name(), tr("Instrument"))
-            } else {
-                info.format.name().to_string()
-            },
-            vendor: info.vendor.clone(),
-            hosted: Some(info.clone()),
-        })
-        .collect();
-    all.extend(ladspa.effects().map(|info| Entry {
-        name: info.name.clone(),
-        format: "LADSPA".to_string(),
-        vendor: info.maker.clone(),
-        latency: String::new(),
-        hosted: None,
-    }));
-    all.extend(vamp_catalog.plugins.iter().map(|info| Entry {
-        name: info.name.clone(),
-        format: "Vamp".to_string(),
-        vendor: info.maker.clone(),
-        latency: String::new(),
-        hosted: None,
-    }));
-    all.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
-    all
-}
-
 /// The LADSPA libraries that could not be read, and where they are looked for.
 fn ladspa_problems(ui: &mut egui::Ui, ladspa: &plugins::Catalog) {
     if !ladspa.failed.is_empty() {
@@ -199,13 +121,10 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
     if !s.show_plugin_manager {
         return;
     }
-    hosted_plugins::scan(false);
-    plugins::ensure_scanned();
-    vamp::ensure_scanned();
+    let catalog = installed();
     let status = hosted_plugins::scan_status();
     let ladspa = plugins::catalog();
     let vamp_catalog = vamp::catalog();
-    let catalog = entries(&hosted_plugins::catalog(), &ladspa, &vamp_catalog);
     let in_use = not_found(p);
     let mut open = true;
     let mut done = false;
@@ -298,10 +217,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     });
                 });
             });
-            // The catalog is sorted by manufacturer, so one pass names each once.
-            let mut vendors: Vec<&str> = catalog.iter().map(|i| i.vendor.as_str()).collect();
-            vendors.sort_by_key(|v| v.to_lowercase());
-            vendors.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            let vendors = vendors(&catalog);
             egui::Panel::left("plugin_manager_vendors")
                 .resizable(false)
                 .exact_size(170.0)
@@ -354,19 +270,10 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     }
                     ui.separator();
                 }
-                let query = s.plugin_manager_search.trim().to_lowercase();
+                let vendor = s.plugin_manager_vendor.as_deref();
                 let rows: Vec<&Entry> = catalog
                     .iter()
-                    .filter(|info| {
-                        s.plugin_manager_vendor
-                            .as_ref()
-                            .is_none_or(|v| v.eq_ignore_ascii_case(&info.vendor))
-                    })
-                    .filter(|info| {
-                        query.is_empty()
-                            || info.name.to_lowercase().contains(&query)
-                            || info.vendor.to_lowercase().contains(&query)
-                    })
+                    .filter(|info| info.matches(vendor, &s.plugin_manager_search))
                     .collect();
                 let head = |text: &str| egui::RichText::new(text).weak();
                 row(
@@ -414,30 +321,6 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn entries_include_vamp_analysers() {
-        let mut vamp_catalog = vamp::Catalog::default();
-        vamp_catalog.plugins.push(prowave_vamp::PluginInfo {
-            api_version: 2,
-            identifier: "vamp-example:rms".into(),
-            name: "Test RMS".into(),
-            description: "A test analyser".into(),
-            maker: "Pro Wave".into(),
-            plugin_version: 1,
-            copyright: "CC0".into(),
-            input_domain: prowave_vamp::InputDomain::Time,
-            parameters: Vec::new(),
-            programs: Vec::new(),
-        });
-        let found = entries(&[], &plugins::Catalog::default(), &vamp_catalog);
-        assert!(
-            found
-                .iter()
-                .any(|e| e.name == "Test RMS" && e.format == "Vamp"),
-            "the analyser is in the catalog"
-        );
-    }
 
     #[test]
     fn the_window_opens_from_the_menu_and_closes_again() {

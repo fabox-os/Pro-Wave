@@ -1,9 +1,11 @@
 //! File > Alternatives (New, Rename, Delete), the list at the foot of that submenu and File >
 //! Project Alternatives…, the window that lists them. See `alternatives` for what they are.
 use crate::alternatives;
+use crate::i18n::trf;
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
+use crate::undo::UndoCmd;
 use crate::ViewState;
 
 const LABELS: &[&str] = &[
@@ -58,6 +60,26 @@ impl State {
 /// one on screen.
 pub fn can_switch(p: &Project, s: &ViewState) -> bool {
     !p.recording && !s.file_menu.rendering()
+}
+
+/// After another alternative was put on screen: forget what indexes into the one before, and its
+/// undo steps (each alternative has its own editing).
+pub fn shown(s: &mut ViewState, p: &Project) {
+    let windows = std::mem::take(&mut s.file_menu);
+    s.reset_views();
+    s.file_menu = windows;
+    s.undo_cmd = Some(UndoCmd::Clear);
+    let names = p.alternatives.names();
+    if let Some(name) = names.get(p.alternatives.current()) {
+        s.status = Some(trf("alternative: {}", &[name]));
+    }
+}
+
+/// Puts alternative `to` on screen (a line of the Alternatives submenu or of the window).
+pub fn show_alternative(p: &mut Project, s: &mut ViewState, to: usize) {
+    if can_switch(p, s) && alternatives::switch(p, to) {
+        shown(s, p);
+    }
 }
 
 fn enabled(label: &str, p: &Project, s: &ViewState) -> bool {

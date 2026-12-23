@@ -46,9 +46,6 @@ pub const TRACK_COLORS: [Rgb; 32] = [
     Rgb(0xb9, 0xa7, 0xf0),
 ];
 
-/// The longest name Rename Track accepts, in characters.
-pub const MAX_TRACK_NAME: usize = 64;
-
 /// The name of a header part in Configure Track Header. The texts are literal `tr` calls so the
 /// translation test finds them.
 fn part_label(part: HeaderPart) -> &'static str {
@@ -60,17 +57,6 @@ fn part_label(part: HeaderPart) -> &'static str {
         HeaderPart::Volume => tr("Volume Slider and Meter"),
         HeaderPart::Pan => tr("Pan Knob"),
     }
-}
-
-/// Track > Rename Track: the name without its surrounding spaces, at most [`MAX_TRACK_NAME`]
-/// characters. An empty name, or a track that is not there, changes nothing (`false`).
-pub fn rename_track(p: &mut Project, track: usize, name: &str) -> bool {
-    let name = name.trim();
-    if name.is_empty() || track >= p.tracks.len() {
-        return false;
-    }
-    p.tracks[track].name = name.chars().take(MAX_TRACK_NAME).collect();
-    true
 }
 
 /// Configure Track Header: shows or hides one part of every track header.

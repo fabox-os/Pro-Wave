@@ -3,8 +3,9 @@
 pub(crate) use prowave_studio::tidemark::*;
 
 use crate::egui_edge::ContextWaker;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::App;
+use prowave_studio::file_dialog::recover_prompt;
 
 impl App {
     /// The window was asked to close (its close button, Quit): the close is held back while
@@ -27,13 +28,9 @@ impl App {
             ui.set_width(380.0);
             ui.heading("Pro Wave");
             ui.add_space(6.0);
-            ui.label(trf(
-                "Recover the project \"{}\" as it was on {}?",
-                &[&c.name, &time_text(c.written)],
-            ));
-            ui.label(tr(
-                "If you discard it, the recovery copy and its recordings are deleted.",
-            ));
+            let [question, warning] = recover_prompt(&c.name, &time_text(c.written));
+            ui.label(question);
+            ui.label(warning);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(tr("Discard")).clicked() {

@@ -392,6 +392,14 @@ impl Session {
         file_commands::content(&self.project) != self.saved
     }
 
+    /// Writes the recovery copy at once, for a test of what a later run is offered.
+    #[cfg(feature = "test-support")]
+    pub fn write_recovery_copy_now(&mut self, waker: &Waker) {
+        self.tidemark.next = Instant::now();
+        self.write_due_recovery_copy(waker);
+        self.tidemark.wait();
+    }
+
     /// Once a tick: writes a recovery copy when one is due, and asks to be woken when the next
     /// one is.
     pub fn write_due_recovery_copy(&mut self, waker: &Waker) {

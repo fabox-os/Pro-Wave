@@ -29,7 +29,6 @@ mod atmos;
 mod audio_editor;
 mod audio_editor_pitch;
 mod audio_editor_wave;
-use prowave_studio::audio_engine;
 mod automation;
 mod automation_bezier;
 mod automation_lanes;
@@ -106,7 +105,6 @@ mod mastering_assistant;
 mod menu_features;
 mod menus;
 mod midi_fx_ui;
-use prowave_studio::midi_in;
 use prowave_studio::midi_out;
 #[cfg(not(target_arch = "wasm32"))]
 mod mix_bench;
@@ -227,22 +225,28 @@ mod window_commands;
 
 use egui_edge::ContextWaker;
 use model::Project;
+#[cfg(test)]
+use prowave_document::score_export;
 use prowave_document::{
     alternatives, apple_loops, aria_voice, arrangement, audio_takes, chords, drum_tracks, drummers,
-    event_edit, fx_banks, garageband, host, hosted_plugins, hydrogen_archive, import, ir_files,
-    logicx_import, midi_file, midi_fx, model, note_edit, pattern, piano_ops, plugins,
-    project_assets, project_io, recent_files, region_automation, rex_import, rgb, sampler_load,
-    scales, score_export, score_import, scripter, settings_store, smart_layout, synth_use,
-    track_delay, transform, transform_presets, undo, waker,
+    event_edit, fx_banks, host, hosted_plugins, hydrogen_archive, import, ir_files, midi_file,
+    midi_fx, model, note_edit, pattern, piano_ops, plugins, project_assets, project_io,
+    recent_files, region_automation, rgb, sampler_load, scales, score_import, scripter,
+    settings_store, smart_layout, synth_use, track_delay, transform, transform_presets, undo,
+    waker,
 };
+use prowave_studio::file_dialog::FileAsk;
+use prowave_studio::launch::Launch;
 #[cfg(test)]
 use prowave_studio::pdc;
+#[cfg(test)]
+use prowave_studio::recorder;
 use prowave_studio::session::{Levels, Session};
 pub(crate) use prowave_studio::ViewState as UiState;
 use prowave_studio::{
     aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync,
     fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, pdf, piano_color, picture,
-    plugin_ui_prefs, print_arrange, print_score, recorder, region_edit, ruler_marks, score_engrave,
+    plugin_ui_prefs, print_arrange, print_score, region_edit, ruler_marks, score_engrave,
     shelf_kit, shelf_sort, smart_tempo_beats, soundfonts, spotlight, swell, to_sampler, tooltips,
     undertow, vamp,
 };
@@ -265,22 +269,6 @@ struct App {
 }
 
 impl App {
-    /// File > Export > Score as MusicXML…: asks where to write and exports every track's notes.
-    fn export_score(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("MusicXML", &["musicxml", "xml"])
-            .set_file_name(format!("{}.musicxml", self.session.project.name))
-            .save_file()
-        else {
-            return;
-        };
-        let project = &self.session.project;
-        self.session.ui.status = Some(match score_export::export(project, &path) {
-            Ok(notes) => i18n::trf("exported {} notes to {}", &[&notes, &path.display()]),
-            Err(e) => e,
-        });
-    }
-
     /// Tells the session where this frame's gesture ended, if it did (a button let go, a key,
     /// text, a key command), and lets it record the edit and run Undo / Redo.
     fn track_history(&mut self, ctx: &egui::Context) {
@@ -527,10 +515,10 @@ impl eframe::App for App {
             self.run_file_cmd(cmd, &ctx);
         }
         if let Some(cmd) = requests.midi {
-            self.run_midi_cmd(cmd);
+            self.run_midi_cmd(cmd, &ctx);
         }
         if requests.export_score {
-            self.export_score();
+            self.ask_file(FileAsk::ScoreExport, &ctx);
         }
         if let Some(cmd) = requests.import {
             self.run_import_cmd(cmd, &ctx);
@@ -540,7 +528,7 @@ impl eframe::App for App {
         }
         self.session.start_queued_bounce();
         if requests.open_band {
-            self.import_band(&ctx);
+            self.ask_file(FileAsk::OtherProjects, &ctx);
         }
         if std::mem::take(&mut self.session.ui.reveal_cmd) {
             self.session.reveal_project();
@@ -792,44 +780,12 @@ fn main() -> eframe::Result {
             } else {
                 Project::empty()
             };
-            let mut audio_error = None;
-            let mut midi_out = None;
-            let prefs = audio_prefs::AudioPrefs::load();
-            let sync = match audio_engine::open_output(&prefs) {
-                Ok((e, fell_back)) => {
-                    if fell_back {
-                        audio_error = Some(
-                            i18n::tr(
-                                "The saved output device is not available; using the system default",
-                            )
-                            .to_string(),
-                        );
-                    }
-                    let mut sync = engine_sync::EngineSync::new(e, &project);
-                    if !measuring {
-                        midi_out = audio_engine::start_midi_out(&mut sync);
-                    }
-                    Some(sync)
-                }
-                Err(err) => {
-                    tracing::warn!("audio disabled: {err}");
-                    audio_error =
-                        Some(i18n::trf("No sound: {}. Check your audio device.", &[&err]));
-                    None
-                }
-            };
             let mut session = Session::new(project, env!("CARGO_PKG_VERSION"));
+            session.start_audio(!measuring);
             if !measuring {
-                session.tidemark = tidemark::Tidemark::start();
-                session.midi = Some(midi_in::MidiIn::new());
-                session.mtc_in = Some(mtc_in::MtcIn::new(cc.egui_ctx.waker()));
+                session.start_inputs(cc.egui_ctx.waker());
             }
-            session.ui.audio_prefs = prefs;
-            session.ui.low_latency = low_latency::LowLatency::load();
-            session.ui.recording_delay = recording_delay::RecordingDelay::load();
-            session.ui.quick_access = quick_access::QuickAccess::load();
-            session.sync = sync;
-            session.midi_out = midi_out;
+            session.load_settings();
             let mut app = App {
                 session,
                 native_menu: None,
@@ -847,7 +803,6 @@ fn main() -> eframe::Result {
             {
                 app.native_menu = Some(native_menu::NativeMenu::install(&cc.egui_ctx));
             }
-            app.session.ui.status = audio_error;
             if let Some(n) = measuring
                 .then(|| {
                     std::env::var("PROWAVE_BENCH_TRACKS")
@@ -998,10 +953,8 @@ fn main() -> eframe::Result {
                 app.session.history.reset(&app.session.project);
             }
             if !measuring {
-                app.session.ui.recent = recent_files::Recent::load();
-                app.session.ui.ui_scale = ui_scale::load();
+                app.session.load_user_state();
                 app.session.ui.toolbar = customize_toolbar::load();
-                keys::load_saved();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).
@@ -1012,24 +965,8 @@ fn main() -> eframe::Result {
             } else {
                 std::env::args_os().skip(1).collect()
             };
-            let is_project = |a: &std::ffi::OsString| {
-                std::path::Path::new(a)
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(prowave_project::EXTENSION))
-            };
-            if let Some(file) = args.iter().find(|a| is_project(a)) {
-                app.open(std::path::Path::new(file), &cc.egui_ctx);
-            }
-            for arg in args.iter().filter(|a| !is_project(a)) {
-                if arg == "--play" {
-                    app.session.project.playing = true;
-                } else if arg == "--piano" {
-                    app.session.ui.bottom = Bottom::PianoRoll;
-                } else {
-                    app.session
-                        .import(std::path::Path::new(arg), &cc.egui_ctx.waker());
-                }
-            }
+            app.session
+                .launch(&Launch::parse(args), &cc.egui_ctx.waker());
             Ok(Box::new(app))
         }),
     );

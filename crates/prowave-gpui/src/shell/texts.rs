@@ -26,6 +26,21 @@ pub(super) fn pan(pan: f32) -> String {
     format!("Pan: {}", (pan * 64.0).round().clamp(-64.0, 63.0) as i32)
 }
 
+/// A fader that sets a send, in dB.
+pub(super) fn send_db(db: f32) -> String {
+    format!("Send: {} dB", db_number(db))
+}
+
+/// A zoom slider, from 0 to 1.
+pub(super) fn percent(value: f32) -> String {
+    format!("{:.0}%", value * 100.0)
+}
+
+/// The velocity slider, from 0 to 1, as the note velocity it gives.
+pub(super) fn velocity(value: f32) -> String {
+    format!("{}", (value * 126.0).round() as u8 + 1)
+}
+
 /// A send knob as the gain it sends.
 pub(super) fn send(level: f32) -> String {
     let db = lin_to_db(prowave_engine::send_gain(level));

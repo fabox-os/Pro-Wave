@@ -5,11 +5,12 @@
 //! renames the marker in place (Return keeps the name, Escape leaves it); right-click for Rename
 //! Marker and Delete Marker.
 use crate::egui_edge::ToColor32;
-use crate::event_list::{length_parts, position_in, ROW_H};
+use crate::event_list::ROW_H;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Ui};
+use prowave_studio::list_text::{length_text, marker_length, position_text};
 
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
 const ROW_ALT: Color32 = Color32::from_rgb(38, 38, 38);
@@ -22,33 +23,6 @@ const COL_LEN: f32 = 236.0;
 /// The marker being renamed: its index and the text so far.
 fn rename_id() -> egui::Id {
     egui::Id::unique("waymarks_rename")
-}
-
-/// The song's end, in quarter notes: where the last region ends.
-fn song_end(p: &Project) -> f64 {
-    p.tracks
-        .iter()
-        .flat_map(|t| t.regions.iter())
-        .map(|r| p.region_end_beats(r))
-        .fold(0.0, f64::max)
-}
-
-/// The length of marker `i`: to the next marker, the last one to the end of the song.
-fn length_of(p: &Project, i: usize) -> f64 {
-    let end = p.markers.get(i + 1).map_or_else(|| song_end(p), |m| m.beat);
-    (end - p.markers[i].beat).max(0.0)
-}
-
-/// The text of a position: bar, beat, division and tick.
-fn position_text(p: &Project, beats: f64) -> String {
-    let ([bar, beat, div], tick) = position_in(p, beats);
-    format!("{bar} {beat} {div} {tick}")
-}
-
-/// The text of a length: bars, beats, divisions and ticks, counted from zero.
-fn length_text(p: &Project, beats: f64, at: f64) -> String {
-    let l = length_parts(beats, p.bar_len_at(at));
-    format!("{} {} {} {}", l[0], l[1], l[2], l[3])
 }
 
 /// Draws the list below the tabs, in `area` from `top` down.
@@ -129,7 +103,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, area: Rect, top: f32) {
         g.text(
             pos2(area.left() + COL_LEN, row.center().y),
             Align2::LEFT_CENTER,
-            length_text(p, length_of(p, i), m.beat),
+            length_text(p, marker_length(p, i), m.beat),
             font.clone(),
             TEXT,
         );
@@ -217,16 +191,16 @@ mod tests {
     #[test]
     fn a_marker_runs_to_the_next_and_the_last_to_the_end_of_the_song() {
         let mut p = project();
-        assert_eq!(length_of(&p, 0), 8.0);
-        assert_eq!(length_of(&p, 1), 8.0);
+        assert_eq!(marker_length(&p, 0), 8.0);
+        assert_eq!(marker_length(&p, 1), 8.0);
         // No region yet: the last marker has no length.
-        assert_eq!(length_of(&p, 2), 0.0);
+        assert_eq!(marker_length(&p, 2), 0.0);
         p.add_track(crate::model::TrackKind::Instrument);
         let ri = p.add_empty_region(0, 6.0).unwrap();
         p.tracks[0].regions[ri].len_bars = 4.0;
         let end = p.region_end_beats(&p.tracks[0].regions[ri]);
         assert!(end > 16.0);
-        assert_eq!(length_of(&p, 2), end - 16.0);
+        assert_eq!(marker_length(&p, 2), end - 16.0);
     }
 
     #[test]

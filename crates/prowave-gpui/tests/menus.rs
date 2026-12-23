@@ -5,9 +5,12 @@ mod support;
 
 use gpui::{SharedString, TestAppContext};
 use prowave_document::i18n::tr;
-use prowave_gpui::shell::{Choice, Pane, AUDIO};
+use prowave_engine::InputSource;
+use prowave_gpui::shell::Pane;
 use prowave_studio::keys;
 use prowave_studio::menus::{is_checkable, submenu, MENUS};
+use prowave_studio::session::Session;
+use prowave_studio::tracks_area::{DragMode, Snap, TrackTool};
 use prowave_ui_kit::{Anchoring, MenuCommand, MenuEntry, MenuSpec};
 use support::*;
 
@@ -161,168 +164,179 @@ fn count(labels: &[&str]) -> (usize, usize) {
         })
 }
 
-fn status(
-    shell: &gpui::Entity<prowave_gpui::shell::Shell>,
-    cx: &mut gpui::VisualTestContext,
-) -> String {
-    demo(shell, cx, |d| d.status.clone().unwrap_or_default())
-}
-
 #[gpui::test]
-fn choosing_in_the_menu_bar_reports_the_entry_by_pointer_and_keys(cx: &mut TestAppContext) {
+fn choosing_in_the_menu_bar_runs_the_entry_by_pointer_and_keys(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
+    let inspector = |s: &Session| s.ui.show_inspector;
     click(cx, "menubar:View");
-    choose(cx, &["Show Smart Controls"]);
-    assert_eq!(status(&shell, cx), "Chose: Show Smart Controls");
-    assert!(drawn(cx, "menubar-status"));
+    choose(cx, &["Show Inspector"]);
+    assert!(!read(&shell, cx, inspector));
     assert!(!drawn(cx, "menu-panel:0"));
 
-    // F10, along the bar to Edit, and its first entry that can be chosen.
+    // F10 along the bar to Track, and New Aux Track.
     key(cx, "f10");
     key(cx, "right");
-    key(cx, "enter");
-    let chosen = status(&shell, cx);
-    assert_ne!(chosen, "Chose: Show Smart Controls");
+    key(cx, "right");
+    assert!(drawn(cx, "menu-panel:0"));
+    click(cx, "menu:0:New Aux Track");
+    assert_eq!(read(&shell, cx, |s| s.project.tracks.len()), 2);
 
-    // The keys are back with the shell: the bar opens again.
+    // The keys are back with the shell: the bar opens again, and the key commands work.
     key(cx, "f10");
     assert!(drawn(cx, "menu-panel:0"));
     key(cx, "escape");
     assert!(!drawn(cx, "menu-panel:0"));
-    assert_eq!(status(&shell, cx), chosen);
+    key(cx, "space");
+    assert!(read(&shell, cx, |s| s.project.playing));
 }
 
 #[gpui::test]
-fn the_check_marks_follow_the_shell(cx: &mut TestAppContext) {
+fn the_check_marks_and_greyed_entries_follow_the_session(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
-    let checked = |shell: &gpui::Entity<prowave_gpui::shell::Shell>,
-                   cx: &mut gpui::VisualTestContext,
-                   title: &str| {
+    let item = |cx: &mut gpui::VisualTestContext, title: &str| {
         let tree = shell.read_with(cx, |shell, _| shell.menu_tree());
         tree.iter()
             .flat_map(|(_, entries)| entries)
             .find_map(|e| match e {
-                MenuEntry::Item(item) if item.title == title => item.checked,
+                MenuEntry::Item(item) if item.title == title => Some(item.clone()),
                 _ => None,
             })
+            .expect("an entry")
     };
-    assert_eq!(checked(&shell, cx, "Show Mixer"), Some(true));
-    assert_eq!(checked(&shell, cx, "Show Inspector"), Some(true));
+    assert_eq!(item(cx, "Show Mixer").checked, Some(true));
+    assert_eq!(item(cx, "Show Inspector").checked, Some(true));
+    assert!(!item(cx, "Undo").enabled);
     click(cx, "pane-editors");
     click(cx, "view-inspector");
-    assert_eq!(demo(&shell, cx, |d| d.pane), Pane::Editor);
-    assert_eq!(checked(&shell, cx, "Show Mixer"), Some(false));
-    assert_eq!(checked(&shell, cx, "Show Inspector"), Some(false));
+    assert_eq!(shell.read_with(cx, |s, _| s.pane()), Pane::Editor);
+    assert_eq!(item(cx, "Show Mixer").checked, Some(false));
+    assert_eq!(item(cx, "Show Inspector").checked, Some(false));
+    click(cx, "track-M");
+    assert!(item(cx, "Undo").enabled);
 }
 
 #[gpui::test]
-fn a_command_from_the_system_menu_bar_is_reported(cx: &mut TestAppContext) {
-    let (shell, cx) = open_with(cx, false);
+fn a_command_from_the_system_menu_bar_runs(cx: &mut TestAppContext) {
+    let (shell, cx) = open_session(cx, prowave_gpui::scenes::session(), false);
     assert!(!drawn(cx, "menubar:File"));
-    cx.dispatch_action(MenuCommand { id: "Save".into() });
-    assert_eq!(status(&shell, cx), "Chose: Save");
+    cx.dispatch_action(MenuCommand {
+        id: "New Aux Track".into(),
+    });
+    cx.run_until_parked();
+    assert_eq!(read(&shell, cx, |s| s.project.tracks.len()), 2);
+    // Without a bar, the status line lies over the foot of the window.
+    cx.dispatch_action(MenuCommand {
+        id: "Show Library".into(),
+    });
+    cx.run_until_parked();
     assert!(drawn(cx, "status"));
-    cx.update(|_, cx| prowave_gpui::shell::install_system_menus(cx));
+    cx.update(|_, cx| {
+        let session = prowave_gpui::scenes::session();
+        prowave_gpui::shell::install_system_menus(&session, cx)
+    });
 }
 
 #[gpui::test]
 fn the_strip_slots_choose_from_their_menus(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
+    let track = |s: &Session| (s.project.tracks[0].input, s.project.tracks[0].output);
 
-    click(cx, "mixer-audio-input");
+    click(cx, "mixer-t0-input");
     choose(cx, &["Input 2"]);
-    assert_eq!(demo(&shell, cx, |d| d.channels[AUDIO].input), 2);
-    click(cx, "mixer-audio-input");
+    assert_eq!(read(&shell, cx, track).0, InputSource::Mono(1));
+    click(cx, "mixer-t0-input");
     choose(cx, &["No Input"]);
-    assert_eq!(demo(&shell, cx, |d| d.channels[AUDIO].input), 0);
+    assert_eq!(read(&shell, cx, track).0, InputSource::None);
 
-    click(cx, "mixer-audio-output");
+    click(cx, "mixer-t0-output");
     choose(cx, &["Bus 3"]);
-    assert_eq!(demo(&shell, cx, |d| d.channels[AUDIO].output), 3);
+    assert_eq!(read(&shell, cx, track).1, 3);
 
-    click(cx, "mixer-audio-send");
+    // A send to a new bus makes its Aux strip, as in the egui app.
+    let bus = |s: &Session| s.project.tracks[0].sends.first().and_then(|s| s.bus);
+    click(cx, "mixer-t0-send");
     choose(cx, &["Bus", "Bus 5"]);
-    let send = |cx: &mut gpui::VisualTestContext| {
-        demo(&shell, cx, |d| {
-            let strip = &d.channels[AUDIO];
-            strip.send.map(|_| strip.send_bus)
-        })
-    };
-    assert_eq!(send(cx), Some(5));
-    right_click(cx, "mixer-audio-send");
+    assert_eq!(read(&shell, cx, bus), Some(5));
+    assert_eq!(read(&shell, cx, |s| s.project.tracks.len()), 2);
+    assert!(drawn(cx, "mixer-t1-fader"));
+    right_click(cx, "mixer-t0-send");
     choose(cx, &["No Send"]);
-    assert_eq!(send(cx), None);
+    assert_eq!(read(&shell, cx, bus), None);
 
+    click(cx, "mixer-t0-group");
+    choose(cx, &["New Group"]);
+    assert_eq!(read(&shell, cx, |s| s.project.groups.len()), 1);
     // The same strip in the inspector shows what was chosen in the Mixer.
-    assert!(drawn(cx, "inspector-audio-output"));
+    assert!(drawn(cx, "inspector-t0-output"));
 }
 
 #[gpui::test]
 fn a_filled_effect_slot_moves_and_bypasses_from_its_menu(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
-    let names = |cx: &mut gpui::VisualTestContext| {
-        demo(&shell, cx, |d| {
-            let inserts = &d.channels[AUDIO].inserts;
-            inserts.iter().map(|i| i.name).collect::<Vec<_>>()
-        })
+    let names = |s: &Session| {
+        let inserts = &s.project.tracks[0].inserts;
+        inserts
+            .iter()
+            .map(|i| i.name().to_string())
+            .collect::<Vec<_>>()
     };
-    click(cx, "mixer-audio-fx0");
+    click(cx, "mixer-t0-fx0");
     choose(cx, &["EQ", "Channel EQ", "Stereo"]);
-    click(cx, "mixer-audio-fx1");
+    click(cx, "mixer-t0-fx1");
     choose(cx, &["Dynamics", "Compressor", "Stereo"]);
-    assert_eq!(names(cx), ["Channel EQ", "Compressor"]);
-    right_click(cx, "mixer-audio-fx1-open");
+    assert_eq!(read(&shell, cx, names), ["Channel EQ", "Compressor"]);
+    right_click(cx, "mixer-t0-fx1-open");
     choose(cx, &["Move Up"]);
-    assert_eq!(names(cx), ["Compressor", "Channel EQ"]);
-    right_click(cx, "mixer-audio-fx0-open");
+    assert_eq!(read(&shell, cx, names), ["Compressor", "Channel EQ"]);
+    right_click(cx, "mixer-t0-fx0-open");
     choose(cx, &["Bypass"]);
-    assert!(demo(&shell, cx, |d| d.channels[AUDIO].inserts[0].bypass));
+    assert!(read(&shell, cx, |s| s.project.tracks[0].inserts[0].bypass));
     // The arrow part offers No Plug-in, which empties the slot.
-    click(cx, "mixer-audio-fx0-menu");
+    click(cx, "mixer-t0-fx0-menu");
     choose(cx, &["No Plug-in"]);
-    assert_eq!(names(cx), ["Channel EQ"]);
+    assert_eq!(read(&shell, cx, names), ["Channel EQ"]);
 }
 
 #[gpui::test]
-fn the_toolbar_pop_ups_keep_the_choice_and_menus_report(cx: &mut TestAppContext) {
+fn the_toolbar_pop_ups_and_menus_change_the_view(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
     // Wide enough for every pop-up of the toolbars.
     cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
     cx.run_until_parked();
-    let chosen = |cx: &mut gpui::VisualTestContext, choice| demo(&shell, cx, |d| d.chosen(choice));
 
     click(cx, "snap");
     choose(cx, &["Bar"]);
-    assert_eq!(chosen(cx, Choice::Snap), 1);
+    assert_eq!(read(&shell, cx, |s| s.ui.tracks.snap), Snap::Bar);
     // The rest of Logic's Snap menu.
+    let mooring = |s: &Session| (s.ui.tracks.mooring.on, s.ui.tracks.mooring.relative);
+    let before = read(&shell, cx, mooring);
     click(cx, "snap");
     choose(cx, &["Snap to Grid"]);
+    assert_eq!(read(&shell, cx, mooring).0, !before.0);
     click(cx, "snap");
     choose(cx, &["Snap Regions to Relative Value"]);
-    assert!(demo(&shell, cx, |d| d.is_lit("snap to grid")));
-    assert!(demo(&shell, cx, |d| d.is_lit("snap relative")));
-    assert_eq!(chosen(cx, Choice::Snap), 1);
+    assert!(read(&shell, cx, mooring).1);
     click(cx, "drag");
     choose(cx, &["X-Fade"]);
-    assert_eq!(chosen(cx, Choice::Drag), 2);
+    assert_eq!(read(&shell, cx, |s| s.ui.tracks.drag_mode), DragMode::XFade);
     // By keys: the pop-up opens over its button with the chosen entry lit.
     click(cx, "drag");
     key(cx, "down");
     key(cx, "enter");
-    assert_eq!(chosen(cx, Choice::Drag), 3);
+    assert_ne!(read(&shell, cx, |s| s.ui.tracks.drag_mode), DragMode::XFade);
+    assert!(!read(&shell, cx, |s| s.project.playing));
 
     click(cx, "tool");
     choose(cx, &["Eraser Tool"]);
-    assert_ne!(chosen(cx, Choice::Tool), 0);
+    assert_ne!(read(&shell, cx, |s| s.ui.tracks.tool), TrackTool::Pointer);
     click(cx, "sends-bus");
     choose(cx, &["Bus 1"]);
-    assert_eq!(chosen(cx, Choice::SendsOnFaders), 1);
+    assert_eq!(read(&shell, cx, |s| s.ui.mixer.sends_on_faders), Some(1));
 
+    let wide = read(&shell, cx, |s| s.ui.tracks.bar_w);
     click(cx, "tracks-view-menu");
-    assert!(drawn(cx, "menu-panel:0"));
-    key(cx, "down");
-    key(cx, "enter");
-    assert_eq!(status(&shell, cx), "Chose: Zoom to Fit");
+    choose(cx, &["Zoom In"]);
+    assert_eq!(read(&shell, cx, |s| s.ui.tracks.bar_w), wide * 1.25);
     assert!(!drawn(cx, "menu-panel:0"));
 }
 
@@ -330,15 +344,19 @@ fn the_toolbar_pop_ups_keep_the_choice_and_menus_report(cx: &mut TestAppContext)
 fn the_editor_has_its_own_pop_ups(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
     click(cx, "pane-editors");
+    let grid = read(&shell, cx, |s| s.ui.piano.quantize.grid);
     click(cx, "quantize");
     choose(cx, &["1/8 Note"]);
-    let quantize = demo(&shell, cx, |d| d.chosen(Choice::Quantize));
-    assert_ne!(quantize, 3);
+    assert_ne!(read(&shell, cx, |s| s.ui.piano.quantize.grid), grid);
+    click(cx, "scale");
+    choose(cx, &["D"]);
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.scale_root), Some(2));
     for id in [
         "editor-edit",
         "editor-functions",
         "editor-view",
         "scale",
+        "mode",
         "editor-snap",
     ] {
         click(cx, id);

@@ -1,12 +1,14 @@
 //! The editor pane, shown as an empty Piano Roll: menus, the local inspector, keyboard and grid.
 
-use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
+use gpui::{canvas, div, Div, InteractiveElement, IntoElement, ParentElement, Styled};
 use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Painter, Slider, Taper};
 
-use super::choices::{Choice, Toolbar};
-use super::demo::Param;
+use super::choices::{say, Choice};
+use super::controls::{self, Param};
+use super::inspector::region_line;
 use super::parts::{caption, spacer, tool, toolbar};
-use super::Look;
+use super::toolbars::Toolbar;
+use super::{texts, Look};
 
 const KEYS_W: f32 = 44.0;
 const ROW_H: f32 = 12.0;
@@ -39,29 +41,28 @@ pub(super) fn editor(look: &Look) -> Div {
         )
 }
 
-const TABS: [&str; 3] = ["tracks", "score", "steps"];
-
+/// The editors of the pane. Only the Piano Roll is here yet.
 fn bar(look: &Look) -> Div {
-    let tabs = [
-        ("Piano Roll", TABS[0]),
-        ("Score", TABS[1]),
-        ("Step Sequencer", TABS[2]),
-    ]
-    .into_iter()
-    .fold(div().flex(), |row, (text, name)| {
-        let button = Button::new(name).look(ButtonLook::Plain).text(text);
-        row.child(look.choice(button, &TABS, name))
-    });
+    let tab = |id, text: &'static str, entry| {
+        let button = Button::new(id).look(ButtonLook::Plain).text(text);
+        look.entry(button, entry)
+    };
+    let tabs = div()
+        .flex()
+        .child(tab("piano-roll-tab", "Piano Roll", "Show Piano Roll").on(true))
+        .child(tab("score-tab", "Score", "Show Score Editor").on(false))
+        .child(tab("steps-tab", "Step Sequencer", "Show Step Sequencer").on(false));
     let zoom = Slider::new(
         "editor-zoom",
-        look.demo.value(Param::ZoomHorizontal),
+        controls::zoom_fraction(look.session, Param::BarWidth),
         Taper::linear(0.0, 1.0),
     )
     .width(60.0)
     .label("Horizontal Zoom")
-    .on_edit(look.edit(Param::ZoomHorizontal));
+    .format(texts::percent)
+    .on_edit(look.edit(Param::BarWidth));
     toolbar(look)
-        .child(tool("editor-up", Icon::BackUp, "Back"))
+        .child(tool("editor-up", Icon::BackUp, "Back").disabled(true))
         .child(look.pull_down("editor-edit", "Edit", Toolbar::EditorEdit))
         .child(look.pull_down("editor-functions", "Functions", Toolbar::EditorFunctions))
         .child(look.pull_down("editor-view", "View", Toolbar::EditorView))
@@ -97,15 +98,27 @@ fn local_inspector(look: &Look) -> Div {
         .bg(t.inspector)
         .border_r_dp(1.0)
         .border_color(t.split)
-        .child("Region: Nothing selected")
+        .child(region_line(look))
         .child(line("Quantize", "quantize", Choice::Quantize))
         .child(line("Scale", "scale", Choice::Scale))
+        .child(line("Mode", "mode", Choice::Mode))
         .child(caption(look, "Velocity"))
         .child(
-            Slider::new("velocity", look.demo.velocity, Taper::linear(0.0, 1.0))
-                .width(SIDE_W - 16.0)
-                .label("Velocity")
-                .on_edit(look.edit(Param::Velocity)),
+            Slider::new(
+                "velocity",
+                f32::from(look.view().piano.new_velocity.saturating_sub(1)) / 126.0,
+                Taper::linear(0.0, 1.0),
+            )
+            .width(SIDE_W - 16.0)
+            .label("Velocity")
+            .format(texts::velocity)
+            .on_edit(look.edit(Param::Velocity)),
+        )
+        .child(
+            div()
+                .debug_selector(|| "notes-hint".to_string())
+                .text_color(t.text_dim)
+                .child(say("Notes are not shown in this version yet")),
         )
 }
 

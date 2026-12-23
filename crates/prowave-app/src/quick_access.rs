@@ -1,4 +1,5 @@
 //! The interface of [`prowave_studio::quick_access`].
+#[cfg(target_arch = "wasm32")]
 pub(crate) use prowave_studio::quick_access::*;
 
 use crate::i18n::{tr, trf};

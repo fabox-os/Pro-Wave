@@ -2,16 +2,18 @@
 //! Pad, a name and a cell being edited, the editor pane dragged taller and the Plugin Manager.
 
 use gpui::{AnyView, App, AppContext, Entity, Window};
+use prowave_studio::session::Session;
 
-use crate::shell::{Pane, Shell};
+use super::session::{self, session};
+use crate::shell::{Shell, StripKey};
 
 fn shell(
-    pane: Pane,
+    session: Session,
     window: &mut Window,
     cx: &mut App,
     set_up: impl FnOnce(&mut Shell, &mut Window, &mut gpui::Context<Shell>),
 ) -> Entity<Shell> {
-    let shell = cx.new(|cx| Shell::new(pane, cx));
+    let shell = cx.new(|cx| Shell::new(session, cx));
     shell.update(cx, |shell, cx| {
         shell.focus(window, cx);
         set_up(shell, window, cx);
@@ -22,16 +24,8 @@ fn shell(
 /// Fifteen tracks, the areas scrolled, both right panes and a velocity being typed in the event
 /// list.
 pub(super) fn lists(window: &mut Window, cx: &mut App) -> AnyView {
-    shell(Pane::Mixer, window, cx, |shell, window, cx| {
-        shell.demo_tracks(14, cx);
-        shell.demo_show("lists", true, cx);
-        shell.demo_show("note-pad", true, cx);
-        shell.demo_notes(
-            "Verse 2: bring the pad in one bar later.\n\n\
-             Mix notes\n- less low end on the kick\n- automate the send of the lead in the \
-             chorus, and check it against the reference in mono.",
-        );
-        shell.demo_scroll(44.0 * 3.0, 56.0 * 5.0, 69.0 * 2.0, window);
+    shell(session::song(14), window, cx, |shell, window, cx| {
+        shell.scroll_to(44.0 * 3.0, 56.0 * 5.0, 69.0 * 2.0, window);
         shell.make_lists(window, cx);
         if let Some(table) = shell.event_table().cloned() {
             table.update(cx, |table, cx| {
@@ -45,18 +39,22 @@ pub(super) fn lists(window: &mut Window, cx: &mut App) -> AnyView {
 
 /// The editor pane dragged taller, over scrolled tracks, one of them being renamed.
 pub(super) fn editor(window: &mut Window, cx: &mut App) -> AnyView {
-    shell(Pane::Editor, window, cx, |shell, window, cx| {
-        shell.demo_tracks(20, cx);
-        shell.demo_editor_height(470.0, cx);
-        shell.demo_scroll(44.0 * 12.0, 56.0 * 20.0, 0.0, window);
-        shell.begin_rename("header", 15, window, cx);
+    let mut song = session::song(20);
+    song.ui.bottom = prowave_studio::Bottom::PianoRoll;
+    shell(song, window, cx, |shell, window, cx| {
+        shell.set_editor_height(470.0, cx);
+        shell.scroll_to(44.0 * 12.0, 56.0 * 20.0, 0.0, window);
+        shell.begin_rename("header", StripKey::Track(15), window, cx);
     })
     .into()
 }
 
 pub(super) fn plugin_manager(window: &mut Window, cx: &mut App) -> AnyView {
-    shell(Pane::Mixer, window, cx, |shell, window, cx| {
-        shell.open_plugin_manager(window, cx);
+    let mut session = session();
+    session.ui.show_plugin_manager = true;
+    shell(session, window, cx, |shell, window, cx| {
+        shell.set_plugin_source(session::plugins());
+        shell.change(|_| {}, window, cx);
     })
     .into()
 }

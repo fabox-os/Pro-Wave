@@ -1,4 +1,5 @@
-//! The shell in a test window, and what the tests do to it.
+//! The shell in a test window over a real session, with no audio device, and what the tests do
+//! to it.
 
 // Each test binary uses its own part of these.
 #![allow(dead_code)]
@@ -9,20 +10,45 @@ use gpui::{
     point, px, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
     TestAppContext, VisualTestContext,
 };
-use prowave_gpui::shell::{Demo, Pane, Shell};
+use prowave_gpui::shell::Shell;
+use prowave_studio::session::Session;
 
-/// The shell with the menu bar drawn in the window, as on Linux and Windows.
+/// The platform's Command key, with letters the tests press.
+pub const UNDO: &str = if cfg!(target_os = "macos") {
+    "cmd-z"
+} else {
+    "ctrl-z"
+};
+pub const REDO: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-z"
+} else {
+    "ctrl-shift-z"
+};
+pub const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+pub const SAVE: &str = if cfg!(target_os = "macos") {
+    "cmd-s"
+} else {
+    "ctrl-s"
+};
+
+/// The shell on a new project with one audio track, the menu bar drawn in the window as on
+/// Linux and Windows.
 pub fn open(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
-    open_with(cx, true)
+    open_session(cx, prowave_gpui::scenes::session(), true)
 }
 
-pub fn open_with(
+pub fn open_session(
     cx: &mut TestAppContext,
+    session: Session,
     drawn_menu_bar: bool,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(prowave_ui_kit::init);
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        let shell = Shell::with_menu_bar(Pane::Mixer, drawn_menu_bar, cx);
+        let shell = Shell::with_menu_bar(session, drawn_menu_bar, cx);
         shell.focus(window, cx);
         shell
     });
@@ -31,8 +57,31 @@ pub fn open_with(
     (shell, cx)
 }
 
-pub fn demo<T>(shell: &Entity<Shell>, cx: &mut VisualTestContext, read: impl Fn(&Demo) -> T) -> T {
-    shell.read_with(cx, |shell, _| read(shell.demo()))
+pub fn read<T>(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    read: impl Fn(&Session) -> T,
+) -> T {
+    shell.read_with(cx, |shell, _| read(shell.session()))
+}
+
+/// Changes the session from outside the controls.
+pub fn change(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut Session),
+) {
+    shell.update_in(cx, |shell, window, cx| shell.change(change, window, cx));
+    cx.run_until_parked();
+}
+
+/// How many steps Undo can take back.
+pub fn undo_steps(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
+    read(shell, cx, |s| s.history.depths().0)
+}
+
+pub fn status(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    read(shell, cx, |s| s.ui.status.clone().unwrap_or_default())
 }
 
 pub fn center(cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
@@ -104,7 +153,7 @@ pub fn pass(cx: &mut VisualTestContext, milliseconds: u64) {
     cx.run_until_parked();
 }
 
-/// Lets `ticks` meter ticks pass.
+/// Lets `ticks` frames of a moving window pass.
 pub fn run_for(cx: &mut VisualTestContext, ticks: usize) {
     for _ in 0..ticks {
         pass(cx, 33);

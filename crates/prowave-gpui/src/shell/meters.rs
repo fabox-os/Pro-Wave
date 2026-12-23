@@ -1,0 +1,88 @@
+//! What the meters show: the engine's peaks as they fall, one set for each strip.
+
+use std::collections::HashMap;
+
+use prowave_document::fader::lin_to_db;
+use prowave_studio::session::Levels;
+use prowave_ui_kit::MeterBallistics;
+
+use super::StripKey;
+
+#[derive(Default)]
+pub(super) struct Meters {
+    tracks: HashMap<usize, MeterBallistics>,
+    /// The output: the Stereo Out and Master strips and the control bar.
+    master: MeterBallistics,
+    silent: MeterBallistics,
+}
+
+fn db((left, right): (f32, f32)) -> [f32; 2] {
+    [lin_to_db(left), lin_to_db(right)]
+}
+
+impl Meters {
+    /// Takes the levels of a tick `dt` seconds after the last.
+    pub fn update(&mut self, levels: &Levels, dt: f32) {
+        let measured = &levels.meters.tracks;
+        for (track, &peaks) in measured.iter().enumerate() {
+            self.tracks.entry(track).or_default().update(db(peaks), dt);
+        }
+        // A track that is gone, or an engine that stopped, leaves nothing to fall from.
+        self.tracks.retain(|&track, _| track < measured.len());
+        self.master.update(db(levels.meters.master), dt);
+    }
+
+    pub fn strip(&self, key: StripKey) -> &MeterBallistics {
+        match key {
+            StripKey::Track(track) => self.tracks.get(&track).unwrap_or(&self.silent),
+            StripKey::StereoOut | StripKey::Master => &self.master,
+        }
+    }
+
+    /// Forgets the highest level a strip has shown.
+    pub fn reset_peak(&mut self, key: StripKey) {
+        match key {
+            StripKey::Track(track) => {
+                if let Some(meter) = self.tracks.get_mut(&track) {
+                    meter.reset_peak();
+                }
+            }
+            StripKey::StereoOut | StripKey::Master => self.master.reset_peak(),
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.master.moving() || self.tracks.values().any(MeterBallistics::moving)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prowave_ui_kit::SILENCE_DB;
+
+    fn levels(tracks: &[(f32, f32)], master: (f32, f32)) -> Levels {
+        let mut levels = Levels::default();
+        levels.meters.tracks = tracks.to_vec();
+        levels.meters.master = master;
+        levels
+    }
+
+    #[test]
+    fn the_peaks_are_shown_in_db_and_held_until_they_are_reset() {
+        let mut meters = Meters::default();
+        meters.update(&levels(&[(1.0, 0.5)], (0.25, 0.25)), 0.033);
+        let track = StripKey::Track(0);
+        assert_eq!(meters.strip(track).peak(), 0.0);
+        assert!(meters.strip(StripKey::StereoOut).levels()[0] < -11.0);
+        assert!(meters.moving());
+        for _ in 0..200 {
+            meters.update(&levels(&[(0.0, 0.0)], (0.0, 0.0)), 0.033);
+        }
+        assert!(!meters.moving());
+        assert_eq!(meters.strip(track).peak(), 0.0);
+        meters.reset_peak(track);
+        assert_eq!(meters.strip(track).peak(), SILENCE_DB);
+        assert_eq!(meters.strip(StripKey::Track(9)).peak(), SILENCE_DB);
+    }
+}

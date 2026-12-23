@@ -243,6 +243,42 @@ New strings for the i18n lot: Position, Status, Ch, Num, Val, Length/Info, Name,
 Signature, Notes, Search, Type, Manufacturer, Latency, Done, Show All, Plugin Manager, "{} plug-ins
 installed", Editor height, Close.
 
+## What lot S built
+
+The GPUI window runs the application. `shell::Shell` owns a `prowave_studio::session::Session`, and the
+demo data is gone, with its `--tracks` and `--editor` flags: the program takes the egui app's arguments.
+
+- **Time** (`shell/drive.rs`). A tick at the frame rate while something moves (transport, meters, a bounce, a
+  MIDI keyboard or clock that has to be read), otherwise only when the session's `Waker` asks. A wake "now"
+  from a job of its own also records an undo step once nothing more has changed for 600 ms; a later wake is
+  one of the session's timers and records nothing.
+- **Reading and writing.** Control bar and LCD, track headers, mixer strips (volume, pan, mute, solo, record,
+  monitoring, instrument, effects, sends, input, output, group), inspector, event and marker lists, Note Pad,
+  track rename, Plug-in Manager. An action is one undo step (`end_gesture`); a drag is one.
+- **Keys** (`shell/keys.rs`) go through `keys::dispatch`, `key-commands.json` included. A focused text field
+  takes them; a focused button keeps Enter and Space.
+- **Menus** take their enabled and checked state from the session. File commands, the "save changes?",
+  revert and recovery questions, closing, quitting, dropped files and the command line's flags work as in the
+  egui app. File dialogs are `rfd`'s, behind `PickFile` so that tests answer them.
+- **Windows that are not ported** (`shell/unported.rs`): asking for one says so in the status line and takes
+  the request back. `tests/sweep.rs` picks every enabled menu entry and fails when one does nothing in
+  silence.
+- **Moved to `prowave-studio`**, and used by both apps: `launch`, `startup`, `file_dialog`, `list_text`,
+  `plugin_list`, `mixer::{edit, slot_menus}`, and parts of `track_dialogs`, `alternatives_ui`, `ui_scale`.
+- Tests: `prowave-gpui/tests/{shell,menus,panes,files,sweep}.rs` run against a real session without an audio
+  device. Scenes build fixed projects.
+
+Not drawn or not ported yet: regions and notes (lot V); the volume and pan controls of track headers; the
+Tempo and Signature lists; the Library, browsers, effect and instrument windows, dialogs and Settings; the
+update check. The new-track dialog is a pop-up of the track kinds. Keys pressed in a panel's own window do
+not reach the shell. The character a shifted key makes is known for a US layout only, and the media keys'
+names are not checked on a real keyboard. File dialogs were tried on Linux with a stand-in for `zenity`;
+they are not tried on Windows or macOS.
+
+New strings for the i18n lot, shown in English in every language: "{} is not available in this version yet",
+"Regions are not shown in this version yet", "Notes are not shown in this version yet", "This list is not
+shown in this version yet", "In use, not found:".
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

@@ -10,7 +10,7 @@
 //! the Automation modes (Read, Touch, Latch, Write) with the Automation editor. Groups are
 //! drawn but not functional yet.
 //!
-//! [`channel_strip`] is also used by the Inspector's two strips.
+//! The Inspector's two strips show the same.
 use crate::model::Insert;
 pub use crate::model::Project;
 use crate::model::SendSlot;
@@ -169,6 +169,10 @@ pub fn strip_visible(kind: TrackKind, filters: &[bool; 8]) -> bool {
 }
 
 pub mod components;
+
+pub mod edit;
+
+pub mod slot_menus;
 
 pub mod strip_keys;
 
