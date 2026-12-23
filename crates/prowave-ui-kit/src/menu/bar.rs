@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement,
+    canvas, div, App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
@@ -16,7 +16,7 @@ use crate::control::point_of;
 use crate::{dp, Metrics, Theme, FONT_FAMILY};
 
 /// Makes the entries of the menu at an index, when it is opened.
-type Build = Rc<dyn Fn(usize) -> Vec<MenuEntry>>;
+type Build = Rc<dyn Fn(usize, &App) -> Vec<MenuEntry>>;
 
 /// What the menu bar tells its owner.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +46,7 @@ impl MenuBar {
     pub fn new(
         name: impl Into<SharedString>,
         titles: Vec<SharedString>,
-        build: impl Fn(usize) -> Vec<MenuEntry> + 'static,
+        build: impl Fn(usize, &App) -> Vec<MenuEntry> + 'static,
     ) -> Self {
         Self {
             name: name.into(),
@@ -56,6 +56,10 @@ impl MenuBar {
             open: None,
             status: None,
         }
+    }
+
+    pub fn titles(&self) -> &[SharedString] {
+        &self.titles
     }
 
     /// A line of text after the menus.
@@ -101,7 +105,7 @@ impl MenuBar {
         let bar = cx.global::<Metrics>().menu_bar_h * point_of(window);
         let bottom = target.get().bottom();
         let spec = MenuSpec {
-            entries: (self.build)(index),
+            entries: (self.build)(index, cx),
             anchoring: Anchoring::Below(target),
             backdrop_top: if bottom > Pixels::ZERO {
                 bottom

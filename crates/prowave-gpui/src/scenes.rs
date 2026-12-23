@@ -6,13 +6,16 @@ mod gallery;
 mod menus;
 mod notes;
 mod panes;
+mod session;
 
 use gpui::{
     point, px, AnyView, App, AppContext, Context, IntoElement, Modifiers, MouseMoveEvent,
     PlatformInput, Render, Window,
 };
 
-use crate::shell::{Pane, Shell};
+use crate::shell::Shell;
+
+pub use session::{plugins, session};
 
 /// A named view.
 pub struct Scene {
@@ -32,10 +35,10 @@ const fn scene(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) 
 
 pub const SCENES: &[Scene] = &[
     scene("shell-mixer", |_, cx| {
-        cx.new(|cx| Shell::new(Pane::Mixer, cx)).into()
+        cx.new(|cx| Shell::new(session(), cx)).into()
     }),
     scene("shell-editor", |_, cx| {
-        cx.new(|cx| Shell::new(Pane::Editor, cx)).into()
+        cx.new(|cx| Shell::new(session::editor(), cx)).into()
     }),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
     scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
@@ -57,7 +60,7 @@ pub const SCENES: &[Scene] = &[
     scene("plugin-manager", panes::plugin_manager),
     Scene {
         name: "tooltip",
-        build: |_, cx| cx.new(|cx| Shell::new(Pane::Mixer, cx)).into(),
+        build: |_, cx| cx.new(|cx| Shell::new(session(), cx)).into(),
         // On the Library button, at the left of the control bar.
         pointer: Some((27.0, 54.0)),
     },

@@ -1,0 +1,124 @@
+//! What the value controls change. A drag is one undo step: nothing is recorded while the
+//! control is held, and letting it go records what it did.
+
+use gpui::{Context, Window};
+use prowave_document::model::{Project, SigPart};
+use prowave_studio::mixer::edit;
+use prowave_studio::send_menu;
+use prowave_studio::session::Session;
+use prowave_studio::tracks_area::{MAX_ROW_H, MIN_ROW_H};
+use prowave_ui_kit::Edit;
+
+use super::{Shell, StripKey};
+
+/// The narrowest and widest bar of the Tracks area, in points, as in the egui app.
+const BAR_W: (f32, f32) = (6.0, 600.0);
+
+/// What a value control changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Param {
+    Volume(StripKey),
+    Pan(usize),
+    /// The level of a send: the track and the slot.
+    Send(usize, usize),
+    /// Sends on Faders: the pan of the track's send to that bus.
+    SendPan(usize),
+    MasterVolume,
+    Tempo,
+    /// Beats per bar, at the playhead.
+    Beats,
+    /// The vertical zoom of the Tracks area.
+    RowHeight,
+    /// The horizontal zoom.
+    BarWidth,
+    /// The velocity of new notes.
+    Velocity,
+}
+
+/// Where a zoom slider stands, from 0 to 1.
+pub(super) fn zoom_fraction(session: &Session, param: Param) -> f32 {
+    let tracks = &session.ui.tracks;
+    let fraction = match param {
+        Param::RowHeight => (tracks.row_h - MIN_ROW_H) / (MAX_ROW_H - MIN_ROW_H),
+        // A logarithmic scale.
+        _ => (tracks.bar_w / BAR_W.0).ln() / (BAR_W.1 / BAR_W.0).ln(),
+    };
+    fraction.clamp(0.0, 1.0)
+}
+
+/// The beats in the bar at the playhead.
+pub(super) fn beats(p: &Project) -> u8 {
+    p.signature_of_bar(p.beats_to_bar(p.position_beats) as u32)
+        .0
+}
+
+fn set(session: &mut Session, param: Param, value: f32) {
+    let (p, s) = (&mut session.project, &mut session.ui);
+    match param {
+        Param::Volume(key) => edit::move_fader(p, &s.mixer, key, value),
+        Param::Pan(track) => edit::move_pan(p, track, value),
+        Param::Send(track, slot) => {
+            let send = p.tracks.get_mut(track).and_then(|t| t.sends.get_mut(slot));
+            if let Some(send) = send {
+                send.level = value.clamp(0.0, 1.0);
+            }
+        }
+        Param::SendPan(track) => {
+            let on_faders = s.mixer.sends_on_faders;
+            let pan = p.tracks.get_mut(track);
+            if let Some(pan) = pan.and_then(|t| send_menu::own_pan(t, on_faders)) {
+                *pan = value.clamp(-1.0, 1.0);
+            }
+        }
+        Param::MasterVolume => p.master_vol = value.clamp(0.0, 1.0),
+        Param::Tempo => p.set_tempo_at(p.position_beats, value),
+        Param::Beats => {
+            let bar = p.beats_to_bar(p.position_beats) as u32;
+            let steps = value.round() as i32 - i32::from(beats(p));
+            if steps != 0 {
+                p.step_signature_at(bar, SigPart::Numerator, steps);
+            }
+        }
+        Param::RowHeight => {
+            s.tracks.row_h = MIN_ROW_H + value.clamp(0.0, 1.0) * (MAX_ROW_H - MIN_ROW_H);
+        }
+        Param::BarWidth => {
+            s.tracks.bar_w = BAR_W.0 * (BAR_W.1 / BAR_W.0).powf(value.clamp(0.0, 1.0));
+        }
+        Param::Velocity => s.piano.new_velocity = (value * 126.0).round() as u8 + 1,
+    }
+}
+
+/// The control was let go: automation stops writing.
+fn release(session: &mut Session, param: Param) {
+    let (p, s) = (&mut session.project, &session.ui);
+    match param {
+        Param::Volume(key) => edit::release_fader(p, &s.mixer, key),
+        Param::Pan(track) => edit::release_pan(p, track),
+        _ => {}
+    }
+}
+
+impl Shell {
+    /// Follows the gesture of a value control.
+    pub(super) fn edit(
+        &mut self,
+        param: Param,
+        gesture: Edit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match gesture {
+            Edit::Begin => self.driver.dragging = true,
+            Edit::Change(value) => {
+                set(&mut self.session, param, value);
+                self.tick(window, cx);
+            }
+            Edit::End => {
+                release(&mut self.session, param);
+                self.driver.dragging = false;
+                self.acted(window, cx);
+            }
+        }
+    }
+}

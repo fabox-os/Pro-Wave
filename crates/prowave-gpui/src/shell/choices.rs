@@ -1,20 +1,13 @@
-//! The menus of the toolbars, the pop-up buttons and the strip slots, with the egui app's
-//! entries and texts, and its tooltips. Each menu comes with the actions its ids stand for.
-
 use gpui::SharedString;
 use prowave_document::i18n::{tr, trf};
-use prowave_document::note_edit::GRIDS;
-use prowave_document::scales::Scale;
-use prowave_engine::FxKind;
+use prowave_document::note_edit::{GRIDS, MODES, ROOTS};
 use prowave_studio::keys;
+use prowave_studio::mooring::{division_label, DIVISIONS};
 use prowave_studio::native_popup::Item;
-use prowave_studio::plugin_picker::{category, CATEGORIES};
-use prowave_studio::send_menu::send_menu_items;
-pub(super) use prowave_studio::send_menu::SendAct;
+use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{DragMode, Snap, TrackTool};
 use prowave_ui_kit::{Icon, MenuEntry};
 
-use super::demo::Demo;
 use super::menubar::shortcut_text;
 
 /// A menu and what each of its entries stands for.
@@ -87,26 +80,30 @@ pub enum Choice {
     SendsOnFaders,
     EditorSnap,
     Quantize,
+    /// The root of the scale the Piano Roll holds notes to.
     Scale,
+    Mode,
     /// The tool of the pointer, and the one while Command is held.
     Tool,
     CommandTool,
 }
 
 impl Choice {
-    pub const ALL: [Choice; 8] = [
+    pub const ALL: [Choice; 9] = [
         Choice::Snap,
         Choice::Drag,
         Choice::SendsOnFaders,
         Choice::EditorSnap,
         Choice::Quantize,
         Choice::Scale,
+        Choice::Mode,
         Choice::Tool,
         Choice::CommandTool,
     ];
 
     /// What the choices read, in the order of the menu.
     fn texts(self) -> Vec<String> {
+        let off = || std::iter::once(tr("Off").to_string());
         match self {
             Choice::Snap | Choice::EditorSnap => {
                 Snap::ALL.iter().map(|s| s.label().to_string()).collect()
@@ -115,7 +112,7 @@ impl Choice {
                 .iter()
                 .map(|d| d.label().to_string())
                 .collect(),
-            Choice::SendsOnFaders => std::iter::once(tr("Off").to_string())
+            Choice::SendsOnFaders => off()
                 .chain((1..=8u16).map(|b| trf("Bus {}", &[&b])))
                 .collect(),
             Choice::Quantize => GRIDS.iter().map(|(name, _)| tr(name).to_string()).collect(),
@@ -123,28 +120,34 @@ impl Choice {
                 .iter()
                 .map(|t| tr(t.name()).to_string())
                 .collect(),
-            Choice::Scale => std::iter::once(tr("Off").to_string())
-                .chain(Scale::ALL.iter().map(|s| s.label().to_string()))
-                .collect(),
+            Choice::Scale => off().chain(ROOTS.iter().map(|r| r.to_string())).collect(),
+            Choice::Mode => MODES.iter().map(|(name, _)| tr(name).to_string()).collect(),
         }
     }
 
-    /// The choice a new project starts with, as in the egui app.
-    pub(super) fn default_index(self) -> usize {
+    /// The place of the current choice in the menu.
+    pub(super) fn index(self, session: &Session) -> usize {
+        let s = &session.ui;
+        let place = |tool: TrackTool| TrackTool::MENU.iter().position(|&t| t == tool);
         match self {
-            // No Overlap.
-            Choice::Drag => 1,
-            // 1/16 Note.
-            Choice::Quantize => 3,
-            _ => 0,
+            // The Piano Roll snaps as the Tracks area does.
+            Choice::Snap | Choice::EditorSnap => Snap::ALL.iter().position(|&m| m == s.tracks.snap),
+            Choice::Drag => DragMode::ALL.iter().position(|&m| m == s.tracks.drag_mode),
+            Choice::SendsOnFaders => Some(usize::from(s.mixer.sends_on_faders.unwrap_or(0))),
+            Choice::Quantize => Some(s.piano.quantize.grid),
+            Choice::Scale => Some(s.piano.scale_root.map_or(0, |r| usize::from(r) + 1)),
+            Choice::Mode => Some(s.piano.scale_mode),
+            Choice::Tool => place(s.tracks.tool),
+            Choice::CommandTool => place(s.tracks.tools.command_tool.unwrap_or(TrackTool::Pointer)),
         }
+        .unwrap_or(0)
     }
 
     /// The text the button shows.
-    pub(super) fn value(self, demo: &Demo) -> SharedString {
+    pub(super) fn value(self, session: &Session) -> SharedString {
         let texts = self.texts();
         texts
-            .get(demo.chosen(self))
+            .get(self.index(session))
             .cloned()
             .unwrap_or_default()
             .into()
@@ -161,9 +164,62 @@ pub(super) enum Set {
     Relative(bool),
 }
 
+/// Puts into the session what was picked in the pop-up of `choice`.
+pub(super) fn set(choice: Choice, session: &mut Session, set: Set) {
+    let s = &mut session.ui;
+    let index = match set {
+        Set::Grid => {
+            s.tracks.mooring.on = !s.tracks.mooring.on;
+            return;
+        }
+        Set::Division(n) => {
+            s.tracks.mooring.division = n;
+            return;
+        }
+        Set::Relative(relative) => {
+            s.tracks.mooring.relative = relative;
+            return;
+        }
+        Set::Index(index) => index,
+    };
+    let tool = || TrackTool::MENU.get(index).copied();
+    match choice {
+        Choice::Snap | Choice::EditorSnap => {
+            if let Some(&snap) = Snap::ALL.get(index) {
+                s.tracks.snap = snap;
+            }
+        }
+        Choice::Drag => {
+            if let Some(&mode) = DragMode::ALL.get(index) {
+                s.tracks.drag_mode = mode;
+            }
+        }
+        Choice::SendsOnFaders => {
+            s.mixer.sends_on_faders = u16::try_from(index).ok().filter(|&bus| bus > 0);
+        }
+        Choice::Quantize => {
+            s.piano.quantize.grid = index.min(GRIDS.len() - 1);
+            s.piano.quantize.groove = None;
+        }
+        Choice::Scale => {
+            s.piano.scale_root = index.checked_sub(1).and_then(|r| u8::try_from(r).ok());
+        }
+        Choice::Mode => s.piano.scale_mode = index.min(MODES.len() - 1),
+        Choice::Tool => {
+            if let Some(tool) = tool() {
+                s.tracks.tool = tool;
+            }
+        }
+        // The Pointer means Command changes nothing.
+        Choice::CommandTool => {
+            s.tracks.tools.command_tool = tool().filter(|&t| t != TrackTool::Pointer);
+        }
+    }
+}
+
 /// The icon of the tool chosen, where we have drawn one.
-pub(super) fn tool_icon(chosen: usize, fallback: Icon) -> Icon {
-    match TrackTool::MENU.get(chosen) {
+pub(super) fn tool_icon(choice: Choice, session: &Session, fallback: Icon) -> Icon {
+    match TrackTool::MENU.get(choice.index(session)) {
         Some(TrackTool::Pointer) => Icon::Pointer,
         Some(TrackTool::Pencil) => Icon::Pencil,
         _ => fallback,
@@ -171,73 +227,42 @@ pub(super) fn tool_icon(chosen: usize, fallback: Icon) -> Icon {
 }
 
 /// The menu of a pop-up button.
-pub(super) fn pop_up(choice: Choice, demo: &Demo) -> Menu<Set> {
+pub(super) fn pop_up(choice: Choice, session: &Session) -> Menu<Set> {
     let mut ids = Ids(Vec::new());
+    let chosen = choice.index(session);
     let mut entries: Vec<MenuEntry> = choice
         .texts()
         .into_iter()
         .enumerate()
-        .map(|(i, text)| {
-            ids.item(text, Set::Index(i))
-                .checked(i == demo.chosen(choice))
-        })
+        .map(|(i, text)| ids.item(text, Set::Index(i)).checked(i == chosen))
         .collect();
     // Logic's Snap menu goes on with the grid.
     if choice == Choice::Snap {
-        let grid = demo.is_lit("snap to grid");
+        let mooring = &session.ui.tracks.mooring;
         entries.push(MenuEntry::separator());
-        entries.push(ids.item(tr("Snap to Grid"), Set::Grid).checked(grid));
-        let divisions = prowave_studio::mooring::DIVISIONS
+        entries.push(ids.item(tr("Snap to Grid"), Set::Grid).checked(mooring.on));
+        let divisions = DIVISIONS
             .iter()
             .map(|&n| {
-                ids.item(prowave_studio::mooring::division_label(n), Set::Division(n))
-                    .checked(n == demo.division)
+                ids.item(division_label(n), Set::Division(n))
+                    .checked(n == mooring.division)
             })
             .collect();
         entries.push(MenuEntry::submenu(tr("Division").to_string(), divisions));
         entries.push(MenuEntry::separator());
-        let relative = demo.is_lit("snap relative");
         for (text, value) in [
             ("Snap Regions to Relative Value", true),
             ("Snap Regions to Absolute Value", false),
         ] {
             let item = ids.item(tr(text).to_string(), Set::Relative(value));
-            entries.push(item.checked(relative == value));
+            entries.push(item.checked(mooring.relative == value));
         }
     }
     ids.menu(entries)
 }
 
-/// A pull-down menu of a toolbar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Toolbar {
-    TracksEdit,
-    TracksFunctions,
-    TracksView,
-    MixerEdit,
-    MixerOptions,
-    MixerView,
-    EditorEdit,
-    EditorFunctions,
-    EditorView,
-}
-
-impl Toolbar {
-    pub const ALL: [Toolbar; 9] = [
-        Toolbar::TracksEdit,
-        Toolbar::TracksFunctions,
-        Toolbar::TracksView,
-        Toolbar::MixerEdit,
-        Toolbar::MixerOptions,
-        Toolbar::MixerView,
-        Toolbar::EditorEdit,
-        Toolbar::EditorFunctions,
-        Toolbar::EditorView,
-    ];
-}
-
-/// A line of a toolbar menu, which only reports its English label.
-fn line(label: &'static str, on: bool) -> MenuEntry {
+/// A line of a toolbar menu; its id is the English label.
+pub(super) fn line(label: &'static str, on: bool) -> MenuEntry {
     let mut entry = MenuEntry::item(label, tr(label).to_string()).enabled(on);
     let key = match label {
         "Undo" | "Redo" => keys::shortcut_of(label),
@@ -252,197 +277,10 @@ fn line(label: &'static str, on: bool) -> MenuEntry {
     entry
 }
 
-/// The entries of a toolbar menu, for the new project: nothing is selected or done yet.
-pub(super) fn toolbar_menu(menu: Toolbar, demo: &Demo) -> Vec<MenuEntry> {
-    let done = !demo.history.is_empty();
-    let undo = || [line("Undo", done), line("Redo", false)];
-    let sep = MenuEntry::separator;
-    let check = |label, on| line(label, true).checked(on);
-    match menu {
-        Toolbar::TracksEdit => undo()
-            .into_iter()
-            .chain([
-                sep(),
-                line("Cut", false),
-                line("Copy", false),
-                line("Paste", false),
-                line("Delete", false),
-                sep(),
-                line("Select All", false),
-                line("Split Regions at Playhead", false),
-                line("Join Regions", false),
-                line("Repeat Regions", false),
-            ])
-            .collect(),
-        Toolbar::TracksFunctions => vec![
-            line("Set Locators by Regions", false),
-            sep(),
-            line("Quantize", false),
-            line("Bounce in Place…", false),
-            line("Convert to New Sampler Track…", false),
-            line("Move to Playhead", false),
-        ],
-        Toolbar::TracksView => vec![
-            line("Zoom to Fit", true),
-            line("Zoom In", true),
-            line("Zoom Out", true),
-            sep(),
-            check("Catch Playhead", demo.is_lit("catch")),
-            check("Show Global Tracks", demo.is_lit("global tracks")),
-            line("Configure Track Header…", true),
-        ],
-        Toolbar::MixerEdit => undo()
-            .into_iter()
-            .chain([
-                line("Copy Channel Strip", true),
-                line("Paste Channel Strip", false),
-                line("Select Audio Channel Strips", true),
-            ])
-            .collect(),
-        Toolbar::MixerOptions => vec![
-            line("Create New Auxiliary Channel Strip", true),
-            line("Create New Output Channel Strip", false),
-            line("Create New VCA", true),
-            line("Create Group…", true),
-        ],
-        Toolbar::MixerView => {
-            let mut parts: Vec<MenuEntry> = prowave_studio::mixer::components::Part::ALL
-                .iter()
-                .map(|part| check(part.name(), true))
-                .collect();
-            parts.push(sep());
-            parts.push(line("Show All", true));
-            vec![
-                check("Wide Channel Strips", false),
-                check("Show Signal Flow Channel Strips", false),
-                MenuEntry::submenu(tr("Channel Strip Components").to_string(), parts),
-            ]
-        }
-        Toolbar::EditorEdit => undo()
-            .into_iter()
-            .chain([
-                sep(),
-                line("Cut", false),
-                line("Copy", false),
-                line("Paste", false),
-                line("Delete", false),
-                line("Select All", true),
-                sep(),
-                line("Quantize", false),
-            ])
-            .collect(),
-        Toolbar::EditorFunctions => vec![
-            line("Scale Quantize", false),
-            sep(),
-            line("MIDI Transform…", true),
-            line("Transpose…", false),
-            line("Legato", false),
-            line("Humanize…", false),
-            line("Fixed Velocity…", false),
-            line("Velocity Limiter…", false),
-        ],
-        Toolbar::EditorView => vec![
-            line("Zoom In", true),
-            line("Zoom Out", true),
-            sep(),
-            line("Zoom to Fit", true),
-            sep(),
-            check("Time Handles", false),
-            check("Show MIDI FX Changes", false),
-        ],
-    }
-}
-
-/// What the plug-in menu of an Audio FX slot does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PluginAct {
-    NoPlugin,
-    Effect(FxKind),
-}
-
-/// Logic's Audio FX plug-in menu, as `plugin_picker::items` lays it out: the categories as
-/// submenus, each plug-in a submenu of its one entry. The plug-ins found on the computer come
-/// with the session.
-pub(super) fn plugins(filled: bool) -> Menu<PluginAct> {
+/// A menu the studio lays out, its lines as entries.
+pub(super) fn studio_menu<A: Clone>(items: Vec<Item<A>>) -> Menu<A> {
     let mut ids = Ids(Vec::new());
-    let mut entries = vec![
-        ids.item(tr("No Plug-in").to_string(), PluginAct::NoPlugin)
-            .checked(!filled),
-        MenuEntry::separator(),
-    ];
-    for name in CATEGORIES {
-        let effects = FxKind::ALL
-            .iter()
-            .filter(|&&kind| category(kind) == name)
-            .map(|&kind| {
-                let stereo = ids.item(tr("Stereo").to_string(), PluginAct::Effect(kind));
-                MenuEntry::submenu(kind.name(), vec![stereo])
-            })
-            .collect();
-        entries.push(MenuEntry::submenu(tr(name).to_string(), effects));
-    }
-    ids.menu(entries)
-}
-
-/// What the right-click menu of a filled Audio FX slot does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SlotAct {
-    Open,
-    Bypass,
-    Up,
-    Down,
-    Remove,
-}
-
-pub(super) fn effect_slot(bypass: bool, index: usize, count: usize) -> Menu<SlotAct> {
-    let mut ids = Ids(Vec::new());
-    let entries = vec![
-        ids.item(tr("Open").to_string(), SlotAct::Open),
-        ids.item(tr("Bypass").to_string(), SlotAct::Bypass)
-            .checked(bypass),
-        ids.item(tr("Move Up").to_string(), SlotAct::Up)
-            .enabled(index > 0),
-        ids.item(tr("Move Down").to_string(), SlotAct::Down)
-            .enabled(index + 1 < count),
-        MenuEntry::separator(),
-        ids.item(tr("Remove").to_string(), SlotAct::Remove),
-    ];
-    ids.menu(entries)
-}
-
-/// The menu of a send slot: the Mixer's own.
-pub(super) fn send(bus: Option<u16>, on_faders: Option<u16>) -> Menu<SendAct> {
-    let slot = bus.map(|bus| prowave_document::model::SendSlot {
-        bus: Some(bus),
-        level: 0.5,
-        pre: false,
-        tap: Default::default(),
-    });
-    let mut ids = Ids(Vec::new());
-    let entries = ids.studio(send_menu_items(slot, &[], on_faders), &|act| act);
-    ids.menu(entries)
-}
-
-/// The menu of an output slot: Stereo Out (0) or a bus.
-pub(super) fn output(current: u16) -> Menu<u16> {
-    let mut items = vec![Item::checked(tr("Stereo Out"), current == 0, 0u16)];
-    items.extend(prowave_studio::mixer::bus_pages(|b| {
-        Item::checked(trf("Bus {}", &[&b]), current == b, b)
-    }));
-    let mut ids = Ids(Vec::new());
-    let entries = ids.studio(items, &|bus| bus);
-    ids.menu(entries)
-}
-
-/// The menu of an input slot: No Input (0) or a device input.
-pub(super) fn input(current: u8) -> Menu<u8> {
-    let mut ids = Ids(Vec::new());
-    let mut entries = vec![
-        ids.item(tr("No Input").to_string(), 0)
-            .checked(current == 0),
-        MenuEntry::separator(),
-    ];
-    entries.extend((1..=4u8).map(|i| ids.item(trf("Input {}", &[&i]), i).checked(current == i)));
+    let entries = ids.studio(items, &|action| action);
     ids.menu(entries)
 }
 

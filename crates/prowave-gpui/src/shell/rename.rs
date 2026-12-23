@@ -5,39 +5,48 @@ use gpui::{
     div, AppContext, Context, Entity, InteractiveElement, MouseButton, ParentElement, SharedString,
     Stateful, Styled, Subscription, Window,
 };
+use prowave_studio::track_dialogs::{rename_track, MAX_TRACK_NAME};
 use prowave_ui_kit::{TextField, TextFieldEvent};
 
-use super::demo::{MASTER, MAX_TRACK_NAME, STEREO_OUT};
-use super::{Look, Shell};
+use super::choices::say;
+use super::{Look, Shell, StripKey};
 
 /// The rename under way.
 pub(super) struct Rename {
     /// Which of the places that show the name has the field.
     pub place: &'static str,
-    pub channel: usize,
+    pub track: usize,
     pub field: Entity<TextField>,
     _events: Subscription,
 }
 
 impl Shell {
-    /// Puts a field over the name of `channel` at `place` ("header", "mixer" or "inspector"),
+    /// Puts a field over the name of a track at `place` ("header", "mixer" or "inspector"),
     /// with the name selected. The outputs keep their names.
     pub fn begin_rename(
         &mut self,
         place: &'static str,
-        channel: usize,
+        channel: StripKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if channel == STEREO_OUT || channel == MASTER || channel >= self.demo.channels.len() {
+        let StripKey::Track(track) = channel else {
             return;
-        }
+        };
         // A rename under way elsewhere keeps what was typed.
         if let Some(old) = self.rename.take() {
             let text = old.field.read(cx).text().to_string();
-            self.demo.rename(old.channel, &text);
+            self.take_name(old.track, &text, window, cx);
         }
-        let name = self.demo.channels[channel].name.clone();
+        let Some(name) = self
+            .session
+            .project
+            .tracks
+            .get(track)
+            .map(|t| t.name.clone())
+        else {
+            return;
+        };
         let home = self.focus.clone();
         let field = cx.new(|cx| {
             TextField::new("rename", window, cx)
@@ -50,25 +59,31 @@ impl Shell {
             field.select_all(cx);
             field.focus(window, cx);
         });
-        let events = cx.subscribe(&field, move |shell, _, event, cx| {
+        let events = cx.subscribe_in(&field, window, move |shell, _, event, window, cx| {
             match event {
-                TextFieldEvent::Commit { text, .. } => shell.demo.rename(channel, text),
+                TextFieldEvent::Commit { text, .. } => shell.take_name(track, text, window, cx),
                 TextFieldEvent::Cancel => {}
                 TextFieldEvent::Changed(_) => return,
             }
             // A newer rename may have taken its place already.
-            if shell.rename.as_ref().is_some_and(|r| r.channel == channel) {
+            if shell.rename.as_ref().is_some_and(|r| r.track == track) {
                 shell.rename = None;
             }
             cx.notify();
         });
         self.rename = Some(Rename {
             place,
-            channel,
+            track,
             field,
             _events: events,
         });
         cx.notify();
+    }
+
+    fn take_name(&mut self, track: usize, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if rename_track(&mut self.session.project, track, name) {
+            self.acted(window, cx);
+        }
     }
 
     /// The field of the rename under way.
@@ -78,8 +93,12 @@ impl Shell {
 }
 
 /// The name of a strip at `place`, or the field renaming it there.
-pub(super) fn name(look: &Look, place: &'static str, channel: usize) -> Stateful<gpui::Div> {
-    let id = SharedString::from(format!("name-{place}-{channel}"));
+pub(super) fn name(look: &Look, place: &'static str, channel: StripKey) -> Stateful<gpui::Div> {
+    let id = SharedString::from(match channel {
+        StripKey::Track(track) => format!("name-{place}-{track}"),
+        StripKey::StereoOut => format!("name-{place}-out"),
+        StripKey::Master => format!("name-{place}-master"),
+    });
     let selector = id.clone();
     let row = div()
         .id(id)
@@ -87,16 +106,23 @@ pub(super) fn name(look: &Look, place: &'static str, channel: usize) -> Stateful
         .flex()
         .w_full()
         .min_w_0();
-    if let Some(rename) = look
-        .rename
-        .filter(|r| (r.place, r.channel) == (place, channel))
-    {
+    let row = row.overflow_hidden().whitespace_nowrap();
+    let track = match channel {
+        StripKey::Track(track) => track,
+        StripKey::StereoOut => return row.child(say("Stereo Out")),
+        StripKey::Master => return row.child(say("Master")),
+    };
+    if let Some(rename) = look.rename.filter(|r| (r.place, r.track) == (place, track)) {
         return row.child(rename.field.clone());
     }
     let shell = look.shell.clone();
-    row.overflow_hidden()
-        .whitespace_nowrap()
-        .child(look.demo.channels[channel].name.clone())
+    let text = look
+        .project()
+        .tracks
+        .get(track)
+        .map(|t| t.name.clone())
+        .unwrap_or_default();
+    row.child(text)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if event.click_count == 2 {
                 window.prevent_default();

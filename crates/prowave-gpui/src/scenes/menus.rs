@@ -10,7 +10,12 @@ use prowave_ui_kit::{
     SlotEvent, Theme, FONT_FAMILY,
 };
 
-use crate::shell::{Choice, Layout, Pane, Shell, SlotKind, AUDIO};
+use crate::shell::{Choice, Layout, Shell, SlotKind, StripKey};
+
+use super::session;
+
+/// The strip the slot menus open on.
+const AUDIO: StripKey = StripKey::Track(0);
 
 /// The shell, with `open` run on it before the first picture.
 fn shell(
@@ -18,23 +23,24 @@ fn shell(
     cx: &mut App,
     open: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>),
 ) -> AnyView {
-    let shell = cx.new(|cx| Shell::new(Pane::Mixer, cx));
+    let shell = cx.new(|cx| Shell::new(session(), cx));
     shell.update(cx, |shell, cx| open(shell, window, cx));
     shell.into()
 }
 
 /// The menu bar's menu `index` open, at the entries `path`.
 fn bar(window: &mut Window, cx: &mut App, index: usize, path: &[&str]) -> AnyView {
-    shell(window, cx, |shell, window, cx| {
-        if let Some(bar) = shell.menu_bar().cloned() {
-            bar.update(cx, |bar, cx| {
-                bar.open(index, window, cx);
-                if let Some(menu) = bar.menu() {
-                    menu.update(cx, |menu, cx| menu.expand(path, cx));
-                }
-            });
-        }
-    })
+    let shell = cx.new(|cx| Shell::new(session(), cx));
+    // Outside an update of the shell: the menu reads it.
+    if let Some(bar) = shell.read(cx).menu_bar().cloned() {
+        bar.update(cx, |bar, cx| {
+            bar.open(index, window, cx);
+            if let Some(menu) = bar.menu() {
+                menu.update(cx, |menu, cx| menu.expand(path, cx));
+            }
+        });
+    }
+    shell.into()
 }
 
 pub(super) fn file(window: &mut Window, cx: &mut App) -> AnyView {
@@ -91,7 +97,14 @@ pub(super) fn plugins(window: &mut Window, cx: &mut App) -> AnyView {
 pub(super) fn effect_slot(window: &mut Window, cx: &mut App) -> AnyView {
     let at = first_slot(window, cx);
     shell(window, cx, |shell, window, cx| {
-        shell.demo_plug(AUDIO, 0, prowave_engine::FxKind::ChannelEq);
+        shell.change(
+            |s| {
+                let eq = prowave_document::model::Insert::new(prowave_engine::FxKind::ChannelEq);
+                s.project.tracks[0].inserts.push(eq);
+            },
+            window,
+            cx,
+        );
         shell.slot_event(
             AUDIO,
             SlotKind::Effect(0),
@@ -107,7 +120,7 @@ pub(super) fn send(window: &mut Window, cx: &mut App) -> AnyView {
     slot(
         window,
         cx,
-        SlotKind::Send,
+        SlotKind::Send(0),
         SlotEvent::Menu,
         &["Bus", "Bus 3"],
     )
@@ -153,7 +166,7 @@ impl Menus {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bar = cx.new(|_| {
             let titles = ["File", "Edit", "Track", "Help"].map(Into::into).to_vec();
-            MenuBar::new("Pro Wave", titles, |_| Vec::new())
+            MenuBar::new("Pro Wave", titles, |_, _| Vec::new())
         });
         bar.update(cx, |bar, cx| {
             bar.set_status(Some("Chose: Show Mixer".into()), cx);
