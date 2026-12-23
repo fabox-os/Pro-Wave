@@ -1,8 +1,7 @@
-//! The pieces the shell's areas share: the kit's buttons in their places, and stand-ins for the
-//! menus of lot G3, which only draw.
+//! The pieces the shell's areas share: the kit's buttons in their places.
 
 use gpui::{div, Div, ParentElement, Styled};
-use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon};
+use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon};
 
 use super::Look;
 
@@ -28,38 +27,6 @@ pub(super) fn bar_button(id: &'static str, name: Icon, label: &'static str) -> B
 /// A small square button with an icon, for the toolbars.
 pub(super) fn tool(id: &'static str, name: Icon, label: &'static str) -> Button {
     Button::new(id).icon(name, 13.0).label(label)
-}
-
-fn face(look: &Look) -> Div {
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .h(dp(look.m.popup_h))
-        .rounded(dp(look.m.radius))
-        .bg(look.theme.button)
-        .border_dp(0.5)
-        .border_color(look.theme.button_line)
-}
-
-/// A menu button such as "Edit" with its chevron.
-pub(super) fn menu_button(look: &Look, label: &'static str) -> Div {
-    face(look).px(dp(8.0)).gap(dp(5.0)).child(label).child(icon(
-        Icon::ChevronDown,
-        9.0,
-        look.theme.text_dim,
-    ))
-}
-
-/// A popup button showing its value, `width` points wide.
-pub(super) fn popup(look: &Look, value: &'static str, width: f32) -> Div {
-    face(look)
-        .w(dp(width))
-        .px(dp(7.0))
-        .justify_between()
-        .child(value)
-        .child(icon(Icon::ChevronUpDown, 10.0, look.theme.text_dim))
 }
 
 /// A grey caption such as "Snap:".

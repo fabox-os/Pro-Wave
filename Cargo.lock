@@ -6018,6 +6018,7 @@ dependencies = [
  "gpui_platform_windows",
  "prowave-document",
  "prowave-engine",
+ "prowave-studio",
  "prowave-ui-kit",
 ]
 

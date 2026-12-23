@@ -71,10 +71,11 @@ mod tool {
 
     fn shoot(harness: &mut Harness, scene: &Scene, (w, h): (u32, u32), scale: f32) -> Result<Shot> {
         let build = scene.build;
-        harness.shot(w, h, scale, move |_, cx| {
-            let view = build(cx);
+        let build = move |window: &mut gpui::Window, cx: &mut gpui::App| {
+            let view = build(window, cx);
             cx.new(|_| Root(view))
-        })
+        };
+        harness.shot_after(w, h, scale, build, scene.input(scale))
     }
 
     fn run(o: &Options) -> Result<()> {

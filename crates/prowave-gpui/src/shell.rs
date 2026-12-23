@@ -2,27 +2,38 @@
 //! Tracks area, and under it the Mixer or an editor. A new project with one audio track, whose
 //! controls work on the shell's own [`Demo`] state until the session is connected.
 
+mod choices;
 mod control_bar;
 mod demo;
 mod editor;
 mod inspector;
 mod layout;
+mod menubar;
 mod mixer;
+mod open;
 mod parts;
 mod strip;
 mod texts;
 mod tracks;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
     div, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Task, Window,
 };
-use prowave_ui_kit::{dp, Button, Edit, Metrics, Theme, FONT_FAMILY};
+use prowave_ui_kit::{
+    bind_menu_keys, dp, system_menus, Button, Edit, MenuBar, MenuBarEvent, MenuButton, MenuCommand,
+    MenuHost, Metrics, SlotEvent, Target, Theme, FONT_FAMILY,
+};
 
-pub use demo::{Channel, Demo, Insert, Param, Step, AUDIO, EFFECTS, MASTER, STEREO_OUT};
+pub use choices::{Choice, Toolbar};
+pub use demo::{Channel, Demo, Insert, Param, Step, AUDIO, MASTER, STEREO_OUT};
 pub use layout::Layout;
+pub use menubar::MenuModel;
+pub use open::SlotKind;
 
 /// How often the meters move.
 const TICK: Duration = Duration::from_millis(33);
@@ -40,15 +51,78 @@ pub struct Shell {
     focus: FocusHandle,
     /// Runs while the meters move.
     ticking: Option<Task<()>>,
+    menus: Rc<RefCell<MenuModel>>,
+    /// The menu bar drawn in the window, where the system has none.
+    bar: Option<Entity<MenuBar>>,
+    /// The open pop-up or context menu.
+    host: Entity<MenuHost>,
+    /// Where the pop-up and toolbar menu buttons are.
+    choice_targets: [Target; Choice::ALL.len()],
+    toolbar_targets: [Target; Toolbar::ALL.len()],
+}
+
+/// Puts the menus in the macOS menu bar. Choosing an entry there dispatches
+/// [`MenuCommand`], which the shell reports.
+pub fn install_system_menus(cx: &mut App) {
+    let tree = MenuModel::new().system_tree();
+    bind_menu_keys(&tree, cx);
+    cx.set_menus(system_menus(&tree));
 }
 
 impl Shell {
+    /// The shell, with a menu bar of its own unless the system has one.
     pub fn new(pane: Pane, cx: &mut Context<Self>) -> Self {
+        Self::with_menu_bar(pane, !cfg!(target_os = "macos"), cx)
+    }
+
+    /// The shell with or without the menu bar drawn in the window.
+    pub fn with_menu_bar(pane: Pane, drawn: bool, cx: &mut Context<Self>) -> Self {
+        let demo = Demo::new(pane);
+        let menus = Rc::new(RefCell::new(MenuModel::new()));
+        menus.borrow_mut().follow(&demo);
+        let bar = drawn.then(|| {
+            let titles = menus.borrow().titles();
+            let model = menus.clone();
+            let bar = cx.new(|_| {
+                MenuBar::new("Pro Wave", titles, move |index| {
+                    model.borrow().entries(index)
+                })
+            });
+            cx.subscribe(&bar, |shell, _, event: &MenuBarEvent, cx| {
+                let MenuBarEvent::Picked(id) = event;
+                shell.report(id.clone(), cx);
+            })
+            .detach();
+            bar
+        });
         Self {
-            demo: Demo::new(pane),
+            demo,
             focus: cx.focus_handle(),
             ticking: None,
+            menus,
+            bar,
+            host: cx.new(|_| MenuHost::default()),
+            choice_targets: Default::default(),
+            toolbar_targets: Default::default(),
         }
+    }
+
+    /// Puts an effect in an Audio FX slot, for a scene that shows its menu.
+    pub fn demo_plug(&mut self, channel: usize, k: usize, kind: prowave_engine::FxKind) {
+        self.demo.plug(channel, k, choices::PluginAct::Effect(kind));
+    }
+
+    pub fn menu_bar(&self) -> Option<&Entity<MenuBar>> {
+        self.bar.as_ref()
+    }
+
+    pub fn menu_host(&self) -> &Entity<MenuHost> {
+        &self.host
+    }
+
+    /// The whole menu tree as it would open now, each menu with its title.
+    pub fn menu_tree(&self) -> Vec<(gpui::SharedString, Vec<prowave_ui_kit::MenuEntry>)> {
+        self.menus.borrow().tree()
     }
 
     /// The shell in a window, with the keyboard focus.
@@ -98,6 +172,10 @@ struct Look<'a> {
     layout: Layout,
     demo: &'a Demo,
     shell: Entity<Shell>,
+    targets: (
+        &'a [Target; Choice::ALL.len()],
+        &'a [Target; Toolbar::ALL.len()],
+    ),
 }
 
 impl Look<'_> {
@@ -131,6 +209,44 @@ impl Look<'_> {
         move |window, cx| apply((), window, cx)
     }
 
+    /// What a strip slot does with what was asked of it.
+    fn slot(
+        &self,
+        channel: usize,
+        kind: SlotKind,
+    ) -> impl Fn(&SlotEvent, &mut Window, &mut App) + 'static {
+        let shell = self.shell.clone();
+        move |&event, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.slot_event(channel, kind, event, window, cx);
+            });
+        }
+    }
+
+    /// The pop-up button of `choice`, showing what is chosen.
+    fn pop_up(&self, id: &'static str, choice: Choice) -> MenuButton {
+        let shell = self.shell.clone();
+        MenuButton::pop_up(id, choice.value(self.demo))
+            .target(self.targets.0[choice as usize].clone())
+            .on_open(move |target, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_choice(choice, target, window, cx);
+                });
+            })
+    }
+
+    /// The button of a toolbar's pull-down menu.
+    fn pull_down(&self, id: &'static str, title: &str, toolbar: Toolbar) -> MenuButton {
+        let shell = self.shell.clone();
+        MenuButton::pull_down(id, choices::say(title))
+            .target(self.targets.1[toolbar as usize].clone())
+            .on_open(move |target, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_toolbar(toolbar, target, window, cx);
+                });
+            })
+    }
+
     /// `button` as a toggle that shows `on` and sets it through `set`.
     fn toggle(&self, button: Button, on: bool, set: impl Fn(&mut Demo, bool) + 'static) -> Button {
         button.on(on).on_toggle(self.update(set))
@@ -153,14 +269,44 @@ impl Look<'_> {
     }
 }
 
+impl Shell {
+    /// Where the menus are the system's, the status line lies over the foot of the window.
+    fn status_overlay(&self, theme: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
+        if self.bar.is_some() {
+            return None;
+        }
+        let status = self.demo.status.clone()?;
+        Some(
+            div()
+                .id("status")
+                .debug_selector(|| "status".to_string())
+                .absolute()
+                .left(dp(8.0))
+                .bottom(dp(8.0))
+                .px(dp(8.0))
+                .py(dp(3.0))
+                .rounded(dp(4.0))
+                .bg(theme.tooltip)
+                .text_color(theme.status)
+                .child(status),
+        )
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
         let point = f32::from(window.rem_size()) / 16.0;
         let viewport = window.viewport_size();
+        self.menus.borrow_mut().follow(&self.demo);
+        let bar_h = if self.bar.is_some() {
+            m.menu_bar_h
+        } else {
+            0.0
+        };
         let layout = Layout::new(
             f32::from(viewport.width) / point,
-            f32::from(viewport.height) / point,
+            f32::from(viewport.height) / point - bar_h,
             &m,
         );
         let inspector = layout.inspector && self.demo.inspector;
@@ -179,6 +325,7 @@ impl Render for Shell {
             },
             demo: &self.demo,
             shell: cx.entity(),
+            targets: (&self.choice_targets, &self.toolbar_targets),
         };
         let pane = match self.demo.pane {
             Pane::Mixer => mixer::mixer(&look),
@@ -189,22 +336,39 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_key_down(|event, window, cx| {
-                let key = &event.keystroke;
-                if key.key == "tab" && !key.modifiers.control && !key.modifiers.platform {
-                    cx.stop_propagation();
-                    if key.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
+            .on_action(cx.listener(|shell, command: &MenuCommand, _, cx| {
+                if command.id == menubar::QUIT {
+                    cx.quit();
+                } else {
+                    shell.report(command.id.clone(), cx);
                 }
-            })
+            }))
+            .on_key_down(
+                cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    // F10 opens the menu bar, as on Linux and Windows.
+                    if key.key == "f10" && !key.modifiers.modified() {
+                        if let Some(bar) = &shell.bar {
+                            cx.stop_propagation();
+                            bar.update(cx, |bar, cx| bar.open_by_key(0, window, cx));
+                        }
+                    }
+                    if key.key == "tab" && !key.modifiers.control && !key.modifiers.platform {
+                        cx.stop_propagation();
+                        if key.modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                    }
+                }),
+            )
             .bg(theme.split)
             .font_family(FONT_FAMILY)
             .text_size(dp(m.text))
             .line_height(dp(m.text * 1.3))
             .text_color(theme.text)
+            .children(self.bar.clone())
             .child(control_bar::control_bar(&look))
             .child(
                 div()
@@ -222,5 +386,7 @@ impl Render for Shell {
                             .child(pane),
                     ),
             )
+            .children(self.status_overlay(&theme))
+            .child(self.host.clone())
     }
 }

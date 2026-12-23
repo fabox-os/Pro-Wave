@@ -2,40 +2,72 @@
 
 mod controls;
 mod gallery;
+mod menus;
 mod notes;
 
-use gpui::{AnyView, App, AppContext, Context, IntoElement, Render, Window};
+use gpui::{
+    point, px, AnyView, App, AppContext, Context, IntoElement, Modifiers, MouseMoveEvent,
+    PlatformInput, Render, Window,
+};
 
 use crate::shell::{Pane, Shell};
 
 /// A named view.
 pub struct Scene {
     pub name: &'static str,
-    pub build: fn(&mut App) -> AnyView,
+    pub build: fn(&mut Window, &mut App) -> AnyView,
+    /// Where the pointer rests while the picture is taken, in points.
+    pub pointer: Option<(f32, f32)>,
+}
+
+const fn scene(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) -> Scene {
+    Scene {
+        name,
+        build,
+        pointer: None,
+    }
 }
 
 pub const SCENES: &[Scene] = &[
+    scene("shell-mixer", |_, cx| {
+        cx.new(|cx| Shell::new(Pane::Mixer, cx)).into()
+    }),
+    scene("shell-editor", |_, cx| {
+        cx.new(|cx| Shell::new(Pane::Editor, cx)).into()
+    }),
+    scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
+    scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
+    scene("notes-10k", |_, cx| cx.new(|_| notes::Notes).into()),
+    scene("menus", |window, cx| {
+        cx.new(|cx| menus::Menus::new(window, cx)).into()
+    }),
+    scene("menu-bar-file", menus::file),
+    scene("menu-bar-view", menus::view),
+    scene("menu-plugins", menus::plugins),
+    scene("menu-effect-slot", menus::effect_slot),
+    scene("menu-send", menus::send),
+    scene("menu-snap", menus::snap),
     Scene {
-        name: "shell-mixer",
-        build: |cx| cx.new(|cx| Shell::new(Pane::Mixer, cx)).into(),
-    },
-    Scene {
-        name: "shell-editor",
-        build: |cx| cx.new(|cx| Shell::new(Pane::Editor, cx)).into(),
-    },
-    Scene {
-        name: "gallery",
-        build: |cx| cx.new(|_| gallery::Gallery).into(),
-    },
-    Scene {
-        name: "controls",
-        build: |cx| cx.new(|_| controls::Controls).into(),
-    },
-    Scene {
-        name: "notes-10k",
-        build: |cx| cx.new(|_| notes::Notes).into(),
+        name: "tooltip",
+        build: |_, cx| cx.new(|cx| Shell::new(Pane::Mixer, cx)).into(),
+        // On the Library button, at the left of the control bar.
+        pointer: Some((27.0, 54.0)),
     },
 ];
+
+impl Scene {
+    /// What the window receives before the picture, at interface scale `scale`.
+    pub fn input(&self, scale: f32) -> Vec<PlatformInput> {
+        let moved = |(x, y): (f32, f32)| {
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(x * scale), px(y * scale)),
+                modifiers: Modifiers::none(),
+                pressed_button: None,
+            })
+        };
+        self.pointer.into_iter().map(moved).collect()
+    }
+}
 
 /// The scene called `name`.
 pub fn find(name: &str) -> Option<&'static Scene> {

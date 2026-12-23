@@ -3,8 +3,9 @@
 use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
 use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Painter, Slider, Taper};
 
+use super::choices::{Choice, Toolbar};
 use super::demo::Param;
-use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
+use super::parts::{caption, spacer, tool, toolbar};
 use super::Look;
 
 const KEYS_W: f32 = 44.0;
@@ -62,26 +63,30 @@ fn bar(look: &Look) -> Div {
     .on_edit(look.edit(Param::ZoomHorizontal));
     toolbar(look)
         .child(tool("editor-up", Icon::BackUp, "Back"))
-        .child(menu_button(look, "Edit"))
-        .child(menu_button(look, "Functions"))
-        .child(menu_button(look, "View"))
+        .child(look.pull_down("editor-edit", "Edit", Toolbar::EditorEdit))
+        .child(look.pull_down("editor-functions", "Functions", Toolbar::EditorFunctions))
+        .child(look.pull_down("editor-view", "View", Toolbar::EditorView))
         .child(spacer())
         .child(tabs)
         .child(spacer())
         .child(caption(look, "Snap:"))
-        .child(popup(look, "Smart", 80.0))
+        .child(
+            look.pop_up("editor-snap", Choice::EditorSnap)
+                .width(80.0)
+                .label("Snap"),
+        )
         .children((look.layout.main_w >= 1100.0).then_some(zoom))
 }
 
 fn local_inspector(look: &Look) -> Div {
     let t = look.theme;
-    let line = |label: &'static str, value: &'static str| {
+    let line = |label: &'static str, id: &'static str, choice: Choice| {
         div()
             .flex()
             .items_center()
             .justify_between()
             .child(caption(look, label))
-            .child(popup(look, value, 96.0))
+            .child(look.pop_up(id, choice).width(96.0).label(label))
     };
     div()
         .flex()
@@ -94,8 +99,8 @@ fn local_inspector(look: &Look) -> Div {
         .border_r_dp(1.0)
         .border_color(t.split)
         .child("Region: Nothing selected")
-        .child(line("Quantize", "1/16 Note"))
-        .child(line("Scale", "Off"))
+        .child(line("Quantize", "quantize", Choice::Quantize))
+        .child(line("Scale", "scale", Choice::Scale))
         .child(caption(look, "Velocity"))
         .child(
             Slider::new("velocity", look.demo.velocity, Taper::linear(0.0, 1.0))

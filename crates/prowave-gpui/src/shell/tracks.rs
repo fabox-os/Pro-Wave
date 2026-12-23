@@ -1,10 +1,13 @@
 //! The Tracks area: menu bar, ruler, one empty audio track and its lane.
 
 use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
-use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon, Painter, Slider, Taper};
+use prowave_ui_kit::{
+    dp, icon, Button, ButtonLook, DpStyled, Icon, MenuButton, Painter, Slider, Taper,
+};
 
+use super::choices::{self, Choice, Toolbar};
 use super::demo::{Demo, Param, AUDIO};
-use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
+use super::parts::{caption, spacer, tool, toolbar};
 use super::Look;
 
 /// Points per bar at this zoom (measured: bar numbers every other bar, 112 points apart).
@@ -50,9 +53,9 @@ fn bar(look: &Look) -> Div {
     let waveform = tool("waveform", Icon::Waveform, "Waveform Zoom");
     toolbar(look)
         .child(tool("tracks-up", Icon::BackUp, "Back"))
-        .child(menu_button(look, "Edit"))
-        .child(menu_button(look, "Functions"))
-        .child(menu_button(look, "View"))
+        .child(look.pull_down("tracks-edit", "Edit", Toolbar::TracksEdit))
+        .child(look.pull_down("tracks-functions", "Functions", Toolbar::TracksFunctions))
+        .child(look.pull_down("tracks-view-menu", "View", Toolbar::TracksView))
         .child(pair(view(live, "live loops"), view(tracks, "tracks view")))
         .child(pair(
             look.switch(automation, "automation"),
@@ -64,15 +67,26 @@ fn bar(look: &Look) -> Div {
             div()
                 .flex()
                 .gap(dp(1.0))
-                .child(popup_tool(look, Icon::Pointer))
-                .child(popup_tool(look, Icon::Crosshair))
+                .child(tool_menu(look, "tool", Choice::Tool, Icon::Pointer))
+                .child(tool_menu(
+                    look,
+                    "command-tool",
+                    Choice::CommandTool,
+                    Icon::Crosshair,
+                ))
         }))
         .child(spacer())
         .child(caption(look, "Snap:"))
-        .child(popup(look, "Smart", if w >= 1100.0 { 120.0 } else { 80.0 }))
+        .child(
+            look.pop_up("snap", Choice::Snap)
+                .width(if w >= 1100.0 { 120.0 } else { 80.0 })
+                .label("Snap"),
+        )
         .children((w >= 1300.0).then(|| caption(look, "Drag:")))
-        .children((w >= 1300.0).then(|| popup(look, "No Overlap", 108.0)))
-        .child(look.switch(waveform, "waveform"))
+        .children(
+            (w >= 1300.0).then(|| look.pop_up("drag", Choice::Drag).width(108.0).label("Drag")),
+        )
+        .child(look.switch(waveform.tooltip(choices::say("Waveform Zoom")), "waveform"))
         .children((w >= 1100.0).then(|| {
             div()
                 .flex()
@@ -90,18 +104,11 @@ fn bar(look: &Look) -> Div {
         }))
 }
 
-fn popup_tool(look: &Look, name: Icon) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(dp(3.0))
-        .w(dp(34.0))
-        .h(dp(look.m.popup_h))
-        .rounded(dp(look.m.radius))
-        .bg(look.theme.button)
-        .child(icon(name, 13.0, look.theme.text))
-        .child(icon(Icon::ChevronDown, 8.0, look.theme.text_dim))
+/// A tool pop-up, showing the icon of the tool chosen.
+fn tool_menu(look: &Look, id: &'static str, choice: Choice, fallback: Icon) -> MenuButton {
+    look.pop_up(id, choice)
+        .icon(choices::tool_icon(look.demo.chosen(choice), fallback))
+        .width(34.0)
 }
 
 fn ruler(look: &Look) -> Div {
@@ -189,12 +196,15 @@ fn letter(
         .look(ButtonLook::Letter)
         .text(text)
         .width(18.0);
-    let button = match text {
+    let mut button = match text {
         "M" => button.lit(t.mute_on).label("Mute"),
         "S" => button.lit(t.solo_on).lit_ink(t.solo_ink).label("Solo"),
         "R" => button.lit(t.arm_on).label("Record Enable"),
         _ => button.lit(t.monitor_on).label("Input Monitoring"),
     };
+    if let Some(tip) = choices::button_tip(text) {
+        button = button.tooltip(tip);
+    }
     look.toggle(button, on, set)
 }
 

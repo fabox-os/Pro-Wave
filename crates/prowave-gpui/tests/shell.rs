@@ -1,71 +1,12 @@
 //! The shell's controls through GPUI's test context: the pointer and the keys on the real window
 //! layout change the shell's state, and each gesture is one undo step.
 
-use std::time::Duration;
+mod support;
 
-use gpui::{
-    point, px, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, TestAppContext, VisualTestContext,
-};
-use prowave_gpui::shell::{Demo, Pane, Param, Shell, Step, AUDIO, STEREO_OUT};
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use prowave_gpui::shell::{Demo, Pane, Param, Step, AUDIO, STEREO_OUT};
 use prowave_ui_kit::SILENCE_DB;
-
-fn open(cx: &mut TestAppContext) -> (gpui::Entity<Shell>, &mut VisualTestContext) {
-    cx.update(prowave_ui_kit::init);
-    let (shell, cx) = cx.add_window_view(|window, cx| {
-        let shell = Shell::new(Pane::Mixer, cx);
-        shell.focus(window, cx);
-        shell
-    });
-    cx.simulate_resize(gpui::size(px(1470.0), px(920.0)));
-    cx.run_until_parked();
-    (shell, cx)
-}
-
-fn demo<T>(
-    shell: &gpui::Entity<Shell>,
-    cx: &mut VisualTestContext,
-    read: impl Fn(&Demo) -> T,
-) -> T {
-    shell.read_with(cx, |shell, _| read(shell.demo()))
-}
-
-fn center(cx: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
-    cx.debug_bounds(name)
-        .unwrap_or_else(|| panic!("nothing drawn called {name}"))
-        .center()
-}
-
-fn click(cx: &mut VisualTestContext, name: &'static str) {
-    let at = center(cx, name);
-    cx.simulate_click(at, Modifiers::none());
-}
-
-/// Drags the control `name` upwards by `up` pixels, in a few moves.
-fn drag_up(cx: &mut VisualTestContext, name: &'static str, up: f32) {
-    let at = center(cx, name);
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    let mut to = at;
-    for part in 1..=4 {
-        to = point(at.x, at.y - px(up * part as f32 / 4.0));
-        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-    }
-    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-}
-
-fn key(cx: &mut VisualTestContext, name: &'static str) {
-    cx.simulate_keystrokes(name);
-    let keystroke = Keystroke::parse(name).expect("a key name");
-    cx.simulate_event(KeyUpEvent { keystroke });
-}
-
-/// Lets `ticks` meter ticks pass.
-fn run_for(cx: &mut VisualTestContext, ticks: usize) {
-    for _ in 0..ticks {
-        cx.executor().advance_clock(Duration::from_millis(33));
-        cx.run_until_parked();
-    }
-}
+use support::*;
 
 #[gpui::test]
 fn a_fader_drag_in_the_mixer_is_one_undo_step(cx: &mut TestAppContext) {
@@ -132,14 +73,15 @@ fn an_insert_slot_takes_bypasses_and_drops_an_effect(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
     let inserts = |d: &Demo| d.channels[AUDIO].inserts.clone();
     click(cx, "mixer-audio-fx0");
+    choose(cx, &["EQ", "Channel EQ", "Stereo"]);
     assert_eq!(demo(&shell, cx, inserts)[0].name, "Channel EQ");
     click(cx, "mixer-audio-fx0-bypass");
     assert!(demo(&shell, cx, inserts)[0].bypass);
     click(cx, "mixer-audio-fx0-menu");
+    choose(cx, &["Dynamics", "Compressor", "Stereo"]);
     assert_eq!(demo(&shell, cx, inserts)[0].name, "Compressor");
-    let at = center(cx, "mixer-audio-fx0-open");
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    right_click(cx, "mixer-audio-fx0-open");
+    choose(cx, &["Remove"]);
     assert!(demo(&shell, cx, inserts).is_empty());
 }
 
