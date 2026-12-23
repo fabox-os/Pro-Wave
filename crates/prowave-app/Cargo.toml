@@ -41,6 +41,7 @@ winit = { version = "0.30.13", default-features = false, features = [
 ] }
 egui = "0.37"
 prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
+prowave-document = { version = "0.1.0", path = "../prowave-document" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
 prowave-export = { version = "0.1.0", path = "../prowave-export" }

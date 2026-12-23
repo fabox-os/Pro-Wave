@@ -5505,6 +5505,7 @@ dependencies = [
  "midir",
  "muda",
  "prowave-cantor",
+ "prowave-document",
  "prowave-engine",
  "prowave-export",
  "prowave-exs",
@@ -5554,6 +5555,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "prowave-document"
+version = "0.1.0"
 
 [[package]]
 name = "prowave-drumkit"

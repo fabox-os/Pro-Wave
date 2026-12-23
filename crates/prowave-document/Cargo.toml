@@ -1,0 +1,8 @@
+[package]
+name = "prowave-document"
+version = "0.1.0"
+edition = "2021"
+description = "What describes and edits a Pro Wave project, without a user interface"
+license = "GPL-3.0-or-later"
+
+[dependencies]

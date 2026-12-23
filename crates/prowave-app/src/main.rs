@@ -221,7 +221,6 @@ mod region_midi;
 mod rename_project;
 mod render_queue;
 mod rex_import;
-mod rgb;
 mod ripplegrid;
 mod ruler_marks;
 mod sampler_load;
@@ -312,7 +311,6 @@ mod updater;
 mod vamp;
 mod view_options;
 mod vortex_ui;
-mod waker;
 mod waterline;
 mod waymarks;
 mod whirlpool;
@@ -328,6 +326,7 @@ mod web_remote;
 mod window_commands;
 
 use egui_edge::ContextWaker;
+use prowave_document::{rgb, waker};
 use model::Project;
 
 pub struct UiState {
