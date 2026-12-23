@@ -1,71 +1,15 @@
-//! File > Save as Template…: keeps the project, under a name, in the settings folder. The
-//! Project Chooser (File > New from Template…) offers these beside the built-in templates, and
-//! starting from one gives a new, untitled project.
+//! The interface of [`prowave_studio::templates`].
+pub(crate) use prowave_studio::templates::*;
+
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::UiState;
 use std::path::{Path, PathBuf};
 
-const LABELS: &[&str] = &["Save as Template…"];
-
-/// More templates than this are not listed.
-const MAX_LISTED: usize = 200;
-
-#[derive(Default)]
-pub(crate) struct State {
-    /// Where templates go instead of the settings folder (tests).
-    pub(crate) dir: Option<PathBuf>,
-    window: Option<Naming>,
-}
-
-struct Naming {
-    name: String,
-    error: Option<&'static str>,
-    /// A template of that name exists: asking whether to replace it.
-    asking: bool,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-}
-
-/// `<settings folder>/templates`.
-fn default_dir() -> Option<PathBuf> {
-    crate::recent_files::config_dir().map(|d| d.join("templates"))
-}
-
 fn template_path(dir: &Path, name: &str) -> PathBuf {
     // Not `with_extension`: a name may have a dot in it.
     dir.join(format!("{name}.{}", prowave_project::EXTENSION))
-}
-
-/// The project files in `dir`, by name.
-fn list_in(dir: &Path) -> Vec<PathBuf> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<PathBuf> = read
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|e| e == prowave_project::EXTENSION)
-                && p.is_file()
-        })
-        .take(MAX_LISTED)
-        .collect();
-    found.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    found
-}
-
-/// The saved templates.
-pub(crate) fn list() -> Vec<PathBuf> {
-    default_dir().map_or_else(Vec::new, |d| list_in(&d))
 }
 
 fn save(p: &Project, dir: &Path, name: &str) -> Result<(), String> {
@@ -73,14 +17,6 @@ fn save(p: &Project, dir: &Path, name: &str) -> Result<(), String> {
     crate::project_io::save_project(p, &template_path(dir, name))
         .map(|_| ())
         .map_err(|e| e.to_string())
-}
-
-fn open(p: &mut Project, s: &mut UiState) {
-    s.file_menu.template.window = Some(Naming {
-        name: p.name.clone(),
-        error: None,
-        asking: false,
-    });
 }
 
 /// What the person answered, applied to the open window.
@@ -117,7 +53,7 @@ fn answer(p: &Project, s: &mut UiState, reply: Reply) {
     });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.template.window.as_mut() else {
         return;
     };
@@ -143,13 +79,6 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         answer(p, s, reply);
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, p, s| open(p, s),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

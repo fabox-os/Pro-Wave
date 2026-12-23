@@ -1,45 +1,10 @@
 //! The Project Audio window.
+pub(crate) use prowave_studio::project_audio::window::*;
+
 use super::ops::{self, FileRow};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::UiState;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-
-/// An action that needs a file or folder chosen first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Request {
-    Add,
-    Backup,
-    CopyConvert,
-    ImportInfo,
-    ExportInfo,
-    /// Shows the first selected file in the file manager.
-    Reveal,
-    /// Opens the first selected file in the system's editor for it.
-    OpenExternal,
-}
-
-/// What the window shows and has selected.
-#[derive(Default)]
-pub(crate) struct View {
-    pub open: bool,
-    pub selected: Vec<PathBuf>,
-    /// The files whose regions are listed under them.
-    pub expanded: BTreeSet<PathBuf>,
-    pub request: Option<Request>,
-}
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| s.browser.project_audio.open,
-    apply: |_, _, s| s.browser.project_audio.open = !s.browser.project_audio.open,
-    show,
-    ..Feature::NONE
-};
-const LABELS: &[&str] = &["Project Audio"];
 
 /// Asks for the file or folder `request` needs and does it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -99,7 +64,7 @@ fn answer(_: &mut Project, s: &mut UiState, _: Request) {
     s.status = Some(tr("Not available in the browser").into());
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if let Some(request) = s.browser.project_audio.request.take() {
         answer(p, s, request);
     }

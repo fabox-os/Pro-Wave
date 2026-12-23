@@ -20,7 +20,7 @@ pub(super) fn handled_in(source: &str) -> String {
 
 /// The source of the menu bar: `menus.rs` and the lists moved into files of their own.
 pub(super) fn menu_sources(root: &Path) -> Result<String, String> {
-    let src = root.join("crates/prowave-app/src");
+    let src = root.join("crates/prowave-studio/src");
     let mut files = vec![src.join("menus.rs")];
     if let Ok(dir) = std::fs::read_dir(src.join("menus")) {
         files.extend(dir.filter_map(|entry| Some(entry.ok()?.path())));
@@ -37,7 +37,7 @@ pub(super) fn menu_sources(root: &Path) -> Result<String, String> {
 /// Each menu of `menus.rs` with its entries, submenus opened. A menu entry that opens the list
 /// of languages or of recent projects is left out: it says nothing about the work done.
 pub(super) fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
-    let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
+    let enabled = between(menus, "fn enabled(", "/// Start of every region");
     let works = |label: &str| quoted(enabled).contains(&label) || quoted(handled).contains(&label);
     let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
     // A submenu's entries are written in place or named by a constant list.
@@ -53,7 +53,7 @@ pub(super) fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
         let list = quoted(between(menus, &format!("const {name}: &[&str]"), "\n];"));
         (!list.is_empty()).then_some(list)
     };
-    let table = between(menus, "pub(crate) const MENUS", "];");
+    let table = between(menus, "const MENUS", "];");
     let mut groups = Vec::new();
     for line in table.lines() {
         let Some((name, constant)) = line.trim().strip_prefix("(\"").and_then(|l| {
@@ -84,9 +84,12 @@ pub(super) fn menu_groups(menus: &str, handled: &str) -> Vec<Group> {
     groups
 }
 
-/// [`handled_in`] every source file of the app, in its folders too.
+/// [`handled_in`] every source file of the app and of its logic, in their folders too.
 pub(super) fn handled_sources(root: &Path) -> Result<String, String> {
-    let mut folders = vec![root.join("crates/prowave-app/src")];
+    let mut folders = vec![
+        root.join("crates/prowave-app/src"),
+        root.join("crates/prowave-studio/src"),
+    ];
     let mut handled = String::new();
     while let Some(dir) = folders.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;

@@ -1,135 +1,14 @@
-//! File > Project Management > Clean Up… (Logic's "Delete Unused Files"): lists the recordings,
-//! bounces and other files of this run's media folder that no alternative of the project (nor
-//! the clipboard) uses, and deletes the checked ones after asking. Nothing outside that folder
-//! is ever touched: files imported from elsewhere stay where they are.
+//! The interface of [`prowave_studio::clean_up`].
+pub(crate) use prowave_studio::clean_up::*;
+
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
-use crate::model::{Project, Region};
-use crate::project_assets::{self, AssetKind};
+use crate::model::Project;
+#[cfg(test)]
+use crate::model::Region;
 use crate::prompts::{self, Reply};
 use crate::undo::UndoCmd;
 use crate::UiState;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-
-const LABELS: &[&str] = &["Clean Up…"];
-
-/// More files than this are not listed at once (run it again for the rest).
-const MAX_LISTED: usize = 5000;
-
-#[derive(Default)]
-pub(crate) struct State {
-    /// The folder cleaned instead of the run's media folder (tests).
-    pub(crate) dir: Option<PathBuf>,
-    window: Option<List>,
-}
-
-struct List {
-    root: PathBuf,
-    files: Vec<Unused>,
-    /// Asking whether to delete the checked files.
-    asking: bool,
-}
-
-struct Unused {
-    path: PathBuf,
-    bytes: u64,
-    delete: bool,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-}
-
-/// What must be kept: files, and folders of instruments that bring their samples.
-#[derive(Default)]
-struct InUse {
-    files: HashSet<PathBuf>,
-    folders: Vec<PathBuf>,
-}
-
-impl InUse {
-    fn add(&mut self, path: &Path) {
-        if let Ok(path) = std::fs::canonicalize(path) {
-            self.files.insert(path);
-        }
-    }
-
-    fn add_regions<'a>(&mut self, regions: impl IntoIterator<Item = &'a Region>) {
-        let audio = regions.into_iter().flat_map(|r| {
-            let takes = r.folder.iter().flat_map(|f| &f.takes);
-            r.audio.iter().chain(takes.filter_map(|t| t.audio.as_ref()))
-        });
-        for audio in audio {
-            self.add(&audio.file.path);
-            self.add(crate::flex_edit::recording_path(audio));
-        }
-    }
-
-    fn keeps(&self, path: &Path) -> bool {
-        self.files.contains(path) || self.folders.iter().any(|f| path.starts_with(f))
-    }
-
-    fn of(p: &Project, clipboard: &[Region]) -> Self {
-        let mut used = Self::default();
-        let (doc, media) = crate::project_io::to_doc(p);
-        for m in &media {
-            used.add(&m.source);
-        }
-        for (kind, path) in project_assets::paths(&doc) {
-            used.add(&path);
-            if kind == AssetKind::Sampler {
-                if let Some(folder) = path.parent().and_then(|d| std::fs::canonicalize(d).ok()) {
-                    used.folders.push(folder);
-                }
-            }
-        }
-        let others = p
-            .alternatives
-            .slots
-            .iter()
-            .filter_map(|s| s.stored.as_ref());
-        for project in std::iter::once(p).chain(others.map(|o| &**o)) {
-            used.add_regions(project.tracks.iter().flat_map(|t| &t.regions));
-            let cells = project.tracks.iter().flat_map(|t| t.live.iter().flatten());
-            used.add_regions(cells.map(|c| &c.region));
-        }
-        used.add_regions(clipboard);
-        used
-    }
-}
-
-/// The files below `root` (canonical) that nothing uses. Links are neither followed nor listed.
-fn unused_in(root: &Path, used: &InUse) -> Vec<Unused> {
-    let mut found = Vec::new();
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let Ok(read) = std::fs::read_dir(folder) else {
-            continue;
-        };
-        for entry in read.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file() && !used.keeps(&path) && found.len() < MAX_LISTED {
-                let bytes = entry.metadata().map_or(0, |m| m.len());
-                found.push(Unused {
-                    path,
-                    bytes,
-                    delete: true,
-                });
-            }
-        }
-    }
-    found.sort_by(|a, b| a.path.cmp(&b.path));
-    found
-}
+use std::path::Path;
 
 /// Deletes the checked files that are still unused and really are in `root`. Returns how many
 /// went and the ones that could not be deleted.
@@ -151,28 +30,6 @@ fn delete(root: &Path, files: &[Unused], used: &InUse) -> (usize, Vec<String>) {
         }
     }
     (gone, failed)
-}
-
-fn open(p: &mut Project, s: &mut UiState) {
-    let dir = s
-        .file_menu
-        .clean_up
-        .dir
-        .clone()
-        .unwrap_or_else(crate::project_io::session_media_dir);
-    let used = InUse::of(p, &s.region_clip);
-    let list = std::fs::canonicalize(dir).ok().map(|root| {
-        let files = unused_in(&root, &used);
-        List {
-            root,
-            files,
-            asking: false,
-        }
-    });
-    match list.filter(|l| !l.files.is_empty()) {
-        Some(list) => s.file_menu.clean_up.window = Some(list),
-        None => s.status = Some(tr("Clean Up: there are no unused files.").into()),
-    }
 }
 
 fn answer(p: &mut Project, s: &mut UiState, reply: Reply) {
@@ -205,7 +62,7 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(list) = s.file_menu.clean_up.window.as_mut() else {
         return;
     };
@@ -248,14 +105,6 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         list.asking = true;
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| !p.recording && !s.bouncing && !s.file_menu.rendering(),
-    apply: |_, p, s| open(p, s),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

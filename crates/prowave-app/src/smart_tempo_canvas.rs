@@ -1,23 +1,11 @@
-//! The picture of the Smart Tempo Editor: the waveform with the beats over it, edited with the
-//! pointer, and the tempo curve under it.
+//! The interface of [`prowave_studio::smart_tempo_canvas`].
+pub(crate) use prowave_studio::smart_tempo_canvas::*;
+
 use crate::smart_tempo_beats::Beats;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 /// How near the pointer has to be to take hold of a beat, in points.
 const GRAB: f32 = 5.0;
-
-/// Where the picture is scrolled and what is selected in it.
-#[derive(Default, Clone, PartialEq, Debug)]
-pub(crate) struct CanvasView {
-    /// The time at the left edge, in seconds into the file.
-    pub(crate) left: f64,
-    /// How many seconds the picture showed when it was last drawn.
-    pub(crate) visible: f64,
-    /// The stretch the selection commands chose.
-    pub(crate) selection: Option<(f64, f64)>,
-    /// The beat being dragged.
-    drag: Option<usize>,
-}
 
 /// The picture with the beats over it (every bar's first beat lit) and the tempo curve.
 pub(crate) fn canvas(

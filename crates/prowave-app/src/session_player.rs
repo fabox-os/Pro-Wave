@@ -1,21 +1,13 @@
-//! View > Show Session Player: the editor of the selected Session Player region (Pro Wave has
-//! the Drummer), docked where the Piano Roll is.
-use crate::editor_pane::{self, Pane};
+//! The interface of [`prowave_studio::session_player`].
+
+#[cfg(test)]
+use crate::editor_pane;
+#[cfg(test)]
+use crate::editor_pane::Pane;
 use crate::i18n::tr;
-use crate::menu_features::Feature;
 use crate::model::{Generator, Project, Region};
 use crate::UiState;
 use egui::Ui;
-
-const LABELS: &[&str] = &["Show Session Player"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| editor_pane::docked(s, Pane::Session),
-    apply: |_, _, s| editor_pane::toggle(s, Pane::Session),
-    ..Feature::NONE
-};
 
 pub(crate) fn is_drummer(r: &Region) -> bool {
     matches!(

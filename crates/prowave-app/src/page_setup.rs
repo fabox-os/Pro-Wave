@@ -1,26 +1,11 @@
-//! File > Page Setup…: the paper, orientation and margins File > Print lays the project out on.
-//! They are saved with the project.
+//! The interface of [`prowave_studio::page_setup`].
+pub(crate) use prowave_studio::page_setup::*;
+
 use crate::i18n::tr;
-use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::UiState;
-pub(crate) use prowave_document::page_setup::*;
 
-const LABELS: &[&str] = &["Page Setup…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<PageSetup>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some()
-    }
-}
-
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(mut setup) = s.file_menu.page.dialog else {
         return;
     };
@@ -66,13 +51,6 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         p.page = setup;
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, p, s| s.file_menu.page.dialog = Some(p.page),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 mod tests {

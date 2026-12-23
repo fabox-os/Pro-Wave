@@ -1,57 +1,17 @@
-//! File > Export > Project as AAF File…: the audio tracks as clips on a timeline, with the audio
-//! inside the file, for another program to open as a session (Logic exports audio tracks only,
-//! too). Each region becomes a clip with what the region itself does to its sound (gain, fades,
-//! loops) printed into it. Volume and pan go into the file as settings of its tracks; sends and
-//! plug-ins are left to the other program.
+//! The interface of [`prowave_studio::aaf_export`].
+pub(crate) use prowave_studio::aaf_export::*;
+
 use crate::aaf_mix::{track_mix, Side};
 use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
 use crate::export_tracks;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::{Project, Region, TrackKind};
 use crate::render_queue;
 use crate::UiState;
 use prowave_export::{aaf, pcm, Resolution};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-
-const LABELS: &[&str] = &["Project as AAF File…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Options>,
-    job: Option<ExportJob>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.job.is_some()
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        self.job.is_some()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Options {
-    rate: u32,
-    resolution: Resolution,
-    /// State the tracks' volume and pan in the file.
-    mix: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            rate: 48_000,
-            resolution: Resolution::Int24,
-            mix: true,
-        }
-    }
-}
 
 /// One region to print, and where its clip goes.
 struct Clip {
@@ -260,7 +220,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     match job.poll() {
-        None => job.window(ctx, tr("Exporting AAF")),
+        None => crate::export_job::window(job, ctx, tr("Exporting AAF")),
         Some(outcome) => {
             s.file_menu.aaf.job = None;
             s.status = Some(match outcome {
@@ -272,7 +232,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.aaf.dialog else {
         return;
@@ -321,20 +281,6 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| {
-        !s.bouncing
-            && !s.file_menu.rendering()
-            && p.tracks.iter().any(|t| {
-                t.kind == TrackKind::Audio && !t.mute && t.regions.iter().any(|r| r.audio.is_some())
-            })
-    },
-    apply: |_, _, s| s.file_menu.aaf.dialog = Some(Options::default()),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

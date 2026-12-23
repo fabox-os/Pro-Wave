@@ -20,7 +20,7 @@ fn cell_width(s: &UiState) -> f32 {
     }
 }
 
-pub(super) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     add::poll(p, s, &ctx.waker());
     if !s.live.open {
         release_all(p, s);

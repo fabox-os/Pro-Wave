@@ -1,4 +1,6 @@
-//! The Score Editor on screen: the staves, the pages and the pointer.
+//! The interface of [`prowave_studio::score::view`].
+pub(crate) use prowave_studio::score::view::*;
+
 use super::draw::*;
 use super::lanes::{lane_notes, lanes, Lane};
 use super::layout::*;
@@ -7,19 +9,13 @@ use super::{fifths, key_label, Staff, KEYS};
 use super::{CLEF_W, HALF, INK, PAPER, SPACE, STRIP_H};
 use crate::i18n::tr;
 use crate::model::Project;
-use crate::score_engrave::{beat_groups, bottom_step, engrave, shapes, Engraving};
+use crate::score_engrave::{beat_groups, bottom_step, engrave, shapes};
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Ui};
 use std::sync::Arc;
-
-/// The height of a lane (a grand staff with its room above and below) under another.
-pub(super) const LANE_H: f32 = 200.0;
 /// The space above the treble staff of a lane.
 const HEAD: f32 = 40.0;
-/// The size of a page in page view, and the gap between pages.
-pub(crate) const PAGE_H: f32 = 842.0;
-pub(crate) const PAGE_GAP: f32 = 24.0;
 pub(super) const RULER_H: f32 = 16.0;
 
 /// Where the staves are: the y of the bottom line of each.
@@ -63,39 +59,6 @@ impl Staves {
             staff,
             bottom_step(staff) + ((bottom - y) / HALF).round() as i32,
         )
-    }
-}
-
-/// What the editor remembers between frames.
-pub struct ScoreView {
-    pub beat_px: f32,
-    scroll_x: f32,
-    pub(crate) scroll_y: f32,
-    /// The layout of each lane on show, and what it was made from.
-    cache: Vec<(Lane, u64, Arc<Written>)>,
-    /// The note whose length is being edited, in region `.0`.
-    pub(crate) selected: Option<((usize, usize), usize)>,
-    /// The pages of the last page view drawn.
-    pub(crate) pages: usize,
-}
-
-/// The written notes and rests of a lane and how they are engraved. The items name the notes
-/// by their index in the region.
-struct Written {
-    items: Vec<Item>,
-    engraving: Engraving,
-}
-
-impl Default for ScoreView {
-    fn default() -> Self {
-        Self {
-            beat_px: 56.0,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-            cache: Vec::new(),
-            selected: None,
-            pages: 1,
-        }
     }
 }
 

@@ -1,10 +1,8 @@
-//! Mix > Stem Splitter… (Logic Pro: Functions > Stem Splitter): splits the selected audio region
-//! into Vocals, Drums, Bass and Other on new tracks of one folder stack, and mutes the region.
-//! The separation is classic signal processing, not a trained model (`prowave_engine::stems`
-//! says what that means); the window says so too. It runs on a worker thread.
+//! The interface of [`prowave_studio::stem_splitter`].
+pub(crate) use prowave_studio::stem_splitter::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::{Project, Region, Track, TrackKind};
 use crate::waker::Waker;
 use crate::UiState;
@@ -13,74 +11,6 @@ use prowave_engine::{write_wav, AudioFile};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::thread::JoinHandle;
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled,
-    apply,
-    show,
-    ..Feature::NONE
-};
-
-const LABELS: &[&str] = &["Stem Splitter…"];
-
-/// The Stem Splitter window.
-pub struct StemSplitter {
-    target: Option<Source>,
-    /// Which stems to keep, in the order of [`Stem::ALL`].
-    keep: [bool; 4],
-    job: Option<Job>,
-    error: Option<String>,
-}
-
-impl Default for StemSplitter {
-    fn default() -> Self {
-        Self {
-            target: None,
-            keep: [true; 4],
-            job: None,
-            error: None,
-        }
-    }
-}
-
-impl StemSplitter {
-    pub fn is_open(&self) -> bool {
-        self.target.is_some()
-    }
-}
-
-/// The region being split, as it was when the window opened.
-#[derive(Clone)]
-struct Source {
-    track: usize,
-    region: usize,
-    name: String,
-    /// The audio file and the part of it the region plays.
-    path: PathBuf,
-    start_frame: u64,
-    len_frames: Option<u64>,
-    start_bar: f32,
-    len_bars: f32,
-    params: crate::model::RegionParams,
-}
-
-/// The stem files written, or `None` when the job was cancelled.
-type Split = Result<Option<Vec<(Stem, PathBuf)>>, String>;
-
-struct Job {
-    handle: JoinHandle<Split>,
-    cancel: Arc<AtomicBool>,
-    /// Thousandths done.
-    done: Arc<AtomicU32>,
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
 
 fn stem_name(stem: Stem) -> &'static str {
     match stem {
@@ -89,34 +19,6 @@ fn stem_name(stem: Stem) -> &'static str {
         Stem::Bass => tr("Bass"),
         Stem::Other => tr("Other"),
     }
-}
-
-/// The selected audio region.
-fn selected(p: &Project, s: &UiState) -> Option<Source> {
-    let (t, r) = s.tracks.selected?;
-    let region = p.tracks.get(t)?.regions.get(r)?;
-    let audio = region.audio.as_ref()?;
-    Some(Source {
-        track: t,
-        region: r,
-        name: region.name.clone(),
-        path: audio.file.path.clone(),
-        start_frame: audio.start_frame,
-        len_frames: audio.len_frames,
-        start_bar: region.start_bar,
-        len_bars: region.len_bars,
-        params: region.params,
-    })
-}
-
-fn enabled(_label: &str, p: &Project, s: &UiState) -> bool {
-    selected(p, s).is_some()
-}
-
-fn apply(_label: &str, p: &mut Project, s: &mut UiState) {
-    s.stems.job = None;
-    s.stems.error = None;
-    s.stems.target = selected(p, s);
 }
 
 /// The name of a stem's file: the region's name without the characters a path cannot hold.
@@ -344,7 +246,7 @@ fn window(ui: &mut egui::Ui, w: &mut StemSplitter) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.stems.is_open() {
         return;
     }

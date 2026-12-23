@@ -1,73 +1,16 @@
-//! The Onyx Drum Vault (Window > Onyx Drum Vault; the Drum Shelf in the code): a folder of drum samples, sorted by what each one is
-//! (kick, snare, hats, toms...), and a button that puts the kit on the sixteen pads of the
-//! Drum Machine of the selected track.
-//!
-//! The folder is read on a background thread (`shelf_kit.rs`). The window shows how many samples
-//! of each kind there are (a click on a kind lists only those), every sample with its kind, and
-//! the sixteen pads as the kit would fill them, before anything is changed.
+//! The interface of [`prowave_studio::shelf_ui`].
+pub(crate) use prowave_studio::shelf_ui::*;
 
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
-use crate::shelf_kit::{counts, pads, read_folder, Listing};
+use crate::shelf_kit::{counts, pads, Listing};
 use crate::shelf_sort::SoundKind;
 use crate::UiState;
 use egui::{Color32, RichText, ScrollArea};
 use prowave_engine::drum_machine::key_of;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::Arc;
-
-/// A folder being read.
-struct Reading {
-    rx: Receiver<Listing>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for Reading {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-/// The window's state.
-#[derive(Default)]
-pub struct Shelf {
-    pub open: bool,
-    folder: Option<PathBuf>,
-    listing: Listing,
-    reading: Option<Reading>,
-    /// List only samples of this kind.
-    filter: Option<SoundKind>,
-    /// A folder panel to open on the next frame.
-    pick: bool,
-    /// What the last load did.
-    note: Option<String>,
-    /// The length of each sample listed, once read (`None`: it could not be).
-    lengths: std::collections::HashMap<PathBuf, Option<f64>>,
-}
-
-impl Shelf {
-    /// Starts reading `folder`.
-    pub fn read(&mut self, folder: PathBuf) {
-        let (tx, rx) = channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (root, flag) = (folder.clone(), stop.clone());
-        let spawned = std::thread::Builder::new()
-            .name("prowave-shelf".into())
-            .spawn(move || {
-                let _ = tx.send(read_folder(&root, &flag));
-            });
-        if spawned.is_ok() {
-            self.folder = Some(folder);
-            self.listing = Listing::default();
-            self.filter = None;
-            self.note = None;
-            self.lengths.clear();
-            self.reading = Some(Reading { rx, stop });
-        }
-    }
-}
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::TryRecvError;
 
 /// For pictures (`PROWAVE_SHOT_SCENE=shelf`): a folder of made-up, silent samples named as a
 /// kit's are, opened in the window.

@@ -17,7 +17,7 @@ pub(crate) fn restore(app: &mut App) {
 pub(crate) fn app(project: Project) -> App {
     App {
         saved: file_commands::content(&project),
-        semaphore: crate::semaphore::Semaphore::default(),
+        semaphore: crate::semaphore::Semaphore::new(env!("CARGO_PKG_VERSION")),
         tidemark: crate::tidemark::Tidemark::off(),
         history: undo::History::new(&project),
         project,

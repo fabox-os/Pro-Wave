@@ -1,14 +1,12 @@
-//! Lookout, Show Spectrogram (an audio region's right-click menu): a window with the region's
-//! spectrogram, time left to right, frequency bottom to top and loudness as colour, so a
-//! picture made with Inkwave (Paint Image to Audio) can be seen, and any recording looked into.
-//! The spectrum is measured on a worker thread (`prowave_engine::lookout`, Hann frames); the
-//! frequency axis (logarithmic or linear), the colours and the range shown are changed at once,
-//! from the measurement already made.
+//! The interface of [`prowave_studio::lookout_ui`].
+pub(crate) use prowave_studio::lookout_ui::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::picture::Picture;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use prowave_engine::LookoutMap;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, TryRecvError};
 
 /// Rows of the drawn picture (it is stretched to the window).
 const ROWS: usize = 512;
@@ -17,61 +15,33 @@ const MAX_FRAMES: usize = 3000;
 /// The lowest frequency of the logarithmic axis, in Hz.
 const LOG_LOW_HZ: f32 = 20.0;
 
-/// How levels are coloured.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Colors {
-    Magma,
-    Viridis,
-    Grey,
-}
-
-impl Colors {
-    const ALL: [Colors; 3] = [Colors::Magma, Colors::Viridis, Colors::Grey];
-
-    fn name(self) -> &'static str {
-        match self {
-            Colors::Magma => tr("Magma"),
-            Colors::Viridis => tr("Viridis"),
-            Colors::Grey => tr("Grey"),
-        }
-    }
-
-    /// The colour of `t`, from 0 (quietest shown) to 1 (loudest).
-    pub fn at(self, t: f32) -> Color32 {
-        let stops: &[[u8; 3]] = match self {
-            Colors::Magma => &[
-                [0, 0, 4],
-                [59, 15, 112],
-                [140, 41, 129],
-                [222, 73, 104],
-                [254, 159, 109],
-                [252, 253, 191],
-            ],
-            Colors::Viridis => &[
-                [68, 1, 84],
-                [65, 68, 135],
-                [42, 120, 142],
-                [34, 168, 132],
-                [122, 209, 81],
-                [253, 231, 37],
-            ],
-            Colors::Grey => &[[0, 0, 0], [255, 255, 255]],
-        };
-        let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
-        let i = (t.floor() as usize).min(stops.len() - 2);
-        let f = t - i as f32;
-        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f).round() as u8;
-        let (a, b) = (stops[i], stops[i + 1]);
-        Color32::from_rgb(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
-    }
-}
-
-/// What the picture is drawn with: when one of these changes it is drawn again.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Look {
-    log: bool,
-    colors: Colors,
-    range_db: f32,
+/// The colour of `t`, from 0 (quietest shown) to 1 (loudest).
+fn color_at(colors: Colors, t: f32) -> Color32 {
+    let stops: &[[u8; 3]] = match colors {
+        Colors::Magma => &[
+            [0, 0, 4],
+            [59, 15, 112],
+            [140, 41, 129],
+            [222, 73, 104],
+            [254, 159, 109],
+            [252, 253, 191],
+        ],
+        Colors::Viridis => &[
+            [68, 1, 84],
+            [65, 68, 135],
+            [42, 120, 142],
+            [34, 168, 132],
+            [122, 209, 81],
+            [253, 231, 37],
+        ],
+        Colors::Grey => &[[0, 0, 0], [255, 255, 255]],
+    };
+    let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    let f = t - i as f32;
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f).round() as u8;
+    let (a, b) = (stops[i], stops[i + 1]);
+    Color32::from_rgb(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
 }
 
 const DEFAULT_LOOK: Look = Look {
@@ -79,35 +49,6 @@ const DEFAULT_LOOK: Look = Look {
     colors: Colors::Magma,
     range_db: 80.0,
 };
-
-/// The open Lookout window.
-struct Window {
-    title: String,
-    /// The measurement while it is being made.
-    pending: Option<Receiver<Result<LookoutMap, String>>>,
-    map: Option<LookoutMap>,
-    error: Option<String>,
-    look: Look,
-    texture: Option<(Look, egui::TextureHandle)>,
-    /// The region's length, known before it is measured.
-    secs: f64,
-}
-
-/// The Lookout window, while one is open.
-#[derive(Default)]
-pub struct LookoutView {
-    window: Option<Window>,
-}
-
-impl LookoutView {
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-
-    pub(crate) fn close(&mut self) {
-        self.window = None;
-    }
-}
 
 /// The frequencies shown from the bottom to the top of the axis.
 fn axis(map: &LookoutMap, log: bool) -> (f32, f32) {
@@ -168,7 +109,7 @@ fn picture(map: &LookoutMap, look: Look, rows: usize) -> egui::ColorImage {
     for m in 0..map.frames {
         for (r, &(lo, hi)) in spans.iter().enumerate() {
             let db = row_level(map, m, lo, hi);
-            pixels[r * width + m] = look.colors.at((db - (top_db - range)) / range);
+            pixels[r * width + m] = color_at(look.colors, (db - (top_db - range)) / range);
         }
     }
     egui::ColorImage::new([width, rows], pixels)
@@ -320,9 +261,13 @@ pub fn show(ctx: &egui::Context, s: &mut crate::UiState) {
                     let img = picture(map, w.look, ROWS);
                     let tex =
                         ctx.load_texture("lookout-picture", img, egui::TextureOptions::LINEAR);
-                    w.texture = Some((w.look, tex));
+                    w.texture = Some((w.look, Picture::new(tex)));
                 }
-                if let Some((_, tex)) = &w.texture {
+                if let Some(tex) = w
+                    .texture
+                    .as_ref()
+                    .and_then(|(_, t)| t.get::<egui::TextureHandle>())
+                {
                     g.image(
                         tex.id(),
                         plot,

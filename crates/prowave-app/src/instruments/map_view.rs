@@ -1,38 +1,17 @@
-//! The zone map (Logic: the Zone view of Sampler): keys across, velocities up. A zone is
-//! picked with a press; dragging its middle moves it, dragging an edge changes that limit.
-//! Below it is a keyboard that plays the instrument.
-
-use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+//! The interface of [`prowave_studio::instruments::map_view`].
+pub(crate) use prowave_studio::instruments::map_view::*;
 
 use super::common::hold_key;
 use super::mapping::{Mapping, ZoneDef};
 use crate::drum_machine_ui::key_name;
 use crate::UiState;
+use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 const KEY_W: f32 = 6.0;
 const MAP_H: f32 = 160.0;
 const KEYBOARD_H: f32 = 34.0;
 /// How close, in points, a press has to be to an edge to drag it.
 const EDGE: f32 = 4.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Middle,
-    LowKey,
-    HighKey,
-    HighVelocity,
-    LowVelocity,
-}
-
-/// A zone being dragged.
-#[derive(Clone, Copy, Debug)]
-pub struct Drag {
-    zone: usize,
-    part: Part,
-    from: (i32, i32),
-    /// The zone's low and high key, low and high velocity and root key when the drag began.
-    was: [u8; 5],
-}
 
 /// Where keys and velocities are on screen.
 struct Axis(Rect);

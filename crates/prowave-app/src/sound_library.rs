@@ -1,47 +1,11 @@
-//! File > Open in Sound Library Manager: the sound content Pro Wave keeps on this computer (the
-//! Hydrogen drum kits it installed and the saved project templates), with their sizes, to install,
-//! show in the file manager or remove. Only what is in those folders can be removed.
+//! The interface of [`prowave_studio::sound_library`].
+pub(crate) use prowave_studio::sound_library::*;
+
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::UiState;
-use std::path::{Path, PathBuf};
-
-const LABELS: &[&str] = &["Open in Sound Library Manager"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    /// The folders listed instead of the settings folder's (tests): kits and templates.
-    pub(crate) dirs: Option<[PathBuf; 2]>,
-    window: Option<Library>,
-}
-
-struct Library {
-    groups: [Group; 2],
-    /// The item asked about before it is removed: (group, item).
-    removing: Option<(usize, usize)>,
-}
-
-struct Group {
-    dir: Option<PathBuf>,
-    items: Vec<Item>,
-}
-
-struct Item {
-    path: PathBuf,
-    bytes: u64,
-}
-
-impl State {
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-
-    pub(crate) fn close(&mut self) {
-        self.window = None;
-    }
-}
+use std::path::Path;
 
 const TITLES: [&str; 2] = ["Drum Kits", "Project Templates"];
 
@@ -49,58 +13,6 @@ fn title(group: usize) -> &'static str {
     match group {
         0 => tr("Drum Kits"),
         _ => tr("Project Templates"),
-    }
-}
-
-/// The size of a file, or of the files in a folder (links are not followed).
-fn size_of(path: &Path) -> u64 {
-    let Ok(meta) = path.symlink_metadata() else {
-        return 0;
-    };
-    if meta.is_file() {
-        return meta.len();
-    }
-    if !meta.is_dir() {
-        return 0;
-    }
-    let Ok(read) = std::fs::read_dir(path) else {
-        return 0;
-    };
-    read.flatten().map(|e| size_of(&e.path())).sum()
-}
-
-/// What is installed in `dir`: the kit folders, or the template files.
-fn scan(dir: Option<PathBuf>, folders: bool) -> Group {
-    let mut items: Vec<Item> = dir
-        .as_deref()
-        .and_then(|d| std::fs::read_dir(d).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.file_type()
-                .is_ok_and(|t| if folders { t.is_dir() } else { t.is_file() })
-        })
-        .map(|e| Item {
-            bytes: size_of(&e.path()),
-            path: e.path(),
-        })
-        .collect();
-    items.sort_by(|a, b| a.path.cmp(&b.path));
-    Group { dir, items }
-}
-
-fn read(s: &UiState) -> Library {
-    let [kits, templates] = match &s.file_menu.library.dirs {
-        Some([a, b]) => [Some(a.clone()), Some(b.clone())],
-        None => [
-            crate::hydrogen_archive::kits_dir(),
-            crate::recent_files::config_dir().map(|d| d.join("templates")),
-        ],
-    };
-    Library {
-        groups: [scan(kits, true), scan(templates, false)],
-        removing: None,
     }
 }
 
@@ -173,7 +85,7 @@ fn answer(s: &mut UiState, reply: Reply) {
     s.file_menu.library.window = Some(read(s));
 }
 
-fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.library.window.as_mut() else {
         return;
     };
@@ -249,13 +161,6 @@ fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
         s.file_menu.library.window = Some(read(s));
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, _, s| s.file_menu.library.window = Some(read(s)),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

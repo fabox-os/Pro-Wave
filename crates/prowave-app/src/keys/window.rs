@@ -1,75 +1,16 @@
 //! The Key Commands window: search the commands, give them keys (press to learn), clear and
 //! reset them, resolve conflicts, and save, load, import and export presets.
-use super::cmds::memory::Memory;
+pub(crate) use prowave_studio::keys::window::*;
+
 use super::command::{commands, find, Command};
 use super::dispatch::key_of;
 use super::keymap::{self, Keymap, DEFAULT_PRESET, NO_SINGLE_KEYS};
-use super::layouts::{AZERTY, QWERTZ};
+use super::layouts::AZERTY;
 use super::{Key, Modifiers, Shortcut};
 use crate::egui_edge::KeyText;
 use crate::i18n::{tr, trf};
 use crate::UiState;
 use egui::{Context, Event};
-use std::path::PathBuf;
-
-const BUILTINS: [&str; 4] = [DEFAULT_PRESET, NO_SINGLE_KEYS, AZERTY, QWERTZ];
-
-#[derive(Default)]
-pub struct WindowState {
-    pub open: bool,
-    search: String,
-    /// The command waiting for a key, and whether the key is added to those it has.
-    learning: Option<(&'static str, bool)>,
-    /// A key other commands have: the command, the key, and whether to add it.
-    pending: Option<(&'static str, Shortcut, bool)>,
-    preset_name: String,
-    message: Option<String>,
-    /// Where settings and presets are kept, instead of the config folder (tests).
-    pub dir: Option<PathBuf>,
-    pub(crate) memory: Memory,
-}
-
-impl WindowState {
-    pub fn is_learning(&self) -> bool {
-        self.learning.is_some()
-    }
-
-    /// Waits for the next key for command `id`, as its Learn button does.
-    #[cfg(test)]
-    pub fn learn_next(&mut self, id: &str) {
-        self.learning = find(id).map(|c| (c.id, false));
-    }
-
-    fn dir(&self) -> Option<PathBuf> {
-        self.dir.clone().or_else(keymap::default_dir)
-    }
-
-    /// Puts `map` in use and saves it.
-    fn apply(&mut self, map: Keymap) {
-        if let Some(dir) = self.dir() {
-            if let Err(e) = map.write(&keymap::settings_file(&dir)) {
-                self.message = Some(trf("Cannot save the key commands: {}", &[&e]));
-            }
-        }
-        keymap::set_current(map);
-    }
-
-    fn edit(&mut self, change: impl FnOnce(&mut Keymap)) {
-        let mut map = keymap::with(Keymap::clone);
-        change(&mut map);
-        self.apply(map);
-    }
-
-    /// Gives the command the key pressed, asking first when another command has it.
-    fn learn(&mut self, id: &'static str, key: Shortcut, add: bool) {
-        let Some(c) = find(id) else { return };
-        if keymap::with(|m| m.users(&key, c)).is_empty() {
-            self.edit(|m| m.assign(c, key, add));
-        } else {
-            self.pending = Some((id, key, add));
-        }
-    }
-}
 
 /// While a command waits for its key: takes the keys of this frame before anything else sees
 /// them. Called before the panels.

@@ -1,101 +1,15 @@
-//! File > Export > All Tracks as Audio Files… (also in the Mix menu): one audio file per track,
-//! each the track alone with its channel strip and sends, all from the start of the song to the
-//! end of its last region so they line up in another program. The master channel strip is left
-//! out, as in Logic. Muted tracks are not exported.
-use crate::bounce_output::{FileKind, Output};
+//! The interface of [`prowave_studio::export_tracks`].
+pub(crate) use prowave_studio::export_tracks::*;
+
+#[cfg(test)]
+use crate::bounce_output::FileKind;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
-use crate::model::{Project, TrackKind};
+use crate::model::Project;
+#[cfg(test)]
+use crate::model::TrackKind;
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
-use prowave_export::{Dither, Normalize, Resolution};
 use std::path::Path;
-
-const LABELS: &[&str] = &["All Tracks as Audio Files…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Options>,
-    queue: Option<RenderQueue>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.queue.is_some()
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        self.queue.is_some()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Options {
-    /// The file type, resolution, dither and Normalize of every file.
-    pub output: Output,
-    pub bypass_effects: bool,
-    pub automation: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            output: Output {
-                kind: FileKind::Wave,
-                resolution: Resolution::Int24,
-                dither: Dither::Tpdf,
-                normalize: Normalize::Off,
-                split: false,
-                bit_rate: 256,
-                lossless: false,
-            },
-            bypass_effects: false,
-            automation: true,
-        }
-    }
-}
-
-/// The tracks that have something to export.
-pub(crate) fn tracks(p: &Project) -> Vec<usize> {
-    let strip_only = |kind| {
-        matches!(
-            kind,
-            TrackKind::Vca
-                | TrackKind::Folder
-                | TrackKind::Aux
-                | TrackKind::Bus
-                | TrackKind::Output
-                | TrackKind::ExternalMidi
-        )
-    };
-    p.tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| !strip_only(t.kind) && !t.mute && !t.regions.is_empty())
-        .map(|(i, _)| i)
-        .collect()
-}
-
-/// The copy of the project that plays track `track` alone, as the options ask.
-pub(crate) fn alone(p: &Project, track: usize, options: Options) -> Project {
-    let mut copy = p.clone();
-    crate::bounce::solo_only(&mut copy.tracks, track);
-    copy.master_inserts.clear();
-    copy.master_vol = 1.0;
-    for t in &mut copy.tracks {
-        if options.bypass_effects {
-            for insert in &mut t.inserts {
-                insert.bypass = true;
-            }
-        }
-        if !options.automation {
-            t.auto.volume.clear();
-            t.auto.pan.clear();
-        }
-    }
-    copy
-}
 
 /// One job per track, into `folder`; no file there is overwritten.
 fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
@@ -134,7 +48,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     let end = queue.poll();
-    let cancel = end.is_none() && queue.window(ctx, tr("Exporting tracks"));
+    let cancel = end.is_none() && crate::render_queue::window(queue, ctx, tr("Exporting tracks"));
     if cancel {
         s.file_menu.export.queue = None;
         s.status = Some(tr("Export cancelled.").into());
@@ -150,7 +64,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut options) = s.file_menu.export.dialog else {
         return;
@@ -193,49 +107,12 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && !tracks(p).is_empty(),
-    apply: |_, _, s| s.file_menu.export.dialog = Some(Options::default()),
-    show,
-    ..Feature::NONE
-};
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::model::{Note, Region, RegionParams};
 
-    /// Two instrument tracks with a note each, on an empty song.
-    pub(crate) fn two_tracks() -> Project {
-        let mut p = Project::empty();
-        let region = |pitch| Region {
-            name: "r".into(),
-            start_bar: 1.0,
-            len_bars: 1.0,
-            notes: vec![Note {
-                start: 0.0,
-                len: 1.0,
-                pitch,
-                vel: 100,
-                ..Default::default()
-            }],
-            controls: Vec::new(),
-            folder: None,
-            audio: None,
-            params: RegionParams::default(),
-            auto: Default::default(),
-            generated: None,
-            aria: None,
-            extra: Default::default(),
-        };
-        p.tracks[0].regions = vec![region(60)];
-        let t = p.add_track(TrackKind::Instrument);
-        p.tracks[t].regions = vec![region(72)];
-        p.tracks[t].name = "Lead/2".into();
-        p
-    }
+    pub(crate) use prowave_studio::export_tracks::test_support::two_tracks;
 
     fn peak(path: &Path) -> f32 {
         let file = prowave_engine::AudioFile::open(path).unwrap();

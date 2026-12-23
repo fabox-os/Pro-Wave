@@ -1,28 +1,13 @@
-//! The Score editor (Logic Pro: Score): the notes of a MIDI region as notation on a grand
-//! staff, treble from middle C up and bass below it, with the clefs, the key signature (the
-//! project's key, picked at the top of the editor) and the time signature, accidentals that
-//! hold to the end of the bar, rests, and notes that cross a bar line or have a length that is
-//! not one note value tied together.
-//!
-//! The notation is a reading of the notes, not a second copy of them: starts and lengths are
-//! rounded to sixteenths for the drawing only. The chords of the Chord track are named above
-//! the staves. Chords, voices and beams are in `score_engrave`. Click on a staff to add a note
-//! (a quarter note at the nearest eighth, spelled in the key), click a note to select it and
-//! change its length (`score_edit`), right-click it to delete it.
-pub(crate) use prowave_document::score::*;
+//! The interface of [`prowave_studio::score`].
+pub(crate) use prowave_studio::score::*;
+
 mod draw;
-mod lanes;
-mod layout;
 mod pointer;
 mod signs;
 mod systems;
 mod view;
-pub(crate) use draw::{BASS_CLEF, TREBLE_CLEF};
 use egui::Color32;
-pub(crate) use lanes::{lane_notes, lanes};
-pub use layout::*;
-pub use view::{show, ScoreView};
-pub(crate) use view::{PAGE_GAP, PAGE_H};
+pub(crate) use view::show;
 
 /// Distance between two staff lines, in points.
 const SPACE: f32 = 9.0;

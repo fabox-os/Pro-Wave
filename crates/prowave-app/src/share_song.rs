@@ -1,49 +1,12 @@
-//! File > Share > Song to File… and Song to Mobile Device…: the whole mix, from the start to the
-//! end of the last region, as one audio file. For a mobile device the file goes into a folder of
-//! the device (or of the folder that is synced to it), under a name that is not taken.
+//! The interface of [`prowave_studio::share_song`].
+pub(crate) use prowave_studio::share_song::*;
+
 use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
 use std::path::PathBuf;
-
-const LABELS: &[&str] = &["Song to File…", "Song to Mobile Device…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Options>,
-    queue: Option<RenderQueue>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.queue.is_some()
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        self.queue.is_some()
-    }
-}
-
-#[derive(Clone)]
-struct Options {
-    mobile: bool,
-    title: String,
-    kind: FileKind,
-}
-
-impl Options {
-    fn file_name(&self) -> String {
-        format!(
-            "{}.{}",
-            render_queue::file_stem(&self.title),
-            self.kind.extension()
-        )
-    }
-}
 
 /// The song ends with the bar after its last region, so what rings on is in it.
 fn job(p: &Project, path: PathBuf) -> Job {
@@ -92,7 +55,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     let end = queue.poll();
-    let cancel = end.is_none() && queue.window(ctx, tr("Sharing the song"));
+    let cancel = end.is_none() && crate::render_queue::window(queue, ctx, tr("Sharing the song"));
     if cancel {
         s.file_menu.share.queue = None;
         s.status = Some(tr("Share cancelled.").into());
@@ -110,7 +73,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.share.dialog.clone() else {
         return;
@@ -166,27 +129,6 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
 }
-
-fn open(p: &mut Project, s: &mut UiState, mobile: bool) {
-    s.file_menu.share.dialog = Some(Options {
-        mobile,
-        title: p.name.clone(),
-        // Smaller on a device, without loss.
-        kind: if mobile {
-            FileKind::Flac
-        } else {
-            FileKind::Wave
-        },
-    });
-}
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && render_queue::song_end(p) > 0.0,
-    apply: |label, p, s| open(p, s, label == "Song to Mobile Device…"),
-    show,
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

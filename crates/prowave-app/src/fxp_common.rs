@@ -1,51 +1,13 @@
 //! What the faces of the effects crate's effects share: a control for any parameter (knob,
 //! switch, list, side chain), automatable like the other effect windows', and the values'
 //! wording.
+pub(crate) use prowave_studio::fxp_common::*;
 
 use crate::automation;
 use crate::fx_ui::Edit;
-use crate::i18n::{tr, trf};
 use crate::model::{AutoTarget, Insert, Track};
 use egui::{vec2, Align, Color32, Layout, RichText, Ui};
-use prowave_engine::{FxKind, ParamInfo};
-
-/// The names of the choices of parameter `info` of `kind`, for a switch or a list.
-pub(crate) fn choices(kind: FxKind, info: &ParamInfo) -> Option<&'static [&'static str]> {
-    let index = kind.params().iter().position(|q| q.name == info.name)?;
-    kind.ext()?.choices(index)
-}
-
-fn name_of(choice: &str) -> String {
-    match choice {
-        "Off" => tr("Off").to_string(),
-        "On" => tr("On").to_string(),
-        other => other.to_string(),
-    }
-}
-
-/// The wording of a value of one of the effects crate's parameters; `None` for any other, or
-/// when the plain number with its unit says it best.
-pub(crate) fn value_text(kind: FxKind, info: &ParamInfo, v: f32) -> Option<String> {
-    if info.name == "Side Chain" {
-        let bus = v.round().max(0.0) as u32;
-        return Some(match bus {
-            0 => tr("Off").to_string(),
-            n => trf("Bus {}", &[&n]),
-        });
-    }
-    kind.ext()?;
-    if let Some(names) = choices(kind, info) {
-        let at = (v.round().max(0.0) as usize).min(names.len().saturating_sub(1));
-        return names.get(at).map(|n| name_of(n));
-    }
-    if matches!(info.name, "Voices" | "Feedback Tap") {
-        return Some(format!("{v:.0}"));
-    }
-    if info.unit == "Hz" && v.abs() >= 1_000.0 {
-        return Some(format!("{:.2} kHz", v / 1_000.0));
-    }
-    None
-}
+use prowave_engine::ParamInfo;
 
 /// The controls of one effect window for one frame: they read the insert and collect what
 /// the user moved.
@@ -240,6 +202,9 @@ pub(crate) fn mini_knob(ui: &mut Ui, norm: f32, radius: f32) -> Option<f32> {
     let delta = response.drag_delta().y;
     (response.dragged() && delta != 0.0).then(|| (norm - delta * 0.006).clamp(0.0, 1.0))
 }
+
+#[cfg(test)]
+use prowave_engine::FxKind;
 
 #[cfg(test)]
 mod tests {

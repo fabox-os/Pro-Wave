@@ -1,5 +1,6 @@
-//! The mapping view of the Smart Controls: what the chosen knob moves, over which part of its
-//! range, its name, and Learn (the next control moved anywhere is added to the knob).
+//! The interface of [`prowave_studio::smart_mapping`].
+pub(crate) use prowave_studio::smart_mapping::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::smart_layout::{self, Mapping, KNOBS, MAX_MAPS};
@@ -7,13 +8,6 @@ use crate::smart_targets::{self as targets, Scope, Target};
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
 use egui::Ui;
-
-/// Learn is listening: for which knob, and where every control stood when it started.
-pub struct Learn {
-    scope: Scope,
-    knob: usize,
-    before: Vec<(Target, f32)>,
-}
 
 pub fn begin(p: &Project, scope: Scope, knob: usize) -> Learn {
     Learn {
@@ -27,7 +21,7 @@ pub fn begin(p: &Project, scope: Scope, knob: usize) -> Learn {
 }
 
 /// While Learn listens, takes the first control that moved.
-pub fn poll(p: &mut Project, s: &mut UiState) {
+pub(crate) fn poll(p: &mut Project, s: &mut UiState) {
     let Some(learn) = &s.smart.learn else {
         return;
     };

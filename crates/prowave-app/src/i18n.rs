@@ -38,7 +38,11 @@ mod tests {
         };
         let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
-        let mut folders = vec![app.join("src"), app.join("../prowave-document/src")];
+        let mut folders = vec![
+            app.join("src"),
+            app.join("../prowave-studio/src"),
+            app.join("../prowave-document/src"),
+        ];
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();

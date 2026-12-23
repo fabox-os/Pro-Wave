@@ -1,87 +1,21 @@
-//! Window > Step Editor (Logic Pro: the Step Editor): the selected MIDI region as lanes of
-//! sixteenth steps. A note lane holds one pitch and shows velocities; a controller lane shows
-//! values. A click or drag sets a step, the right button clears it.
+//! The interface of [`prowave_studio::step_lanes`].
+pub(crate) use prowave_studio::step_lanes::*;
+
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
-use crate::menu_features::Feature;
 use crate::model::{Control, Note, Project, Region, Track, TrackKind, PITCH_BEND};
 use crate::piano_lane::LaneParam;
-use crate::{piano_ops, UiState};
+use crate::UiState;
 use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
-
-pub(crate) mod ops;
-
-/// Beats in a step.
-const STEP: f32 = 0.25;
 const STEP_W: f32 = 16.0;
 const LANE_H: f32 = 48.0;
 const LABEL_W: f32 = 130.0;
 /// Most steps and lanes shown.
 const MOST_STEPS: usize = 4096;
-const MOST_LANES: usize = 64;
-
-const LABELS: &[&str] = &["Step Editor"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, _, s| s.step_lanes.open = true,
-    show,
-    ..Feature::NONE
-};
-
-/// One lane: the notes of a pitch, or a controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lane {
-    Note(u8),
-    Control(u8),
-}
-
-#[derive(Default)]
-pub struct StepLanes {
-    pub open: bool,
-    /// The lanes of the region on show.
-    lanes: Vec<Lane>,
-    shown_for: Option<(usize, usize)>,
-    /// The lane the key commands work on.
-    pub(crate) selected: usize,
-    /// Copy Lane's events, and the lane they came from.
-    pub(crate) copied: Option<ops::Copied>,
-    /// Lanes appear by themselves for the pitches and controllers the region gets.
-    pub(crate) auto_define: bool,
-}
-
-/// The lanes a region starts with: a lane for each pitch and controller it uses.
-fn lanes_of(r: &Region) -> Vec<Lane> {
-    let mut pitches: Vec<u8> = r.notes.iter().map(|n| n.pitch).collect();
-    pitches.sort_unstable_by(|a, b| b.cmp(a));
-    pitches.dedup();
-    let mut nums: Vec<u8> = r
-        .controls
-        .iter()
-        .filter(|c| c.num < 120 || c.num == PITCH_BEND)
-        .map(|c| c.num)
-        .collect();
-    nums.sort_unstable();
-    nums.dedup();
-    let mut lanes: Vec<Lane> = pitches.into_iter().map(Lane::Note).collect();
-    lanes.extend(nums.into_iter().map(Lane::Control));
-    lanes.truncate(MOST_LANES);
-    if lanes.is_empty() {
-        lanes = vec![Lane::Note(60), Lane::Control(7)];
-    }
-    lanes
-}
 
 fn in_step(start: f32, step: usize) -> bool {
     let from = step as f32 * STEP;
     start >= from - 1e-3 && start < from + STEP - 1e-3
-}
-
-/// The most a lane's value can be.
-fn most(lane: Lane) -> u16 {
-    match lane {
-        Lane::Note(_) => 127,
-        Lane::Control(num) => piano_ops::most(num),
-    }
 }
 
 /// What step `step` of a lane holds: a note's velocity or the last controller value in it.
@@ -239,12 +173,6 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
     changed
 }
 
-fn add_lane(lanes: &mut Vec<Lane>, lane: Lane) {
-    if !lanes.contains(&lane) && lanes.len() < MOST_LANES {
-        lanes.push(lane);
-    }
-}
-
 fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usize) -> bool {
     let size = vec2(steps as f32 * STEP_W, LANE_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -280,7 +208,7 @@ fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usiz
                 pos2(cell.right() - 2.0, cell.bottom()),
             );
             let color = match lane {
-                Lane::Note(_) => crate::piano_roll::velocity_color(v.min(127) as u8),
+                Lane::Note(_) => crate::piano_color::velocity_color(v.min(127) as u8).color32(),
                 Lane::Control(_) => Color32::from_rgb(115, 197, 113),
             };
             g.rect_filled(bar, 1.0, color);
@@ -295,7 +223,7 @@ fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usiz
     changed
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.step_lanes.open {
         return;
     }

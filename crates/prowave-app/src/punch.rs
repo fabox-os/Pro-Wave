@@ -1,49 +1,15 @@
-//! Autopunch (Logic: Record > Autopunch): with it on, only what is recorded between punch in
-//! and punch out is kept, in place of what was on the track there. The range is the red bar in
-//! the lower half of the ruler: drag its middle to move it, its ends to resize it.
+//! The interface of [`prowave_studio::punch`].
+pub(crate) use prowave_studio::punch::*;
 
-use egui::{pos2, vec2, Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui};
-
-use crate::menu_features::Feature;
 use crate::model::Project;
+#[cfg(test)]
 use crate::UiState;
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked,
-    apply,
-    ..Feature::NONE
-};
-
-const LABELS: &[&str] = &["Autopunch"];
+use egui::{pos2, vec2, Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui};
 const RED: Color32 = Color32::from_rgb(0xd0, 0x3a, 0x30);
 /// The shortest punch range, in beats.
 const MIN: f64 = 0.25;
 /// How wide the ends' grab areas are, in pixels.
 const EDGE: f32 = 6.0;
-
-/// The punch in and out beats while Autopunch is on.
-pub fn range(p: &Project) -> Option<(f64, f64)> {
-    (p.autopunch && p.punch_end > p.punch_start).then_some((p.punch_start, p.punch_end))
-}
-
-fn checked(_label: &str, p: &Project, _s: &UiState) -> bool {
-    p.autopunch
-}
-
-fn apply(_label: &str, p: &mut Project, _s: &mut UiState) {
-    p.autopunch = !p.autopunch;
-    if p.autopunch && p.punch_end <= p.punch_start {
-        // The cycle's range, or the four bars from the playhead's.
-        if p.cycle_end > p.cycle_start {
-            (p.punch_start, p.punch_end) = (p.cycle_start, p.cycle_end);
-        } else {
-            let bar = p.beats_to_bar(p.position_beats).floor();
-            (p.punch_start, p.punch_end) = (p.bar_to_beats(bar), p.bar_to_beats(bar + 4.0));
-        }
-    }
-}
 
 /// Draws the punch range in the lower half of the ruler and lets it be dragged. Registered
 /// after the ruler's own areas, so it wins over them.
@@ -107,43 +73,6 @@ pub(crate) fn ruler(
             }
         }
     }
-}
-
-/// Cuts what was on track `t` out of the punched region `r`'s stretch, so the recording takes
-/// its place. Regions that cannot be cut are left unless they lie wholly inside it. Returns
-/// the recording's new index.
-pub fn replace(p: &mut Project, t: usize, r: usize) -> usize {
-    let Some(track) = p.tracks.get_mut(t).filter(|t| r < t.regions.len()) else {
-        return r;
-    };
-    let new = track.regions.remove(r);
-    let (from, to) = (p.region_start_beats(&new), p.region_end_beats(&new));
-    for cut in [from, to] {
-        let count = p.tracks[t].regions.len();
-        for i in 0..count {
-            let region = &p.tracks[t].regions[i];
-            if region.audio.is_some() && crate::region_edit::can_split_at_beat(p, t, i, cut) {
-                crate::region_edit::split_region(p, t, i, cut);
-            }
-        }
-    }
-    let inside: Vec<bool> = p.tracks[t]
-        .regions
-        .iter()
-        .map(|x| {
-            x.audio.is_some()
-                && p.region_start_beats(x) >= from - 1e-3
-                && p.region_end_beats(x) <= to + 1e-3
-        })
-        .collect();
-    let mut at = 0;
-    p.tracks[t].regions.retain(|_| {
-        at += 1;
-        !inside[at - 1]
-    });
-    p.tracks[t].regions.push(new);
-    p.song_rev += 1;
-    p.tracks[t].regions.len() - 1
 }
 
 #[cfg(test)]

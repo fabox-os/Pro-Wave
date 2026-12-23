@@ -1,155 +1,28 @@
-//! The Audio Track Editor (View > Show Audio Editor; Window > Audio Editor), as Logic's: the
-//! selected audio region's waveform with its trim edges and region gain, its transient markers,
-//! and Flex Time (mode, its settings, Flex markers, quantize) and Flex Pitch (the notes on a
-//! pitch grid, scale quantize and the settings of a note).
+//! The interface of [`prowave_studio::audio_editor`].
+pub(crate) use prowave_studio::audio_editor::*;
+
 use crate::editor_pane::{self, Pane};
 use crate::flex_edit::{self, Command};
 use crate::i18n::tr;
-use crate::menu_features::Feature;
-use crate::model::{AudioRegion, Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
-use crate::scales::{self, Scale};
+use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
+use crate::scales::{self};
+#[cfg(test)]
 use crate::waker::Waker;
 use crate::UiState;
 use egui::Ui;
 use prowave_engine::FlexMode;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
 
-const LABELS: &[&str] = &["Show Audio Editor", "Audio Editor"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: &["Show Audio Editor"],
-    enabled: |label, p, s| label != "Audio Editor" || target(p, s).is_some(),
-    checked: |_, _, s| editor_pane::docked(s, Pane::AudioEditor),
-    apply: |label, _, s| {
-        if label == "Audio Editor" {
-            editor_pane::open_window(s, Pane::AudioEditor);
-        } else {
-            editor_pane::toggle(s, Pane::AudioEditor);
-        }
-    },
-    show: |ctx, p, s| {
-        editor_pane::window(ctx, p, s, Pane::AudioEditor);
-        // A drag that ended without the editor seeing it (it was closed) is over too.
-        if !ctx.input(|i| i.pointer.any_down()) {
-            s.flex.editor_dragging = false;
-            s.audio_editor.drag = None;
-        }
-    },
-    ..Feature::NONE
-};
+/// The entries' window and per-frame work.
+pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    editor_pane::window(ctx, p, s, Pane::AudioEditor);
+    // A drag that ended without the editor seeing it (it was closed) is over too.
+    if !ctx.input(|i| i.pointer.any_down()) {
+        s.flex.editor_dragging = false;
+        s.audio_editor.drag = None;
+    }
+}
 
 pub(crate) mod file_ops;
-
-/// What the editor shows.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum View {
-    #[default]
-    Track,
-    FlexTime,
-    FlexPitch,
-}
-
-/// The loudness curve of a recording, from which its transients are found.
-struct Strength {
-    path: PathBuf,
-    job: Option<Receiver<Result<Vec<f32>, String>>>,
-    found: Vec<f32>,
-}
-
-pub struct AudioEditorState {
-    pub view: View,
-    /// Points per second of audio; 0 fits the whole recording.
-    pub zoom: f32,
-    pub drag: Option<crate::audio_editor_wave::Drag>,
-    /// Clicking and dragging edit transient markers, not Flex markers.
-    pub edit_transients: bool,
-    pub selected_note: Option<usize>,
-    pub root: u8,
-    pub scale: Scale,
-    /// How far Scale Quantize moves a note, in percent.
-    pub amount: u8,
-    /// The stretch selected in a recording: its file and two seconds of it.
-    pub(crate) selection: Option<(PathBuf, f64, f64)>,
-    /// Moving the anchor leaves the region where it is in the song.
-    pub(crate) lock_position: bool,
-    /// Where a selection being dragged started.
-    pub(crate) select_from: f64,
-    /// The project key `root` and `scale` were last taken from.
-    key: Option<&'static str>,
-    strength: Option<Strength>,
-}
-
-impl Default for AudioEditorState {
-    fn default() -> Self {
-        Self {
-            view: View::Track,
-            zoom: 0.0,
-            drag: None,
-            edit_transients: false,
-            selected_note: None,
-            root: 0,
-            scale: Scale::Major,
-            amount: 100,
-            selection: None,
-            lock_position: false,
-            select_from: 0.0,
-            key: None,
-            strength: None,
-        }
-    }
-}
-
-impl AudioEditorState {
-    /// The seconds selected in the recording of `a`.
-    pub(crate) fn selection_of(&self, a: &AudioRegion) -> Option<(f64, f64)> {
-        let (path, from, to) = self.selection.as_ref()?;
-        (*path == a.file.path).then_some((*from, *to))
-    }
-
-    /// The loudness curve of the recording at `path`, read in the background.
-    pub(crate) fn strength(&mut self, waker: &Waker, file: &Path) -> Option<&[f32]> {
-        if self.strength.as_ref().is_none_or(|s| s.path != file) {
-            let (tx, rx) = channel();
-            let path = file.to_path_buf();
-            let spawned = crate::host::Builder::new()
-                .name("prowave-transients".into())
-                .spawn(move || {
-                    let found = prowave_engine::AudioFile::open(&path)
-                        .and_then(|f| f.analyze())
-                        .map(|a| a.strength)
-                        .map_err(|e| e.to_string());
-                    let _ = tx.send(found);
-                });
-            self.strength = Some(Strength {
-                path: file.to_path_buf(),
-                job: spawned.is_ok().then_some(rx),
-                found: Vec::new(),
-            });
-        }
-        let strength = self.strength.as_mut()?;
-        if let Some(job) = &strength.job {
-            match job.try_recv() {
-                Ok(found) => {
-                    strength.found = found.unwrap_or_default();
-                    strength.job = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    waker.wake_after(std::time::Duration::from_millis(100));
-                    return None;
-                }
-                Err(_) => strength.job = None,
-            }
-        }
-        Some(&strength.found)
-    }
-}
-
-/// The audio region the editor works on.
-pub(crate) fn target(p: &Project, s: &UiState) -> Option<(usize, usize)> {
-    editor_pane::region_for(p, s, |r| r.audio.is_some())
-}
 
 pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let Some((t, r)) = target(p, s) else {
@@ -174,25 +47,6 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             View::FlexPitch => crate::audio_editor_pitch::show(ui, p, s, t, r),
         }
     });
-}
-
-fn mode_of(p: &Project, t: usize, r: usize) -> Option<FlexMode> {
-    Some(flex_edit::audio_of(p, t, r)?.flex.as_ref()?.mode)
-}
-
-/// Shows `view`, turning Flex on for the region when the view needs it (which changes no
-/// sound until something is moved).
-pub(crate) fn set_view(p: &mut Project, s: &mut UiState, (t, r): (usize, usize), view: View) {
-    s.audio_editor.view = view;
-    s.audio_editor.selected_note = None;
-    let fallback = match view {
-        View::Track => return,
-        View::FlexTime => FlexMode::Rhythmic,
-        View::FlexPitch => FlexMode::Monophonic,
-    };
-    if mode_of(p, t, r).is_none() {
-        flex_edit::set_mode(p, t, r, fallback);
-    }
 }
 
 fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
@@ -242,21 +96,6 @@ fn transient_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r
         }
     }
     ui.label(tr("Transients"));
-}
-
-/// More or fewer transients; hand edits of them are dropped.
-pub(crate) fn set_sensitivity(p: &mut Project, (t, r): (usize, usize), sensitivity: f32) {
-    let mode = mode_of(p, t, r).unwrap_or_default();
-    flex_edit::set_mode(p, t, r, mode);
-    if let Some(f) = p.tracks[t].regions[r]
-        .audio
-        .as_mut()
-        .and_then(|a| a.flex.as_mut())
-    {
-        f.sensitivity = sensitivity.clamp(0.0, 1.0);
-        f.transients = None;
-        p.song_rev += 1;
-    }
 }
 
 fn track_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {

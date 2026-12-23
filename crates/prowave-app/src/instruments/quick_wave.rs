@@ -1,29 +1,18 @@
-//! The Quick Sampler's waveform: the handles of its trim, loop and slices, and playing what is
-//! pressed on it.
-
-use egui::{Color32, Ui};
+//! The interface of [`prowave_studio::instruments::quick_wave`].
+pub(crate) use prowave_studio::instruments::quick_wave::*;
 
 use super::common::hold_key;
 use super::quick::{QuickDef, QuickMode, MAX_SLICES};
 use super::quick_window::{View, WAVE_SIZE};
 use super::waveform::{self, Wave};
 use crate::UiState;
+use egui::{Color32, Ui};
 
 const TRIM: Color32 = Color32::from_rgb(0x70, 0xd0, 0x80);
 const LOOP: Color32 = Color32::from_rgb(0xe8, 0xc8, 0x50);
 const SLICE: Color32 = Color32::from_rgb(0xff, 0x9f, 0x40);
 /// How close, in points, the pointer has to be to take hold of a handle.
 const REACH: f32 = 7.0;
-
-/// A handle on the waveform.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Handle {
-    Start,
-    End,
-    LoopStart,
-    LoopEnd,
-    Slice(usize),
-}
 
 /// Which handle is within reach of `x`, the nearest one.
 fn handle_at(q: &QuickDef, wave: &Wave, axis: &waveform::Axis, x: f32) -> Option<Handle> {
@@ -33,47 +22,6 @@ fn handle_at(q: &QuickDef, wave: &Wave, axis: &waveform::Axis, x: f32) -> Option
         .filter(|(_, d)| *d <= REACH)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(h, _)| h)
-}
-
-/// The handles shown and where they are.
-pub(super) fn handles(q: &QuickDef, wave: &Wave) -> Vec<(Handle, u32)> {
-    let len = wave.frames();
-    let end = if q.end == 0 { len } else { q.end.min(len) };
-    let mut all = vec![(Handle::Start, q.start), (Handle::End, end)];
-    if q.mode == QuickMode::Classic && q.looped {
-        let loop_end = if q.loop_end == 0 { end } else { q.loop_end };
-        all.push((Handle::LoopStart, q.loop_start.max(q.start)));
-        all.push((Handle::LoopEnd, loop_end));
-    }
-    if q.mode == QuickMode::Slice {
-        all.extend(
-            q.slices
-                .iter()
-                .enumerate()
-                .map(|(i, &f)| (Handle::Slice(i), f)),
-        );
-    }
-    all
-}
-
-/// Moves a handle to `frame`, keeping the start before the end.
-pub(super) fn move_handle(q: &mut QuickDef, wave: &Wave, handle: Handle, frame: u32) {
-    let len = wave.frames();
-    let end = if q.end == 0 { len } else { q.end.min(len) };
-    match handle {
-        Handle::Start => q.start = frame.min(end.saturating_sub(16)),
-        Handle::End => {
-            let at = frame.max(q.start.saturating_add(16)).min(len);
-            q.end = if at == len { 0 } else { at };
-        }
-        Handle::LoopStart => q.loop_start = frame.clamp(q.start, end.saturating_sub(16)),
-        Handle::LoopEnd => q.loop_end = frame.clamp(q.loop_start.saturating_add(16).min(end), end),
-        Handle::Slice(i) => {
-            if let Some(slice) = q.slices.get_mut(i) {
-                *slice = frame.clamp(q.start, end);
-            }
-        }
-    }
 }
 
 /// The waveform with its handles. Dragging a handle moves it; in Slice mode a press on a slice
@@ -143,21 +91,3 @@ fn audition(s: &mut UiState, ti: usize, q: &QuickDef, frame: u32) {
     };
     hold_key(s, ti, key, 100);
 }
-
-/// Moves the trim to the first and last sound above -60 dB.
-pub(super) fn trim_silence(q: &mut QuickDef, wave: &Wave) {
-    let loud = |f: &[f32; 2]| f[0].abs().max(f[1].abs()) > 0.001;
-    let frames = &wave.sample.frames;
-    let Some(first) = frames.iter().position(loud) else {
-        return;
-    };
-    let last = frames
-        .iter()
-        .rposition(loud)
-        .map_or(frames.len(), |l| l + 1);
-    q.start = first.min(u32::MAX as usize) as u32;
-    q.end = if last >= frames.len() { 0 } else { last as u32 };
-}
-
-#[cfg(test)]
-mod tests;

@@ -1,88 +1,12 @@
-//! What the View menu shows or hides in the Tracks area: the track headers, the ruler, the
-//! grid, the markers in the ruler and the advanced tools.
+//! The interface of [`prowave_studio::view_options`].
+#[cfg(test)]
+pub(crate) use prowave_studio::view_options::*;
+
 use crate::egui_edge::ToColor32;
-use crate::global_tracks::Shown;
-use crate::menu_features::Feature;
 use crate::model::Project;
+#[cfg(test)]
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Ui};
-
-#[derive(Debug)]
-pub struct ViewOptions {
-    pub track_header: bool,
-    pub ruler: bool,
-    /// The bar and beat lines behind the regions.
-    pub grid: bool,
-    /// Marker flags in the ruler.
-    pub markers: bool,
-    /// The automation, Flex, second tool, drag mode and waveform zoom controls of the
-    /// Tracks toolbar.
-    pub advanced_tools: bool,
-    /// The global tracks View > Show Global Tracks hid, to bring back.
-    pub(crate) hidden_globals: Option<Shown>,
-    /// The global tracks Show Single Global Track put away.
-    pub(crate) single_global: Option<Shown>,
-}
-
-impl Default for ViewOptions {
-    fn default() -> Self {
-        Self {
-            track_header: true,
-            ruler: true,
-            grid: true,
-            markers: true,
-            advanced_tools: true,
-            hidden_globals: None,
-            single_global: None,
-        }
-    }
-}
-
-/// The entries run here.
-const LABELS: &[&str] = &[
-    "Show Track Header",
-    "Show Ruler",
-    "Show Grid",
-    "Show Markers",
-    "Show Advanced Tools",
-];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked,
-    apply,
-    ..Feature::NONE
-};
-
-fn flag<'a>(o: &'a mut ViewOptions, label: &str) -> Option<&'a mut bool> {
-    Some(match label {
-        "Show Track Header" => &mut o.track_header,
-        "Show Ruler" => &mut o.ruler,
-        "Show Grid" => &mut o.grid,
-        "Show Markers" => &mut o.markers,
-        "Show Advanced Tools" => &mut o.advanced_tools,
-        _ => return None,
-    })
-}
-
-fn checked(label: &str, _: &Project, s: &UiState) -> bool {
-    let o = &s.view;
-    match label {
-        "Show Track Header" => o.track_header,
-        "Show Ruler" => o.ruler,
-        "Show Grid" => o.grid,
-        "Show Markers" => o.markers,
-        "Show Advanced Tools" => o.advanced_tools,
-        _ => false,
-    }
-}
-
-fn apply(label: &str, _: &mut Project, s: &mut UiState) {
-    if let Some(on) = flag(&mut s.view, label) {
-        *on = !*on;
-    }
-}
 
 /// Height of a marker flag in the ruler.
 const FLAG_H: f32 = 11.0;

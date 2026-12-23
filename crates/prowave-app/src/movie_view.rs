@@ -1,10 +1,12 @@
-//! The movie on screen: the Video window (the picture at the playhead) and the Movie pane
-//! (a filmstrip over the movie's length). Pictures come from [`crate::movie_decode`].
+//! The interface of [`prowave_studio::movie_view`].
+pub(crate) use prowave_studio::movie_view::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::movie::{self, MovieRef, MAX_START};
 use crate::movie_decode::{self, Decoder, Frame, Info, Tools, THUMB_BOX};
+use crate::picture::Picture;
 use crate::waker::Waker;
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
@@ -18,56 +20,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const THUMBS: usize = 12;
 const PLAYHEAD: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf2);
-
-#[derive(Default)]
-pub struct MovieState {
-    /// The Video window is open.
-    pub window: bool,
-    raise: bool,
-    /// File > Movie > Open Movie… was chosen.
-    pub pick: bool,
-    /// The programs, looked for when a movie is first shown.
-    tools: Option<Option<Tools>>,
-    loaded: Option<Loaded>,
-    /// The Movie track among the global tracks is shown.
-    pub track_shown: bool,
-    /// Its pictures.
-    pub(crate) strip: Option<crate::movie_track::Strip>,
-    /// What a menu entry asked to be done with the movie.
-    pub ask: Option<crate::movie_jobs::Kind>,
-    pub job: Option<crate::movie_jobs::Job>,
-}
-
-impl MovieState {
-    pub fn open_window(&mut self) {
-        self.window = true;
-        self.raise = true;
-    }
-}
-
-/// What is known and shown of one movie file.
-struct Loaded {
-    path: PathBuf,
-    /// Filled by the thread that asks ffprobe.
-    info: Arc<OnceLock<Option<Info>>>,
-    decoder: Option<Decoder>,
-    picture: Option<TextureHandle>,
-    serial: u64,
-    thumbs: Option<Thumbs>,
-}
-
-/// The filmstrip's pictures, made one after the other on a thread.
-struct Thumbs {
-    made: Arc<Mutex<Vec<Frame>>>,
-    textures: Vec<(TextureHandle, f64)>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for Thumbs {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
 
 fn texture(ctx: &Context, name: &str, frame: &Frame) -> TextureHandle {
     let size = [frame.size.0, frame.size.1];
@@ -198,7 +150,7 @@ fn follow(ctx: &Context, s: &mut MovieState, info: Info, at: f64) {
     let (serial, frame) = decoder.frame();
     if let Some(frame) = frame.filter(|_| serial != loaded.serial) {
         loaded.serial = serial;
-        loaded.picture = Some(texture(ctx, "movie-frame", &frame));
+        loaded.picture = Some(Picture::new(texture(ctx, "movie-frame", &frame)));
     }
 }
 
@@ -222,6 +174,7 @@ fn draw_picture(ui: &Ui, s: &MovieState, info: Info, at: f64, area: Rect) {
     let g = ui.painter_at(area);
     g.rect_filled(area, 0.0, Color32::BLACK);
     let picture = s.loaded.as_ref().and_then(|l| l.picture.as_ref());
+    let picture = picture.and_then(|p| p.get::<TextureHandle>());
     let Some(picture) = picture.filter(|_| (0.0..info.seconds).contains(&at)) else {
         return;
     };
@@ -321,7 +274,7 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
             let name = format!("movie-thumb-{}", thumbs.textures.len());
             thumbs
                 .textures
-                .push((texture(&ctx, &name, frame), frame.seconds));
+                .push((Picture::new(texture(&ctx, &name, frame)), frame.seconds));
         }
     }
     let resp = ui.interact(area, Id::unique("filmstrip"), Sense::click_and_drag());
@@ -331,6 +284,9 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let cell = area.width() / THUMBS as f32;
     for (picture, seconds) in &thumbs.textures {
+        let Some(picture) = picture.get::<TextureHandle>() else {
+            continue;
+        };
         let size = picture.size_vec2();
         let scale = (cell / size.x).min(area.height() / size.y);
         let at = pos2(x_of(*seconds), area.center().y - size.y * scale / 2.0);
@@ -475,7 +431,7 @@ mod tests {
             start_secs: 0.0,
         });
         h.settle(|ui| frame(&mut p, &mut s, ui));
-        let Some((_, path)) = movie_decode::tests::test_movie(dir.path()) else {
+        let Some((_, path)) = movie_decode::test_support::test_movie(dir.path()) else {
             eprintln!("skipped: no ffmpeg on this computer");
             return;
         };

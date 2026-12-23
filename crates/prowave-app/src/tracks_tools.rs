@@ -1,14 +1,11 @@
-//! The Tracks area's tools that act on regions: Eraser, Text, Scissors, Glue, Mute, Zoom, Flex,
-//! Gain, Slide and Rotate, as Logic Pro's tool menu names them. Pointer, Pencil, Solo, Fade and
-//! Marquee are part of the Tracks area itself; the two automation tools work on the lanes
-//! ([`crate::automation_lanes`]).
-
-use egui::{vec2, Color32, CursorIcon, Key, Pos2, Rect, Stroke, StrokeKind, Ui};
+//! The interface of [`prowave_studio::tracks_tools`].
+pub(crate) use prowave_studio::tracks_tools::*;
 
 use crate::i18n::tr;
 use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::tracks_area::{TrackTool, TracksView};
-use crate::tracks_content::{content, ContentDrag};
+use crate::tracks_content::content;
+use egui::{vec2, Color32, CursorIcon, Key, Pos2, Rect, Stroke, StrokeKind, Ui};
 
 /// The narrowest and widest a bar can be, and a track can be, when zooming with the Zoom tool.
 const BAR_W: (f32, f32) = (6.0, 600.0);
@@ -19,49 +16,6 @@ const MOST_ZOOMS: usize = 16;
 const MOST_NAME: usize = 128;
 /// The widest a Flex marker is found under the pointer, in points.
 const MARKER_REACH: f32 = 6.0;
-
-/// What the tools remember between frames.
-#[derive(Default)]
-pub struct State {
-    /// The tool that works while Command (Ctrl) is held.
-    pub command_tool: Option<TrackTool>,
-    /// The tool in hand since the button went down, when Command swapped it.
-    swapped: Option<TrackTool>,
-    /// The region being renamed and its new name so far.
-    renaming: Option<(usize, usize, String)>,
-    gain: Option<GainDrag>,
-    pub(crate) content: Option<ContentDrag>,
-    /// The tool of the last frame.
-    last: Option<TrackTool>,
-    /// Horizontal Auto Zoom: the view keeps fitting the whole song.
-    pub auto_zoom: bool,
-    /// Waveform Zoom: waveforms are drawn taller.
-    pub wave_zoom: bool,
-    /// Waveform Vertical Zoom In and Out: steps from the usual height.
-    pub(crate) wave_level: i8,
-    zoom_from: Option<Pos2>,
-    /// The views a Zoom tool drag left: bar width, row height and scroll.
-    zoom_back: Vec<[f32; 4]>,
-}
-
-impl State {
-    /// How much taller than usual waveforms are drawn, `zoomed` being Waveform Zoom's factor.
-    pub(crate) fn wave_factor(&self, zoomed: f32) -> f32 {
-        let zoom = if self.wave_zoom { zoomed } else { 1.0 };
-        zoom * 2f32.powi(i32::from(self.wave_level))
-    }
-
-    pub(crate) fn step_wave(&mut self, up: bool) {
-        let by = if up { 1 } else { -1 };
-        self.wave_level = (self.wave_level + by).clamp(-3, 4);
-    }
-}
-
-struct GainDrag {
-    from_y: f32,
-    /// (track, region, gain when the drag began).
-    items: Vec<(usize, usize, f32)>,
-}
 
 /// A change that waits until the regions have been drawn, as it adds or removes some.
 #[derive(Debug, PartialEq)]
@@ -443,9 +397,9 @@ pub(crate) fn zoom(ui: &Ui, v: &mut TracksView, lanes: Rect) {
         )
     });
     if pressed {
-        v.tools.zoom_from = pos.filter(|p| lanes.contains(*p));
+        v.tools.zoom_from = pos.filter(|p| lanes.contains(*p)).map(Into::into);
     }
-    let (Some(from), Some(at)) = (v.tools.zoom_from, pos) else {
+    let (Some(from), Some(at)) = (v.tools.zoom_from.map(Pos2::from), pos) else {
         return;
     };
     let at = at.clamp(lanes.min, lanes.max);

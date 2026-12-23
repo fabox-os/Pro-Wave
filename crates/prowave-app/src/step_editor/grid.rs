@@ -1,12 +1,15 @@
-//! The pattern grid: a row of steps for each pitch (with its value lanes when they are shown),
-//! the playhead, the selection and the pointer's gestures.
+//! The interface of [`prowave_studio::step_editor::grid`].
+pub(crate) use prowave_studio::step_editor::grid::*;
+
 use super::values::EditMode;
 use super::{row_label, velocity_at, LABEL_W, ROW_H};
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::keys::command::Scope;
 use crate::model::Project;
 use crate::pattern::{PatternParams, PatternRow, DEFAULT_VELOCITY};
-use crate::piano_roll::{velocity_color, Audition};
+use crate::piano_color::velocity_color;
+use crate::piano_roll::Audition;
 use crate::widgets::{context_menu, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
@@ -20,28 +23,6 @@ pub(super) const SUB_MODES: [EditMode; 4] = [
     EditMode::Note,
     EditMode::Chance,
 ];
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Gesture {
-    /// Switching steps on as the pointer crosses them.
-    Paint,
-    /// Switching steps off.
-    Erase,
-    /// Pressed on a step that is on: a drag sets its velocity, a click switches it off.
-    Velocity {
-        row: usize,
-        step: usize,
-        from_y: f32,
-        moved: bool,
-    },
-    /// Dragging a step's value by height, in its row (`sub`: in a value lane).
-    Value {
-        row: usize,
-        step: usize,
-        mode: EditMode,
-        sub: Option<usize>,
-    },
-}
 
 /// Where the rows are on screen.
 pub(super) struct Geometry {
@@ -130,7 +111,7 @@ fn level(mode: EditMode, row: &PatternRow, k: usize, gate: f32) -> (f32, Color32
         },
         EditMode::Note => (fraction(i32::from(row.opts.note_at(k))), blue),
         EditMode::Octave => (fraction(i32::from(row.opts.octave_at(k))), blue),
-        _ => (f32::from(vel) / 127.0, velocity_color(vel)),
+        _ => (f32::from(vel) / 127.0, velocity_color(vel).color32()),
     }
 }
 
@@ -230,16 +211,6 @@ fn draw_row(g: &Painter, geo: &Geometry, pat: &PatternParams, r: usize, mode: Ed
             }
         }
     }
-}
-
-/// The steps selected: from the anchor to the cursor, or the cursor alone.
-pub(crate) fn selected(s: &UiState) -> ((usize, usize), (usize, usize)) {
-    let at = s.key_commands.memory.step;
-    let from = s.key_commands.memory.step_anchor.unwrap_or(at);
-    (
-        (from.row.min(at.row), from.row.max(at.row)),
-        (from.step.min(at.step), from.step.max(at.step)),
-    )
 }
 
 /// Draws the grid and applies the pointer to `pat`. Returns whether `pat` changed.

@@ -1,167 +1,22 @@
-//! Capstone (Mix > Capstone…): a song mastered so its loudness, frequency balance, peak level
-//! and stereo width follow a reference track (Logic: the Mastering Assistant's idea of starting
-//! from a sound you like). The work is `prowave_engine::capstone`, run on a background thread
-//! with progress and Cancel.
-//!
-//! The window takes a target and a reference (audio files), the finish (limiter or not, the
-//! ceiling, the file's depth), and shows what the match did: the loudness of the target, the
-//! reference and the result, the true peak of the result, and the matching EQ it made (mid and
-//! side). The result is written to a WAV file, or written and put on a new track.
-//!
-//! Not here yet: hearing the original and the result against each other at equal loudness,
-//! and mastering the selected region or the whole project without a file first.
+//! The interface of [`prowave_studio::capstone_ui`].
+pub(crate) use prowave_studio::capstone_ui::*;
 
 use crate::i18n::{tr, trf};
 use crate::{egui_edge::ContextWaker, model::Project};
 use egui::{pos2, vec2, Align2, Color32, RichText, Sense, Stroke};
+#[cfg(test)]
+use prowave_engine::capstone::Ceiling;
 use prowave_engine::capstone::{
-    self as cap, lufs_reading as lufs, Ceiling, Config, Depth, Finish, Input, MatchError, Matched,
-    Stereo,
+    self as cap, lufs_reading as lufs, Config, Depth, Finish, Input, MatchError, Matched, Stereo,
 };
 use prowave_engine::AudioFile;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, TryRecvError};
 use std::sync::Arc;
-
-/// The ceilings offered: the sample peak at the original's -0.016 dBFS, then true-peak ones.
-const CEILINGS: [Option<f64>; 5] = [None, Some(-0.1), Some(-0.3), Some(-0.5), Some(-1.0)];
 const DEPTHS: [Depth; 3] = [Depth::Pcm16, Depth::Pcm24, Depth::Float32];
 /// The curve is drawn from 20 Hz to 20 kHz, from -18 to +18 dB.
 const CURVE_DB: f64 = 18.0;
-
-/// The finish and the file, as the window is set.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Settings {
-    pub limiter: bool,
-    pub normalize: bool,
-    /// Index into [`CEILINGS`].
-    pub ceiling: usize,
-    /// Index into [`DEPTHS`].
-    pub depth: usize,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            limiter: true,
-            normalize: true,
-            ceiling: 0,
-            depth: 1,
-        }
-    }
-}
-
-impl Settings {
-    fn finish(&self) -> Finish {
-        Finish {
-            limiter: self.limiter,
-            normalize: self.normalize,
-            ceiling: match CEILINGS[self.ceiling.min(CEILINGS.len() - 1)] {
-                None => Ceiling::SamplePeak,
-                Some(db) => Ceiling::TruePeak(db),
-            },
-        }
-    }
-}
-
-/// Where a running job is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-enum Stage {
-    Reading = 0,
-    Matching = 1,
-    Finishing = 2,
-}
-
-/// A match (or only its finish) running on its thread.
-struct Job {
-    progress: Arc<AtomicU32>,
-    stage: Arc<AtomicU8>,
-    cancel: Arc<AtomicBool>,
-    rx: Receiver<Result<Outcome, String>>,
-}
-
-impl Job {
-    fn fraction(&self) -> f32 {
-        f32::from_bits(self.progress.load(Ordering::Relaxed))
-    }
-
-    fn stage(&self) -> Stage {
-        match self.stage.load(Ordering::Relaxed) {
-            0 => Stage::Reading,
-            1 => Stage::Matching,
-            _ => Stage::Finishing,
-        }
-    }
-}
-
-enum Outcome {
-    /// A whole match.
-    Matched(Box<Done>),
-    /// A new finish of the match there is.
-    Finished(Finished),
-}
-
-/// A finished result and what is measured on it.
-struct Finished {
-    result: Arc<Stereo>,
-    lufs: Option<f64>,
-    true_peak_db: f64,
-}
-
-/// A match that is done.
-struct Done {
-    matched: Arc<Matched>,
-    target_lufs: Option<f64>,
-    reference_lufs: Option<f64>,
-    finished: Finished,
-    /// The target file's name, for the result's.
-    stem: String,
-}
-
-/// A file panel to open on the next frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pick {
-    Target,
-    Reference,
-    Save { add: bool },
-}
-
-/// A file being written, and whether it then goes on a new track.
-struct Saving {
-    path: PathBuf,
-    rx: Receiver<Result<(), String>>,
-    add: bool,
-}
-
-/// The window's state.
-#[derive(Default)]
-pub struct Capstone {
-    pub open: bool,
-    target: Option<PathBuf>,
-    reference: Option<PathBuf>,
-    settings: Settings,
-    pick: Option<Pick>,
-    job: Option<Job>,
-    done: Option<Done>,
-    /// The last failure, shown until the next match.
-    error: Option<String>,
-    saving: Option<Saving>,
-    /// What the last save did.
-    note: Option<String>,
-}
-
-impl Capstone {
-    fn busy(&self) -> bool {
-        self.job.is_some() || self.saving.is_some()
-    }
-}
-
-/// Opens or closes the window (the menu entry).
-pub fn toggle(s: &mut crate::UiState) {
-    s.capstone.open = !s.capstone.open;
-}
 
 /// The words for what stopped a match.
 fn error_words(e: &MatchError) -> String {

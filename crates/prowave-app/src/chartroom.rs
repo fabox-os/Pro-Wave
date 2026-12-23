@@ -1,11 +1,6 @@
-//! Window > Chartroom (Ctrl/Cmd+Shift+P): type a few letters of what you want to do and run it.
-//!
-//! The chartroom lists every command of the menu bar that can be chosen right now (greyed-out
-//! entries are left out), best match first, with the menu it lives in and its shortcut. The
-//! letters only have to appear in order (`shmx` finds Show Mixer); matches at the start of a
-//! word and runs of letters score higher. Up and Down choose, Enter runs, Escape (or a click
-//! outside) closes. Running goes through the same `menus::apply` as the menu bar, so a command
-//! does exactly what its menu entry does.
+//! The interface of [`prowave_studio::chartroom`].
+pub(crate) use prowave_studio::chartroom::*;
+
 use crate::egui_edge::KeyText;
 use crate::i18n::tr;
 use crate::menus;
@@ -16,33 +11,6 @@ use egui::{Align2, Color32, Key, Modifiers, RichText, ScrollArea, TextEdit};
 const VISIBLE_ROWS: f32 = 10.0;
 const ROW_HEIGHT: f32 = 22.0;
 const WIDTH: f32 = 480.0;
-
-#[derive(Default)]
-pub struct Chartroom {
-    pub open: bool,
-    query: String,
-    /// The chosen row.
-    at: usize,
-    /// The window was just opened: the text field takes the keyboard.
-    fresh: bool,
-}
-
-/// Window > Chartroom.
-pub fn toggle(c: &mut Chartroom) {
-    c.open = !c.open;
-    if c.open {
-        c.query.clear();
-        c.at = 0;
-        c.fresh = true;
-    }
-}
-
-impl Chartroom {
-    /// For pictures (`PROWAVE_SHOT_SCENE=chartroom`): the window with `text` already typed.
-    pub fn type_for_picture(&mut self, text: &str) {
-        self.query = text.to_string();
-    }
-}
 
 /// One command that can be run.
 #[derive(Clone, Debug, PartialEq)]

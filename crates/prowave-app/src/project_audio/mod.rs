@@ -1,7 +1,5 @@
-//! Project Audio: the recordings of the project, their regions, and what can be done with the
-//! files. Nothing here ever changes or deletes a recording on disk.
-pub(crate) mod ops;
-mod window;
+//! The interface of [`prowave_studio::project_audio`].
 
-pub use prowave_document::project_audio::*;
-pub(crate) use window::{Request, View, FEATURE};
+pub(crate) mod ops;
+pub(crate) mod window;
+pub(crate) use window::View;

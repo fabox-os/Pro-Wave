@@ -1,4 +1,6 @@
-//! How the score is cut into systems and pages, and the staves under the notes.
+//! The interface of [`prowave_studio::score::systems`].
+pub(crate) use prowave_studio::score::systems::*;
+
 use super::draw::*;
 use super::lanes::Lane;
 use super::layout::{signature_steps, EPS};
@@ -10,18 +12,6 @@ use crate::model::Project;
 use crate::widgets::TEXT_DIM;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Stroke};
 
-/// One line of music on screen: the beats `from..to` of the region on show.
-#[derive(Clone, Copy)]
-pub(super) struct System {
-    pub(super) top: f32,
-    pub(super) from: f32,
-    pub(super) to: f32,
-    /// Where beat `from` is, and the clefs' left edge.
-    pub(super) left: f32,
-    pub(super) x0: f32,
-    pub(super) scroll: bool,
-}
-
 /// What every system of the frame is drawn with.
 pub(super) struct Frame {
     pub(super) body: Rect,
@@ -30,26 +20,6 @@ pub(super) struct Frame {
     pub(super) lanes: Vec<Lane>,
     /// The start of the region on show, in the song.
     pub(super) origin: f64,
-}
-
-impl Frame {
-    pub(super) fn x_of(&self, sys: &System, beat: f32) -> f32 {
-        sys.x0 + (beat - sys.from) * self.beat_px
-    }
-
-    pub(super) fn beat_at(&self, sys: &System, x: f32) -> f32 {
-        sys.from + (x - sys.x0) / self.beat_px
-    }
-
-    /// Where the region of `lane` starts, in beats from the region on show.
-    pub(super) fn offset(&self, p: &Project, lane: Lane) -> f32 {
-        let start = p.region_start_beats(&p.tracks[lane.ti].regions[lane.ri]);
-        (start - self.origin) as f32
-    }
-
-    pub(super) fn lane_top(&self, sys: &System, k: usize) -> f32 {
-        sys.top + k as f32 * LANE_H
-    }
 }
 
 /// The room before the first note: the key signature and the time signature.
@@ -212,5 +182,25 @@ pub(super) fn draw_staves(
             FontId::proportional(10.0),
             TEXT_DIM,
         );
+    }
+}
+
+impl Frame {
+    pub fn x_of(&self, sys: &System, beat: f32) -> f32 {
+        sys.x0 + (beat - sys.from) * self.beat_px
+    }
+
+    pub fn beat_at(&self, sys: &System, x: f32) -> f32 {
+        sys.from + (x - sys.x0) / self.beat_px
+    }
+
+    /// Where the region of `lane` starts, in beats from the region on show.
+    pub fn offset(&self, p: &Project, lane: Lane) -> f32 {
+        let start = p.region_start_beats(&p.tracks[lane.ti].regions[lane.ri]);
+        (start - self.origin) as f32
+    }
+
+    pub fn lane_top(&self, sys: &System, k: usize) -> f32 {
+        sys.top + k as f32 * LANE_H
     }
 }

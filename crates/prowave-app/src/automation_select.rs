@@ -1,55 +1,9 @@
-//! Logic Pro's Automation Select and Automation Curve tools on the lanes over the tracks: the
-//! first selects the points in a stretch of time, to move or delete them together; the second
-//! bends the stretch between two points by dragging it.
-
-use egui::{Color32, Key, Modifiers, Pos2, Rect, Response, Ui};
+//! The interface of [`prowave_studio::automation_select`].
+pub(crate) use prowave_studio::automation_select::*;
 
 use crate::automation::{frac_of, value_of};
 use crate::model::{AutoPoint, AutoTarget};
-
-/// The tool the lanes are edited with.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum LaneTool {
-    /// Add, move and remove single points.
-    #[default]
-    Pointer,
-    Select,
-    Curve,
-}
-
-/// Which lane: a track's, or one of its regions'.
-pub type LaneId = (usize, Option<usize>);
-
-#[derive(Default)]
-pub struct State {
-    /// The lane and the beats of it (from, to) that are selected.
-    range: Option<(LaneId, f64, f64)>,
-    drag: Option<(LaneId, Drag)>,
-}
-
-enum Drag {
-    /// Bending the stretch that starts at this point.
-    Bend(usize),
-    /// Sweeping out a selection from this beat.
-    Sweep(f64),
-    /// Moving the selected points: where the pointer started, and the points and range then.
-    Move {
-        from: (f64, f32),
-        was: Vec<AutoPoint>,
-        range: (f64, f64),
-    },
-}
-
-impl State {
-    /// Selects the beats `from..=to` of `lane`, or nothing.
-    pub(crate) fn set_range(&mut self, range: Option<(LaneId, f64, f64)>) {
-        self.range = range;
-    }
-
-    pub(crate) fn range(&self) -> Option<(LaneId, f64, f64)> {
-        self.range
-    }
-}
+use egui::{Color32, Key, Modifiers, Pos2, Rect, Response, Ui};
 
 /// The curve that puts a stretch `share` of the way to its end value `t` of the way through
 /// its time (the inverse of the engine's bend).

@@ -5864,6 +5864,7 @@ dependencies = [
  "prowave-project",
  "prowave-remote",
  "prowave-sfz",
+ "prowave-studio",
  "prowave-vamp",
  "prowave-wasm",
  "rfd",
@@ -6144,6 +6145,32 @@ name = "prowave-stretch"
 version = "0.1.0"
 dependencies = [
  "realfft",
+]
+
+[[package]]
+name = "prowave-studio"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "midir",
+ "prowave-document",
+ "prowave-engine",
+ "prowave-export",
+ "prowave-fx",
+ "prowave-instruments",
+ "prowave-midi",
+ "prowave-project",
+ "prowave-remote",
+ "prowave-vamp",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tracing",
+ "web-time",
+ "zip",
 ]
 
 [[package]]

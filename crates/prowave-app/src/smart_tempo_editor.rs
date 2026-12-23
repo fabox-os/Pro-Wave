@@ -1,77 +1,17 @@
-//! The Smart Tempo Editor: the beats found in a region (or in several tracks heard together)
-//! over the waveform, with the tempo curve under it. A click adds a beat, a drag moves one, a
-//! right-click deletes one and a double-click makes one the downbeat; ×2 ÷2 fix a tempo read
-//! as twice or half. The project (or the region) is then made to follow the beats.
+//! The interface of [`prowave_studio::smart_tempo_editor`].
+pub(crate) use prowave_studio::smart_tempo_editor::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::smart_tempo::{self, audio_of, fit_tempo};
 use crate::smart_tempo_beats::Beats;
-use crate::smart_tempo_canvas::{canvas, CanvasView};
+use crate::smart_tempo_canvas::canvas;
 use crate::waker::Waker;
 use crate::UiState;
 use egui::{vec2, Ui};
-use prowave_engine::{Analysis, STRENGTH_RATE};
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
-
-pub(crate) mod ops;
-
-/// The multitrack analysis: tracks heard together.
-#[derive(Default)]
-pub struct Multi {
-    /// Tracks left out.
-    excluded: Vec<usize>,
-    job: Option<Receiver<Result<Analysis, String>>>,
-    /// The loudness curve of the tracks together, from the start of the song.
-    strength: Vec<f32>,
-    /// Beats in seconds from the start of the song.
-    pub(crate) beats: Beats,
-}
-
-/// The Smart Tempo Editor.
-#[derive(Default)]
-pub struct Editor {
-    /// The region shown, and the file it was analysed from.
-    pub(crate) target: Option<(usize, usize, PathBuf)>,
-    /// The beats found, in seconds into the file.
-    pub(crate) found: Beats,
-    pub(crate) confidence: f64,
-    /// Whether the analysis is still running.
-    pub(crate) waiting: bool,
-    /// Shown in its own window (Window > Smart Tempo, or a region's menu).
-    pub(crate) window: bool,
-    /// Whether the editor shows the multitrack analysis.
-    pub(crate) multitrack: bool,
-    pub(crate) multi: Multi,
-    /// Points per second; 0 fits everything.
-    pub(crate) zoom: f32,
-    /// Where the picture is scrolled and what is selected in it.
-    pub(crate) view: CanvasView,
-}
-
-impl Editor {
-    /// The beats on show: the region's, or those of the tracks heard together.
-    pub(crate) fn beats_mut(&mut self) -> &mut Beats {
-        if self.multitrack {
-            &mut self.multi.beats
-        } else {
-            &mut self.found
-        }
-    }
-
-    /// Whether the editor shows region `region` of track `track`, playing the file at `path`.
-    pub fn shows(&self, track: usize, region: usize, path: &std::path::Path) -> bool {
-        self.target
-            .as_ref()
-            .is_some_and(|(t, r, f)| (*t, *r) == (track, region) && f == path)
-    }
-
-    /// The beats of the region as edited.
-    pub fn edited_beats(&self) -> Vec<f64> {
-        self.found.edited()
-    }
-}
+use prowave_engine::STRENGTH_RATE;
+use std::sync::mpsc::TryRecvError;
 
 /// What a button of the editor asks for.
 enum Action {
