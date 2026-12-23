@@ -49,6 +49,9 @@ fn thumb(track: f32, view: f32, most: f32, at: f32, least: f32) -> Option<(f32, 
     Some((from, length))
 }
 
+/// Takes the position a scrollbar asks for, in points.
+type ScrollTo = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
 /// What a scrollbar scrolls.
 #[derive(Clone)]
 enum Source {
@@ -59,7 +62,7 @@ enum Source {
         view: f32,
         most: f32,
         at: f32,
-        to: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+        to: ScrollTo,
     },
 }
 

@@ -42,7 +42,7 @@ impl Shell {
     }
 
     /// How far right of the lanes' left edge `x` is, in points.
-    fn from_left(&self, x: Pixels, window: &Window) -> f32 {
+    fn points_from_left(&self, x: Pixels, window: &Window) -> f32 {
         let point = f32::from(window.rem_size()) / 16.0;
         f32::from(x - self.tracks.view.get().origin.x) / point
     }
@@ -51,7 +51,7 @@ impl Shell {
         let point = f32::from(window.rem_size()) / 16.0;
         let delta = event.delta.pixel_delta(px(LINE * point));
         let (dx, dy) = (f32::from(delta.x) / point, f32::from(delta.y) / point);
-        let from_left = self.from_left(event.position.x, window);
+        let from_left = self.points_from_left(event.position.x, window);
         let bpb = self.session.project.bar_len(0);
         let held = (event.modifiers.secondary(cx), event.modifiers.shift);
         area::wheel(&mut self.session.ui.tracks, bpb, from_left, (dx, dy), held);
@@ -60,7 +60,7 @@ impl Shell {
     }
 
     fn pinch_tracks(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let from_left = self.from_left(event.position.x, window);
+        let from_left = self.points_from_left(event.position.x, window);
         let bpb = self.session.project.bar_len(0);
         let factor = 1.0 + event.delta;
         area::zoom_around(&mut self.session.ui.tracks, bpb, from_left, factor);

@@ -289,7 +289,7 @@ the track icons' art. Every gesture is one undo step.
   regions (notes, waveforms from the file's overview one column a point, fades, gain, loops, mute, names,
   colours, take folders with their rows, track alternatives), the tools' boxes, the drop outline, the readouts
   and the playhead.
-- **Frame cost** (`cargo xtask shots`, release build, layout and paint on the processor; this is not the time
+- **Frame cost** (`cargo run --release -p prowave-gpui --example shots`, layout and paint on the processor; this is not the time
   the graphics card takes): the `shell-tracks` song 2.8 to 3.6 ms; `shell-tracks-heavy` (33 tracks, 385
   regions, one of them a ten-minute recording) 9.8 ms at 1920x1080, 7.9 at 1470x920, 6.2 at 1280x800 and 5.2 at
   1024x700. Frame times in a real window were not measured.
