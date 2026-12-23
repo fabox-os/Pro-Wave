@@ -64,6 +64,7 @@ pub struct Button {
     disabled: bool,
     preview: Preview,
     label: Option<SharedString>,
+    tooltip: Option<SharedString>,
     click: Option<Press>,
     flip: Option<Flip>,
 }
@@ -85,6 +86,7 @@ impl Button {
             disabled: false,
             preview: Preview::Live,
             label: None,
+            tooltip: None,
             click: None,
             flip: None,
         }
@@ -161,6 +163,12 @@ impl Button {
     /// Its name for screen readers, when the text does not say enough.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// What it does, shown when the pointer rests on it.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -313,6 +321,9 @@ impl RenderOnce for Button {
         }
         if let Some(label) = label {
             button = button.aria_label(label);
+        }
+        if let Some(text) = self.tooltip {
+            button = button.tooltip(crate::tooltip(text));
         }
         if let Some(on) = self.on {
             button = button.aria_toggled(if on { Toggled::True } else { Toggled::False });

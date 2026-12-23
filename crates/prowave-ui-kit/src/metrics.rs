@@ -34,6 +34,28 @@ pub struct Metrics {
     pub pane_max_h: f32,
     pub radius: f32,
     pub text: f32,
+    /// Height of the menu bar drawn in the window.
+    pub menu_bar_h: f32,
+    /// Height of a menu entry and of a heading.
+    pub menu_row_h: f32,
+    /// Height of the block of a separator, its 1 point line in the middle.
+    pub menu_separator_h: f32,
+    /// Room above the first and below the last entry.
+    pub menu_pad: f32,
+    pub menu_radius: f32,
+    /// From the menu's edge to the highlight, and the highlight's corners.
+    pub menu_hot_inset: f32,
+    pub menu_hot_radius: f32,
+    /// From the menu's edge to the text, the key command's right edge and a separator's ends.
+    pub menu_inset: f32,
+    /// The column of check marks, in menus that have any.
+    pub menu_check_w: f32,
+    /// The least room between a title and its key command or chevron.
+    pub menu_key_gap: f32,
+    pub menu_min_w: f32,
+    pub menu_text: f32,
+    /// The room a menu keeps to the window's edges.
+    pub menu_margin: f32,
 }
 
 impl Metrics {
@@ -71,6 +93,25 @@ impl Metrics {
         pane_max_h: 480.0,
         radius: 4.0,
         text: 11.5,
+        // Estimated: macOS's menu bar on a screen without a notch.
+        menu_bar_h: 24.0,
+        // Measured on Apple's guideline pictures (see `theme.rs`): entries 24 apart, a
+        // separator adds 11, 5 above the first entry, corners of about 8, text 16 from the edge
+        // (35 with the check column), key commands end 15.5 from the right edge, 13 point text
+        // (from its capital height).
+        menu_row_h: 24.0,
+        menu_separator_h: 11.0,
+        menu_pad: 5.0,
+        menu_radius: 8.0,
+        menu_inset: 16.0,
+        menu_check_w: 19.0,
+        menu_text: 13.0,
+        // Estimated: no picture shows a highlight; the gap, width and margin are chosen.
+        menu_hot_inset: 5.0,
+        menu_hot_radius: 4.0,
+        menu_key_gap: 28.0,
+        menu_min_w: 140.0,
+        menu_margin: 5.0,
     };
 }
 

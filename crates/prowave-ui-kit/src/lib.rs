@@ -1,13 +1,15 @@
 //! What every Pro Wave view is drawn with: colours and sizes as data, lengths that scale with the
-//! interface, the embedded fonts, our own icons, the controls, and screenshots with no display
-//! server.
+//! interface, the embedded fonts, our own icons, the controls, the menus and tooltips, and
+//! screenshots with no display server.
 
 mod assets;
 mod control;
 mod icon;
+mod menu;
 mod metrics;
 mod scale;
 mod theme;
+mod tooltip;
 
 #[cfg(all(feature = "headless", any(target_os = "linux", target_os = "freebsd")))]
 pub mod headless;
@@ -21,9 +23,17 @@ pub use control::meter::{Meter, MeterBallistics, PeakReadout, HOLD_FALL_DB_PER_S
 pub use control::slot::{Slot, SlotEvent, SlotState, SlotTone};
 pub use control::{Edit, Preview, Taper};
 pub use icon::{icon, Icon};
+pub use menu::bar::{MenuBar, MenuBarEvent};
+pub use menu::button::MenuButton;
+pub use menu::host::MenuHost;
+pub use menu::native::{bind_menu_keys, system_menus, MenuCommand, MenuUnavailable};
+pub use menu::place::{Anchoring, Target};
+pub use menu::popup::{MenuEvent, MenuSpec, PopupMenu};
+pub use menu::{MenuEntry, MenuItem, Submenu};
 pub use metrics::Metrics;
 pub use scale::{dp, set_ui_scale, DpStyled, Painter};
 pub use theme::{hex, Theme};
+pub use tooltip::tooltip;
 
 use gpui::App;
 

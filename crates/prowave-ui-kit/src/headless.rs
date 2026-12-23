@@ -78,8 +78,8 @@ impl Harness {
         self.shot_after(width, height, scale, build, Vec::new())
     }
 
-    /// Like [`Harness::shot`], after the window received `input`, a frame between each event: a
-    /// picture of a hover, a press or a drag under way.
+    /// Like [`Harness::shot`], after the window received `input`, a frame between each event,
+    /// and a second passed: a picture of a hover, a press, a drag under way or a tooltip.
     ///
     /// # Errors
     /// As [`Harness::shot`].
@@ -100,6 +100,7 @@ impl Harness {
         // The test window starts at 2 pixels per point.
         self.cx.simulate_window_scale_factor_change(window, 1.0);
         self.cx.run_until_parked();
+        let pointed = !input.is_empty();
         for event in input {
             self.cx.update_window(window, |_, window, cx| {
                 window.dispatch_event(event, cx);
@@ -108,11 +109,19 @@ impl Harness {
             self.cx.run_until_parked();
         }
 
-        let start = Instant::now();
-        self.cx
-            .update_window(window, |_, window, _| window.refresh())?;
-        self.cx.run_until_parked();
-        let frame = start.elapsed();
+        if pointed {
+            self.cx.advance_clock(Duration::from_secs(1));
+            self.cx.run_until_parked();
+        }
+        // A menu finds its button in one frame and each submenu its parent in the next.
+        let mut frame = Duration::ZERO;
+        for _ in 0..3 {
+            let start = Instant::now();
+            self.cx
+                .update_window(window, |_, window, _| window.refresh())?;
+            self.cx.run_until_parked();
+            frame = start.elapsed();
+        }
 
         let start = Instant::now();
         let image = self.cx.capture_screenshot(window)?;
