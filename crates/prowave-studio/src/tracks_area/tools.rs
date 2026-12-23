@@ -248,7 +248,7 @@ pub fn content_to(
     changed: &mut bool,
 ) -> Option<f64> {
     let (t, r) = at;
-    let mut drag = v.tools.content.take().filter(|d| d.at == at)?;
+    let mut drag = v.tools.content.take_if(|d| d.at == at)?;
     p.tracks.get(t).and_then(|t| t.regions.get(r))?;
     if let Some(beat) = pointer {
         drag.moved = snap(beat) - snap(drag.from_beat);
@@ -402,5 +402,42 @@ pub fn zoom_into(v: &mut TracksView, lanes: (f32, f32), into: (f32, f32), size: 
         let high = (v.row_h * lanes.1 / size.1).clamp(ROW_H.0, ROW_H.1);
         v.scroll_y = (v.scroll_y + into.1) * high / v.row_h;
         v.row_h = high;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::model::TrackKind;
+
+    #[test]
+    fn a_content_drag_survives_the_other_regions_being_drawn() {
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        p.add_midi_region(t, 1.0, 1.0).unwrap();
+        p.add_midi_region(t, 3.0, 1.0).unwrap();
+        let mut v = TracksView::default();
+        let (mut status, mut changed) = (None, false);
+        assert!(content_begin(&p, &mut v, &mut status, (t, 0), Some(0.0)));
+        let mut drag_to = |p: &mut Project, v: &mut TracksView, r: usize| {
+            let snap = |beat| beat;
+            content_to(
+                p,
+                v,
+                &mut status,
+                (t, r),
+                false,
+                Some(1.0),
+                &snap,
+                false,
+                &mut changed,
+            )
+        };
+        // The old interface asks every region it draws, not only the dragged one.
+        for _frame in 0..2 {
+            assert_eq!(drag_to(&mut p, &mut v, 0), Some(1.0));
+            assert_eq!(drag_to(&mut p, &mut v, 1), None);
+        }
     }
 }
