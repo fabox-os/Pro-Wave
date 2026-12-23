@@ -29,8 +29,11 @@ pub fn available_threads() -> usize {
 
 /// Job buffers of a pool, and so the most strips one wave holds.
 const WAVE: usize = 64;
-/// Turns a helper looks for work before it sleeps.
-const HELPER_SPINS: u32 = 40_000;
+/// Turns a helper looks for work before it sleeps: long while bouncing, so that it is awake
+/// for the next segment; short while playing, where the next callback is milliseconds away
+/// and a spinning real-time thread would hold its core for nothing.
+const BOUNCE_SPINS: u32 = 40_000;
+const LIVE_SPINS: u32 = 2_000;
 /// Turns the audio thread waits for a helper before it gives the processor up.
 const MIXER_SPINS: u32 = 16_000;
 
@@ -97,6 +100,11 @@ fn run_helper(shared: &Shared, place: (usize, usize), realtime: Option<(u32, u32
     let _ = realtime;
     let (me, threads) = place;
     let stopped = || shared.stop.load(Ordering::Acquire);
+    let spins = if realtime.is_some() {
+        LIVE_SPINS
+    } else {
+        BOUNCE_SPINS
+    };
     while !stopped() {
         let wave = shared.wave.load(Ordering::Acquire);
         let from = me * shared.len.load(Ordering::Relaxed) / threads;
@@ -108,7 +116,7 @@ fn run_helper(shared: &Shared, place: (usize, usize), realtime: Option<(u32, u32
         }
         let news = || shared.wave.load(Ordering::Acquire) != wave || stopped();
         let mut turns = 0;
-        while !news() && turns < HELPER_SPINS {
+        while !news() && turns < spins {
             std::hint::spin_loop();
             turns += 1;
         }

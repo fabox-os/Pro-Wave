@@ -149,3 +149,18 @@ Not done, by size of the expected gain: ChromaVerb in block form (its delays are
 block, so reads, the Hadamard mix and writes could work on eight samples at once); block
 processing through `Processor`, so that effects keep their state in registers. Its tank filters
 in lanes were looked at and left: they are 2 % of the instructions.
+
+## 5. Parent 4, family: how long a helper looks for work before it sleeps
+
+Full songs with effects, best of 6, in seconds at 2 and 4 threads:
+
+| Turns | 16x60, 2 / 4 | 64x30, 2 / 4 | processor time, 16x60 at 4 |
+|---|---|---|---|
+| 1 000 | 4.11 / 4.07 | 5.43 / 5.27 | 7.4 s |
+| 4 000 | 3.93 / 3.94 | 5.79 / 4.98 | 9.0 s |
+| 40 000 | 3.54 / 3.80 | 5.14 / 4.71 | 14.3 s |
+
+The long look is a little faster and costs processor time. A bounce keeps 40 000: it wants the
+time. Playback now takes 2 000 (**accepted**, not measured): with 40 000 (some milliseconds) a
+real-time helper would still be spinning when the next callback arrived, holding a core all the
+time. Nothing here can measure live playback; it needs real audio hardware.
