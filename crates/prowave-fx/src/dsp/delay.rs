@@ -4,6 +4,9 @@ pub struct Line {
     buf: Vec<f32>,
     pos: usize,
     mask: usize,
+    /// The longest delay [`Line::read`] and [`Line::read_cubic`] take, worked out once.
+    longest: f32,
+    longest_cubic: f32,
 }
 
 impl Default for Line {
@@ -19,6 +22,8 @@ impl Line {
             buf: vec![0.0; len],
             pos: 0,
             mask: len - 1,
+            longest: (len - 2) as f32,
+            longest_cubic: (len - 4) as f32,
         }
     }
 
@@ -31,8 +36,9 @@ impl Line {
     /// The sample written `delay` samples ago (a fraction is interpolated).
     #[inline]
     pub fn read(&self, delay: f32) -> f32 {
-        let d = delay.clamp(1.0, (self.mask - 1) as f32);
-        let whole = d as usize;
+        let d = delay.clamp(1.0, self.longest);
+        // Through `i32`: a float becomes a `usize` in several more instructions.
+        let whole = d as i32 as usize;
         let frac = d - whole as f32;
         let a = self.buf[self.pos.wrapping_sub(whole) & self.mask];
         let b = self.buf[self.pos.wrapping_sub(whole + 1) & self.mask];
@@ -43,8 +49,8 @@ impl Line {
     /// moves or sits between two samples.
     #[inline]
     pub fn read_cubic(&self, delay: f32) -> f32 {
-        let d = delay.clamp(2.0, (self.mask - 3) as f32);
-        let whole = d as usize;
+        let d = delay.clamp(2.0, self.longest_cubic);
+        let whole = d as i32 as usize;
         let t = d - whole as f32;
         let at = |k: usize| self.buf[self.pos.wrapping_sub(k) & self.mask];
         let (a, b, c, e) = (at(whole - 1), at(whole), at(whole + 1), at(whole + 2));

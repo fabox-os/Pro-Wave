@@ -128,3 +128,24 @@ The gain is small, at the limit of the noise on 16 tracks. Two reasons, both mea
 - The four virtual cores are not four cores: four independent renders side by side each take
   1.25 to 1.4 times as long as one alone, and a small arithmetic loop scaled 1.8 times on four
   threads.
+
+## 4. Parent 3, family: cheaper work per sample in the reverb
+
+Timing each effect inside the 16-track song showed ChromaVerb as the largest, about a third of
+the render, then Channel EQ and Compressor. In ChromaVerb the delay line reads dominate: 48
+reads a sample, each turning two 64-bit unsigned numbers into or out of floats, which x86 has no
+single instruction for. `Line` now keeps its longest delay as a float and goes through `i32`
+(safe casts, the same values, NaN included).
+
+- `Ir` 6.43 → 6.31 G (-2 %). Full songs, interleaved, files bit-identical: 16x60 effects best
+  of 9 3.78 → 3.63 s in one series and 4.22 → 3.58 in another (1.04x to 1.27x), 64x30 effects
+  best of 5 8.17 → 7.30 s (1.11x); the machine was slow during that last series.
+- The times improve more than the instruction count; a long conversion sits on the path each
+  read waits for, which may be why. Not checked further.
+
+**Accepted.**
+
+Not done, by size of the expected gain: ChromaVerb in block form (its delays are longer than a
+block, so reads, the Hadamard mix and writes could work on eight samples at once); block
+processing through `Processor`, so that effects keep their state in registers. Its tank filters
+in lanes were looked at and left: they are 2 % of the instructions.
