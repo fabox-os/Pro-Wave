@@ -3,7 +3,8 @@
 Status: in progress, on the branch `gpui`. `main` stays as it is while the upstream pull request is open, so
 nothing from this port is merged into it.
 
-Done so far: N1 (own colour, waker and key types) and N2 (the `prowave-document` crate).
+Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate) and G1 (the skeleton:
+`prowave-ui-kit`, the empty shell in `prowave-gpui`, headless screenshots; see "What G1 built").
 
 ## Scope: desktop only
 
@@ -19,7 +20,8 @@ a native window except in tests.
   `unicode-properties =0.1.3` and egui 0.37 needs 0.1.4. During coexistence, depend on `gpui` and on the
   per-system crates (`gpui_platform_linux`, `_macos`, `_windows`), as `crates/prowave-gpui` does. `cargo deny`
   passes; the lockfile goes from 635 to 916 packages while both interfaces exist. GPUI needs Rust 1.100.1
-  (`gpui-macros` does not build on 1.97). The toolchain is not pinned yet: build with `cargo +1.100.1`.
+  (`gpui-macros` does not build on 1.97): `rust-toolchain.toml` pins it, and the workflows install the same
+  version.
 - **E1, web: passed for drawing and clicks.** A GPUI page built on stable `wasm32-unknown-unknown` runs in
   headless Chromium through the WebGL2 fallback, and a click is received. The browser gives GPUI no fonts:
   bundle them (`cx.text_system().add_fonts`). With one Latin font bundled, Latin, Greek, Cyrillic and Arabic
@@ -27,7 +29,40 @@ a native window except in tests.
   of wasm (4.1 MB gzipped). Not tried: Firefox, a real WebGPU adapter, file drop, IME, and loading beside the
   AudioWorklet (which cannot share a lockfile with egui: test it once egui is gone, or keep the audio module
   separate).
-- **E2 (pixels and speed) and E3 (real macOS and Windows): not run yet.**
+- **E2, pixels and speed: passed in part** (lot G1). Measured on a 4-core 2.1 GHz Xeon with lavapipe (Mesa
+  25.2.8), no GPU.
+  - Determinism: every scene at every size gives the same bytes rendered twice in one process and in two
+    processes. Another Mesa version or another machine was not tried, so no golden picture is committed yet.
+  - `dp` scaling: elements and canvas painters scale together at 100, 150 and 200 %, checked on pixels; the
+    shell's panes are where the layout puts them at 100 and 200 %.
+  - Time per frame, optimized build (release without LTO): the shell at 1920x1080 takes 1.1 ms to lay out and
+    paint, 43 to 46 ms to rasterize on lavapipe and read back; 10,000 notes take 6.5 to 9 ms and 85 to 117 ms.
+    The development build takes 5 to 10 ms and 16 to 43 ms for the shell, 31 to 50 ms and 60 to 110 ms for the
+    notes. The raster figure is the CPU's, not a GPU's.
+  - Memory: the tool peaks at 260 MB of resident memory. The first run on a machine spends about 0.3 s
+    compiling shaders, which Mesa then caches.
+  - Not done: a simulated drag, a strip compared with Logic pixel by pixel, frame times on a real GPU.
+- **E3 (real macOS and Windows): not run yet.**
+
+## What G1 built
+
+- `crates/prowave-ui-kit`: theme and metrics as data (globals), `dp()`, `Painter` and `DpStyled` so that every
+  length follows the interface scale, Inter Regular and SemiBold subset to Latin, Greek and Cyrillic (OFL,
+  500 KB), our own SVG icons, and the headless harness (feature `headless`, Linux and FreeBSD).
+  Inter has no ♯, ♭ or ♮: a view that needs them must draw them.
+- `crates/prowave-gpui`: the empty main window (`cargo run -p prowave-gpui`, `--editor` for the editor pane).
+  Each area is one file under `src/shell/`, ready to move to `prowave-ui`. `layout.rs` says what a window of a
+  given size has room for. `parts.rs` and `strip.rs` only draw: lots G2 and G3 replace them with real controls.
+- `cargo xtask shots [DIR] [--scene NAME] [--size WxH] [--scale S] [--check]`: the named scenes
+  (`src/scenes.rs`) at 1920x1080, 1470x920, 1280x800 and 1024x700, into `target/shots`. It renders on lavapipe
+  when Mesa has it, so that a GPU does not change the pictures. CI runs it on Linux with `--check`.
+- `test-support` is turned on only for tests and the `shots` example on Linux, never for the program.
+
+**Where the theme comes from.** The colours and most sizes were read on the Mixer and Tracks picture of
+<https://www.apple.com/logic-pro/> (fetched 2026-12-23, kept out of git). That page may show a later release
+than 11; its control bar is light grey, and the theme follows it. Sizes assume about 1.08 pixels per point (a
+14-inch MacBook Pro screen), so they are good to 1 or 2 points. The inspector width, the Piano Roll, the grid
+lines, the pane heights, radii and font sizes are estimates. `theme.rs` and `metrics.rs` mark each one.
 
 ---
 
