@@ -4,8 +4,8 @@ Status: in progress, on the branch `gpui`. `main` stays as it is while the upstr
 nothing from this port is merged into it.
 
 Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate), N3 (the
-`prowave-studio` crate) and G1 (the skeleton: `prowave-ui-kit`, the empty shell in `prowave-gpui`, headless
-screenshots; see "What G1 built").
+`prowave-studio` crate), G1 (the skeleton: `prowave-ui-kit`, the shell in `prowave-gpui`, headless
+screenshots; see "What G1 built") and G2 (the controls; see "What G2 built").
 
 ## Scope: desktop only
 
@@ -53,17 +53,61 @@ a native window except in tests.
   Inter has no ♯, ♭ or ♮: a view that needs them must draw them.
 - `crates/prowave-gpui`: the empty main window (`cargo run -p prowave-gpui`, `--editor` for the editor pane).
   Each area is one file under `src/shell/`, ready to move to `prowave-ui`. `layout.rs` says what a window of a
-  given size has room for. `parts.rs` and `strip.rs` only draw: lots G2 and G3 replace them with real controls.
+  given size has room for. The menus and popups in `parts.rs` only draw: lot G3 replaces them.
 - `cargo xtask shots [DIR] [--scene NAME] [--size WxH] [--scale S] [--check]`: the named scenes
   (`src/scenes.rs`) at 1920x1080, 1470x920, 1280x800 and 1024x700, into `target/shots`. It renders on lavapipe
   when Mesa has it, so that a GPU does not change the pictures. CI runs it on Linux with `--check`.
-- `test-support` is turned on only for tests and the `shots` example on Linux, never for the program.
+- `test-support` is turned on only for tests and the `shots` example, never for the program.
 
 **Where the theme comes from.** The colours and most sizes were read on the Mixer and Tracks picture of
 <https://www.apple.com/logic-pro/> (fetched 2026-12-23, kept out of git). That page may show a later release
 than 11; its control bar is light grey, and the theme follows it. Sizes assume about 1.08 pixels per point (a
 14-inch MacBook Pro screen), so they are good to 1 or 2 points. The inspector width, the Piano Roll, the grid
 lines, the pane heights, radii and font sizes are estimates. `theme.rs` and `metrics.rs` mark each one.
+
+G2 read the pan knob (a grey cap in a dark ring open at the bottom, about 29 points, on the narrow Mixer
+picture of the same page), the instrument and bypassed slot colours and the look of the fader cap. The lit
+colours of Mute, Solo, Record and Input Monitoring show on none of the pictures: they come from the egui
+theme, as do the missing plug-in orange and the slider's proportions; the meters' yellow and red are
+estimates.
+
+## What G2 built
+
+- `prowave-ui-kit/src/control/`: `Button` (also the toggle, with `on`), `Knob`, `Fader`, `Slider`, `DragValue`,
+  `Slot`, `Meter` with `MeterBallistics` and `PeakReadout`. A control is built from the values it is given
+  and keeps none. A value control reports `Edit::{Begin, Change, End}`: a press that changes nothing reports
+  nothing, and `End` also comes when the control stops being drawn during a drag. A button, toggle or slot
+  event is a whole gesture. All drags, keys, the wheel and screen reader actions go through
+  `control/gesture.rs`.
+- Behaviour kept from the egui app: pan 0.01 per point, send knob 0.01, effect knobs 0.6 % of the range per
+  point, tempo 0.5 BPM per point, signature 10 points a step, double click for the default, the fader law
+  of `prowave_document::fader`, a meter's hold line falling 12 dB per second, the held peak reset by a click,
+  and the three parts of an effect slot. Shift makes steps five times finer on every value control (the egui
+  app has it on effect and synth knobs only).
+- Keyboard: every control is a Tab stop (the shell binds Tab and Shift-Tab). Arrows, Page Up and Down, Home,
+  End and Backspace move a value control, one gesture per key press; Enter and Space work buttons and slots.
+  A mouse press never takes the keyboard focus.
+- The shell is interactive on its own demo state (`shell/demo.rs`), which groups a gesture into one undo step
+  and feeds the meters a made-up signal while it plays. Lot S replaces it with the session. Until lot G3 a
+  click on an insert slot steps through a few effect names and a right click empties it.
+- `cargo xtask shots DIR --scene controls` shows every control in every state. Gesture tests run on GPUI's
+  test platform (`prowave-ui-kit/tests`, `prowave-gpui/tests/shell.rs`); `tests/states.rs` photographs live
+  hover, press and drag on Linux (`Harness::shot_after`).
+
+Not done, for later lots:
+
+- GPUI 0.3 cannot hide the pointer while a value is dragged, as the egui app and Logic do.
+- The pan knob's stereo width ring and its Balance / Stereo Pan menu, the Atmos panner knob, the gain
+  reduction and EQ thumbnails of a strip, tooltips (G3), a Control-click context menu on anything but a slot.
+- The meter beside a fader has ticks but no figures.
+- The readout texts repeat `prowave-app/src/drag_feedback.rs` (`shell/texts.rs`): move both to
+  `prowave-studio` with the area logic (N5).
+- Screen reader actions are wired but no test can send one; macOS and Windows were not run.
+
+New strings for the i18n lot: Mute, Solo, Record Enable, Input Monitoring, Dim, Volume, Pan, Send, Send level,
+Sends, Audio FX, Input, Output, Peak level, Tempo, Beats per bar, Master volume, Velocity, Vertical Zoom,
+Horizontal Zoom, and the names of the control bar and toolbar buttons (`shell/control_bar.rs`,
+`shell/tracks.rs`, `shell/mixer.rs`).
 
 ## What N3 did differently from the plan
 
