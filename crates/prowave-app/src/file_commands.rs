@@ -431,7 +431,7 @@ pub(crate) mod tests {
         let project = Project::demo();
         App {
             saved: content(&project),
-            semaphore: crate::semaphore::Semaphore::default(),
+            semaphore: crate::semaphore::Semaphore::new(env!("CARGO_PKG_VERSION")),
             tidemark: crate::tidemark::Tidemark::off(),
             history: crate::undo::History::new(&project),
             project,

@@ -1776,7 +1776,7 @@ fn main() -> eframe::Result {
             };
             let mut app = App {
                 saved: file_commands::content(&project),
-                semaphore: semaphore::Semaphore::default(),
+                semaphore: semaphore::Semaphore::new(env!("CARGO_PKG_VERSION")),
                 tidemark: if measuring {
                     tidemark::Tidemark::off()
                 } else {

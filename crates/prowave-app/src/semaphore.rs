@@ -94,6 +94,8 @@ pub struct Server {
     /// The last event of each topic, as it was sent: an event goes out when it differs, no more
     /// often than [`EVENT_EVERY`].
     last: HashMap<&'static str, (Instant, String)>,
+    /// The program's version, for `rpc.hello`.
+    app_version: &'static str,
 }
 
 /// A token nobody can guess: 128 bits from the system's random keys.
@@ -163,6 +165,7 @@ impl Server {
             stop,
             wake,
             last: HashMap::new(),
+            app_version: "",
         })
     }
 
@@ -454,7 +457,7 @@ fn execute(
         "rpc.ping" => Ok(json!({"pong": true})),
         "rpc.hello" => Ok(json!({
             "app": "Pro Wave",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": server.app_version,
             "protocol": PROTOCOL,
             "methods": METHODS.len(),
             "topics": TOPICS,
@@ -674,18 +677,27 @@ pub fn remember(on: bool) {
 }
 
 /// The interface as the app holds it: running or not, following `UiState::control_on`.
-#[derive(Default)]
 pub struct Semaphore {
     server: Option<Server>,
+    app_version: &'static str,
 }
 
 impl Semaphore {
+    /// The interface of the program of this version, which `rpc.hello` answers with.
+    pub fn new(app_version: &'static str) -> Self {
+        Self {
+            server: None,
+            app_version,
+        }
+    }
+
     /// Once per frame: starts or stops the server to match what the user chose, and runs what came
     /// in.
     pub fn tick(&mut self, waker: &Waker, p: &mut Project, s: &mut UiState, meters: &Meters) {
         match (s.control_on, self.server.is_some()) {
             (true, false) => match Server::start(0, info_path()) {
-                Ok(server) => {
+                Ok(mut server) => {
+                    server.app_version = self.app_version;
                     tracing::info!("control interface on port {}", server.port());
                     self.server = Some(server);
                 }
