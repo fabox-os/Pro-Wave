@@ -1,14 +1,13 @@
 //! The Remix FX pads: hold and drag on a pad for its effect; across is the first value of the
 //! effect and up is the second.
+pub(crate) use prowave_studio::live::pads::*;
+
 use crate::i18n::tr;
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 use prowave_engine::live::Pad;
 
 const SIDE: f32 = 112.0;
-
-/// The names of the pads, in the order of [`prowave_engine::live::Remix`].
-pub(super) const NAMES: [&str; 4] = ["Gater", "Filter", "Repeater", "Reverse"];
 
 /// The pad after a frame: `at` is where it is held (0 to 1 across and up), if it is.
 fn next(pad: Pad, at: Option<(f32, f32)>, latch: bool) -> Pad {

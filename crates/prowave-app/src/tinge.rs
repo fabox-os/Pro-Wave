@@ -1,10 +1,6 @@
-//! Tinge, region colours (View > Show Colors, and Color Regions by Track Color).
-//!
-//! The Colors window holds the 32 colours of Assign Track Color. A click on a colour gives it to
-//! the selected regions, or, with no region selected, to the selected track. A region with its
-//! own colour keeps it when its track's colour changes; Color Regions by Track Color takes it
-//! away again. The window stays open while you work, and each click changes the project in one
-//! go, so each is one undo step. The colour is saved with the region in the project file.
+//! The interface of [`prowave_studio::tinge`].
+pub(crate) use prowave_studio::tinge::*;
+
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::Project;
@@ -15,15 +11,6 @@ use egui::{vec2, Color32, Sense, Stroke, StrokeKind};
 
 /// Swatches in a row of the window.
 const PER_ROW: usize = 8;
-
-/// The regions the window colours: the selected regions that are there.
-fn targets(p: &Project, s: &UiState) -> Vec<(usize, usize)> {
-    s.tracks
-        .selection()
-        .into_iter()
-        .filter(|&(t, r)| p.tracks.get(t).is_some_and(|tr| r < tr.regions.len()))
-        .collect()
-}
 
 /// The colour the window marks as current: that of the first selected region (its own, or its
 /// track's), or the selected track's.
@@ -56,21 +43,6 @@ pub(crate) fn give_color(p: &mut Project, s: &UiState, color: Rgb) -> bool {
         params.color = Some(color);
     }
     changed
-}
-
-/// Whether Color Regions by Track Color has something to do: a selected region with its own
-/// colour.
-pub(crate) fn can_reset(p: &Project, s: &UiState) -> bool {
-    targets(p, s)
-        .into_iter()
-        .any(|(t, r)| p.tracks[t].regions[r].params.color.is_some())
-}
-
-/// Color Regions by Track Color: the selected regions take their track's colour again.
-pub(crate) fn color_by_track(p: &mut Project, s: &UiState) {
-    for (t, r) in targets(p, s) {
-        p.tracks[t].regions[r].params.color = None;
-    }
 }
 
 /// Draws the Colors window while it is open, and gives a clicked colour to the selection.

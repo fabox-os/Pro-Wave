@@ -1,38 +1,11 @@
-//! Automation (Logic: the Automation menu of the channel strip and the automation lanes).
-//!
-//! The fader, the pan knob and every parameter of the effects of a strip can be written while
-//! the project plays (Touch, Latch, Write) and are played back by the engine (Read). This
-//! module records them ([`tick`] and the helpers the Mixer and the effect windows call when a
-//! control is moved) and has the Automation editor window, where the points of a lane are
-//! added, moved and removed and the stretches between them are bent.
+//! The interface of [`prowave_studio::automation`].
+pub(crate) use prowave_studio::automation::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Project};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
-pub(crate) use prowave_document::automation::*;
 use prowave_engine::curve_shape;
-
-/// What is being dragged in the editor.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag {
-    /// A point.
-    Point(usize),
-    /// The handle in the middle of the stretch that starts at a point (it bends it).
-    Curve(usize),
-    /// A Bezier handle of the stretch that starts at a point: 0 by it, 1 by the next.
-    Bezier(usize, u8),
-}
-
-/// The editor window's state.
-#[derive(Default)]
-pub struct AutoEditor {
-    /// The track whose lanes are shown, when the window is open.
-    pub track: Option<usize>,
-    /// The first beat shown and how many beats are shown (0: not set yet).
-    pub from: f64,
-    pub span: f64,
-    drag: Option<Drag>,
-}
 
 /// The bend that puts the value at the middle of a stretch at `f` of the way from the first
 /// value to the second (the inverse of what [`curve_shape`] does at 0.5).

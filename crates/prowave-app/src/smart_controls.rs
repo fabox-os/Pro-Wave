@@ -1,43 +1,20 @@
-//! View > Show Smart Controls (B): eight knobs over the selected track's instrument, effects
-//! and channel strip, or the Stereo Out's, docked where the Piano Roll is. What each knob moves
-//! is in [`crate::smart_targets`]; the mapping view is [`crate::smart_mapping`].
-use crate::editor_pane::{self, Pane};
+//! The interface of [`prowave_studio::smart_controls`].
+#[cfg(test)]
+pub(crate) use prowave_studio::smart_controls::*;
+
+#[cfg(test)]
+use crate::editor_pane;
+#[cfg(test)]
+use crate::editor_pane::Pane;
 use crate::i18n::{tr, trf};
-use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::{Feature, WindowId};
+#[cfg(test)]
+use crate::keys::Key;
 use crate::model::Project;
 use crate::smart_layout::{self, Knob, KNOBS};
 use crate::smart_targets::{self as targets, Scope};
 use crate::widgets::{draw_knob, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, FontId, Id, Rect, Sense, Ui};
-
-const LABELS: &[&str] = &["Show Smart Controls"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| editor_pane::docked(s, Pane::SmartControls),
-    apply: |_, _, s| editor_pane::toggle(s, Pane::SmartControls),
-    // Logic's key command for Smart Controls.
-    shortcut: |_| Some(Shortcut::new(Modifiers::NONE, Key::B)),
-    // Learn also listens while the plug-in windows are used and the pane is hidden.
-    window: Some(WindowId::SmartControls),
-    ..Feature::NONE
-};
-
-#[derive(Default)]
-pub struct SmartState {
-    /// The Stereo Out's controls are shown instead of the selected track's.
-    pub master: bool,
-    /// The mapping view is open under the knobs.
-    pub mapping: bool,
-    /// The knob the mapping view edits.
-    pub knob: usize,
-    pub learn: Option<crate::smart_mapping::Learn>,
-    /// The knob being turned and where it stands.
-    drag: Option<(usize, f32)>,
-}
 
 pub fn scope(p: &Project, s: &UiState) -> Scope {
     if s.smart.master || p.tracks.is_empty() {

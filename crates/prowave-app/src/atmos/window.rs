@@ -1,29 +1,11 @@
-//! Mix > Dolby Atmos…: the room on or off, what the monitoring plays of it, and how each
-//! track goes into it (Logic: Project Settings > Spatial Audio and the Atmos plug-in).
+//! The interface of [`prowave_studio::atmos::window`].
+pub(crate) use prowave_studio::atmos::window::*;
 
 use super::{objects, placeable};
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use prowave_engine::spatial::{Monitor, Role, MAX_OBJECTS};
-
-const LABELS: &[&str] = &["Dolby Atmos…", "3D Object Panner…"];
-
-/// Which of the two windows are open.
-#[derive(Default)]
-pub(crate) struct State {
-    pub(super) settings: bool,
-    /// The track the 3D Object Panner shows.
-    pub(super) panner: Option<usize>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.settings || self.panner.is_some()
-    }
-}
 
 pub(crate) fn role_label(role: Role) -> &'static str {
     match role {
@@ -123,23 +105,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: &[],
-    enabled: |label, p, _| {
-        label == LABELS[0] || p.tracks.get(p.selected_track).is_some_and(placeable)
-    },
-    apply: |label, p, s| {
-        if label == LABELS[0] {
-            s.file_menu.atmos.settings = true;
-        } else {
-            s.file_menu.atmos.panner = Some(p.selected_track);
-        }
-    },
-    window: Some(WindowId::Atmos),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

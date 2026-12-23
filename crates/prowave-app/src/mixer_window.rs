@@ -1,30 +1,9 @@
-//! Window > Mixer (Logic: Open Mixer, ⌘2): the Mixer in a window of its own, which can go to
-//! another screen while the main window shows the tracks and an editor. It is the same Mixer,
-//! with its own horizontal scroll. Where the system has no separate windows it floats inside
-//! the main one.
+//! The interface of [`prowave_studio::mixer_window`].
+
 use crate::i18n::{tr, trf};
-use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
 use crate::mixer::{self, Meters};
 use crate::model::Project;
 use crate::UiState;
-
-const LABELS: &[&str] = &["Mixer"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| s.mixer_window.open,
-    apply: |_, _, s| s.mixer_window.open = !s.mixer_window.open,
-    shortcut: |_| Some(Shortcut::new(Modifiers::COMMAND, Key::Num2)),
-    ..Feature::NONE
-};
-
-#[derive(Default)]
-pub struct State {
-    pub open: bool,
-    scroll_x: f32,
-}
 
 /// Draws the Mixer with the window's own scroll position.
 fn contents(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {

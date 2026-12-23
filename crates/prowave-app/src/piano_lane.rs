@@ -1,5 +1,6 @@
-//! The lane under the Piano Roll's notes: note velocities, or one controller drawn over the
-//! region (Logic Pro: MIDI Draw).
+//! The interface of [`prowave_studio::piano_lane`].
+pub(crate) use prowave_studio::piano_lane::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::{Control, Note, CHANNEL_PRESSURE, PITCH_BEND};
 use crate::piano_ops;
@@ -10,15 +11,6 @@ const ROW: Color32 = Color32::from_rgb(26, 26, 26);
 const LINE: Color32 = Color32::from_rgb(115, 197, 113);
 const DOT: Color32 = Color32::from_rgb(131, 218, 127);
 const SELECTED: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
-
-/// What the lane shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum LaneParam {
-    #[default]
-    Velocity,
-    /// Events of this `Control::num`.
-    Control(u8),
-}
 
 /// The controllers offered by name; any other is under "All Controllers".
 const NAMED: [u8; 10] = [1, 2, 7, 10, 11, 64, 71, 74, PITCH_BEND, CHANNEL_PRESSURE];
@@ -94,15 +86,6 @@ pub fn menu(ui: &mut Ui, used: &[bool; 256], param: &mut LaneParam) {
                 }
             });
     });
-}
-
-#[derive(Default)]
-pub struct LaneState {
-    pub param: LaneParam,
-    /// Note whose velocity stem is being dragged.
-    vel_drag: Option<usize>,
-    /// The last point of a MIDI Draw stroke.
-    drawing: Option<(f32, u16)>,
 }
 
 /// How beats are laid out in the lane, the same as in the grid above it.

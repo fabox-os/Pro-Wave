@@ -1,11 +1,10 @@
-//! File > Export > Project as ADM BWF…: the Dolby Atmos master of the song, a 7.1.2 bed and
-//! the objects with their positions, as `prowave_export::adm` writes it.
+//! The interface of [`prowave_studio::adm_export`].
+pub(crate) use prowave_studio::adm_export::*;
 
 use crate::atmos::ObjectSource;
 use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::render_queue;
 use crate::UiState;
@@ -15,36 +14,6 @@ use prowave_export::adm::{self, Move, Object, Programme, Report};
 use prowave_export::Dither;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-
-const LABELS: &[&str] = &["Project as ADM BWF…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Options>,
-    job: Option<ExportJob>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.job.is_some()
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        self.job.is_some()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Options {
-    rate: u32,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self { rate: 48_000 }
-    }
-}
 
 /// The end of the bar after the last region, as Share does it: what rings on is in the file.
 fn end_beat(p: &Project) -> f64 {
@@ -240,7 +209,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     match job.poll() {
-        None => crate::export_job::window(&job, ctx, tr("Exporting ADM BWF")),
+        None => crate::export_job::window(job, ctx, tr("Exporting ADM BWF")),
         Some(outcome) => {
             s.file_menu.adm.job = None;
             s.status = Some(match outcome {
@@ -317,14 +286,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && render_queue::song_end(p) > 0.0,
-    apply: |_, _, s| s.file_menu.adm.dialog = Some(Options::default()),
-    window: Some(WindowId::AdmExport),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,6 @@
 //! The window of a hosted instrument plug-in: the parameters as sliders (Logic's Controls
 //! view), a button for the plug-in's own window, and Reload when it stopped working.
+pub(crate) use prowave_studio::synth_window::hosted::*;
 
 use crate::automation;
 use crate::hosted_plugins as plugins;
@@ -75,12 +76,5 @@ pub(super) fn content(ui: &mut Ui, t: &mut Track, plugin: u32, beat: Option<f64>
         if e.ended {
             automation::released(t, target, shown, beat.is_some());
         }
-    }
-}
-
-/// Closes the plug-in's own window of `plugin`, if it has one open.
-pub(crate) fn close_editor(plugin: u32) {
-    if let Some(instance) = plugins::instance(plugin) {
-        instance.close_editor();
     }
 }

@@ -1,119 +1,20 @@
-//! Crest, the note editor for audio (View > Show Flex Editor): the notes Flex Pitch hears in the
-//! selected audio region, drawn as bars on a pitch grid (time across, pitch up). Drag a note up
-//! or down to move its pitch by whole semitones; double-click a note to put it on the nearest
-//! note of the project's key; right-click it to take its change away.
-//!
-//! The changes are the region's Flex Pitch moves (`FlexEdit::pitch`, saved with the project). The
-//! sound is made from them in the background like every Flex edit (see `flex_edit.rs`), so
-//! playback plays the made file and nothing new runs on the audio thread; while a note is being
-//! dragged the sound is made once it is let go, not for every position on the way there.
+//! The interface of [`prowave_studio::crest`].
+pub(crate) use prowave_studio::crest::*;
+
 use crate::flex_edit::{self, FlexEdit};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
 use egui::{pos2, vec2, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
 use prowave_engine::{DetectedNote, FlexMode, PitchShift};
+#[cfg(test)]
 use std::path::PathBuf;
-
-/// The height of one semitone on the grid, in points.
-const ROW_H: f32 = 14.0;
 /// The width of the grid, in points.
 const WIDTH: f32 = 720.0;
 /// Two times this close (seconds) are the same moment.
 const SAME: f64 = 1e-6;
 /// Semitones shown above and below the notes.
 const MARGIN: i32 = 3;
-
-/// The notes found for one region.
-struct Heard {
-    track: usize,
-    region: usize,
-    /// The recording they were found in, to check it is still the same region.
-    path: PathBuf,
-    /// Detected boundaries are in source time, independent of marker edits.
-    result: Result<Vec<DetectedNote>, String>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct NoteDrag {
-    /// The widget being dragged, as the interface numbers it.
-    id: u64,
-    y: f32,
-    pitch: f32,
-}
-
-impl NoteDrag {
-    fn pitch_at(&self, y: f32) -> f32 {
-        self.pitch + ((self.y - y) / ROW_H).round()
-    }
-}
-
-/// The note editor's state.
-#[derive(Default)]
-pub struct CrestState {
-    pub open: bool,
-    heard: Option<Heard>,
-    /// A note is being dragged.
-    drag: Option<NoteDrag>,
-}
-
-impl CrestState {
-    /// Stores the selected region's completed analysis for the Flex Pitch editor.
-    pub fn set_notes(
-        &mut self,
-        track: usize,
-        region: usize,
-        path: PathBuf,
-        result: Result<Vec<DetectedNote>, String>,
-    ) {
-        self.heard = Some(Heard {
-            track,
-            region,
-            path,
-            result,
-        });
-    }
-
-    /// Whether Crest is holding a note drag and Flex rendering should wait.
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-
-    /// Lends the drag in progress to the Audio Track Editor's grid and takes it back.
-    pub(crate) fn take_drag(&mut self) -> Option<NoteDrag> {
-        self.drag.take()
-    }
-
-    pub(crate) fn put_drag(&mut self, drag: Option<NoteDrag>) {
-        self.drag = drag;
-    }
-
-    /// The analysis of region `(t, r)` of the recording at `path`, when it is done.
-    pub(crate) fn notes_of(
-        &self,
-        at: (usize, usize),
-        path: &std::path::Path,
-    ) -> Option<&Result<Vec<DetectedNote>, String>> {
-        self.heard_for(at, path).map(|h| &h.result)
-    }
-
-    fn heard_for(&self, (t, r): (usize, usize), path: &std::path::Path) -> Option<&Heard> {
-        self.heard
-            .as_ref()
-            .filter(|h| (h.track, h.region) == (t, r) && h.path == path)
-    }
-}
-
-pub(crate) fn request_notes(p: &Project, s: &mut UiState, (t, r): (usize, usize)) {
-    if let Some(a) = flex_edit::audio_of(p, t, r) {
-        if s.crest
-            .heard_for((t, r), flex_edit::recording_path(a))
-            .is_none()
-        {
-            flex_edit::start(p, s, t, r, flex_edit::Command::FindNotes);
-        }
-    }
-}
 
 /// Maps cached source boundaries into the result time used by Flex Pitch edits.
 pub(crate) fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> Vec<DetectedNote> {
@@ -126,32 +27,6 @@ pub(crate) fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> V
             ..*n
         })
         .collect()
-}
-
-/// The region the editor works on: the selected region, when it is audio.
-fn target(p: &Project, s: &UiState) -> Option<(usize, usize)> {
-    let (t, r) = s.tracks.selected?;
-    p.tracks.get(t)?.regions.get(r)?.audio.as_ref()?;
-    Some((t, r))
-}
-
-/// View > Show Flex Editor: opens or closes the window; opening finds the notes of the selected
-/// audio region.
-pub fn toggle(p: &Project, s: &mut UiState) {
-    if s.crest.open {
-        s.crest.open = false;
-        s.crest.drag = None;
-        return;
-    }
-    s.crest.open = true;
-    if let Some(tgt) = target(p, s) {
-        request_notes(p, s, tgt);
-    }
-}
-
-/// Whether the menu entry can be chosen: an audio region is selected.
-pub fn can_open(p: &Project, s: &UiState) -> bool {
-    s.crest.open || target(p, s).is_some()
 }
 
 /// The semitones the changes in `pitch` move `note` by (none: 0).

@@ -1,20 +1,16 @@
-//! File > Project Management > Consolidate… (Logic's "Copy files to project"): copies the
-//! instruments, samples and impulse responses the project points to into the project, so the
-//! project file holds everything. The project's recordings and imported audio are always saved
-//! inside it. The copying runs on a thread; the project then points at the copies and is saved.
+//! The interface of [`prowave_studio::consolidate`].
+pub(crate) use prowave_studio::consolidate::*;
+
 use crate::file_commands::FileCmd;
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, SamplerUse};
 use crate::project_assets::{self, AssetKind, ASSET_DIR};
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
-
-const LABELS: &[&str] = &["Consolidate…"];
 
 const KINDS: [AssetKind; 4] = [
     AssetKind::SoundFont,
@@ -22,19 +18,6 @@ const KINDS: [AssetKind; 4] = [
     AssetKind::DrumSample,
     AssetKind::ImpulseResponse,
 ];
-
-#[derive(Default)]
-pub(crate) struct State {
-    /// The dialog: which kinds of `KINDS` to copy.
-    choice: Option<[bool; 4]>,
-    job: Option<Receiver<Outcome>>,
-}
-
-impl State {
-    pub(crate) fn is_open(&self) -> bool {
-        self.choice.is_some() || self.job.is_some()
-    }
-}
 
 fn kind_name(kind: AssetKind) -> &'static str {
     match kind {
@@ -194,13 +177,6 @@ fn files_of(kind: AssetKind, path: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// What copying did: the new path of each asset copied, and what could not be.
-struct Outcome {
-    moved: HashMap<PathBuf, PathBuf>,
-    files: usize,
-    failed: Vec<String>,
-}
-
 /// A folder of `dir` that does not exist yet, named after `source`.
 fn new_folder(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
     let stem: String = source
@@ -351,15 +327,6 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         Err(TryRecvError::Disconnected) => s.file_menu.consolidate.job = None,
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    // The copies only last in a saved project.
-    enabled: |_, _, s| s.has_path && !s.file_menu.consolidate.is_open(),
-    apply: |_, _, s| s.file_menu.consolidate.choice = Some([true; 4]),
-    window: Some(WindowId::Consolidate),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

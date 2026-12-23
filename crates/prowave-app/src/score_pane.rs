@@ -1,33 +1,10 @@
-//! View > Show Score Editor (docked) and Window > Score Editor (its own window): the notation
-//! of the selected MIDI region, drawn by [`crate::score`].
+//! The interface of [`prowave_studio::score_pane`].
+
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
-use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use egui::Ui;
-
-const LABELS: &[&str] = &["Show Score Editor", "Score Editor"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: &["Show Score Editor"],
-    checked: |_, _, s| editor_pane::docked(s, Pane::Score),
-    apply: |label, _, s| {
-        if label == "Score Editor" {
-            editor_pane::open_window(s, Pane::Score);
-        } else {
-            editor_pane::toggle(s, Pane::Score);
-        }
-    },
-    // Logic's key command for the Score Editor.
-    shortcut: |label| {
-        (label == "Show Score Editor").then_some(Shortcut::new(Modifiers::NONE, Key::N))
-    },
-    window: Some(WindowId::Score),
-    ..Feature::NONE
-};
 
 /// The entries' window and per-frame work.
 pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {

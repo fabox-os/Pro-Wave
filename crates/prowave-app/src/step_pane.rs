@@ -1,28 +1,10 @@
-//! View > Show Step Sequencer (docked) and Window > Step Sequencer (its own window): the grid
-//! of the selected Pattern region, drawn by [`crate::step_editor`].
-use crate::editor_pane::{self, Pane};
+//! The interface of [`prowave_studio::step_pane`].
+
+use crate::editor_pane::{self};
 use crate::i18n::tr;
-use crate::menu_features::{Feature, WindowId};
 use crate::model::{Generator, Project, Region};
 use crate::UiState;
 use egui::Ui;
-
-const LABELS: &[&str] = &["Show Step Sequencer", "Step Sequencer"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: &["Show Step Sequencer"],
-    checked: |_, _, s| editor_pane::docked(s, Pane::Steps),
-    apply: |label, _, s| {
-        if label == "Step Sequencer" {
-            editor_pane::open_window(s, Pane::Steps);
-        } else {
-            editor_pane::toggle(s, Pane::Steps);
-        }
-    },
-    window: Some(WindowId::StepEditor),
-    ..Feature::NONE
-};
 
 fn is_pattern(r: &Region) -> bool {
     matches!(

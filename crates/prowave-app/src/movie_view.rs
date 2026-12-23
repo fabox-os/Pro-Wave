@@ -1,5 +1,6 @@
-//! The movie on screen: the Video window (the picture at the playhead) and the Movie pane
-//! (a filmstrip over the movie's length). Pictures come from [`crate::movie_decode`].
+//! The interface of [`prowave_studio::movie_view`].
+pub(crate) use prowave_studio::movie_view::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
@@ -19,56 +20,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 const THUMBS: usize = 12;
 const PLAYHEAD: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf2);
-
-#[derive(Default)]
-pub struct MovieState {
-    /// The Video window is open.
-    pub window: bool,
-    raise: bool,
-    /// File > Movie > Open Movie… was chosen.
-    pub pick: bool,
-    /// The programs, looked for when a movie is first shown.
-    tools: Option<Option<Tools>>,
-    loaded: Option<Loaded>,
-    /// The Movie track among the global tracks is shown.
-    pub track_shown: bool,
-    /// Its pictures.
-    pub(crate) strip: Option<crate::movie_track::Strip>,
-    /// What a menu entry asked to be done with the movie.
-    pub ask: Option<crate::movie_jobs::Kind>,
-    pub job: Option<crate::movie_jobs::Job>,
-}
-
-impl MovieState {
-    pub fn open_window(&mut self) {
-        self.window = true;
-        self.raise = true;
-    }
-}
-
-/// What is known and shown of one movie file.
-struct Loaded {
-    path: PathBuf,
-    /// Filled by the thread that asks ffprobe.
-    info: Arc<OnceLock<Option<Info>>>,
-    decoder: Option<Decoder>,
-    picture: Option<Picture>,
-    serial: u64,
-    thumbs: Option<Thumbs>,
-}
-
-/// The filmstrip's pictures, made one after the other on a thread.
-struct Thumbs {
-    made: Arc<Mutex<Vec<Frame>>>,
-    textures: Vec<(Picture, f64)>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for Thumbs {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
 
 fn texture(ctx: &Context, name: &str, frame: &Frame) -> TextureHandle {
     let size = [frame.size.0, frame.size.1];
@@ -480,7 +431,7 @@ mod tests {
             start_secs: 0.0,
         });
         h.settle(|ui| frame(&mut p, &mut s, ui));
-        let Some((_, path)) = movie_decode::tests::test_movie(dir.path()) else {
+        let Some((_, path)) = movie_decode::test_support::test_movie(dir.path()) else {
             eprintln!("skipped: no ffmpeg on this computer");
             return;
         };

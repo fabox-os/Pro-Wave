@@ -1,11 +1,10 @@
-//! The editors of the View and Window menus. View > Show … docks one where the Mixer and the
-//! Piano Roll are; Window > … gives the Score Editor and the Step Sequencer a window of their
-//! own (Smart Tempo, Aria and Video have their own windows). Each editor's menu entries are in
-//! its own module; this one holds what they share: the dock, the windows and which region an
-//! editor shows.
-use crate::i18n::tr;
+//! The interface of [`prowave_studio::editor_pane`].
+pub(crate) use prowave_studio::editor_pane::*;
+
 use crate::keys::command::Scope;
-use crate::model::{Project, Region};
+use crate::model::Project;
+#[cfg(test)]
+use crate::model::Region;
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense, Ui, UiBuilder};
@@ -13,80 +12,6 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense,
 const PANEL_BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
 const HEADER_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x3a);
 const HEADER_H: f32 = 22.0;
-
-/// What the bottom panel shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Bottom {
-    Mixer,
-    PianoRoll,
-    /// An editor of the View menu (see `editor_pane`).
-    Pane(Pane),
-}
-
-/// What the bottom panel can show besides the Mixer and the Piano Roll.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pane {
-    SmartControls,
-    Score,
-    Steps,
-    Session,
-    Performers,
-    SmartTempo,
-    Movie,
-    AudioEditor,
-}
-
-impl Pane {
-    pub fn title(self) -> &'static str {
-        match self {
-            Pane::SmartControls => tr("Smart Controls"),
-            Pane::Score => tr("Score Editor"),
-            Pane::Steps => tr("Step Sequencer"),
-            Pane::Session => tr("Session Player"),
-            Pane::Performers => tr("Performers"),
-            Pane::SmartTempo => tr("Smart Tempo Editor"),
-            Pane::Movie => tr("Movie"),
-            Pane::AudioEditor => tr("Audio Track Editor"),
-        }
-    }
-}
-
-/// Whether `pane` is the one docked.
-pub fn docked(s: &UiState, pane: Pane) -> bool {
-    s.bottom == Bottom::Pane(pane)
-}
-
-/// Docks `pane`, or hides it when it is already there.
-pub fn toggle(s: &mut UiState, pane: Pane) {
-    s.bottom = if docked(s, pane) {
-        Bottom::Mixer
-    } else {
-        Bottom::Pane(pane)
-    };
-}
-
-/// The Score Editor and Step Sequencer windows, each with its own view (scroll, gesture), so
-/// that a window and the docked editor do not move each other.
-#[derive(Default)]
-pub struct Windows {
-    pub score: bool,
-    pub steps: bool,
-    pub audio: bool,
-    score_view: crate::score::ScoreView,
-    step_view: crate::step_editor::StepView,
-    raise: Option<Pane>,
-}
-
-/// Opens the window of `pane` (the Score Editor or the Step Sequencer) and brings it to the front.
-pub fn open_window(s: &mut UiState, pane: Pane) {
-    match pane {
-        Pane::Score => s.editors.score = true,
-        Pane::Steps => s.editors.steps = true,
-        Pane::AudioEditor => s.editors.audio = true,
-        _ => return,
-    }
-    s.editors.raise = Some(pane);
-}
 
 /// Draws the window of `pane` while it is open.
 pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState, pane: Pane) {
@@ -193,23 +118,6 @@ fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState, pane: Pane) {
         Pane::Movie => crate::movie_view::pane(ui, p, s),
         Pane::AudioEditor => crate::audio_editor::draw(ui, p, s),
     }
-}
-
-/// The region an editor shows: the selected one when `fits` it, and with nothing selected the
-/// first one of the selected track that does.
-pub fn region_for(
-    p: &Project,
-    s: &UiState,
-    fits: impl Fn(&Region) -> bool,
-) -> Option<(usize, usize)> {
-    if let Some((t, r)) = s.tracks.selected {
-        if let Some(region) = p.tracks.get(t).and_then(|tr| tr.regions.get(r)) {
-            return fits(region).then_some((t, r));
-        }
-    }
-    let t = p.selected_track.min(p.tracks.len().checked_sub(1)?);
-    let r = p.tracks[t].regions.iter().position(fits)?;
-    Some((t, r))
 }
 
 /// A message in the middle of an editor that has nothing to show, with an optional button.

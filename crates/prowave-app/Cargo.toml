@@ -41,6 +41,7 @@ winit = { version = "0.30.13", default-features = false, features = [
 ] }
 egui = "0.37"
 prowave-document = { version = "0.1.0", path = "../prowave-document" }
+prowave-studio = { version = "0.1.0", path = "../prowave-studio" }
 prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
 prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
 prowave-export = { version = "0.1.0", path = "../prowave-export" }
@@ -93,4 +94,5 @@ winresource = "0.1.34"
 
 [dev-dependencies]
 prowave-document = { path = "../prowave-document", features = ["test-support"] }
+prowave-studio = { path = "../prowave-studio", features = ["test-support"] }
 tempfile = "3.27.0"

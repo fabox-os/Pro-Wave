@@ -1,20 +1,12 @@
-//! Editors of Pattern and Drummer regions (Logic Pro: the Step Sequencer and the Drummer
-//! Editor). They take the place of the Piano Roll in the bottom panel when the selected region
-//! is one of these; the notes are made again from the settings after every change (see
-//! `pattern.rs`), and "Convert to MIDI Region" turns the region into an ordinary one.
-//!
-//! - **Pattern:** a grid with a row for each pitch and a column for each step. Click an empty
-//!   step to switch it on (the height of the click is its velocity) and drag to paint more;
-//!   click a step that is on to switch it off, or drag up and down in it for its velocity;
-//!   right-click or right-drag to clear. Drag a row's name to change its pitch (it sounds
-//!   while it is held); right-click it to delete the row.
-//! - **Drummer:** the style, the busyness and loudness on a pad (drag the dot), the swing and
-//!   how often it fills, the pieces of the kit that play, and a new variation. The lanes show
-//!   what it plays.
+//! The interface of [`prowave_studio::step_editor`].
+pub(crate) use prowave_studio::step_editor::*;
+
 use crate::drummers;
 use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
-use crate::model::{Generator, Project, Track, TrackKind};
+#[cfg(test)]
+use crate::model::Track;
+use crate::model::{Generator, Project, TrackKind};
 use crate::pattern::{
     drums, parts, Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate,
     MAX_ROWS,
@@ -24,14 +16,12 @@ use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 pub(crate) mod grid;
 pub(crate) mod library;
-mod live;
 mod pointer;
-pub(crate) mod values;
 use egui::{
     pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui,
     UiBuilder,
 };
-pub(crate) use live::{hear, pattern_region};
+pub(crate) use live::hear;
 pub(crate) use values::EditMode;
 
 const BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
@@ -54,33 +44,6 @@ fn direction_name(d: Direction) -> &'static str {
         Direction::Pendulum => tr("Pendulum"),
         Direction::Wander => tr("Wander"),
     }
-}
-
-/// What the editors remember between frames.
-#[derive(Default)]
-pub struct StepView {
-    pub(crate) mode: EditMode,
-    /// Learn (Add): notes played add rows.
-    pub(crate) learn: bool,
-    /// Live Record: notes played while the song plays switch steps on.
-    pub(crate) live: bool,
-    /// The Pattern Browser is open.
-    pub(crate) browser: bool,
-    pub(crate) library: library::Library,
-    gesture: Option<grid::Gesture>,
-    /// The pitch sounding because a row's name is held.
-    held: Option<u8>,
-    /// How far a row's name has been dragged towards its next pitch.
-    pitch_drag: f32,
-    scroll_y: f32,
-}
-
-/// Whether a track plays a drum kit (so its pattern rows are named after the drums).
-pub fn is_drum_track(t: &Track) -> bool {
-    t.kind == TrackKind::Drummer
-        || t.drums.is_some()
-        || t.acoustic.is_some()
-        || t.instrument.is_some_and(|i| i.contains("Drum"))
 }
 
 /// The name of a pattern row: a Drum Machine's own pad (a sample pad shows its file), else a

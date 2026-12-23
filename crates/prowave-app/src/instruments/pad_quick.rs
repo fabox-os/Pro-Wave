@@ -1,9 +1,5 @@
-//! The Quick Sampler window of a Drum Machine pad (Logic: each pad of Drum Machine Designer is a
-//! Quick Sampler): the Quick Sampler window on the pad's own sampler, with the pad's Tune.
-
-use std::path::{Path, PathBuf};
-
-use prowave_engine::drum_machine::{PadKind, PADS};
+//! The interface of [`prowave_studio::instruments::pad_quick`].
+pub(crate) use prowave_studio::instruments::pad_quick::*;
 
 use super::common::slider;
 use super::quick_window::{self, Host, View};
@@ -11,32 +7,16 @@ use crate::drum_kit::pad_sampler;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
+use prowave_engine::drum_machine::{PadKind, PADS};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Opens the window of pad `pad` of the Drum Machine on track `ti`.
 pub fn open(s: &mut UiState, ti: usize, pad: usize) {
     s.instruments.pad_quick = Some((ti, pad.min(PADS - 1)));
     s.instruments.pad_quick_view = View::default();
     s.instruments.error = None;
-}
-
-/// Puts the sound at `path` on the pad, which becomes a sample pad: the trim, loop and slices
-/// start again, the channel strip stays.
-pub fn load(p: &mut Project, s: &mut UiState, ti: usize, pad: usize, path: &Path) {
-    let Some(mut kit) = p.tracks.get(ti).and_then(|t| t.drums.clone()) else {
-        return;
-    };
-    let Some(target) = kit.pads.get_mut(pad) else {
-        return;
-    };
-    match crate::drum_kit::check_sample(path) {
-        Ok(()) => {
-            target.set_sound(pad, path);
-            p.set_drums(ti, kit);
-            s.instruments.waves.forget(path);
-            s.instruments.error = None;
-        }
-        Err(e) => s.instruments.error = Some(e),
-    }
 }
 
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {

@@ -1,62 +1,13 @@
-//! The Sampler window (Logic: Sampler): the zone and group editor, the sound settings and the
-//! modulation matrix, with the buttons that load instruments and keep patches.
+//! The interface of [`prowave_studio::instruments::sampler_window`].
+pub(crate) use prowave_studio::instruments::sampler_window::*;
 
-use std::path::Path;
-use std::sync::Arc;
-
-use egui::{Color32, Ui};
-
-use super::mapping::Mapping;
-use super::{map_view, patch, synth_ui, zone_ui};
+use super::{patch, synth_ui, zone_ui};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, SamplerUse};
-use crate::sampler_load::{mapping_of, SamplerSource};
+use crate::sampler_load::SamplerSource;
 use crate::UiState;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
-    Mapping,
-    Sound,
-    Modulation,
-}
-
-/// What the window remembers that is not part of the instrument.
-#[derive(Default)]
-pub struct Editor {
-    pub tab: Tab,
-    pub group: usize,
-    pub zone: Option<usize>,
-    pub drag: Option<map_view::Drag>,
-    /// The zones of the instrument as its file describes them, while it has not been edited.
-    base: Option<(SamplerSource, Result<Arc<Mapping>, String>)>,
-}
-
-impl Editor {
-    /// The zones shown for `sampler`: the edited ones, else the file's (read once).
-    pub(super) fn zones(&mut self, sampler: &SamplerUse) -> Result<Arc<Mapping>, String> {
-        if let Some(edit) = &sampler.edit {
-            return Ok(edit.clone());
-        }
-        match &self.base {
-            Some((source, zones)) if *source == sampler.source => zones.clone(),
-            _ => {
-                let zones = mapping_of(&sampler.source).map(Arc::new);
-                self.base = Some((sampler.source.clone(), zones.clone()));
-                zones
-            }
-        }
-    }
-}
-
-/// Keeps `mapping` as the edited zones of `sampler`. An edited Quick Sampler becomes an
-/// ordinary Sampler: its modes no longer describe it.
-pub(super) fn keep(sampler: &mut SamplerUse, mapping: Mapping) {
-    if matches!(sampler.source, SamplerSource::Quick(_)) {
-        sampler.source = SamplerSource::Custom(sampler.source.name());
-    }
-    sampler.edit = Some(Arc::new(mapping));
-}
+use egui::{Color32, Ui};
+use std::path::Path;
 
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(ti) = s.instruments.sampler else {

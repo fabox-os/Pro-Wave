@@ -1,101 +1,27 @@
-//! The window of File > Bounce > Project or Section… and File > Export > Track as Audio File…:
-//! what to bounce and how to write it. "Bounce…" asks where the file goes and leaves a request
-//! that the app starts (it owns the engine).
-use crate::bounce::{self, Settings};
-use crate::bounce_output::{FileKind, Output};
+//! The interface of [`prowave_studio::bounce_dialog`].
+pub(crate) use prowave_studio::bounce_dialog::*;
+
+use crate::bounce::Settings;
+#[cfg(test)]
+use crate::bounce_output::FileKind;
+#[cfg(test)]
+use crate::bounce_output::Output;
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
-use prowave_export::{Dither, Normalize, Resolution};
+#[cfg(test)]
+use prowave_export::Dither;
+#[cfg(test)]
+use prowave_export::Normalize;
+#[cfg(test)]
+use prowave_export::Resolution;
 use std::path::PathBuf;
 
 #[cfg(test)]
 const PROJECT: &str = "Project or Section…";
-const TRACK: &str = "Track as Audio File…";
-const LABELS: &[&str] = &["Project or Section…", "Track as Audio File…"];
 
 /// The sample rates offered for an offline bounce.
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
-
-/// What was chosen, kept for the next time.
-#[derive(Clone, Copy)]
-pub(crate) struct Choices {
-    pub output: Output,
-    pub rate: Option<u32>,
-    pub realtime: bool,
-    pub tail: bool,
-}
-
-impl Default for Choices {
-    fn default() -> Self {
-        Self {
-            output: Output {
-                kind: FileKind::Wave,
-                resolution: Resolution::Int24,
-                dither: Dither::Tpdf,
-                normalize: Normalize::OverloadProtection,
-                split: false,
-                bit_rate: 256,
-                lossless: false,
-            },
-            rate: None,
-            realtime: bounce::realtime_requested(),
-            tail: true,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct Window {
-    /// The track to bounce alone; `None` for the whole mix.
-    track: Option<usize>,
-    /// The range, as positions in bars (1 is the start of the song).
-    start_bar: f64,
-    end_bar: f64,
-    choices: Choices,
-}
-
-/// A bounce the app has been asked to start.
-pub(crate) struct Request {
-    pub track: Option<usize>,
-    pub start_beat: f64,
-    pub end_beat: f64,
-    pub path: PathBuf,
-    pub settings: Settings,
-}
-
-#[derive(Default)]
-pub(crate) struct State {
-    window: Option<Window>,
-    last: Option<Choices>,
-    request: Option<Request>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-
-    pub(crate) fn take_request(&mut self) -> Option<Request> {
-        self.request.take()
-    }
-}
-
-fn open(p: &Project, s: &mut UiState, track: Option<usize>) {
-    let (start, end) = match track {
-        // A track is exported from the start of the song, so that it lines up elsewhere.
-        Some(_) => (0.0, crate::render_queue::song_end(p)),
-        None => bounce::song_span(p),
-    };
-    s.file_menu.bounce.window = Some(Window {
-        track,
-        start_bar: p.beats_to_bar(start) + 1.0,
-        end_bar: p.beats_to_bar(end) + 1.0,
-        choices: s.file_menu.bounce.last.unwrap_or_default(),
-    });
-}
 
 /// The request for what `window` shows, written to `path`.
 fn request(p: &Project, window: &Window, path: PathBuf) -> Request {
@@ -234,25 +160,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
 }
-
-fn enabled(label: &str, p: &Project, s: &UiState) -> bool {
-    !s.bouncing
-        && match label {
-            TRACK => p
-                .tracks
-                .get(p.selected_track)
-                .is_some_and(|t| !t.regions.is_empty()),
-            _ => p.tracks.iter().any(|t| !t.regions.is_empty()),
-        }
-}
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled,
-    apply: |label, p, s| open(p, s, (label == TRACK).then_some(p.selected_track)),
-    window: Some(WindowId::Bounce),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -1,24 +1,14 @@
-//! Aria tracks (Window > New Track > Voice): a sung line. A region of an Aria track holds notes,
-//! as a software instrument's does, and words (one line of text, the words going to the notes
-//! in time order); the voice, Cantor, sings them.
-//!
-//! The sound is made in the background and played as an audio region, like a Flex edit's: the
-//! region keeps its notes, words and voice, and `region.audio` is the sound made for them.
-//! Every change to the notes, the words, the voice or the tempo gives the region a new
-//! fingerprint; once it has stopped changing for a moment the sound is made again, and until it
-//! is ready the region plays what it played before. The sound is kept in a folder in the
-//! configuration folder (it is not saved in the project: opening the project makes it again).
-//!
-//! The Aria window (Window > Aria) edits the words and the voice of the selected region.
+//! The interface of [`prowave_studio::aria_track`].
+pub(crate) use prowave_studio::aria_track::*;
+
 use crate::aria_voice::{self, AriaNote, AriaPart, AriaVoice};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, Region, TrackKind};
 use crate::waker::Waker;
 use crate::UiState;
 use prowave_engine::AudioFile;
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, TryRecvError};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -30,22 +20,6 @@ const SETTLE: Duration = Duration::from_millis(400);
 const MAX_RENDERS: usize = 2;
 /// How long a sound is kept after it was last made, in days.
 const CACHE_DAYS: u64 = 14;
-
-/// A sound being made.
-struct Render {
-    fingerprint: u64,
-    result: Receiver<Result<AudioFile, String>>,
-}
-
-/// Aria's state in [`UiState`].
-#[derive(Default)]
-pub struct AriaState {
-    /// The Aria window (Window > Aria).
-    pub open: bool,
-    renders: Vec<Render>,
-    /// Per region (track, region): the fingerprint last seen and since when.
-    seen: HashMap<(usize, usize), (u64, Instant)>,
-}
 
 fn cache_dir() -> PathBuf {
     crate::recent_files::config_dir()

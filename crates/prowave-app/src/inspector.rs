@@ -1,11 +1,5 @@
-//! Inspector (Logic Pro: the "i" panel): Region Inspector, Track Inspector and the two
-//! channel strips (selected track and its output).
-//!
-//! Works today: Region Mute, Quantize, Transpose, Velocity, and for audio regions Gain, Fade
-//! In / Out, Curve and Reverse; Track Transpose, Velocity,
-//! Key Limit and Vel Limit (all applied non-destructively when the engine song is built);
-//! both channel strips (fader, pan, M/S, meters). Fields Logic has that are not implemented
-//! yet are shown dimmed and do nothing.
+//! The interface of [`prowave_studio::inspector`].
+
 use crate::i18n::tr;
 use crate::mixer::{channel_strip, fx_rows_for, rows, send_rows_for, Meters, NameStyle, StripKey};
 use crate::model::{Project, SoundFontUse, TrackKind, MAX_REGION_GAIN, MIN_REGION_GAIN};
@@ -332,27 +326,6 @@ pub(crate) const QUANTIZE: [(&str, Option<f32>); 7] = [
     ("1/8 Triplet", Some(1.0 / 3.0)),
     ("1/16 Triplet", Some(1.0 / 6.0)),
 ];
-
-pub struct InspectorView {
-    pub region_open: bool,
-    pub track_open: bool,
-    pub more_open: bool,
-    scroll_y: f32,
-    /// Edits waiting for the mouse to be released before the engine song is rebuilt.
-    pending_song_change: bool,
-}
-
-impl Default for InspectorView {
-    fn default() -> Self {
-        Self {
-            region_open: true,
-            track_open: false,
-            more_open: false,
-            scroll_y: 0.0,
-            pending_song_change: false,
-        }
-    }
-}
 
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("inspector", key))

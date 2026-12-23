@@ -1,60 +1,12 @@
-//! File > Alternatives (New, Rename, Delete), the list at the foot of that submenu and File >
-//! Project Alternatives…, the window that lists them. See `alternatives` for what they are.
+//! The interface of [`prowave_studio::alternatives_ui`].
+pub(crate) use prowave_studio::alternatives_ui::*;
+
 use crate::alternatives;
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::undo::UndoCmd;
 use crate::UiState;
-
-const LABELS: &[&str] = &[
-    "New Alternative…",
-    "Rename Alternative…",
-    "Delete Alternative",
-    "Project Alternatives…",
-];
-
-#[derive(Default)]
-pub(crate) struct State {
-    /// The Project Alternatives window.
-    list: bool,
-    ask: Option<Ask>,
-}
-
-enum Ask {
-    /// The name of a new alternative.
-    New {
-        name: String,
-        error: Option<String>,
-    },
-    /// The new name of alternative `at`.
-    Rename {
-        at: usize,
-        name: String,
-        error: Option<String>,
-    },
-    Delete {
-        at: usize,
-        name: String,
-    },
-}
-
-impl State {
-    /// Whether the Project Alternatives window is open, and closing it (File > Close).
-    pub(crate) fn list_open(&self) -> bool {
-        self.list
-    }
-
-    pub(crate) fn close_list(&mut self) {
-        self.list = false;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.list || self.ask.is_some()
-    }
-}
 
 /// After another alternative was put on screen: forget what indexes into the one before, and its
 /// undo steps (each alternative has its own editing).
@@ -69,57 +21,10 @@ fn shown(s: &mut UiState, p: &Project) {
     }
 }
 
-/// Whether another alternative can take over: not while something records into or renders the
-/// one on screen.
-pub(crate) fn can_switch(p: &Project, s: &UiState) -> bool {
-    !p.recording && !s.file_menu.rendering()
-}
-
 /// Puts alternative `to` on screen (a line of the Alternatives submenu or of the window).
 pub(crate) fn show_alternative(p: &mut Project, s: &mut UiState, to: usize) {
     if can_switch(p, s) && alternatives::switch(p, to) {
         shown(s, p);
-    }
-}
-
-fn enabled(label: &str, p: &Project, s: &UiState) -> bool {
-    match label {
-        // The main alternative cannot be deleted, and nothing changes under a render.
-        "New Alternative…" => can_switch(p, s),
-        "Delete Alternative" => p.alternatives.current() > 0 && can_switch(p, s),
-        "Rename Alternative…" => p.alternatives.len() > 1,
-        _ => true,
-    }
-}
-
-fn ask_delete(p: &Project, at: usize) -> Option<Ask> {
-    let name = p.alternatives.names().get(at)?.clone();
-    Some(Ask::Delete { at, name })
-}
-
-fn ask_rename(p: &Project, at: usize) -> Option<Ask> {
-    let name = p.alternatives.names().get(at)?.clone();
-    Some(Ask::Rename {
-        at,
-        name,
-        error: None,
-    })
-}
-
-fn ask_new(p: &Project) -> Ask {
-    Ask::New {
-        name: alternatives::free_name(p),
-        error: None,
-    }
-}
-
-fn apply(label: &str, p: &mut Project, s: &mut UiState) {
-    let current = p.alternatives.current();
-    match label {
-        "New Alternative…" => s.file_menu.alternatives.ask = Some(ask_new(p)),
-        "Rename Alternative…" => s.file_menu.alternatives.ask = ask_rename(p, current),
-        "Delete Alternative" => s.file_menu.alternatives.ask = ask_delete(p, current),
-        _ => s.file_menu.alternatives.list = true,
     }
 }
 
@@ -287,14 +192,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     list_window(ctx, p, s);
     question(ctx, p, s);
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled,
-    apply,
-    window: Some(WindowId::Alternatives),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -1,8 +1,10 @@
-//! The Loop Browser: every loop of the folder and the folders inside it, with its tags. The
-//! search and the Instrument and Genre menus narrow the list. Green loops are software
-//! instrument loops (they carry their notes), blue ones audio.
+//! The interface of [`prowave_studio::file_browser::loops_pane`].
+pub(crate) use prowave_studio::file_browser::loops_pane::*;
+
 use super::row::{Row, TALL};
-use super::scan::{LoopEntry, Scan};
+#[cfg(test)]
+use super::scan::LoopEntry;
+use super::scan::Scan;
 use crate::apple_loops::LoopTags;
 use crate::i18n::{tr, trf};
 use egui::Color32;
@@ -12,46 +14,6 @@ use std::sync::mpsc::TryRecvError;
 
 const AUDIO_COLOR: Color32 = Color32::from_rgb(0x3f, 0x5f, 0xc0);
 const INSTRUMENT_COLOR: Color32 = Color32::from_rgb(0x4e, 0xb0, 0x4a);
-
-#[derive(Default)]
-pub struct LoopsPane {
-    dir: Option<PathBuf>,
-    /// The folder `found` is of.
-    scanned: Option<PathBuf>,
-    scan: Option<Scan>,
-    found: Vec<LoopEntry>,
-    search: String,
-    /// The category and genre chosen; empty: all of them.
-    instrument: String,
-    genre: String,
-}
-
-impl LoopsPane {
-    /// Reads the folder again the next time the pane is shown.
-    pub fn reset(&mut self) {
-        self.dir = None;
-        self.scanned = None;
-        self.scan = None;
-        self.found.clear();
-    }
-
-    fn shows(&self, entry: &LoopEntry) -> bool {
-        let tags = entry.tags.as_ref();
-        entry_matches(&entry.name, tags, &self.search)
-            && (self.instrument.is_empty() || tags.is_some_and(|t| t.category == self.instrument))
-            && (self.genre.is_empty() || tags.is_some_and(|t| t.genre == self.genre))
-    }
-
-    /// The categories or genres the loops found have.
-    fn choices(&self, of: impl Fn(&LoopTags) -> &str) -> BTreeSet<String> {
-        self.found
-            .iter()
-            .filter_map(|e| e.tags.as_ref())
-            .map(|t| of(t).to_string())
-            .filter(|v| !v.is_empty())
-            .collect()
-    }
-}
 
 /// Takes what the walk of the folder has found so far.
 fn collect(pane: &mut LoopsPane, ui: &egui::Ui) {
@@ -74,12 +36,6 @@ fn collect(pane: &mut LoopsPane, ui: &egui::Ui) {
         }
     }
     ui.ctx().request_repaint();
-}
-
-/// Whether a file shows for `search`: its name, or any of its Apple Loops tags, matches.
-fn entry_matches(name: &str, tags: Option<&LoopTags>, search: &str) -> bool {
-    let needle = search.trim().to_lowercase();
-    name.to_lowercase().contains(&needle) || tags.is_some_and(|t| t.matches(&needle))
 }
 
 /// The second line of a loop: tempo, key, category and beat count.

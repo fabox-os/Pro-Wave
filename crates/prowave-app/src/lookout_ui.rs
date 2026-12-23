@@ -1,15 +1,12 @@
-//! Lookout, Show Spectrogram (an audio region's right-click menu): a window with the region's
-//! spectrogram, time left to right, frequency bottom to top and loudness as colour, so a
-//! picture made with Inkwave (Paint Image to Audio) can be seen, and any recording looked into.
-//! The spectrum is measured on a worker thread (`prowave_engine::lookout`, Hann frames); the
-//! frequency axis (logarithmic or linear), the colours and the range shown are changed at once,
-//! from the measurement already made.
+//! The interface of [`prowave_studio::lookout_ui`].
+pub(crate) use prowave_studio::lookout_ui::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::picture::Picture;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use prowave_engine::LookoutMap;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, TryRecvError};
 
 /// Rows of the drawn picture (it is stretched to the window).
 const ROWS: usize = 512;
@@ -17,26 +14,6 @@ const ROWS: usize = 512;
 const MAX_FRAMES: usize = 3000;
 /// The lowest frequency of the logarithmic axis, in Hz.
 const LOG_LOW_HZ: f32 = 20.0;
-
-/// How levels are coloured.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Colors {
-    Magma,
-    Viridis,
-    Grey,
-}
-
-impl Colors {
-    const ALL: [Colors; 3] = [Colors::Magma, Colors::Viridis, Colors::Grey];
-
-    fn name(self) -> &'static str {
-        match self {
-            Colors::Magma => tr("Magma"),
-            Colors::Viridis => tr("Viridis"),
-            Colors::Grey => tr("Grey"),
-        }
-    }
-}
 
 /// The colour of `t`, from 0 (quietest shown) to 1 (loudest).
 fn color_at(colors: Colors, t: f32) -> Color32 {
@@ -67,48 +44,11 @@ fn color_at(colors: Colors, t: f32) -> Color32 {
     Color32::from_rgb(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
 }
 
-/// What the picture is drawn with: when one of these changes it is drawn again.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Look {
-    log: bool,
-    colors: Colors,
-    range_db: f32,
-}
-
 const DEFAULT_LOOK: Look = Look {
     log: true,
     colors: Colors::Magma,
     range_db: 80.0,
 };
-
-/// The open Lookout window.
-struct Window {
-    title: String,
-    /// The measurement while it is being made.
-    pending: Option<Receiver<Result<LookoutMap, String>>>,
-    map: Option<LookoutMap>,
-    error: Option<String>,
-    look: Look,
-    texture: Option<(Look, Picture)>,
-    /// The region's length, known before it is measured.
-    secs: f64,
-}
-
-/// The Lookout window, while one is open.
-#[derive(Default)]
-pub struct LookoutView {
-    window: Option<Window>,
-}
-
-impl LookoutView {
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-
-    pub(crate) fn close(&mut self) {
-        self.window = None;
-    }
-}
 
 /// The frequencies shown from the bottom to the top of the axis.
 fn axis(map: &LookoutMap, log: bool) -> (f32, f32) {

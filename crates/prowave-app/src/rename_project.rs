@@ -1,34 +1,12 @@
-//! File > Project Management > Rename Project… (as in Logic): renames the project and, when it
-//! has one, its file, in the folder it is in. Nothing is overwritten, and unsaved changes stay
-//! unsaved.
+//! The interface of [`prowave_studio::rename_project`].
+pub(crate) use prowave_studio::rename_project::*;
+
 use crate::file_commands::{content, FileCmd};
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::{App, UiState};
 use std::path::{Path, PathBuf};
-
-const LABELS: &[&str] = &["Rename Project…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    window: Option<Naming>,
-    /// The name to give the project, taken by `FileCmd::Rename`.
-    pending: Option<String>,
-}
-
-struct Naming {
-    name: String,
-    error: Option<String>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-}
 
 /// The path `file` would have under `name`. An error if something else is there already.
 fn renamed_path(file: &Path, name: &str) -> Result<PathBuf, String> {
@@ -87,13 +65,6 @@ impl App {
     }
 }
 
-fn open(p: &mut Project, s: &mut UiState) {
-    s.file_menu.rename.window = Some(Naming {
-        name: p.name.clone(),
-        error: None,
-    });
-}
-
 fn answer(s: &mut UiState, reply: Reply) {
     let Some(mut w) = s.file_menu.rename.window.take() else {
         return;
@@ -129,13 +100,6 @@ pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
         answer(s, reply);
     }
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, p, s| open(p, s),
-    window: Some(WindowId::RenameProject),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

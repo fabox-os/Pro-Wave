@@ -1,25 +1,13 @@
-//! View > Show Performers: who plays by themselves in the song. A row for every track with
-//! Session Player regions (the Drummer) and for every Aria singer; choosing one selects its
-//! region and opens its editor.
+//! The interface of [`prowave_studio::performers`].
+
 use crate::editor_pane::{self, Pane};
 use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::{Generator, Project, TrackKind};
 use crate::session_player::is_drummer;
 use crate::widgets::TEXT_DIM;
 use crate::{Bottom, UiState};
 use egui::Ui;
-
-const LABELS: &[&str] = &["Show Performers"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| editor_pane::docked(s, Pane::Performers),
-    apply: |_, _, s| editor_pane::toggle(s, Pane::Performers),
-    ..Feature::NONE
-};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Role {

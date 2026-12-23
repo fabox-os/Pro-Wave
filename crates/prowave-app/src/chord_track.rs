@@ -1,17 +1,8 @@
-//! The Chord track (Logic Pro: Global Tracks > Chord), shown above the tracks with Track > Show
-//! Chord Track.
-//!
-//! - **+** in its header, or a double-click on an empty spot: the key's chord there, one bar
-//!   long.
-//! - Double-click a chord (or right-click > Edit Chord…): its name, root, quality and bass.
-//! - Drag a chord to move it, drag its right edge to make it longer or shorter.
-//! - Delete removes the selected chord.
-//! - Right-click > Create MIDI Region from Chords writes the chords on the selected track.
-//!
-//! The Score editor writes the chord names above its staves.
+//! The interface of [`prowave_studio::chord_track`].
+pub(crate) use prowave_studio::chord_track::*;
+
 use crate::chords::{self, note_name, Quality, MIN_LEN};
 use crate::i18n::tr;
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::widgets::{context_menu, TEXT_DIM};
 use crate::UiState;
@@ -26,60 +17,6 @@ const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const BLOCK: Color32 = Color32::from_rgb(0x2e, 0x7d, 0x7a);
 const BLOCK_SELECTED: Color32 = Color32::from_rgb(0x46, 0xa8, 0xa4);
-
-#[derive(Clone, Copy)]
-struct Drag {
-    chord: usize,
-    /// The right edge is held (the chord keeps its start).
-    resize: bool,
-    /// Where in the chord it was grabbed, in quarter notes.
-    grab: f64,
-}
-
-#[derive(Default)]
-pub struct ChordTrack {
-    pub shown: bool,
-    pub(crate) selected: Option<usize>,
-    /// The chord whose editor is open.
-    pub(crate) editing: Option<usize>,
-    /// What is typed in the editor's name field.
-    text: String,
-    /// The name field takes the keyboard when the editor opens.
-    focus: bool,
-    drag: Option<Drag>,
-}
-
-impl ChordTrack {
-    fn edit(&mut self, p: &Project, i: usize) {
-        if let Some(c) = p.chords.get(i) {
-            self.selected = Some(i);
-            self.editing = Some(i);
-            self.text = c.name(p.spells_flats());
-            self.focus = true;
-        }
-    }
-
-    fn delete(&mut self, p: &mut Project, i: usize) {
-        if i < p.chords.len() {
-            p.chords.remove(i);
-        }
-        self.selected = None;
-        self.editing = None;
-        self.drag = None;
-    }
-}
-
-/// The entries run here.
-const LABELS: &[&str] = &["Show Chord Track"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| s.chords.shown,
-    apply: |_, _, s| s.chords.shown = !s.chords.shown,
-    window: Some(WindowId::ChordEditor),
-    ..Feature::NONE
-};
 
 enum Action {
     Edit(usize),

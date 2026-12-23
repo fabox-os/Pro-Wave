@@ -1,38 +1,14 @@
-//! File > Print: the arrangement and the selected track's score as a PDF, laid out on the paper
-//! of File > Page Setup…, to keep or to hand to the system's printing (`lp` on macOS and Linux,
-//! the "Print" verb on Windows).
+//! The interface of [`prowave_studio::print_project`].
+pub(crate) use prowave_studio::print_project::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::waker::Waker;
 use crate::{pdf, print_arrange, print_score, UiState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-
-const LABELS: &[&str] = &["Print"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Parts>,
-    /// The system's print command, running.
-    sending: Option<Receiver<Result<(), String>>>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.sending.is_some()
-    }
-}
-
-/// What to print.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Parts {
-    arrangement: bool,
-    score: bool,
-}
 
 /// The PDF of `parts`, or `None` when they hold nothing.
 fn document(p: &Project, parts: Parts) -> Option<Vec<u8>> {
@@ -183,18 +159,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    apply: |_, _, s| {
-        s.file_menu.print.dialog = Some(Parts {
-            arrangement: true,
-            score: false,
-        });
-    },
-    window: Some(WindowId::PrintProject),
-    ..Feature::NONE
-};
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -217,7 +181,7 @@ mod tests {
             },
         )
         .unwrap();
-        let text = crate::pdf::tests::check(&arrangement);
+        let text = crate::pdf::test_support::check(&arrangement);
         assert!(text.contains(&format!("({})", p.name)));
         let path = dir.path().join("song.pdf");
         save(&mut s, &arrangement, path.clone());

@@ -1,48 +1,14 @@
-//! The MIDI Transform window (Piano Roll > Functions > MIDI Transform…): pick which notes of
-//! the region (ranges of pitch, velocity, length, position and MPE channel) and what to do to
-//! each thing a note has, then Apply. It works on the selected notes, or on all of them when
-//! none is selected, and one Undo takes it back. A setting can be kept as your own preset.
+//! The interface of [`prowave_studio::transform_ui`].
+pub(crate) use prowave_studio::transform_ui::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::transform::{
-    apply, ChannelOp, LengthOp, PitchOp, PositionOp, Preset, Transform, VelocityOp,
-};
-use crate::transform_presets::{OwnPresets, MOST_NAME};
+#[cfg(test)]
+use crate::transform::Transform;
+use crate::transform::{apply, ChannelOp, LengthOp, PitchOp, PositionOp, Preset, VelocityOp};
+use crate::transform_presets::MOST_NAME;
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
-
-/// What the window remembers.
-pub struct TransformView {
-    pub open: bool,
-    pub t: Transform,
-    pub own: OwnPresets,
-    /// The name typed for the next preset to save.
-    name: String,
-    /// Changes with every Apply, so a randomizing transform gives another take each time.
-    seed: u32,
-}
-
-impl Default for TransformView {
-    fn default() -> Self {
-        Self {
-            open: false,
-            t: Preset::Transpose.transform(),
-            own: OwnPresets::default(),
-            name: String::new(),
-            seed: 1,
-        }
-    }
-}
-
-impl TransformView {
-    /// Opens the window with a ready-made transform, or as it was left (`None`).
-    pub fn open_with(&mut self, preset: Option<Preset>) {
-        if let Some(p) = preset {
-            self.t = p.transform();
-        }
-        self.open = true;
-    }
-}
 
 pub fn preset_name(p: Preset) -> &'static str {
     match p {

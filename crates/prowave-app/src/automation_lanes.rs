@@ -1,57 +1,15 @@
-//! View > Show Track Automation / Show Region Automation / Hide All Automation: automation lanes
-//! drawn over the tracks, as in Logic Pro. A click on a lane adds a point, a drag moves it, a
-//! double-click or a right-click removes it. Track lanes belong to the track; region lanes to
-//! the region under the pointer, with beats counted from its start.
+//! The interface of [`prowave_studio::automation_lanes`].
+pub(crate) use prowave_studio::automation_lanes::*;
+
 use crate::automation::{frac_of, lane_label, value_of};
 use crate::automation_select::{self, LaneTool};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Project, Track, TrackKind};
 use crate::region_automation::{region_at, static_value};
+#[cfg(test)]
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use prowave_engine::{lane_value, MAX_AUTO_POINTS};
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: CHECKABLE,
-    enabled,
-    checked,
-    apply,
-    ..Feature::NONE
-};
-
-const LABELS: &[&str] = &[
-    "Show Track Automation",
-    "Show Region Automation",
-    "Hide All Automation",
-];
-const CHECKABLE: &[&str] = &["Show Track Automation", "Show Region Automation"];
-
-/// Which automation the lanes over the tracks show and edit.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LaneKind {
-    Track,
-    Region,
-}
-
-/// The lanes over the tracks.
-#[derive(Default)]
-pub struct LaneView {
-    pub shown: Option<LaneKind>,
-    /// The tool in hand, as far as the lanes are concerned.
-    pub tool: LaneTool,
-    pub(crate) selection: automation_select::State,
-    drag: Option<Held>,
-}
-
-/// The point being dragged.
-#[derive(Clone, Copy)]
-struct Held {
-    track: usize,
-    region: Option<usize>,
-    index: usize,
-}
 
 /// How close to a point a click has to be, in pixels.
 const GRAB: f32 = 7.0;
@@ -60,40 +18,6 @@ const CURVE: Color32 = Color32::from_rgb(0xf0, 0xc0, 0x40);
 const REGION_CURVE: Color32 = Color32::from_rgb(0x60, 0xd0, 0xf0);
 /// The curve of a lane without points: the control's own value.
 const IDLE: Color32 = Color32::from_rgb(0x90, 0x90, 0x90);
-
-fn enabled(label: &str, _p: &Project, s: &UiState) -> bool {
-    match label {
-        "Hide All Automation" => {
-            s.auto_lanes.shown.is_some() || s.mixer.auto_editor.track.is_some()
-        }
-        _ => true,
-    }
-}
-
-fn checked(label: &str, _p: &Project, s: &UiState) -> bool {
-    match label {
-        "Show Track Automation" => s.auto_lanes.shown == Some(LaneKind::Track),
-        "Show Region Automation" => s.auto_lanes.shown == Some(LaneKind::Region),
-        _ => false,
-    }
-}
-
-fn apply(label: &str, _p: &mut Project, s: &mut UiState) {
-    let toggle = |shown: Option<LaneKind>, kind| (shown != Some(kind)).then_some(kind);
-    s.auto_lanes.drag = None;
-    match label {
-        "Show Track Automation" => {
-            s.auto_lanes.shown = toggle(s.auto_lanes.shown, LaneKind::Track);
-        }
-        "Show Region Automation" => {
-            s.auto_lanes.shown = toggle(s.auto_lanes.shown, LaneKind::Region);
-        }
-        _ => {
-            s.auto_lanes.shown = None;
-            s.mixer.auto_editor.track = None;
-        }
-    }
-}
 
 /// Maps between a lane's beats and values and the screen.
 struct Scale<'a> {

@@ -1,19 +1,10 @@
-//! The Arrangement track (Logic Pro: Global Tracks > Arrangement), shown above the tracks with
-//! Track > Show Arrangement Track: the sections of the song.
-//!
-//! - **+** in its header adds a section of eight bars after the last one; a double-click on an
-//!   empty spot adds one there. Double-click a section to rename it, or right-click it for the
-//!   usual names, its colour and the rest.
-//! - Drag a section to move it with everything in it: onto the middle of another section they
-//!   change places, elsewhere it is inserted there. Option-drag copies it. Drag its right edge
-//!   to change its length.
-//! - Delete empties the selected section of its regions; Delete again removes the section and
-//!   closes the gap.
+//! The interface of [`prowave_studio::arrangement_track`].
+pub(crate) use prowave_studio::arrangement_track::*;
+
 use crate::arrangement::{self as arr, Section, MAX_BAR};
 use crate::chord_track::take_delete;
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
-use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, MARKER_COLORS};
 use crate::rgb::Rgb;
 use crate::widgets::context_menu;
@@ -27,36 +18,6 @@ const EDGE: f32 = 6.0;
 
 const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-
-#[derive(Clone, Copy)]
-struct Drag {
-    section: usize,
-    /// The right edge is held.
-    resize: bool,
-    /// Where in the section it was grabbed, in bars.
-    grab: f64,
-}
-
-#[derive(Default)]
-pub struct ArrangementTrack {
-    pub shown: bool,
-    pub(crate) selected: Option<usize>,
-    /// The section being renamed, and what is typed.
-    pub(crate) renaming: Option<(usize, String)>,
-    drag: Option<Drag>,
-}
-
-/// The entries run here.
-const LABELS: &[&str] = &["Show Arrangement Track"];
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    checkable: LABELS,
-    checked: |_, _, s| s.arrangement.shown,
-    apply: |_, _, s| s.arrangement.shown = !s.arrangement.shown,
-    window: Some(WindowId::ArrangementRename),
-    ..Feature::NONE
-};
 
 /// What letting go of a dragged section does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

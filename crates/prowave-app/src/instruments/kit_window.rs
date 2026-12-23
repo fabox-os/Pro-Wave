@@ -1,27 +1,13 @@
-//! Drum Kit Designer: the synthesized acoustic kit seen from above. A press on a piece plays
-//! and picks it; below are its model, level, pan, tuning and damping, and the levels of the
-//! four microphones.
-
-use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Sense, Shape, Stroke, Ui};
-use prowave_engine::drumkit::{model_names, KitPreset, KitSettings, Piece, PIECES};
+//! The interface of [`prowave_studio::instruments::kit_window`].
 
 use super::common::{hold_key, slider};
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
+use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Sense, Shape, Stroke, Ui};
+use prowave_engine::drumkit::{model_names, KitPreset, KitSettings, Piece, PIECES};
 
 const VIEW: egui::Vec2 = vec2(520.0, 250.0);
-
-/// The piece the window shows.
-pub struct View {
-    pub piece: Piece,
-}
-
-impl Default for View {
-    fn default() -> Self {
-        Self { piece: Piece::Kick }
-    }
-}
 
 /// Where a piece stands in the picture, how large, and whether it is a cymbal.
 fn place(piece: Piece) -> (Pos2, f32, bool) {

@@ -1,10 +1,9 @@
-//! File > Bounce > Tracks in Place… (Logic's Bounce Track in Place, also in the Mix menu):
-//! renders each selected track to audio on a new audio track below it, and leaves, mutes or
-//! deletes the original. The render is offline; nothing changes unless every file was written.
+//! The interface of [`prowave_studio::bounce_tracks`].
+pub(crate) use prowave_studio::bounce_tracks::*;
+
 use crate::egui_edge::ContextWaker;
 use crate::export_tracks;
 use crate::i18n::{tr, trf};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region, Track, TrackKind};
 use crate::output_ui::normalize_name;
 use crate::render_queue::{self, End, Job, RenderQueue};
@@ -12,93 +11,6 @@ use crate::waker::Waker;
 use crate::UiState;
 use prowave_export::Normalize;
 use std::path::{Path, PathBuf};
-
-const LABELS: &[&str] = &["Tracks in Place…"];
-
-#[derive(Default)]
-pub(crate) struct State {
-    dialog: Option<Options>,
-    running: Option<(RenderQueue, Plan)>,
-}
-
-impl State {
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.dialog.is_some() || self.running.is_some()
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        self.running.is_some()
-    }
-}
-
-/// What happens to the track that was bounced.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Source {
-    Leave,
-    Mute,
-    Delete,
-}
-
-#[derive(Clone)]
-pub(crate) struct Options {
-    /// The new track's name; used when one track is bounced.
-    pub name: String,
-    pub source: Source,
-    pub bypass_effects: bool,
-    pub automation: bool,
-    /// Render on until what rings after the last region has died away.
-    pub tail: bool,
-    pub normalize: Normalize,
-}
-
-struct Plan {
-    options: Options,
-    tracks: Vec<Planned>,
-}
-
-struct Planned {
-    index: usize,
-    name: String,
-    /// What the track held, to see at the end that it still does.
-    regions: Vec<crate::bounce::RegionContent>,
-    start_beat: f64,
-}
-
-/// The selected tracks that can be rendered.
-fn selected(p: &Project, s: &UiState) -> Vec<usize> {
-    s.tracks
-        .selected_tracks(p)
-        .into_iter()
-        .filter(|&i| {
-            p.tracks.get(i).is_some_and(|t| {
-                !t.regions.is_empty()
-                    && !matches!(
-                        t.kind,
-                        TrackKind::Vca
-                            | TrackKind::Folder
-                            | TrackKind::Aux
-                            | TrackKind::ExternalMidi
-                    )
-            })
-        })
-        .collect()
-}
-
-fn options_for(p: &Project, tracks: &[usize]) -> Options {
-    let name = match tracks {
-        [one] => format!("{}_bip", p.tracks[*one].name),
-        _ => String::new(),
-    };
-    Options {
-        name,
-        source: Source::Mute,
-        bypass_effects: false,
-        automation: true,
-        tail: true,
-        normalize: Normalize::Off,
-    }
-}
 
 fn span(p: &Project, t: &Track) -> (f64, f64) {
     let start = t
@@ -295,7 +207,7 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     };
     let end = queue.poll();
     let cancel =
-        end.is_none() && crate::render_queue::window(&queue, ctx, tr("Bouncing tracks in place"));
+        end.is_none() && crate::render_queue::window(queue, ctx, tr("Bouncing tracks in place"));
     if cancel {
         s.file_menu.in_place.running = None;
         s.status = Some(tr("Bounce cancelled.").into());
@@ -380,14 +292,6 @@ pub(crate) fn normalize_combo(ui: &mut egui::Ui, normalize: &mut Normalize) {
             }
         });
 }
-
-pub(crate) const FEATURE: Feature = Feature {
-    labels: LABELS,
-    enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && !selected(p, s).is_empty(),
-    apply: |_, p, s| s.file_menu.in_place.dialog = Some(options_for(p, &selected(p, s))),
-    window: Some(WindowId::BounceTracks),
-    ..Feature::NONE
-};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

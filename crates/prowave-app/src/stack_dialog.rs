@@ -1,14 +1,12 @@
-//! Track > Create Track Stack…: Logic's dialog that asks which kind of track stack to make, from
-//! the tracks selected in the Tracks area. A Folder Stack is a folder track that holds the
-//! tracks, opened and closed with its arrow; a Summing Stack is a sub-mix: an Aux strip that the
-//! tracks send their output to. The dialog has a Details panel that describes the choice.
-use egui::{
-    pos2, vec2, Align, Align2, Color32, Layout, Margin, Painter, Pos2, RichText, Sense, Stroke,
-};
+//! The interface of [`prowave_studio::stack_dialog`].
+pub(crate) use prowave_studio::stack_dialog::*;
 
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
+use egui::{
+    pos2, vec2, Align, Align2, Color32, Layout, Margin, Painter, Pos2, RichText, Sense, Stroke,
+};
 
 const WIDTH: f32 = 420.0;
 const MARGIN: f32 = 16.0;
@@ -18,32 +16,6 @@ const CARD_BORDER: Color32 = Color32::from_rgb(70, 70, 72);
 const CANCEL_BG: Color32 = Color32::from_rgb(84, 86, 90);
 const BLUE: Color32 = Color32::from_rgb(20, 100, 220);
 const LIGHT_TEXT: Color32 = Color32::from_rgb(220, 220, 222);
-
-/// The kind of stack the dialog creates.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum StackChoice {
-    /// A folder track with the tracks inside it: the default.
-    #[default]
-    Folder,
-    /// An Aux strip (a sub-mix) that the tracks inside it send their output to.
-    Summing,
-}
-
-/// The Create Track Stack dialog: whether it is showing, the choice (kept for the next time, as
-/// Logic keeps the last one) and whether the Details panel is folded away.
-#[derive(Default)]
-pub struct StackDialog {
-    pub open: bool,
-    pub choice: StackChoice,
-    details_closed: bool,
-}
-
-impl StackDialog {
-    /// Track > Create Track Stack… opens the dialog.
-    pub fn open(&mut self) {
-        self.open = true;
-    }
-}
 
 /// What the Details panel says about a choice.
 fn description(choice: StackChoice) -> &'static str {

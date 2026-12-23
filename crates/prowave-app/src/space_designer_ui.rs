@@ -1,16 +1,12 @@
-//! The window of Space D, Logic Pro's Space Designer: a light grey plug-in window with a dark
-//! top bar (power, preset, Compare, Copy, Paste, Undo, Redo, View), the Sampled IR and
-//! Synthesized IR tabs, the impulse response drawn with its Volume Envelope and three handles
-//! to drag, and the orange controls below (Input, Predelay, Length, Size, X-Over, Lo and Hi
-//! Spread, Dry and Wet). Every control is an effect setting, so it is automatable.
+//! The interface of [`prowave_studio::space_designer_ui`].
+pub(crate) use prowave_studio::space_designer_ui::*;
+
 use crate::fx_ui::Edit;
 use crate::i18n::tr;
 use crate::model::{AutoTarget, Insert, Track};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
-use prowave_engine::{sd, FxKind, IR_NAMES, MAX_FX_PARAMS};
-
-mod presets;
 pub(crate) use presets::{mastering_preset, preset_params, MASTERING_PRESETS};
+use prowave_engine::{sd, FxKind, IR_NAMES, MAX_FX_PARAMS};
 
 const BASE_W: f32 = 760.0;
 const TOP_H: f32 = 44.0;

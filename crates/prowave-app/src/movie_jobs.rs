@@ -1,6 +1,6 @@
-//! What is done with a movie beyond showing it: File > Movie > Import Audio from Movie,
-//! Export Audio to Movie and Detect Cuts. Each runs ffmpeg on a thread of its own and hands its
-//! result to the interface, which adds it to the song. Escape cancels.
+//! The interface of [`prowave_studio::movie_jobs`].
+pub(crate) use prowave_studio::movie_jobs::*;
+
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
 use crate::movie_decode::{self, Tools};
@@ -9,50 +9,11 @@ use crate::waker::Waker;
 use crate::UiState;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
 
 /// The sound an export keeps after the song's last region (reverb and delay tails).
 const TAIL_SECONDS: f64 = 10.0;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind {
-    ImportAudio,
-    DetectCuts,
-    Export,
-}
-
-impl Kind {
-    fn progress(self) -> &'static str {
-        match self {
-            Kind::ImportAudio => tr("Importing the movie's sound… (Esc cancels)"),
-            Kind::DetectCuts => tr("Detecting cuts… (Esc cancels)"),
-            Kind::Export => tr("Exporting the audio to the movie… (Esc cancels)"),
-        }
-    }
-}
-
-enum Done {
-    /// The extracted sound and the song time it starts at, in seconds.
-    Audio(PathBuf, f64),
-    /// Where the picture changes, in seconds of the movie.
-    Cuts(Vec<f64>),
-    Exported(PathBuf),
-}
-
-/// A job that is running. Dropping it stops it.
-pub struct Job {
-    kind: Kind,
-    movie: String,
-    result: Receiver<Result<Done, Failure>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
-}
 
 /// Where extracted sound and the mix of an export go until the project is saved.
 fn media_dir() -> PathBuf {
@@ -419,7 +380,7 @@ mod tests {
     #[test]
     fn a_movie_without_sound_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        let Some((_, movie)) = movie_decode::tests::test_movie(dir.path()) else {
+        let Some((_, movie)) = movie_decode::test_support::test_movie(dir.path()) else {
             eprintln!("skipped: no ffmpeg on this computer");
             return;
         };

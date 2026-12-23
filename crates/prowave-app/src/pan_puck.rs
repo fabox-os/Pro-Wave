@@ -1,12 +1,9 @@
-//! The pan control of a stereo channel strip (Logic: right-click the Pan knob for Balance or
-//! Stereo Pan). In Stereo Pan the knob moves the middle of the stereo image and the ring round
-//! it sets how wide the image is; a width below zero swaps left and right. Binaural Pan is not
-//! offered.
-
-use egui::{pos2, vec2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
+//! The interface of [`prowave_studio::pan_puck`].
+pub(crate) use prowave_studio::pan_puck::*;
 
 use crate::i18n::{tr, trf};
 use crate::native_popup::Item;
+use egui::{pos2, vec2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
 /// The radius of the width ring round a knob of radius 12.
 const RING: f32 = 16.0;
@@ -14,12 +11,6 @@ const RING: f32 = 16.0;
 const SWING: f32 = 135.0;
 const NORMAL: Color32 = Color32::from_rgb(0x58, 0xd0, 0x50);
 const SWAPPED: Color32 = Color32::from_rgb(0xf0, 0x90, 0x28);
-
-#[derive(Clone, Copy)]
-enum Mode {
-    Balance,
-    Stereo,
-}
 
 /// The right-click menu of a pan knob. Returns the new width when the mode was changed: `None`
 /// inside is Balance.

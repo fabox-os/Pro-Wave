@@ -7,11 +7,6 @@ use egui::{pos2, vec2, Color32, Painter, Rect, Sense, Ui};
 use super::*;
 use crate::drum_tracks::is_drum_stack;
 
-/// Whether track `i` is a pad of a closed stack, and so has no strip in the Mixer.
-pub(super) fn hidden(p: &Project, i: usize) -> bool {
-    p.tracks.get(i).is_some_and(|t| t.pad.is_some()) && p.hidden_by_fold(i)
-}
-
 /// The triangle that opens and closes the stack, on the strip of its main track.
 pub(super) fn disclosure(
     ui: &Ui,

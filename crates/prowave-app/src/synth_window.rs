@@ -1,22 +1,12 @@
-//! The windows of the software instruments and the Electric Piano, one for each track (Logic
-//! opens a plug-in window from the instrument slot). Which are open is kept in egui's memory,
-//! so that the mixer and the Inspector can open one.
+//! The interface of [`prowave_studio::synth_window`].
+
 mod hosted;
-
-pub(crate) use hosted::close_editor;
-
 use crate::i18n::tr;
 use crate::instrument_slot::{current, has_window, pick, Instrument};
-use crate::menu_features::{Feature, WindowId};
 use crate::model::{EPianoUse, Project, Track};
 use crate::UiState;
 use egui::{Context, Id, Ui};
 use prowave_instruments::{Kind, ParamSpec};
-
-pub(crate) const FEATURE: Feature = Feature {
-    window: Some(WindowId::Synth),
-    ..Feature::NONE
-};
 
 fn open_id() -> Id {
     Id::unique("instrument-windows")
