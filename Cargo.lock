@@ -5560,9 +5560,20 @@ dependencies = [
 name = "prowave-document"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "prowave-cantor",
+ "prowave-engine",
+ "prowave-ladspa",
+ "prowave-midi",
+ "prowave-plugin-host",
+ "prowave-project",
  "prowave-wasm",
+ "rhai",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
+ "web-time",
 ]
 
 [[package]]

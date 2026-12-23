@@ -10,11 +10,11 @@ pub use prowave_plugin_host::MAX_EXTRA_OUTPUTS;
 
 /// The bus of each pair, or 0.
 #[derive(Default)]
-pub(crate) struct Routing([AtomicU16; MAX_EXTRA_OUTPUTS]);
+pub struct Routing([AtomicU16; MAX_EXTRA_OUTPUTS]);
 
 impl Routing {
     /// The bus of pair `pair`, or 0. Lock free.
-    pub(crate) fn bus(&self, pair: usize) -> u16 {
+    pub fn bus(&self, pair: usize) -> u16 {
         self.0
             .get(pair)
             .map_or(0, |bus| bus.load(Ordering::Relaxed))

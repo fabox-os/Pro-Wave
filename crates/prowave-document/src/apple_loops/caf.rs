@@ -9,7 +9,7 @@ use super::{LoopTags, TEMPO_RANGE};
 use std::io::{Read, Seek, SeekFrom};
 
 /// The identifier of the Apple Loop metadata `uuid` chunk.
-pub(crate) const LOOP_UUID: [u8; 16] = [
+pub const LOOP_UUID: [u8; 16] = [
     0x29, 0x81, 0x92, 0x73, 0xb5, 0xbf, 0x4a, 0xef, 0xb7, 0x8d, 0x62, 0xd1, 0xef, 0x90, 0xbb, 0x2c,
 ];
 /// The largest metadata chunk read. Real ones are a few hundred bytes.

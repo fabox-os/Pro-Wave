@@ -11,7 +11,19 @@ license = "GPL-3.0-or-later"
 test-support = []
 
 [dependencies]
+prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
+prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
+prowave-ladspa = { version = "0.1.0", path = "../prowave-ladspa" }
+prowave-midi = { version = "0.1.0", path = "../prowave-midi" }
+prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
+prowave-project = { version = "0.1.0", path = "../prowave-project" }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+rhai = { version = "1", features = ["no_module"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 tracing = "0.1.44"
+# `std::time` on the desktop; the browser's clock in the web build, where `std::time` panics.
+web-time = "1.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 prowave-wasm = { version = "0.1.0", path = "../prowave-wasm" }

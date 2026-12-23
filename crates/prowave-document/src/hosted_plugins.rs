@@ -19,9 +19,7 @@ mod lists;
 mod outputs;
 mod play;
 mod scan;
-pub(crate) mod settings;
-#[cfg(test)]
-mod tests_plugin;
+pub mod settings;
 
 pub use lists::{Failure, Reason, MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS};
 pub use outputs::{outputs_from_doc, set_outputs};

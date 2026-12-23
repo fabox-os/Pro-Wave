@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-pub(crate) use caf::LOOP_UUID;
+pub use caf::LOOP_UUID;
 
 /// Tempos outside this range are not shown (a wrong beat count would give one).
 const TEMPO_RANGE: std::ops::RangeInclusive<f32> = 20.0..=400.0;

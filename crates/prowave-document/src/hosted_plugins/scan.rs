@@ -6,11 +6,11 @@
 //! before the scan has looked at anything; the scan then adds the new files, redoes the
 //! changed ones and drops the removed ones. What [`super::lists`] names is left alone.
 use super::lists::Lists;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use super::lists::Reason;
 use super::rack;
 use prowave_plugin_host::{self as host, Format, PluginInfo};
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -116,7 +116,7 @@ fn parse_cache(text: &str) -> Vec<Scanned> {
 
 /// When `path` was last changed, in seconds (0 when unknown), to tell a new version of a
 /// plug-in from the one in the cache. A bundle is a folder: its program is what changes.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn stamp(path: &Path) -> u64 {
     let of = |p: &Path| {
         std::fs::metadata(p)
@@ -129,13 +129,13 @@ fn stamp(path: &Path) -> u64 {
     of(path).max(if inner.is_dir() { of(&inner) } else { 0 })
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn cache_file() -> Option<PathBuf> {
     Some(crate::recent_files::config_dir()?.join("plugins.txt"))
 }
 
 /// The cache of the last scan, as far as it reads. Tests never touch the configuration folder.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn read_cache() -> Vec<Scanned> {
     cache_file()
         .and_then(|file| std::fs::read_to_string(file).ok())
@@ -143,25 +143,25 @@ fn read_cache() -> Vec<Scanned> {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn read_cache() -> Vec<Scanned> {
     Vec::new()
 }
 
 fn load_lists() -> Lists {
     // Tests keep the lists in memory: what the rack has stays.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         rack().lists.clone()
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
         Lists::load(crate::recent_files::config_dir())
     }
 }
 
 /// The CLAP, VST3 and LV2 files on disk now, with their stamps. Audio Units are not files.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn on_disk_files() -> Vec<Found> {
     [Format::Clap, Format::Vst3, Format::Lv2]
         .into_iter()
@@ -177,7 +177,7 @@ fn on_disk_files() -> Vec<Found> {
 
 /// Lists one file's plug-ins in a child process; a file that does not list gives none and is
 /// counted against it.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn list(format: Format, path: &Path) -> Vec<PluginInfo> {
     let timeout = rack().lists.timeout();
     let outcome = match std::env::current_exe() {
@@ -230,18 +230,18 @@ pub fn scan(again: bool) {
         rack.rebuild();
     }
     // Tests have no app program to run as the scanning child; they see an empty catalog.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         rack().scan = Scan::Done;
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     crate::host::spawn(move || run_scan(again));
 }
 
 /// The scan on its thread: the plug-in files on disk that are new or changed since the cache was
 /// written are listed in child processes, and the catalog follows as each one is done. The
 /// cache is written at the end, without the files that are gone.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_scan(again: bool) {
     let found = on_disk_files();
     let plan = {

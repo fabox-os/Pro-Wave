@@ -151,7 +151,7 @@ impl BlockInstrument for Playing {
 /// process with it and not Pro Wave. Tests have no app program to start: they load in-process.
 fn load(info: &host::PluginInfo, sample_rate: f32) -> Result<Instance, host::Error> {
     let rate = f64::from(sample_rate);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     if let Ok(program) = std::env::current_exe() {
         return host::load_sandboxed(info, rate, PLUGIN_BLOCK, &program);
     }

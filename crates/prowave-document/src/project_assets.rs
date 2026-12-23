@@ -8,12 +8,12 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 /// The folder that holds consolidated assets.
-pub(crate) const ASSET_DIR: &str = "assets";
+pub const ASSET_DIR: &str = "assets";
 /// More files than this in one asset's folder are not saved.
 const MAX_FILES: usize = 20_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum AssetKind {
+pub enum AssetKind {
     SoundFont,
     Sampler,
     DrumSample,
@@ -21,7 +21,7 @@ pub(crate) enum AssetKind {
 }
 
 /// Calls `f` for every asset path of `doc` and of its alternatives.
-pub(crate) fn for_each(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
+pub fn for_each(doc: &mut ProjectDoc, f: &mut dyn FnMut(AssetKind, &mut String)) {
     let mut call = |kind, path: &mut String| {
         if !path.is_empty() {
             f(kind, path);
@@ -83,7 +83,7 @@ fn visit_sampler(sampler: &mut SamplerDoc, f: &mut dyn FnMut(AssetKind, &mut Str
 }
 
 /// Every asset path of `doc` and its alternatives.
-pub(crate) fn paths(doc: &ProjectDoc) -> Vec<(AssetKind, PathBuf)> {
+pub fn paths(doc: &ProjectDoc) -> Vec<(AssetKind, PathBuf)> {
     let mut found = Vec::new();
     for_each(&mut doc.clone(), &mut |kind, path| {
         found.push((kind, PathBuf::from(path.as_str())));
@@ -92,7 +92,7 @@ pub(crate) fn paths(doc: &ProjectDoc) -> Vec<(AssetKind, PathBuf)> {
 }
 
 /// The asset folder `path` is in, when it is a consolidated asset below `root`.
-pub(crate) fn asset_folder(path: &Path, root: &Path) -> Option<PathBuf> {
+pub fn asset_folder(path: &Path, root: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(root).ok()?;
     let mut folder = root.to_path_buf();
     let mut parts = rest.components();
@@ -149,7 +149,7 @@ fn files_below(dir: &Path) -> Vec<PathBuf> {
 
 /// Turns the paths of consolidated assets (those below `root`) into entries of the project file
 /// and adds their files to `media`.
-pub(crate) fn embed(doc: &mut ProjectDoc, media: &mut Vec<MediaFile>, root: &Path) {
+pub fn embed(doc: &mut ProjectDoc, media: &mut Vec<MediaFile>, root: &Path) {
     // The project-file folder of each asset folder.
     let mut folders: HashMap<PathBuf, String> = HashMap::new();
     for_each(doc, &mut |kind, path| {
@@ -204,7 +204,7 @@ fn add(media: &mut Vec<MediaFile>, file: &Path, folder: &Path, name: &str) {
 }
 
 /// `doc` with the paths of embedded assets turned into the files `resolve` finds for them.
-pub(crate) fn resolve(doc: &ProjectDoc, resolve: &dyn Fn(&str) -> PathBuf) -> ProjectDoc {
+pub fn resolve(doc: &ProjectDoc, resolve: &dyn Fn(&str) -> PathBuf) -> ProjectDoc {
     let mut doc = doc.clone();
     for_each(&mut doc, &mut |_, path| {
         if path.starts_with(MEDIA_DIR) && prowave_project::is_media_path(path) {

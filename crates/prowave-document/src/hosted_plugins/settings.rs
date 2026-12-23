@@ -27,7 +27,7 @@ struct File {
 }
 
 /// `text` as the name of a file on any system, or `None` when nothing is left of it.
-pub(crate) fn file_name(text: &str) -> Option<String> {
+pub fn file_name(text: &str) -> Option<String> {
     let kept: String = text
         .chars()
         .filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c))
@@ -52,7 +52,7 @@ pub(crate) fn file_name(text: &str) -> Option<String> {
 }
 
 /// The folder for `info`'s settings under `config` (Pro Wave's config folder).
-pub(crate) fn folder(config: &Path, info: &PluginInfo) -> PathBuf {
+pub fn folder(config: &Path, info: &PluginInfo) -> PathBuf {
     let id = file_name(&info.id).unwrap_or_else(|| "plugin".into());
     config
         .join("plugin-settings")
@@ -65,7 +65,7 @@ fn path_of(folder: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The names of the settings in `folder`, in order.
-pub(crate) fn list(folder: &Path) -> Vec<String> {
+pub fn list(folder: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -84,7 +84,7 @@ pub(crate) fn list(folder: &Path) -> Vec<String> {
 
 /// Keeps `state` as the setting `name` of `info`, in place of one of the same name. The name
 /// it is listed under is returned.
-pub(crate) fn save(
+pub fn save(
     folder: &Path,
     name: &str,
     info: &PluginInfo,
@@ -112,7 +112,7 @@ pub(crate) fn save(
 
 /// The state saved as `name`, for the plug-in `info`; `None` for a file that is missing, too
 /// large, not a settings file or another plug-in's.
-pub(crate) fn load(folder: &Path, name: &str, info: &PluginInfo) -> Option<Vec<u8>> {
+pub fn load(folder: &Path, name: &str, info: &PluginInfo) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path_of(folder, name)?).ok()?;
     let mut text = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut text).ok()?;
@@ -126,7 +126,7 @@ pub(crate) fn load(folder: &Path, name: &str, info: &PluginInfo) -> Option<Vec<u
     super::docs::unhex(&file.state).filter(|state| state.len() <= MAX_STATE)
 }
 
-pub(crate) fn delete(folder: &Path, name: &str) -> std::io::Result<()> {
+pub fn delete(folder: &Path, name: &str) -> std::io::Result<()> {
     match path_of(folder, name) {
         Some(path) => std::fs::remove_file(path),
         None => Ok(()),
