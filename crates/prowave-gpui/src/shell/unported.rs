@@ -127,7 +127,6 @@ const GAPS: &[Gap] = &[
     option!("Track settings", track_dialog),
     flag!("Automation Quick Access", quick_access.open),
     flag!("Live Loops", live.open),
-    flag!("Mixer window", mixer_window.open),
     flag!("Score Editor", editors.score),
     flag!("Step Sequencer", editors.steps),
     flag!("Audio Track Editor", editors.audio),

@@ -192,8 +192,7 @@ pub(super) fn run(menu: Toolbar, label: &str, session: &mut Session) {
         }
         (_, "Paste Channel Strip") => {
             if let Some(copied) = s.mixer.copied.clone() {
-                let mut onto = s.tracks.track_extra.clone();
-                onto.push(track);
+                let onto = s.tracks.selected_tracks(p);
                 slot_menus::paste_strips(p, &copied, &onto);
             }
         }

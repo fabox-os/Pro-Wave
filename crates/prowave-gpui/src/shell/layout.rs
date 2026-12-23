@@ -28,6 +28,8 @@ pub struct Layout {
     pub pane_h: f32,
     /// Width of the column right of the inspector.
     pub main_w: f32,
+    /// The height of the window under its menu bar.
+    pub height: f32,
 }
 
 impl Layout {
@@ -63,6 +65,7 @@ impl Layout {
             lcd_w,
             pane_h,
             main_w,
+            height,
         }
     }
 }

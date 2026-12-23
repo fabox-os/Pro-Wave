@@ -9,7 +9,7 @@ mod field;
 mod geometry;
 mod gesture;
 mod headers;
-mod icons;
+pub(in crate::shell) mod icons;
 mod lanes;
 mod paint;
 mod pointer;

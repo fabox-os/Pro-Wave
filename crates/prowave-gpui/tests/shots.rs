@@ -4,7 +4,7 @@
 
 use gpui::AppContext;
 use prowave_gpui::scenes::{Root, Scene, SCENES};
-use prowave_gpui::shell::Layout;
+use prowave_gpui::shell::{mixer_pane_height, Layout};
 use prowave_ui_kit::headless::{Harness, Shot};
 use prowave_ui_kit::{Metrics, Theme};
 
@@ -74,7 +74,10 @@ fn the_shell_panes_follow_the_layout_and_the_scale() {
             "x{scale}"
         );
         // The Mixer's menu bar, at its right edge.
-        let pane = (h - layout.pane_h as u32) * scale;
+        let height = h as f32 - m.menu_bar_h;
+        let session = prowave_gpui::scenes::session();
+        let mixer = mixer_pane_height(&session, height, layout.pane_h, &m);
+        let pane = (h - mixer as u32) * scale;
         let x = w * scale - 2;
         assert_eq!(
             shot.pixel(x, pane + 2 * scale),

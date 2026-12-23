@@ -24,6 +24,7 @@ mod prompts;
 mod rename;
 mod render;
 mod strip;
+mod strip_menus;
 mod texts;
 mod toolbars;
 mod tracks;
@@ -49,10 +50,11 @@ pub use choices::Choice;
 pub use controls::Param;
 pub use files::PickFile;
 pub use layout::Layout;
-pub use open::SlotKind;
+pub use mixer::{mixer_pane_height, MixerWindow, MIXER_WINDOW};
 pub use plugin_manager::{PluginManager, PluginSource};
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
+pub use strip_menus::SlotKind;
 pub use toolbars::Toolbar;
 
 /// What the bottom pane shows.
@@ -99,7 +101,19 @@ pub struct Shell {
     prompt_focus: FocusHandle,
     /// The window the shell is drawn in.
     window: Option<AnyWindowHandle>,
+    /// The floating Mixer, while it has a window of the desktop.
+    panel: Option<PanelWindow>,
+    /// The floating Mixer's view, while it has been open.
+    mixer_window: Option<Entity<MixerWindow>>,
     _events: Vec<Subscription>,
+}
+
+/// Another window of the desktop that shows part of the shell: its menus open there and its
+/// keys are the shell's.
+struct PanelWindow {
+    window: AnyWindowHandle,
+    host: Entity<MenuHost>,
+    focus: FocusHandle,
 }
 
 /// The scroll positions of the areas. The Tracks area keeps its own in the view state.
@@ -107,6 +121,7 @@ pub struct Shell {
 struct Scrolls {
     /// The Mixer's strips, sideways.
     mixer: ScrollHandle,
+    inspector: ScrollHandle,
 }
 
 /// Puts the menus in the macOS menu bar, before the first window. The shell keeps them up to
@@ -154,6 +169,8 @@ impl Shell {
             asking: false,
             prompt_focus: cx.focus_handle(),
             window: None,
+            panel: None,
+            mixer_window: None,
             _events: events,
         };
         if drawn {
@@ -195,6 +212,11 @@ impl Shell {
         let PanelEvent::Closed(id) = event;
         if id.as_ref() == plugin_manager::ID {
             self.session.ui.show_plugin_manager = false;
+            cx.notify();
+        }
+        if id.as_ref() == mixer::MIXER_WINDOW {
+            self.session.ui.mixer_window.open = false;
+            self.panel = None;
             cx.notify();
         }
     }
@@ -269,6 +291,39 @@ impl Shell {
 
     pub fn menu_host(&self) -> &Entity<MenuHost> {
         &self.host
+    }
+
+    /// The floating Mixer's view, once opened.
+    pub fn mixer_window(&self) -> Option<&Entity<MixerWindow>> {
+        self.mixer_window.as_ref()
+    }
+
+    /// Takes note of the floating Mixer's window. Returns whether it is a window of its own,
+    /// not a box over this one.
+    fn set_panel(&mut self, panel: PanelWindow) -> bool {
+        if self.window == Some(panel.window) {
+            return false;
+        }
+        self.panel = Some(panel);
+        true
+    }
+
+    /// The size of the box the floating Mixer has where it is drawn over the main window.
+    fn mixer_box(&self, cx: &App) -> gpui::Size<gpui::Pixels> {
+        let (w, h) = self
+            .panels
+            .read(cx)
+            .box_size(mixer::MIXER_WINDOW)
+            .unwrap_or((760.0, 560.0));
+        gpui::size(gpui::px(w), gpui::px(h))
+    }
+
+    /// Where the menus of `window` open.
+    fn host_of(&self, window: &Window) -> Entity<MenuHost> {
+        match &self.panel {
+            Some(panel) if panel.window == window.window_handle() => panel.host.clone(),
+            _ => self.host.clone(),
+        }
     }
 
     /// The whole menu tree as it would open now, each menu with its title.

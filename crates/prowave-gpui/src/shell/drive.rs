@@ -157,6 +157,18 @@ impl Shell {
 
     /// One tick of the session, and what the window does with its outcome.
     pub(super) fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What follows a tick belongs to the main window: asked from another one (the floating
+        // Mixer), it is done there.
+        if let Some(main) = self.window.filter(|&main| main != window.window_handle()) {
+            let shell = cx.entity();
+            cx.defer(move |cx| {
+                // The main window may be gone.
+                let _ = main.update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.tick(window, cx));
+                });
+            });
+            return;
+        }
         if self.driver.ticking {
             return;
         }

@@ -3,6 +3,7 @@
 
 use gpui::{Context, Window};
 use prowave_document::model::{Project, SigPart};
+use prowave_studio::inspector::number::{RegionNum, SoundNum, TrackNum};
 use prowave_studio::mixer::edit;
 use prowave_studio::send_menu;
 use prowave_studio::session::Session;
@@ -25,6 +26,14 @@ pub enum Param {
     Send(usize, usize),
     /// Sends on Faders: the pan of the track's send to that bus.
     SendPan(usize),
+    /// The stereo width of a track in Stereo Pan.
+    Width(usize),
+    /// A number of a region: the track, the region and which.
+    Region(usize, usize, RegionNum),
+    /// A number of a track's playback.
+    TrackPlay(usize, TrackNum),
+    /// A number of the sound a track makes or sends to.
+    Sound(usize, SoundNum),
     MasterVolume,
     Tempo,
     /// Beats per bar, at the playhead.
@@ -73,6 +82,26 @@ fn set(session: &mut Session, param: Param, value: f32) {
                 *pan = value.clamp(-1.0, 1.0);
             }
         }
+        Param::Width(track) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                t.stereo_width = Some(value.clamp(-1.0, 1.0));
+            }
+        }
+        Param::Region(t, r, num) => {
+            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                num.set(&mut region.params, value.round() as i32);
+            }
+        }
+        Param::TrackPlay(track, num) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                num.set(&mut t.params, value.round() as i32);
+            }
+        }
+        Param::Sound(track, num) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                num.set(t, value.round() as i32);
+            }
+        }
         Param::MasterVolume => p.master_vol = value.clamp(0.0, 1.0),
         Param::Tempo => p.set_tempo_at(p.position_beats, value),
         Param::Beats => {
@@ -99,6 +128,8 @@ fn release(session: &mut Session, param: Param) {
         Param::Volume(key) => edit::release_fader(p, &s.mixer, key),
         Param::TrackVolume(track) => edit::release_track_volume(p, track),
         Param::Pan(track) => edit::release_pan(p, track),
+        // The engine's song is built with these: once, when the field is let go.
+        Param::Region(..) | Param::TrackPlay(..) => p.song_rev += 1,
         _ => {}
     }
 }

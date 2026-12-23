@@ -125,8 +125,10 @@ mod tests {
     #[test]
     fn within_a_strip_it_changes_places_and_takes_its_automation_and_window() {
         let mut p = project(&THREE);
-        let mut v = MixerView::default();
-        v.fx_window = Some((0, 0));
+        let mut v = MixerView {
+            fx_window: Some((0, 0)),
+            ..MixerView::default()
+        };
         p.tracks[0]
             .auto
             .set_point(AutoTarget::Fx { slot: 0, param: 0 }, 0.0, 0.5);

@@ -115,6 +115,11 @@ impl<'a> Painter<'a> {
         self.path(&[from, to], width, color);
     }
 
+    /// A line through `points`, `width` wide.
+    pub fn polyline(&mut self, points: &[(f32, f32)], width: f32, color: Rgba) {
+        self.path(points, width, color);
+    }
+
     /// An arc of radius `r` round `centre`. The angles it runs between are in degrees, clockwise
     /// from 12 o'clock; nothing is drawn when they are equal.
     pub fn arc(&mut self, centre: (f32, f32), r: f32, angles: (f32, f32), width: f32, color: Rgba) {

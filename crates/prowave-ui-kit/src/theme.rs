@@ -123,6 +123,21 @@ theme! {
     slot_bypassed: 0x5f5f5f,
     /// A plug-in that is not installed (estimated).
     slot_missing: 0xe08a1c,
+    /// A compressor's gain reduction at the top of a strip (estimated).
+    gain_reduction: 0xe6a02a,
+    /// The curve of the EQ thumbnail (estimated).
+    eq_curve: 0x8ab8f0,
+    /// The automation modes of a strip, as the egui app colours them (estimated).
+    auto_read: 0x6cd05a,
+    auto_touch: 0xe69a2e,
+    auto_touch_held: 0xffa83c,
+    auto_write: 0xff5a4a,
+    auto_output: 0xa89cf2,
+    auto_output_line: 0x6a5ac0,
+    /// The puck of the 3D panner (estimated).
+    atmos_puck: 0x50d2c8,
+    /// The width ring when the two sides are swapped (estimated).
+    width_swapped: 0xf09028,
     fader_edge: 0x262626,
     fader_shine: 0xd4d6d6,
     thumb: 0x8a8a8a,

@@ -19,12 +19,15 @@ const TRAVEL: f32 = 1.0 / 0.006;
 
 type Format = Rc<dyn Fn(f32) -> SharedString>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Face {
     /// A grey cap in a dark ring that lights from 12 o'clock to the value.
     Large,
     /// The small dot beside a send.
     Small,
+    /// The ring of Stereo Pan under a pan knob: the arc from the left side of the image to the
+    /// right one, around `pan`.
+    Width { pan: f32 },
 }
 
 /// A rotary knob, turned by dragging up and down.
@@ -87,6 +90,19 @@ impl Knob {
             .label("Send level");
         knob.face = Face::Small;
         knob.size = 14.0;
+        knob
+    }
+
+    /// The width ring of a track in Stereo Pan, around a knob at `pan`: 1 is the whole image,
+    /// 0 mono and below 0 the sides swapped. Double click for the whole image. Draw the knob
+    /// over its middle.
+    pub fn width_ring(id: impl Into<ElementId>, width: f32, pan: f32) -> Self {
+        let mut knob = Self::new(id, width, Taper::linear(-1.0, 1.0))
+            .travel(200.0)
+            .default_value(1.0)
+            .label("Stereo width");
+        knob.face = Face::Width { pan };
+        knob.size = 38.0;
         knob
     }
 
@@ -186,6 +202,23 @@ fn paint(p: &mut Painter, theme: &Theme, art: Art, lit: bool) {
                 (shade(theme.knob_light), body),
             );
             p.line(at(disc * 0.5), at(disc * 0.95), 1.6, theme.knob_mark);
+        }
+        Face::Width { pan } => {
+            let width = SWING.recip() * art.angle;
+            let radius = c - 2.0;
+            let color = shade(if width < 0.0 {
+                theme.width_swapped
+            } else {
+                theme.pan_dot
+            });
+            p.arc((c, c), radius, (-SWING, SWING), 1.0, theme.knob_ring);
+            let side = |x: f32| (pan + x).clamp(-1.0, 1.0) * SWING;
+            let (lo, hi) = (side(-width.abs()), side(width.abs()));
+            p.arc((c, c), radius, (lo, hi), 2.5, color);
+            for end in [lo, hi] {
+                let (sin, cos) = end.to_radians().sin_cos();
+                p.disc(c + sin * radius, c - cos * radius, 2.0, color);
+            }
         }
         Face::Small => {
             p.disc(c, c, c, theme.knob_ring);

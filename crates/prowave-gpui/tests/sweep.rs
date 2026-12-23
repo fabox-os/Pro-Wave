@@ -63,7 +63,10 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
     let prompt = drawn(cx, "prompt");
     let (panel, renaming, menu) = shell.read_with(cx, |shell, cx| {
         (
-            shell.panels().read(cx).is_open("plugin-manager"),
+            (
+                shell.panels().read(cx).is_open("plugin-manager"),
+                shell.panels().read(cx).is_open("mixer"),
+            ),
             shell.rename_field().is_some(),
             shell.menu_host().read(cx).menu().is_some(),
         )
@@ -105,7 +108,7 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
         );
         format!(
             "{transport:?} {clicks:?} {tracks:?} {selection:?} {zoom:?} {panes:?} {looks:?} \
-             {more:?} {} {panel} {prompt} {renaming} {menu} {dialogs}",
+             {more:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
             s.has_unsaved_changes(),
         )
     })

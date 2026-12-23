@@ -301,10 +301,10 @@ fn the_tracks_and_strips_scroll(cx: &mut TestAppContext) {
     assert!(last.bottom() <= bounds(cx, "tracks-scroll").bottom());
 
     // The strips scroll sideways, under the row names that stay.
-    let strip = bounds(cx, "mixer-t0-fader");
+    let strip = bounds(cx, "mixer-t2-fader");
     wheel(cx, "strips", -138.0, 0.0);
     assert_eq!(
-        bounds(cx, "mixer-t0-fader").origin.x,
+        bounds(cx, "mixer-t2-fader").origin.x,
         strip.origin.x - px(138.0)
     );
     wheel(cx, "strips", -90_000.0, 0.0);

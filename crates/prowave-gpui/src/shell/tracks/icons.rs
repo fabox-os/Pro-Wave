@@ -72,7 +72,7 @@ impl Ink for Brush<'_, '_> {
 }
 
 /// The icon `kind`, `side` points square.
-pub(super) fn icon(kind: IconKind, side: f32) -> impl IntoElement {
+pub(in crate::shell) fn icon(kind: IconKind, side: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
