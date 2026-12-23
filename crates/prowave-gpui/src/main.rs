@@ -1,18 +1,12 @@
-use gpui::*;
+//! Opens the (still empty) main window.
 
-struct Probe;
+use gpui::{
+    px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
+};
+use prowave_gpui::shell::{Pane, Shell};
+use prowave_ui_kit::Assets;
 
-impl Render for Probe {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0x3a3a3a))
-            .text_color(white())
-            .child("Pro Wave")
-    }
-}
-
-fn main() {
+fn platform() -> std::rc::Rc<dyn gpui::Platform> {
     #[cfg(target_os = "macos")]
     let platform = std::rc::Rc::new(gpui_platform_macos::MacPlatform::new(false));
     #[cfg(target_os = "windows")]
@@ -21,8 +15,41 @@ fn main() {
     );
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let platform = gpui_platform_linux::current_platform(false);
-    Application::with_platform(platform).run(|cx: &mut App| {
-        cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Probe))
+    platform
+}
+
+fn main() {
+    let pane = if std::env::args().any(|a| a == "--editor") {
+        Pane::Editor
+    } else {
+        Pane::Mixer
+    };
+    Application::with_platform(platform())
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            prowave_ui_kit::init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
             .detach();
-    });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1470.0), px(920.0)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(1024.0), px(700.0))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Pro Wave".into()),
+                    ..Default::default()
+                }),
+                app_id: Some("studio.prowave.Studio".into()),
+                ..Default::default()
+            };
+            cx.open_window(options, move |_, cx| cx.new(|_| Shell::new(pane)))
+                .detach();
+            cx.activate(true);
+        });
 }

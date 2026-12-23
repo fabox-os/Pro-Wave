@@ -6010,10 +6010,12 @@ dependencies = [
 name = "prowave-gpui"
 version = "0.0.1"
 dependencies = [
+ "anyhow",
  "gpui",
  "gpui_platform_linux",
  "gpui_platform_macos",
  "gpui_platform_windows",
+ "prowave-ui-kit",
 ]
 
 [[package]]
