@@ -1,6 +1,6 @@
 //! What every Pro Wave view is drawn with: colours and sizes as data, lengths that scale with the
-//! interface, the embedded fonts, our own icons, the controls, the menus and tooltips, and
-//! screenshots with no display server.
+//! interface, the embedded fonts, our own icons, the controls, the menus and tooltips, text
+//! fields, scrolling, and screenshots with no display server.
 
 mod assets;
 mod control;
@@ -8,6 +8,8 @@ mod icon;
 mod menu;
 mod metrics;
 mod scale;
+mod scroll;
+mod text_field;
 mod theme;
 mod tooltip;
 
@@ -32,6 +34,10 @@ pub use menu::popup::{MenuEvent, MenuSpec, PopupMenu};
 pub use menu::{MenuEntry, MenuItem, Submenu};
 pub use metrics::Metrics;
 pub use scale::{dp, set_ui_scale, DpStyled, Painter};
+pub use scroll::{scroll_area, scrollbar, ScrollAxes, ScrollAxis, Scrollbar};
+pub use text_field::{
+    in_text_field, typing_in_field, CommitBy, TextField, TextFieldEvent, TEXT_CONTEXT,
+};
 pub use theme::{hex, Theme};
 pub use tooltip::tooltip;
 

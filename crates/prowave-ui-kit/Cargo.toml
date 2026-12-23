@@ -1,6 +1,6 @@
 [package]
 name = "prowave-ui-kit"
-description = "Pro Wave's GPUI theme, metrics, scaling, fonts, icons and headless screenshots"
+description = "Pro Wave's GPUI theme, controls, menus, text fields, lists, panels and headless screenshots"
 version = "0.0.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
@@ -19,6 +19,8 @@ headless = [
 
 [dependencies]
 gpui = "0.3.0"
+# Grapheme and word boundaries for the text field; GPUI's text stack already depends on it.
+unicode-segmentation = "1"
 # Both are already in GPUI's own dependency tree; only `headless` names them.
 anyhow = { version = "1", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }

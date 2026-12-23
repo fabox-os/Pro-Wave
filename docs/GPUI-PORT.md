@@ -5,8 +5,8 @@ nothing from this port is merged into it.
 
 Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate), N3 (the
 `prowave-studio` crate), N4 (the session; see "What N4 did"), G1 (the skeleton: `prowave-ui-kit`, the shell in
-`prowave-gpui`, headless screenshots; see "What G1 built"), G2 (the controls; see "What G2 built") and G3 (menus
-and tooltips; see "What G3 built").
+`prowave-gpui`, headless screenshots; see "What G1 built"), G2 (the controls; see "What G2 built"), G3 (menus
+and tooltips; see "What G3 built") and G4 (the text field; see "What G4 built").
 
 ## Scope: desktop only
 
@@ -190,6 +190,28 @@ Not done, for later lots:
 
 New strings for the i18n lot: "Chose: {}" (the status line, gone with lot S). The menu titles and entries
 use the existing translations; the accessibility names of the pop-up buttons are English.
+
+## What G4 built
+
+- `prowave-ui-kit/src/text_field/`: `TextField`, an entity of one line or several. Its owner keeps one, gives it
+  the value with `set_text` and hears `TextFieldEvent::{Changed, Commit { text, by }, Cancel}`. `model.rs` is
+  the text without GPUI (graphemes, words, lines, undo, the input method's marked text), `keys.rs` the key
+  table of each platform, `ime.rs` the `EntityInputHandler`, `layout.rs` and `element.rs` the shaping and
+  painting. Clicks: one puts the caret, two take a word, three a line; Shift extends.
+- It ends an edit as the egui app's fields do: Return (single line), Tab, a press outside and losing the focus
+  commit, Escape cancels, and a window that merely stops being active ends nothing. Return, Escape and a press
+  outside give the focus back. The owner trims, refuses an empty name or parses the number.
+- Key commands. A focused field adds the key context `ProWaveText`. A keystroke interceptor tests it with
+  `in_text_field`, other code with `typing_in_field(window, cx)`. The field lets printable characters
+  propagate (that is how X11 and the tests deliver them) and stops only its own command keys, so **lot S must
+  ask one of the two before it takes a single letter, Space, Delete or an arrow**.
+- A new dependency of the kit: `unicode-segmentation` (it was already in the lockfile).
+- Tests: `tests/text_field.rs` and `tests/text_input.rs` (typing, marked text, selection, clipboard, focus),
+  and the unit tests of `model.rs` and `keys.rs`. `cargo xtask shots DIR --scene fields` shows the states.
+
+Not done, for later lots: on macOS the Edit menu's Undo, Cut, Copy and Paste are still the application's
+commands, so clicking them there does not act on a field (the keys do); no context menu in a field; no
+drag-and-drop of selected text; no accessibility role.
 
 ## What N3 did differently from the plan
 

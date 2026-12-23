@@ -56,6 +56,12 @@ pub struct Metrics {
     pub menu_text: f32,
     /// The room a menu keeps to the window's edges.
     pub menu_margin: f32,
+    /// Height of a one-line text field, and the room left and right of its text.
+    pub field_h: f32,
+    pub field_pad: f32,
+    /// Width of a scrollbar's track, and the shortest its thumb gets.
+    pub scrollbar_w: f32,
+    pub thumb_min: f32,
 }
 
 impl Metrics {
@@ -112,6 +118,11 @@ impl Metrics {
         menu_key_gap: 28.0,
         menu_min_w: 140.0,
         menu_margin: 5.0,
+        // Estimated, all of them: macOS's small field and its scrollbar.
+        field_h: 20.0,
+        field_pad: 5.0,
+        scrollbar_w: 11.0,
+        thumb_min: 24.0,
     };
 }
 
