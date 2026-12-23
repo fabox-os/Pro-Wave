@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 use gpui::SharedString;
 
+use crate::Icon;
+
 /// One line of a menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuEntry {
@@ -33,6 +35,8 @@ pub struct MenuItem {
     /// What the owner is told when it is chosen.
     pub id: SharedString,
     pub title: SharedString,
+    /// A picture before the title: its menu then has a column for them.
+    pub icon: Option<Icon>,
     /// The key command as the menu prints it.
     pub shortcut: Option<SharedString>,
     /// The key command the system menu bar shows and runs, in GPUI's spelling ("cmd-z").
@@ -55,6 +59,7 @@ impl MenuEntry {
         Self::Item(MenuItem {
             id: id.into(),
             title: title.into(),
+            icon: None,
             shortcut: None,
             accelerator: None,
             enabled: true,
@@ -92,6 +97,13 @@ impl MenuEntry {
             Self::Item(item) => item.enabled = on,
             Self::Submenu(menu) => menu.enabled = on,
             Self::Separator | Self::Label(_) => {}
+        }
+        self
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        if let Self::Item(item) = &mut self {
+            item.icon = Some(icon);
         }
         self
     }

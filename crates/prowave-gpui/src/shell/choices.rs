@@ -217,13 +217,34 @@ pub(super) fn set(choice: Choice, session: &mut Session, set: Set) {
     }
 }
 
-/// The icon of the tool chosen, where we have drawn one.
-pub(super) fn tool_icon(choice: Choice, session: &Session, fallback: Icon) -> Icon {
-    match TrackTool::MENU.get(choice.index(session)) {
-        Some(TrackTool::Pointer) => Icon::Pointer,
-        Some(TrackTool::Pencil) => Icon::Pencil,
-        _ => fallback,
+/// The icon of a tool.
+fn icon_of(tool: TrackTool) -> Icon {
+    match tool {
+        TrackTool::Pointer => Icon::Pointer,
+        TrackTool::Pencil => Icon::Pencil,
+        TrackTool::Eraser => Icon::Eraser,
+        TrackTool::Text => Icon::TextCursor,
+        TrackTool::Scissors => Icon::Scissors,
+        TrackTool::Glue => Icon::Glue,
+        TrackTool::Solo => Icon::Solo,
+        TrackTool::Mute => Icon::Mute,
+        TrackTool::Zoom => Icon::Zoom,
+        TrackTool::Fade => Icon::Fade,
+        TrackTool::AutomationSelect => Icon::AutomationSelect,
+        TrackTool::AutomationCurve => Icon::AutomationCurve,
+        TrackTool::Marquee => Icon::Marquee,
+        TrackTool::Flex => Icon::Flex,
+        TrackTool::Gain => Icon::Gain,
+        TrackTool::Slide => Icon::Slide,
+        TrackTool::Rotate => Icon::Rotate,
     }
+}
+
+/// The icon of the tool chosen.
+pub(super) fn tool_icon(choice: Choice, session: &Session, fallback: Icon) -> Icon {
+    TrackTool::MENU
+        .get(choice.index(session))
+        .map_or(fallback, |&tool| icon_of(tool))
 }
 
 /// The menu of a pop-up button.
@@ -234,7 +255,15 @@ pub(super) fn pop_up(choice: Choice, session: &Session) -> Menu<Set> {
         .texts()
         .into_iter()
         .enumerate()
-        .map(|(i, text)| ids.item(text, Set::Index(i)).checked(i == chosen))
+        .map(|(i, text)| {
+            let entry = ids.item(text, Set::Index(i)).checked(i == chosen);
+            match TrackTool::MENU.get(i) {
+                Some(&tool) if matches!(choice, Choice::Tool | Choice::CommandTool) => {
+                    entry.icon(icon_of(tool))
+                }
+                _ => entry,
+            }
+        })
         .collect();
     // Logic's Snap menu goes on with the grid.
     if choice == Choice::Snap {
