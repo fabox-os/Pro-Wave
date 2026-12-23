@@ -955,6 +955,7 @@ Create = Створити
 Details = Деталі
 Output Device = Пристрій виведення
 I/O Buffer Size = Розмір буфера I/O
+Processing Threads = Потоки обробки
 Default = Типовий
 Samples = семплів
 Resulting Latency = Результуюча затримка

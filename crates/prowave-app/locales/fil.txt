@@ -955,6 +955,7 @@ Create = Gumawa
 Details = Mga detalye
 Output Device = Output Device
 I/O Buffer Size = I/O Buffer Size
+Processing Threads = Mga Thread sa Pagproseso
 Default = Default
 Samples = samples
 Resulting Latency = Resulting Latency

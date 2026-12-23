@@ -955,6 +955,7 @@ Create = 创建
 Details = 详情
 Output Device = 输出设备
 I/O Buffer Size = I/O 缓冲区大小
+Processing Threads = 处理线程
 Default = 默认
 Samples = 采样
 Resulting Latency = 实际延迟

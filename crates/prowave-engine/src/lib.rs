@@ -101,9 +101,10 @@ pub use crate::convolver::{
     Convolver, BLOCK as CONVOLVER_BLOCK, IR_NAMES, IR_PARAMS, MAX_IR_SECONDS,
 };
 pub use crate::core::{
-    dsp_load, AudioClip, CaptureSink, ClipEdit, Command, ControlEvent, EngineCore, EngineState,
-    FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Preview, Shared, Song, SpatialCapture,
-    SpatialCommand, StateReader, TrackMix, CAPTURE_PER_OBJECT, MASTER_TRACK, MAX_TRACKS,
+    available_threads, dsp_load, AudioClip, CaptureSink, ClipEdit, Command, ControlEvent,
+    EngineCore, EngineState, FadeCurve, FxTap, Garbage, MidiOutEvent, NoteEvent, Pool, Preview,
+    Shared, Song, SpatialCapture, SpatialCommand, StateReader, TrackMix, CAPTURE_PER_OBJECT,
+    MASTER_TRACK, MAX_THREADS, MAX_TRACKS,
 };
 pub use crate::curve::{curve_shape, Handles};
 pub use crate::disk::{

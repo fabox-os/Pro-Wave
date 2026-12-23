@@ -955,6 +955,7 @@ Create = Criar
 Details = Detalhes
 Output Device = Dispositivo de saída
 I/O Buffer Size = Tamanho do buffer de E/S
+Processing Threads = Threads de processamento
 Default = Predefinição
 Samples = amostras
 Resulting Latency = Latência resultante

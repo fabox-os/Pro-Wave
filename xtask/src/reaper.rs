@@ -1,7 +1,8 @@
-//! `cargo xtask reaper-bench --reaper <program> [--tracks N] [--seconds S] [--runs R]`: renders
-//! the same songs offline in Pro Wave (`prowave --mix-bench`) and in REAPER, and prints the time
-//! each took. REAPER is not part of this repository: get it from reaper.fm, unpack it outside
-//! the tree and name its program. It needs a display (run under `xvfb-run -a` without one).
+//! `cargo xtask reaper-bench --reaper <program> [--tracks N] [--seconds S] [--runs R]
+//! [--threads T]`: renders the same songs offline in Pro Wave (`prowave --mix-bench`) and in
+//! REAPER, and prints the time each took. REAPER is not part of this repository: get it from
+//! reaper.fm, unpack it outside the tree and name its program. It needs a display (run under
+//! `xvfb-run -a` without one).
 //! Linux only: processor time is read from `/proc`.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,6 +22,8 @@ struct Options {
     tracks: u32,
     seconds: u32,
     runs: u32,
+    /// Pro Wave's Processing Threads; `None` is Automatic.
+    threads: Option<u32>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -29,6 +32,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         tracks: 32,
         seconds: 60,
         runs: 3,
+        threads: None,
     };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -45,6 +49,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--tracks" => o.tracks = number()?,
             "--seconds" => o.seconds = number()?,
             "--runs" => o.runs = number()?,
+            "--threads" => o.threads = Some(number()?),
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -169,7 +174,8 @@ fn song(o: &Options, root: &Path, prowave: &Path, mode: &str) -> Result<(), Stri
         c.arg("--mix-bench")
             .arg(&folder)
             .args([o.tracks.to_string(), o.seconds.to_string()])
-            .arg(mode);
+            .arg(mode)
+            .args(o.threads.map(|n| n.to_string()));
         c
     };
     // The first run also makes the source files.
@@ -311,5 +317,8 @@ mod tests {
         let me = std::env::current_exe().unwrap();
         let o = options(&args(&["--reaper", me.to_str().unwrap(), "--runs", "7"])).unwrap();
         assert_eq!((o.tracks, o.seconds, o.runs), (32, 60, 7));
+        assert_eq!(o.threads, None);
+        let line = ["--reaper", me.to_str().unwrap(), "--threads", "1"];
+        assert_eq!(options(&args(&line)).unwrap().threads, Some(1));
     }
 }

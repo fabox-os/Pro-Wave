@@ -955,6 +955,7 @@ Create = Utwórz
 Details = Szczegóły
 Output Device = Urządzenie wyjściowe
 I/O Buffer Size = Rozmiar bufora I/O
+Processing Threads = Wątki przetwarzania
 Default = Domyślne
 Samples = próbek
 Resulting Latency = Wynikowe opóźnienie

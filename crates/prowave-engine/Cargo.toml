@@ -38,14 +38,17 @@ memmap2 = "0.9"
 [dev-dependencies]
 tempfile = "3.27.0"
 
+# Real-time priority for the ALSA thread and the mixing helpers (the crate cpal already uses).
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
+audio_thread_priority = "0.35"
+
 # Linux: let cpal give the audio thread real-time priority (needs an rtprio limit or rtkit;
 # falls back to normal priority with a logged warning if the system refuses).
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
-# Slipstream on Linux: one ALSA thread plays and records (the same alsa and priority crates
-# cpal already uses).
+# Slipstream on Linux: one ALSA thread plays and records (the same alsa crate cpal already
+# uses).
 alsa = "0.11"
-audio_thread_priority = "0.35"
 # libjack and libpipewire, loaded at run time (already in the workspace for plug-ins).
 libloading = "0.8"
 

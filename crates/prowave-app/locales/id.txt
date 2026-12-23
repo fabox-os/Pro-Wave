@@ -955,6 +955,7 @@ Create = Buat
 Details = Rincian
 Output Device = Perangkat Output
 I/O Buffer Size = Ukuran Buffer I/O
+Processing Threads = Thread Pemrosesan
 Default = Default
 Samples = sampel
 Resulting Latency = Latensi Hasil

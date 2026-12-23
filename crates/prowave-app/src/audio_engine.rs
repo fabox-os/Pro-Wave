@@ -2,7 +2,7 @@
 //! another output, handing it the input it monitors, and starting it again when its audio
 //! server (JACK or PipeWire) went away and came back.
 
-use crate::audio_prefs::AudioPrefs;
+use crate::audio_prefs::{self, AudioPrefs};
 use crate::engine_sync::EngineSync;
 use crate::{i18n, midi_out, App};
 use prowave_engine::{Command, Engine, EngineError, InputFeed, PIPEWIRE_DEVICE};
@@ -28,9 +28,22 @@ impl Watch {
     }
 }
 
-/// Starts the engine as the choice says: on Slipstream when asked for (macOS, Windows and Linux,
-/// default output), falling back to the usual way if that cannot start.
+/// Starts the engine as the choice says, mixing with the processing threads it asks for.
 fn start_engine(prefs: &AudioPrefs) -> Result<Engine, EngineError> {
+    let mut engine = start_output(prefs)?;
+    mix_with(&mut engine, prefs.threads);
+    Ok(engine)
+}
+
+/// Gives `engine`, and every engine made from now on, the Processing Threads choice.
+fn mix_with(engine: &mut Engine, choice: Option<u32>) {
+    audio_prefs::put_threads_in_force(choice);
+    engine.set_processing_threads(audio_prefs::threads_in_force());
+}
+
+/// Starts the output: on Slipstream when asked for (macOS, Windows and Linux, default output),
+/// falling back to the usual way if that cannot start.
+fn start_output(prefs: &AudioPrefs) -> Result<Engine, EngineError> {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if prefs.slipstream && prefs.device.is_none() {
         match Engine::start_slipstream(prefs.buffer) {
@@ -48,7 +61,9 @@ pub fn open_output(prefs: &AudioPrefs) -> Result<(Engine, bool), EngineError> {
         Ok(engine) => Ok((engine, false)),
         Err(e) if prefs.device.is_some() => {
             tracing::warn!("saved audio output failed ({e}); using the system default");
-            Engine::start_on(None, prefs.buffer).map(|engine| (engine, true))
+            let mut engine = Engine::start_on(None, prefs.buffer)?;
+            mix_with(&mut engine, prefs.threads);
+            Ok((engine, true))
         }
         Err(e) => Err(e),
     }
@@ -72,6 +87,17 @@ impl App {
     /// new output cannot be opened, the current one keeps playing.
     pub(crate) fn restart_audio(&mut self, prefs: AudioPrefs) {
         if prefs == self.ui.audio_prefs {
+            return;
+        }
+        // The threads change under the running output, without stopping it.
+        if prefs.same_output(&self.ui.audio_prefs) {
+            match self.sync.as_mut() {
+                Some(sync) => mix_with(&mut sync.engine, prefs.threads),
+                // No output now: the next engine takes the choice.
+                None => audio_prefs::put_threads_in_force(prefs.threads),
+            }
+            self.ui.audio_prefs = prefs;
+            self.ui.audio_prefs.save();
             return;
         }
         if self.bounce.is_some() || self.ui.rec.active() || self.ui.audio_rec.active() {

@@ -220,6 +220,8 @@ pub struct ChannelEq {
     v: [f32; COUNT],
     filters: [[[Biquad; SECTIONS]; BANDS]; 2],
     used: [usize; BANDS],
+    /// The Processing setting, rounded once.
+    mode: i32,
     output: Smooth,
 }
 
@@ -230,6 +232,7 @@ impl ChannelEq {
             v: std::array::from_fn(|i| PARAMS[i].default),
             filters: [[[Biquad::unity(); SECTIONS]; BANDS]; 2],
             used: [0; BANDS],
+            mode: 0,
             output: Smooth::default(),
         };
         eq.output.time(10.0, sr);
@@ -258,11 +261,12 @@ impl Processor for ChannelEq {
             }
             self.used[band] = n;
         }
+        self.mode = self.v[PROCESSING].round() as i32;
         self.output.aim(db_to_gain(self.v[OUTPUT]));
     }
 
     fn process(&mut self, l: f32, r: f32, _key: Option<(f32, f32)>) -> (f32, f32) {
-        let mode = self.v[PROCESSING].round() as i32;
+        let mode = self.mode;
         let (mut a, mut b) = match mode {
             3 | 4 => (0.5 * (l + r), 0.5 * (l - r)),
             _ => (l, r),

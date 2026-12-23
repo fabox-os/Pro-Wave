@@ -955,6 +955,7 @@ Create = Luo
 Details = Tiedot
 Output Device = Ulostulolaite
 I/O Buffer Size = I/O-puskurin koko
+Processing Threads = Käsittelysäikeet
 Default = Oletus
 Samples = näytettä
 Resulting Latency = Tuloksena oleva viive

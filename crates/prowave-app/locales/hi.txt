@@ -955,6 +955,7 @@ Create = बनाएँ
 Details = विवरण
 Output Device = आउटपुट डिवाइस
 I/O Buffer Size = I/O बफ़र आकार
+Processing Threads = प्रोसेसिंग थ्रेड
 Default = डिफ़ॉल्ट
 Samples = नमूने
 Resulting Latency = परिणामी विलंब

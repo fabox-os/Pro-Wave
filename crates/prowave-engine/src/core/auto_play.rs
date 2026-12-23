@@ -45,6 +45,8 @@ pub(super) struct AutoState {
     aim: Vec<[f32; 4]>,
     /// The send levels being moved to.
     send_aim: Vec<[f32; MAX_SENDS]>,
+    /// Effect parameters that move at this frame: (strip, slot, parameter, position).
+    pub(super) moves: Vec<(u16, u8, u8, f32)>,
 }
 
 impl AutoState {
@@ -54,6 +56,7 @@ impl AutoState {
             key: vec![[u32::MAX; 3]; MAX_TRACKS],
             aim: vec![[1.0, 1.0, 0.0, 0.0]; MAX_TRACKS],
             send_aim: vec![[0.0; MAX_SENDS]; MAX_TRACKS],
+            moves: Vec::with_capacity(MAX_REMEMBERED),
         }
     }
 
@@ -159,7 +162,12 @@ impl EngineCore {
                 AutoTarget::Fx { slot, param } => {
                     let v = v.clamp(0.0, 1.0);
                     if self.parameter_due(k, v, block) {
-                        if let Some(chain) = self.chains[t].as_mut() {
+                        // Kept until the frames before this one are mixed. With more lanes
+                        // than the list holds, segments are one frame long: set it now.
+                        let moves = &mut self.auto_state.moves;
+                        if moves.len() < moves.capacity() {
+                            moves.push((t as u16, slot, param, v));
+                        } else if let Some(chain) = self.chains[t].as_mut() {
                             chain.set_param_norm(usize::from(slot), usize::from(param), v);
                         }
                     }
@@ -197,6 +205,16 @@ impl EngineCore {
             self.track_gain_lr[t] = toward(self.track_gain_lr[t], aim[2]);
             self.track_gain_rl[t] = toward(self.track_gain_rl[t], aim[3]);
         }
+    }
+
+    /// Gives the effects the parameters that moved at this frame.
+    pub(super) fn apply_moves(&mut self) {
+        for &(t, slot, param, v) in &self.auto_state.moves {
+            if let Some(chain) = self.chains[usize::from(t)].as_mut() {
+                chain.set_param_norm(usize::from(slot), usize::from(param), v);
+            }
+        }
+        self.auto_state.moves.clear();
     }
 
     /// One sample of automation, keeping count of the blocks.
