@@ -3,6 +3,8 @@
 Status: in progress, on the branch `gpui`. `main` stays as it is while the upstream pull request is open, so
 nothing from this port is merged into it.
 
+Done so far: N1 (own colour, waker and key types) and N2 (the `prowave-document` crate).
+
 ## Scope: desktop only
 
 Decided by Maxime: GPUI is for the desktop app, and the browser build does not matter. It goes away with egui
@@ -216,4 +218,3 @@ a native window except in tests.
   - crates/prowave-app/src/keys/dispatch.rs
   - crates/prowave-app/src/menu_features.rs
   - xtask/src/lines.rs
-</agent-message>
