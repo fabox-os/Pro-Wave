@@ -69,6 +69,12 @@ theme! {
     /// Estimated.
     grid_beat: 0x323537,
     playhead: 0xa8b0c8,
+    /// The lane of a selected track (estimated).
+    lane_selected: 0x303234,
+    /// The band over a track stack's tracks in its parent's lane (estimated).
+    stack_band: 0x5d526e,
+    /// The ruler over the selected region (estimated; Logic turns it gold).
+    ruler_selection: 0xa97e19,
     focus_line: 0x74acf4,
 
     // Mixer (measured).

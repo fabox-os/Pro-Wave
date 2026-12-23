@@ -32,6 +32,28 @@ pub struct Target {
     pub bar: f32,
 }
 
+/// The track under a drag onto the lanes, when it takes what is dragged: an audio track, or
+/// for a software-instrument loop (`instrument`) an instrument or drummer track too. Without
+/// one the drop makes a new track.
+pub fn takes(p: &Project, row: Option<usize>, instrument: bool) -> Option<usize> {
+    row.filter(|&i| {
+        p.tracks.get(i).is_some_and(|t| {
+            t.kind == TrackKind::Audio
+                || instrument && matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer)
+        })
+    })
+}
+
+/// A file dropped on the lanes: audio lands at the target; anything else (MIDI, a movie, a
+/// patch) opens as it does on a double click.
+pub fn drop_file(p: &Project, s: &mut ViewState, path: &Path, target: Target) {
+    if crate::import::is_audio_path(path) {
+        add(p, s, path, target);
+    } else {
+        s.open_paths.push(path.to_path_buf());
+    }
+}
+
 /// What the thread made of a loop.
 pub enum Ready {
     Audio {

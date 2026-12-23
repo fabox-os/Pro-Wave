@@ -1,33 +1,11 @@
 //! The interface of [`prowave_studio::tracks_tools`].
 pub(crate) use prowave_studio::tracks_tools::*;
 
-use crate::i18n::tr;
-use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
-use crate::tracks_area::{TrackTool, TracksView};
+use crate::model::Project;
+pub(crate) use crate::tracks_area::tools::{apply, Pending};
+use crate::tracks_area::{tools, Span, TrackTool, TracksView};
 use crate::tracks_content::content;
 use egui::{vec2, Color32, CursorIcon, Key, Pos2, Rect, Stroke, StrokeKind, Ui};
-
-/// The narrowest and widest a bar can be, and a track can be, when zooming with the Zoom tool.
-const BAR_W: (f32, f32) = (6.0, 600.0);
-const ROW_H: (f32, f32) = (40.0, 400.0);
-/// Zooms that can be stepped back from.
-const MOST_ZOOMS: usize = 16;
-/// The longest region name the Text tool takes.
-const MOST_NAME: usize = 128;
-/// The widest a Flex marker is found under the pointer, in points.
-const MARKER_REACH: f32 = 6.0;
-
-/// A change that waits until the regions have been drawn, as it adds or removes some.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Pending {
-    Delete,
-    Split {
-        at: f64,
-        targets: Vec<(usize, usize)>,
-        equal: bool,
-    },
-    Glue(usize, usize),
-}
 
 /// Whether `tool` is an automation tool that has just been taken up: the Tracks area then
 /// shows the lanes it works on.
@@ -81,15 +59,6 @@ pub(crate) struct Ctx<'a> {
     pub snap: &'a dyn Fn(f64) -> f64,
 }
 
-/// The regions a tool works on: the selection when the clicked region is in it.
-fn targets(v: &TracksView, at: (usize, usize)) -> Vec<(usize, usize)> {
-    if v.is_selected(at.0, at.1) {
-        v.selection()
-    } else {
-        vec![at]
-    }
-}
-
 /// What the tool in hand does with a region's pointer. `true` when the Tracks area must not
 /// treat it as a click or drag of its own.
 pub(crate) fn region(
@@ -101,7 +70,6 @@ pub(crate) fn region(
     pending: &mut Option<Pending>,
     changed: &mut bool,
 ) -> bool {
-    let (t, r) = c.at;
     if let Some(icon) = cursor(c.tool) {
         if c.resp.hovered() {
             ui.ctx().set_cursor_icon(icon);
@@ -116,44 +84,16 @@ pub(crate) fn region(
         | TrackTool::Fade
         | TrackTool::Marquee => return false,
         TrackTool::Zoom | TrackTool::AutomationSelect | TrackTool::AutomationCurve => {}
-        TrackTool::Eraser => {
+        TrackTool::Eraser | TrackTool::Mute | TrackTool::Glue | TrackTool::Text => {
             if click {
-                if !v.is_selected(t, r) {
-                    v.select_only(t, r);
-                }
-                p.selected_track = t;
-                *pending = Some(Pending::Delete);
-            }
-        }
-        TrackTool::Mute => {
-            if click {
-                let mute = !p.tracks[t].regions[r].params.mute;
-                for (t, r) in targets(v, c.at) {
-                    if let Some(x) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                        x.params.mute = mute;
-                    }
-                }
-                *changed = true;
+                tools::click(c.tool, p, v, c.at, 0.0, false, pending, changed);
             }
         }
         TrackTool::Scissors => {
             if let (true, Some(pt)) = (click, pointer) {
-                *pending = Some(Pending::Split {
-                    at: (c.snap)((c.beat_of)(pt.x)),
-                    targets: targets(v, c.at),
-                    equal: ui.input(|i| i.modifiers.alt),
-                });
-            }
-        }
-        TrackTool::Glue => {
-            if click {
-                *pending = Some(Pending::Glue(t, r));
-            }
-        }
-        TrackTool::Text => {
-            if click {
-                v.select_only(t, r);
-                v.tools.renaming = Some((t, r, p.tracks[t].regions[r].name.clone()));
+                let at = (c.snap)((c.beat_of)(pt.x));
+                let equal = ui.input(|i| i.modifiers.alt);
+                tools::click(c.tool, p, v, c.at, at, equal, pending, changed);
             }
         }
         TrackTool::Gain => gain(ui, p, v, c, changed),
@@ -163,59 +103,16 @@ pub(crate) fn region(
             let pressed = c.resp.drag_started() || click;
             let from = ui.input(|i| i.pointer.press_origin()).or(pointer);
             let flexed = match from {
-                Some(pt) if pressed => flex_marker(p, c.at, c.full, pt.x, changed),
-                _ => p.tracks[t].regions[r]
-                    .audio
-                    .as_ref()
-                    .is_some_and(|a| a.flex.is_some()),
+                Some(pt) if pressed => {
+                    let full = Span {
+                        left: c.full.left(),
+                        width: c.full.width(),
+                    };
+                    tools::flex_marker(p, c.at, full, pt.x, changed)
+                }
+                _ => tools::has_flex(p, c.at),
             };
             return !flexed;
-        }
-    }
-    true
-}
-
-/// Makes a Flex marker at `x` unless one is there, turning Flex Time on for the region first.
-/// `false` when the region has no audio that can be flexed.
-fn flex_marker(
-    p: &mut Project,
-    (t, r): (usize, usize),
-    full: Rect,
-    x: f32,
-    changed: &mut bool,
-) -> bool {
-    let Some(track) = p.tracks.get_mut(t) else {
-        return false;
-    };
-    // The track's Flex mode (Track Inspector), else Logic's usual choice.
-    let mode = track.params.flex_mode.unwrap_or_default();
-    let Some(region) = track.regions.get_mut(r) else {
-        return false;
-    };
-    if region.folder.is_some() {
-        return false;
-    }
-    let Some(a) = region.audio.as_mut() else {
-        return false;
-    };
-    if a.flex.is_none() {
-        a.flex = Some(crate::flex_edit::FlexEdit::new(a.file.clone(), mode));
-        *changed = true;
-    }
-    let (from, secs) = crate::flex_edit::shown_span(a);
-    let Some(f) = a.flex.as_mut() else {
-        return false;
-    };
-    let per_sec = f64::from(full.width()) / secs;
-    if per_sec <= 0.0 {
-        return false;
-    }
-    let dst = from + (f64::from(x - full.left()) / per_sec).clamp(0.0, secs);
-    let reach = f64::from(MARKER_REACH) / per_sec;
-    if crate::flex_edit::marker_near(&f.markers, dst, reach).is_none() {
-        let src = crate::flex_edit::source_at(&f.markers, dst);
-        if crate::flex_edit::add_marker(&mut f.markers, src, dst).is_some() {
-            *changed = true;
         }
     }
     true
@@ -225,119 +122,21 @@ fn flex_marker(
 fn gain(ui: &Ui, p: &mut Project, v: &mut TracksView, c: &Ctx, changed: &mut bool) {
     let origin = ui.input(|i| i.pointer.press_origin());
     if c.resp.drag_started() {
-        let items: Vec<_> = targets(v, c.at)
-            .into_iter()
-            .filter_map(|(t, r)| {
-                let x = p.tracks.get(t)?.regions.get(r)?;
-                x.audio.as_ref().map(|_| (t, r, x.params.gain_db))
-            })
-            .collect();
-        v.tools.gain = origin.map(|o| GainDrag { from_y: o.y, items });
+        tools::gain_begin(p, v, c.at, origin.map(|o| o.y));
     }
-    let (Some(drag), Some(pt)) = (v.tools.gain.as_ref(), c.resp.interact_pointer_pos()) else {
+    let Some(pt) = c.resp.interact_pointer_pos() else {
         return;
     };
-    let by = ((drag.from_y - pt.y).round()) * 0.1;
-    let mut shown = None;
-    for &(t, r, was) in &drag.items {
-        let Some(x) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) else {
-            continue;
-        };
-        x.params.gain_db = (was + by).clamp(MIN_REGION_GAIN, MAX_REGION_GAIN);
-        if (t, r) == c.at {
-            shown = Some(x.params.gain_db);
-        }
+    if v.tools.gain.is_none() {
+        return;
     }
-    if let Some(db) = shown {
+    if let Some(db) = tools::gain_to(p, v, c.at, pt.y) {
         crate::drag_feedback::drag_feedback(ui.ctx(), c.resp, || format!("{db:+.1} dB"));
     }
     if c.resp.drag_stopped() {
         v.tools.gain = None;
         *changed = true;
     }
-}
-
-/// Does what a tool left for after the regions were drawn. `true` when the song changed.
-pub(crate) fn apply(
-    pending: Pending,
-    p: &mut Project,
-    v: &mut TracksView,
-    status: &mut Option<String>,
-) -> bool {
-    match pending {
-        Pending::Delete => {
-            crate::tracks_area::delete_selected(p, v);
-            true
-        }
-        Pending::Split { at, targets, equal } => split(p, v, status, at, targets, equal),
-        Pending::Glue(t, r) => glue(p, v, status, t, r),
-    }
-}
-
-/// Cuts the regions at beat `at`; with `equal`, again every time the same length further on.
-fn split(
-    p: &mut Project,
-    v: &mut TracksView,
-    status: &mut Option<String>,
-    at: f64,
-    mut targets: Vec<(usize, usize)>,
-    equal: bool,
-) -> bool {
-    targets.retain(|&(t, r)| crate::region_edit::can_split_at_beat(p, t, r, at));
-    if targets.is_empty() {
-        *status = Some(tr("The region cannot be cut there").into());
-        return false;
-    }
-    for (t, r) in targets {
-        let piece = at - p.region_start_beats(&p.tracks[t].regions[r]);
-        let (mut cut, mut at) = (r, at);
-        while crate::region_edit::can_split_at_beat(p, t, cut, at) {
-            let Some(right) = crate::region_edit::split_region(p, t, cut, at) else {
-                break;
-            };
-            if !equal {
-                break;
-            }
-            (cut, at) = (right, at + piece);
-        }
-    }
-    v.clear_selection();
-    true
-}
-
-/// Joins the selected regions when the clicked one is among several selected, else it and the
-/// region after it on its track.
-fn glue(
-    p: &mut Project,
-    v: &mut TracksView,
-    status: &mut Option<String>,
-    t: usize,
-    r: usize,
-) -> bool {
-    if !v.is_selected(t, r) || v.selection().len() < 2 {
-        let start = p.region_start_beats(&p.tracks[t].regions[r]);
-        let next = p.tracks[t]
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|&(i, x)| i != r && p.region_start_beats(x) > start)
-            .min_by(|a, b| {
-                p.region_start_beats(a.1)
-                    .total_cmp(&p.region_start_beats(b.1))
-            })
-            .map(|(i, _)| i);
-        let Some(next) = next else {
-            *status = Some(tr("There is no region after it to glue to").into());
-            return false;
-        };
-        v.select_many(&[(t, r), (t, next)]);
-    }
-    if !crate::region_edit::can_join(p, v) {
-        *status = Some(tr("These regions cannot be joined").into());
-        return false;
-    }
-    crate::region_edit::join_selected(p, v);
-    true
 }
 
 /// The Text tool's field over the region being renamed. `true` when a name changed.
@@ -361,7 +160,7 @@ pub(crate) fn rename_field(
             let field = ui.add(
                 egui::TextEdit::singleline(&mut name)
                     .id(id)
-                    .char_limit(MOST_NAME)
+                    .char_limit(tools::MOST_NAME)
                     .desired_width((full.width() - 8.0).clamp(80.0, 260.0)),
             );
             done = field.lost_focus();
@@ -376,15 +175,7 @@ pub(crate) fn rename_field(
         v.tools.renaming = Some((t, r, name));
         return false;
     }
-    // A leading `*` marks a region being recorded.
-    let name = name.trim().trim_start_matches('*').trim();
-    match p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-        Some(region) if !name.is_empty() && region.name != name => {
-            region.name = name.to_string();
-            true
-        }
-        _ => false,
-    }
+    tools::rename_region(p, (t, r), &name)
 }
 
 /// The Zoom tool over the lanes: a drag zooms into its rectangle, a click goes back.
@@ -423,32 +214,20 @@ pub(crate) fn zoom(ui: &Ui, v: &mut TracksView, lanes: Rect) {
     }
     v.tools.zoom_from = None;
     if !dragged {
-        if let Some([bar_w, row_h, x, y]) = v.tools.zoom_back.pop() {
-            (v.bar_w, v.row_h, v.scroll_x, v.scroll_y) = (bar_w, row_h, x, y);
-        }
+        tools::zoom_back(v);
         return;
     }
-    if v.tools.zoom_back.len() >= MOST_ZOOMS {
-        v.tools.zoom_back.remove(0);
-    }
-    v.tools
-        .zoom_back
-        .push([v.bar_w, v.row_h, v.scroll_x, v.scroll_y]);
-    zoom_into(v, lanes, area);
+    let into = area.min - lanes.min;
+    let size = (area.width(), area.height());
+    tools::zoom_to(v, (lanes.width(), lanes.height()), (into.x, into.y), size);
 }
 
-/// Scrolls and scales so that `area` of the lanes fills them.
+/// [`tools::zoom_into`] with egui's rectangles, for tests.
+#[cfg(test)]
 fn zoom_into(v: &mut TracksView, lanes: Rect, area: Rect) {
     let into = area.min - lanes.min;
-    let wide = (v.bar_w * lanes.width() / area.width().max(1.0)).clamp(BAR_W.0, BAR_W.1);
-    v.scroll_x = (v.scroll_x + into.x) * wide / v.bar_w;
-    v.bar_w = wide;
-    // A drag along one row keeps the track height.
-    if area.height() > 12.0 {
-        let high = (v.row_h * lanes.height() / area.height()).clamp(ROW_H.0, ROW_H.1);
-        v.scroll_y = (v.scroll_y + into.y) * high / v.row_h;
-        v.row_h = high;
-    }
+    let size = (area.width(), area.height());
+    tools::zoom_into(v, (lanes.width(), lanes.height()), (into.x, into.y), size);
 }
 
 /// The corner of a lanes area, for tests.

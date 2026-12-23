@@ -2,7 +2,7 @@
 //! audio track; for a software-instrument loop, an instrument or drummer track too) at the bar
 //! under the pointer, or elsewhere for a new track.
 use super::place::{self, Target};
-use crate::model::{Project, TrackKind};
+use crate::model::Project;
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui};
 use std::path::{Path, PathBuf};
@@ -68,11 +68,7 @@ pub fn drop_zone(
     let row = rows
         .iter()
         .position(|&(top, height)| y >= top && y < top + height);
-    let takes = |kind| {
-        kind == TrackKind::Audio
-            || dragged.instrument && matches!(kind, TrackKind::Instrument | TrackKind::Drummer)
-    };
-    let track = row.filter(|&i| p.tracks.get(i).is_some_and(|t| takes(t.kind)));
+    let track = place::takes(p, row, dragged.instrument);
     let bar = p.beats_to_bar(beat_of(at.x)).floor() as f32 + 1.0;
     // Where it would land: the track under the pointer that takes it, else a new one below.
     let (top, height) = match track {
@@ -93,13 +89,7 @@ pub fn drop_zone(
     );
     if ui.input(|i| i.pointer.any_released()) {
         if let Some(dragged) = egui::DragAndDrop::take_payload::<Dragged>(ui.ctx()) {
-            let path = &dragged.path;
-            // Anything but audio (MIDI, a movie, a patch) opens as it does on double-click.
-            if crate::import::is_audio_path(path) {
-                place::add(p, s, path, Target { track, bar });
-            } else {
-                s.open_paths.push(path.clone());
-            }
+            place::drop_file(p, s, &dragged.path, Target { track, bar });
         }
     }
 }

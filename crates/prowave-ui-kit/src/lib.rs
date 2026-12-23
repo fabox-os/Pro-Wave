@@ -40,7 +40,7 @@ pub use menu::{MenuEntry, MenuItem, Submenu};
 pub use metrics::Metrics;
 pub use panel::{PanelEvent, PanelMode, PanelSpec, Panels};
 pub use scale::{dp, set_ui_scale, DpStyled, Painter};
-pub use scroll::{scroll_area, scrollbar, ScrollAxes, ScrollAxis, Scrollbar};
+pub use scroll::{scroll_area, scrollbar, scrollbar_at, ScrollAxes, ScrollAxis, Scrollbar};
 pub use table::{Column, Selection, Table, TableEvent};
 pub use text_field::{
     in_text_field, typing_in_field, CommitBy, TextField, TextFieldEvent, TEXT_CONTEXT,

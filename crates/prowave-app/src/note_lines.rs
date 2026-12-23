@@ -13,8 +13,7 @@ pub(crate) fn draw_note_lines<'a>(
     hi: f32,
     ink: Color32,
 ) {
-    let step = (2.0f32).min((inner.height() - 4.0) / (hi - lo).max(1.0));
-    let mid = (lo + hi) / 2.0;
+    let (step, mid) = crate::tracks_area::note_step(inner.height(), (lo, hi));
     for n in notes {
         let nx = left + n.start * beat_px;
         if nx > inner.right() || nx + n.len * beat_px < inner.left() {

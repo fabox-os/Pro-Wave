@@ -22,6 +22,20 @@ pub struct StackDialog {
     pub details_closed: bool,
 }
 
+/// The dialog's Create: makes the stack of the chosen kind from the selected tracks (there
+/// must be two or more) and closes it.
+pub fn create(p: &mut crate::model::Project, s: &mut crate::ViewState) {
+    let picked = s.tracks.selected_tracks(p);
+    if picked.len() >= 2 {
+        let summing = s.stack_dialog.choice == StackChoice::Summing;
+        if p.create_track_stack(&picked, summing).is_some() {
+            // Track numbers shift: the remembered selections may point at other tracks.
+            crate::tracks_area::forget_track_indexes(s);
+        }
+    }
+    s.stack_dialog.open = false;
+}
+
 impl StackDialog {
     /// Track > Create Track Stack… opens the dialog.
     pub fn open(&mut self) {

@@ -169,6 +169,15 @@ impl PopupMenu {
         let (t, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
         let level = &self.levels[depth];
         let entry = &level.entries[index];
+        // A menu where any entry has a picture keeps the column on all of them.
+        let pictures = level
+            .entries
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(item) if item.icon.is_some()));
+        let picture = match entry {
+            MenuEntry::Item(item) => item.icon,
+            _ => None,
+        };
         let (title, enabled, shortcut, check, submenu) = match entry {
             MenuEntry::Separator => return separator(&t, &m).into_any_element(),
             MenuEntry::Label(text) => {
@@ -226,6 +235,13 @@ impl PopupMenu {
                     .flex_shrink_0()
                     .w(dp(m.menu_check_w))
                     .children((check == Some(true)).then(|| icon(Icon::Check, 12.0, ink)))
+            }))
+            .children(pictures.then(|| {
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .w(dp(m.menu_check_w + 3.0))
+                    .children(picture.map(|name| icon(name, 14.0, ink)))
             }))
             .child(div().flex_1().child(title.clone()))
             .children(shortcut.map(|keys| {

@@ -13,6 +13,7 @@ mod region;
 mod screensets;
 mod signature;
 mod stacks;
+pub use stacks::Place;
 mod strip;
 mod tempo;
 mod track;

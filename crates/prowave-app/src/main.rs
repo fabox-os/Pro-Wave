@@ -247,8 +247,7 @@ use prowave_studio::{
     aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync,
     fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, pdf, piano_color, picture,
     plugin_ui_prefs, print_arrange, print_score, region_edit, ruler_marks, score_engrave,
-    shelf_kit, shelf_sort, smart_tempo_beats, soundfonts, spotlight, swell, to_sampler, tooltips,
-    undertow, vamp,
+    shelf_kit, shelf_sort, smart_tempo_beats, soundfonts, spotlight, to_sampler, tooltips, vamp,
 };
 
 struct App {

@@ -1,7 +1,7 @@
 //! The interface of [`prowave_studio::tracks_content`].
+#[cfg(test)]
 pub(crate) use prowave_studio::tracks_content::*;
 
-use crate::i18n::tr;
 #[cfg(test)]
 use crate::model::AudioRegion;
 #[cfg(test)]
@@ -9,7 +9,7 @@ use crate::model::Note;
 use crate::model::Project;
 #[cfg(test)]
 use crate::model::Region;
-use crate::tracks_area::{TrackTool, TracksView};
+use crate::tracks_area::{tools, TrackTool, TracksView};
 use crate::tracks_tools::Ctx;
 use egui::Ui;
 
@@ -23,72 +23,19 @@ pub(crate) fn content(
     c: &Ctx,
     changed: &mut bool,
 ) {
-    let (t, r) = c.at;
     if c.resp.drag_started() {
-        let region = &p.tracks[t].regions[r];
-        if let Some(message) = refusal(region) {
-            *status = Some(message.into());
+        let origin = ui.input(|i| i.pointer.press_origin());
+        let from = origin.map(|o| (c.beat_of)(o.x));
+        if !tools::content_begin(p, v, status, c.at, from) {
             return;
         }
-        if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
-            v.tools.content = Some(ContentDrag {
-                at: c.at,
-                from_beat: (c.beat_of)(o.x),
-                was: Box::new(region.clone()),
-                moved: 0.0,
-            });
-        }
     }
-    let Some(mut drag) = v.tools.content.take().filter(|d| d.at == c.at) else {
-        return;
-    };
-    if let Some(pt) = c.resp.interact_pointer_pos() {
-        drag.moved = (c.snap)((c.beat_of)(pt.x)) - (c.snap)(drag.from_beat);
-    }
+    let pointer = c.resp.interact_pointer_pos().map(|pt| (c.beat_of)(pt.x));
     let rotate = c.tool == TrackTool::Rotate;
-    let len = p.region_len_beats(&drag.was);
-    let secs = {
-        let map = p.tempo_map();
-        let start = p.region_start_beats(&drag.was);
-        map.seconds_at(start + drag.moved) - map.seconds_at(start)
-    };
-    if drag.was.audio.is_none() {
-        let (notes, controls) = if rotate {
-            rotated(&drag.was, drag.moved as f32, len as f32)
-        } else {
-            slid(&drag.was, drag.moved as f32, len as f32)
-        };
-        let region = &mut p.tracks[t].regions[r];
-        region.notes = notes;
-        region.controls = controls;
-    } else if !rotate {
-        if let Some(a) = &drag.was.audio {
-            let by = (secs * f64::from(a.file.sample_rate)).round() as i64;
-            let by = if drag.was.params.reverse { -by } else { by };
-            p.tracks[t].regions[r].audio = Some(slid_audio(a, by));
-        }
-    }
-    let shown = drag.moved;
-    crate::drag_feedback::drag_feedback(ui.ctx(), c.resp, || format!("{shown:+.3}"));
-    if c.resp.drag_stopped() {
-        if let (true, Some(a)) = (rotate, &drag.was.audio) {
-            let by = (secs * f64::from(a.file.sample_rate)).round() as i64;
-            let by = if drag.was.params.reverse { -by } else { by };
-            if by != 0 {
-                match rotated_audio(a, by, &drag.was.name, &crate::project_io::recordings_dir()) {
-                    Ok(audio) => p.tracks[t].regions[r].audio = Some(audio),
-                    Err(e) => *status = Some(e),
-                }
-            }
-        } else if drag.was.audio.as_ref() == p.tracks[t].regions[r].audio.as_ref()
-            && drag.was.audio.is_some()
-            && drag.moved != 0.0
-        {
-            *status = Some(tr("The region has nothing of its recording left to slide to").into());
-        }
-        *changed = true;
-    } else {
-        v.tools.content = Some(drag);
+    let done = c.resp.drag_stopped();
+    let moved = tools::content_to(p, v, status, c.at, rotate, pointer, c.snap, done, changed);
+    if let Some(shown) = moved {
+        crate::drag_feedback::drag_feedback(ui.ctx(), c.resp, || format!("{shown:+.3}"));
     }
 }
 

@@ -4,6 +4,8 @@
 // Each test binary uses its own part of these.
 #![allow(dead_code)]
 
+pub mod lanes;
+
 use std::time::Duration;
 
 use gpui::{

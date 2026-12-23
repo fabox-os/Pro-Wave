@@ -18,6 +18,8 @@ const BAR_W: (f32, f32) = (6.0, 600.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Param {
     Volume(StripKey),
+    /// The volume slider of a track header: the track's own level, whatever the faders send.
+    TrackVolume(usize),
     Pan(usize),
     /// The level of a send: the track and the slot.
     Send(usize, usize),
@@ -56,6 +58,7 @@ fn set(session: &mut Session, param: Param, value: f32) {
     let (p, s) = (&mut session.project, &mut session.ui);
     match param {
         Param::Volume(key) => edit::move_fader(p, &s.mixer, key, value),
+        Param::TrackVolume(track) => edit::move_track_volume(p, track, value),
         Param::Pan(track) => edit::move_pan(p, track, value),
         Param::Send(track, slot) => {
             let send = p.tracks.get_mut(track).and_then(|t| t.sends.get_mut(slot));
@@ -94,6 +97,7 @@ fn release(session: &mut Session, param: Param) {
     let (p, s) = (&mut session.project, &session.ui);
     match param {
         Param::Volume(key) => edit::release_fader(p, &s.mixer, key),
+        Param::TrackVolume(track) => edit::release_track_volume(p, track),
         Param::Pan(track) => edit::release_pan(p, track),
         _ => {}
     }

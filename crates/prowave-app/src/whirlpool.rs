@@ -1,74 +1,8 @@
 //! The interface of [`prowave_studio::whirlpool`].
-#[cfg(test)]
 pub(crate) use prowave_studio::whirlpool::*;
 
 use crate::model::Project;
 use egui::{Rect, Sense, Ui};
-
-/// How wide each end of the band reacts as an edge, in points (less on a narrow band, so its
-/// middle can still be grabbed).
-const EDGE: f32 = 6.0;
-
-/// What a drag in the cycle area does, decided where it began.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Grab {
-    /// The whole band: the pointer's beat at the press, and the locators then.
-    Move { from: f64, start: f64, end: f64 },
-    /// The left locator; the right one stays at `end`.
-    Left { end: f64 },
-    /// The right locator; the left one stays at `start`.
-    Right { start: f64 },
-    /// A new cycle from `anchor` (already snapped).
-    New { anchor: f64 },
-}
-
-/// What a press at `x` (the beat `beat`) begins, for a band drawn from `x0` to `x1`.
-pub(crate) fn grab_at(
-    p: &Project,
-    x: f32,
-    beat: f64,
-    x0: f32,
-    x1: f32,
-    snap: &dyn Fn(f64) -> f64,
-) -> Grab {
-    let edge = EDGE.min((x1 - x0) / 3.0).max(0.0);
-    let on_band = x >= x0 - edge && x <= x1 + edge && x1 > x0;
-    if on_band && (x - x0).abs() <= edge {
-        Grab::Left { end: p.cycle_end }
-    } else if on_band && (x - x1).abs() <= edge {
-        Grab::Right {
-            start: p.cycle_start,
-        }
-    } else if on_band {
-        Grab::Move {
-            from: beat,
-            start: p.cycle_start,
-            end: p.cycle_end,
-        }
-    } else {
-        Grab::New {
-            anchor: snap(beat).max(0.0),
-        }
-    }
-}
-
-/// The locators a drag begun as `grab` gives with the pointer at `beat`, or `None` while it would
-/// make an empty cycle.
-pub(crate) fn drag_to(grab: Grab, beat: f64, snap: &dyn Fn(f64) -> f64) -> Option<(f64, f64)> {
-    let span = |a: f64, b: f64| {
-        let (s, e) = (a.min(b).max(0.0), a.max(b).max(0.0));
-        (e - s > 1e-6).then_some((s, e))
-    };
-    match grab {
-        Grab::Move { from, start, end } => {
-            let s = snap(start + (beat - from)).max(0.0);
-            Some((s, s + (end - start)))
-        }
-        Grab::Left { end } => span(snap(beat), end),
-        Grab::Right { start } => span(start, snap(beat)),
-        Grab::New { anchor } => span(anchor, snap(beat)),
-    }
-}
 
 fn drag_id() -> egui::Id {
     egui::Id::unique(("whirlpool", "drag"))
@@ -117,14 +51,7 @@ pub(crate) fn interact(
     }
     let held: Option<Grab> = ui.ctx().data(|d| d.get_temp(drag_id()));
     if let (Some(grab), true, Some(pt)) = (held, resp.dragged(), resp.interact_pointer_pos()) {
-        if let Some((start, end)) = drag_to(grab, beat_of(pt.x), snap) {
-            p.cycle_start = start;
-            p.cycle_end = end;
-            // Moving the band leaves Cycle as it was; setting a new range turns it on.
-            if !matches!(grab, Grab::Move { .. }) {
-                p.cycle = true;
-            }
-        }
+        apply_drag(p, grab, beat_of(pt.x), snap);
     }
     if resp.drag_stopped() {
         ui.ctx().data_mut(|d| d.remove::<Grab>(drag_id()));

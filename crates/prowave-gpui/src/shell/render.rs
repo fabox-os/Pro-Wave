@@ -42,6 +42,7 @@ pub(super) struct Look<'a> {
     /// Pixels in a point.
     pub point: f32,
     pub scrolls: &'a Scrolls,
+    pub tracks: &'a tracks::State,
     pub rename: Option<&'a rename::Rename>,
     /// The height of the editor pane, which can be dragged.
     pub editor_h: f32,
@@ -164,6 +165,10 @@ impl Shell {
         if std::mem::take(&mut self.session.ui.new_track.open) {
             self.open_new_track(window, cx);
         }
+        if std::mem::take(&mut self.session.ui.stack_dialog.open) {
+            self.open_stack_choice(window, cx);
+        }
+        self.follow_region_name(window, cx);
         self.window_command(window);
         self.follow_plugin_manager(window, cx);
         unported::report(&mut self.session.ui);
@@ -171,7 +176,7 @@ impl Shell {
         self.follow_notes(cx);
         self.follow_menus(cx);
         self.follow_scale(window);
-        self.follow_playhead(window);
+        self.follow_tracks(window);
     }
 
     fn follow_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,28 +276,6 @@ impl Shell {
         }
     }
 
-    /// Catch Playhead: the song pages along when the playhead leaves the lanes.
-    fn follow_playhead(&mut self, window: &Window) {
-        let p = &self.session.project;
-        if !self.session.ui.tracks.catch || !p.playing {
-            return;
-        }
-        let point = f32::from(window.rem_size()) / 16.0;
-        let width = f32::from(self.scrolls.time.bounds().size.width) / point;
-        if width <= 0.0 {
-            return;
-        }
-        let at = p.position_beats as f32 * tracks::beat_width(&self.session);
-        let offset = self.scrolls.time.offset();
-        let seen = at + f32::from(offset.x) / point;
-        if seen > width - 30.0 || seen < 0.0 {
-            let x = -(at - width * 0.1).max(0.0) * point;
-            self.scrolls
-                .time
-                .set_offset(gpui::point(gpui::px(x), offset.y));
-        }
-    }
-
     /// Where the menus are the system's, the status line lies over the foot of the window.
     fn status_overlay(&self, theme: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
         if self.bar.is_some() {
@@ -323,8 +306,11 @@ impl Render for Shell {
         let point = f32::from(window.rem_size()) / 16.0;
         let viewport = window.viewport_size();
         // Zoom to Fit needs to know how wide the lanes are.
-        let lanes_w = f32::from(self.scrolls.time.bounds().size.width) / point;
-        self.session.ui.tracks.lanes_w = lanes_w;
+        self.tracks.point = point;
+        let (lanes_w, _) = self.lanes_size(window);
+        if lanes_w > 0.0 {
+            self.session.ui.tracks.lanes_w = lanes_w;
+        }
         let (shows_lists, shows_notes) = (self.session.ui.show_lists, self.session.ui.show_notes);
         if shows_lists {
             self.make_lists(window, cx);
@@ -371,6 +357,7 @@ impl Render for Shell {
             shell: cx.entity(),
             point,
             scrolls: &self.scrolls,
+            tracks: &self.tracks,
             rename: self.rename.as_ref(),
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),

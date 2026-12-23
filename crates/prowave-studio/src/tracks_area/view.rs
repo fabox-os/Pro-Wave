@@ -1,90 +1,14 @@
-//! Tracks area (Logic Pro: main window "Tracks" area): local toolbar, ruler with cycle area and
-//! playhead, track headers and the region lanes.
-//!
-//! Works today: select/move regions with Snap, Delete and Repeat regions, Set Locators by
-//! Regions, drag in the ruler to set the cycle, click to move the playhead, scroll, zoom
-//! (sliders and Ctrl+wheel), Catch playhead, add/duplicate tracks, M/S/R/I, volume, pan.
-//! Menu entries that are not implemented yet are shown disabled.
-pub use crate::model::Project;
-use crate::model::Region;
-use crate::ViewState;
-
-use crate::i18n::{tr, trf};
-
-mod tool;
-pub use tool::TrackTool;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Snap {
-    Smart,
-    Bar,
-    Beat,
-    Division,
-    Ticks,
-}
-
-impl Snap {
-    pub const ALL: [Snap; 5] = [
-        Snap::Smart,
-        Snap::Bar,
-        Snap::Beat,
-        Snap::Division,
-        Snap::Ticks,
-    ];
-    pub fn label(self) -> &'static str {
-        match self {
-            Snap::Smart => tr("Smart"),
-            Snap::Bar => tr("Bar"),
-            Snap::Beat => tr("Beat"),
-            Snap::Division => tr("Division"),
-            Snap::Ticks => tr("Ticks"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DragMode {
-    Overlap,
-    NoOverlap,
-    XFade,
-    ShuffleR,
-    ShuffleL,
-}
-
-impl DragMode {
-    pub const ALL: [DragMode; 5] = [
-        DragMode::Overlap,
-        DragMode::NoOverlap,
-        DragMode::XFade,
-        DragMode::ShuffleR,
-        DragMode::ShuffleL,
-    ];
-    pub fn label(self) -> &'static str {
-        match self {
-            DragMode::Overlap => tr("Overlap"),
-            DragMode::NoOverlap => tr("No Overlap"),
-            DragMode::XFade => tr("X-Fade"),
-            DragMode::ShuffleR => tr("Shuffle R"),
-            DragMode::ShuffleL => tr("Shuffle L"),
-        }
-    }
-}
-
-/// A Normalize Region Gain scan running on its own thread: reading a long recording to find
-/// its loudest sample takes seconds, which would freeze the window if done on the UI thread.
-pub struct NormalizeJob {
-    pub track: usize,
-    pub region: usize,
-    pub path: std::path::PathBuf,
-    /// The file's peak, or why it could not be read.
-    pub result: std::sync::mpsc::Receiver<Result<f32, String>>,
-}
-
-/// The lowest and tallest a track row can be zoomed to, in points.
-pub const MIN_ROW_H: f32 = 36.0;
-pub const MAX_ROW_H: f32 = 140.0;
+//! What the Tracks area keeps between frames: zoom, scroll, tool, selection and the drags under
+//! way.
+use super::{DragMode, NormalizeJob, Snap, TrackTool};
 
 pub struct TracksView {
+    /// A drag of a region's edge.
+    pub resize: Option<super::Resize>,
+    /// The regions a copy-drag made, each with the one it is a copy of.
+    pub copies: Vec<((usize, usize), (usize, usize))>,
+    /// How many visible tracks below (above when negative) its own a region drag is.
+    pub row_offset: i32,
     /// Width of one bar in points (horizontal zoom).
     pub bar_w: f32,
     /// Track height in points (vertical zoom).
@@ -313,6 +237,9 @@ impl TracksView {
 impl Default for TracksView {
     fn default() -> Self {
         Self {
+            resize: None,
+            copies: Vec::new(),
+            row_offset: 0,
             bar_w: 62.0,
             row_h: 56.0,
             scroll_x: 0.0,
@@ -354,184 +281,30 @@ impl Default for TracksView {
     }
 }
 
-/// Logic's Normalize Region Gain: finds the region's loudest sample on a background thread,
-/// then [`poll_normalize`] sets the gain that brings it to 0 dBFS. The file is not changed.
-pub fn start_normalize(p: &Project, s: &mut ViewState, track: usize, region: usize) {
-    let Some(audio) = p
-        .tracks
-        .get(track)
-        .and_then(|t| t.regions.get(region))
-        .and_then(|r| r.audio.as_ref())
-    else {
-        s.status = Some(tr("Normalize: this region has no recorded audio").into());
-        return;
+/// Which optional items of the Tracks area's menu bar are shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ToolbarFit {
+    pub snap: bool,
+    pub drag: bool,
+    pub tools: bool,
+    pub wave: bool,
+}
+
+/// Logic hides the items that do not fit. `free` is the room left for them and `widths` what
+/// Snap, Drag, the two tool menus and the waveform zoom buttons take, most useful first.
+pub fn fit_toolbar(free: f32, [snap, drag, tools, wave]: [f32; 4]) -> ToolbarFit {
+    let mut left = free;
+    let mut take = |w: f32| {
+        let fits = left >= w;
+        if fits {
+            left -= w;
+        }
+        fits
     };
-    // The loudest sample is looked for in the whole file, which a piece does not play.
-    if audio.plays_part() {
-        s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
-        return;
+    ToolbarFit {
+        snap: take(snap),
+        drag: take(drag),
+        tools: take(tools),
+        wave: take(wave),
     }
-    let jobs = &mut s.tracks.normalize_jobs;
-    if jobs.iter().any(|j| (j.track, j.region) == (track, region)) {
-        return;
-    }
-    let file = audio.file.clone();
-    let path = file.path.clone();
-    let (tx, result) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("prowave-normalize".into())
-        .spawn(move || {
-            let peak = prowave_engine::peak_of(&file).map_err(|e| e.to_string());
-            let _ = tx.send(peak);
-        });
-    match spawned {
-        Ok(_) => {
-            jobs.push(NormalizeJob {
-                track,
-                region,
-                path,
-                result,
-            });
-            s.status = Some(tr("Normalizing…").into());
-        }
-        Err(e) => s.status = Some(format!("cannot start the normalize scan: {e}")),
-    }
-}
-
-/// Applies the Normalize Region Gain scans that have finished. Call once a tick.
-pub fn poll_normalize(waker: &crate::waker::Waker, p: &mut Project, s: &mut ViewState) {
-    use std::sync::mpsc::TryRecvError;
-    if s.tracks.normalize_jobs.is_empty() {
-        return;
-    }
-    let mut finished = Vec::new();
-    let mut message = None;
-    s.tracks
-        .normalize_jobs
-        .retain(|job| match job.result.try_recv() {
-            Err(TryRecvError::Empty) => true,
-            Err(TryRecvError::Disconnected) => false,
-            Ok(peak) => {
-                finished.push((job.track, job.region, job.path.clone(), peak));
-                false
-            }
-        });
-    for (track, region, path, peak) in finished {
-        // The project may have changed while the file was being read.
-        let Some(r) = p
-            .tracks
-            .get_mut(track)
-            .and_then(|t| t.regions.get_mut(region))
-            .filter(|r| r.audio.as_ref().is_some_and(|a| a.file.path == path))
-        else {
-            continue;
-        };
-        match peak {
-            Ok(peak) => match crate::model::RegionParams::normalize_gain(peak) {
-                Some(gain) => r.params.gain_db = gain,
-                None => message = Some(tr("Normalize: the region is silent").to_string()),
-            },
-            Err(e) => {
-                message = Some(trf("Normalize: cannot read {}: {}", &[&path.display(), &e]));
-            }
-        }
-    }
-    if s.tracks.normalize_jobs.is_empty() {
-        // Clears "Normalizing…" (or shows what went wrong).
-        s.status = message;
-    } else {
-        waker.wake_after(std::time::Duration::from_millis(100));
-    }
-}
-
-// ------------------------------------------------------------------ actions
-
-pub fn delete_selected(p: &mut Project, v: &mut TracksView) {
-    let mut sel = v.selection();
-    if sel.is_empty() {
-        return;
-    }
-    // Highest index first on each track, so the ones still to go keep their numbers.
-    sel.sort_unstable();
-    sel.reverse();
-    // In a Shuffle mode the others close up over the places that are left.
-    crate::undertow::close_deleted(p, &sel, v.drag_mode);
-    for (t, r) in sel {
-        if let Some(track) = p.tracks.get_mut(t) {
-            if r < track.regions.len() {
-                track.regions.remove(r);
-            }
-        }
-    }
-    v.clear_selection();
-    p.song_rev += 1;
-}
-
-pub fn repeat_selected(p: &mut Project, v: &mut TracksView) {
-    let mut made = Vec::new();
-    for (t, r) in v.selection() {
-        let Some(src) = p.tracks.get(t).and_then(|tr| tr.regions.get(r)).cloned() else {
-            continue;
-        };
-        let track = &mut p.tracks[t];
-        track.regions.push(Region {
-            start_bar: src.start_bar + src.len_bars,
-            ..src
-        });
-        made.push((t, track.regions.len() - 1));
-    }
-    if !made.is_empty() {
-        v.select_many(&made);
-        p.song_rev += 1;
-    }
-}
-
-pub fn set_locators_by_region(p: &mut Project, v: &TracksView) {
-    // The span from the start of the first selected region to the end of the last one.
-    let span = v
-        .selection()
-        .into_iter()
-        .filter_map(|(t, r)| p.tracks.get(t)?.regions.get(r))
-        .map(|reg| (p.region_start_beats(reg), p.region_end_beats(reg)))
-        .fold(None, |acc: Option<(f64, f64)>, (s, e)| match acc {
-            None => Some((s, e)),
-            Some((a, b)) => Some((a.min(s), b.max(e))),
-        });
-    if let Some((start, end)) = span {
-        p.cycle_start = start;
-        p.cycle_end = end;
-        p.cycle = true;
-    }
-}
-
-pub fn zoom_to_fit(p: &Project, v: &mut TracksView, lanes_w: f32) {
-    let end = p
-        .tracks
-        .iter()
-        .flat_map(|t| t.regions.iter())
-        .map(|r| r.start_bar - 1.0 + r.len_bars)
-        .fold(0.0f32, f32::max);
-    if end > 0.0 {
-        v.bar_w = ((lanes_w - 20.0) / end).clamp(6.0, 600.0);
-        v.scroll_x = 0.0;
-    }
-}
-
-/// Snap step in beats (quarter notes) for the current setting and zoom. `beat_px` is pixels
-/// per quarter note; `beat_unit` is the signature's beat in quarter notes (0.5 in 6/8), so
-/// Beat snaps to eighths in x/8 as in Logic. Divisions stay 16th notes.
-pub fn snap_step(snap: Snap, beat_px: f32, beats_per_bar: f64, beat_unit: f64) -> f64 {
-    match snap {
-        Snap::Smart if beat_px >= 48.0 => 0.25,
-        Snap::Smart if beat_px * beat_unit as f32 >= 12.0 => beat_unit,
-        Snap::Smart => beats_per_bar,
-        Snap::Bar => beats_per_bar,
-        Snap::Beat => beat_unit,
-        Snap::Division => 0.25,
-        Snap::Ticks => 1.0 / 960.0,
-    }
-}
-
-pub fn snap_to(b: f64, step: f64) -> f64 {
-    (b / step).round() * step
 }

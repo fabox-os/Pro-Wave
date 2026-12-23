@@ -5,11 +5,8 @@ use crate::model::Project;
 #[cfg(test)]
 use crate::UiState;
 use egui::{pos2, vec2, Color32, CursorIcon, Painter, Rect, Sense, Stroke, Ui};
+
 const RED: Color32 = Color32::from_rgb(0xd0, 0x3a, 0x30);
-/// The shortest punch range, in beats.
-const MIN: f64 = 0.25;
-/// How wide the ends' grab areas are, in pixels.
-const EDGE: f32 = 6.0;
 
 /// Draws the punch range in the lower half of the ruler and lets it be dragged. Registered
 /// after the ruler's own areas, so it wins over them.
@@ -62,16 +59,13 @@ pub(crate) fn ruler(
         let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged()) else {
             continue;
         };
-        let beat = snap(beat_of(at.x).max(0.0));
-        match key {
-            "in" => p.punch_start = beat.min(end - MIN),
-            "out" => p.punch_end = beat.max(start + MIN),
-            _ => {
-                let by = beat_of(at.x) - beat_of(at.x - resp.drag_delta().x);
-                let to = (start + by).max(0.0);
-                (p.punch_start, p.punch_end) = (to, to + (end - start));
-            }
-        }
+        let part = match key {
+            "in" => Part::In,
+            "out" => Part::Out,
+            _ => Part::Move,
+        };
+        let by = beat_of(at.x) - beat_of(at.x - resp.drag_delta().x);
+        drag(p, part, snap(beat_of(at.x).max(0.0)), by);
     }
 }
 

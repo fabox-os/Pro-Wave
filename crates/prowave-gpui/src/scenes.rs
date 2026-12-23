@@ -7,6 +7,7 @@ mod menus;
 mod notes;
 mod panes;
 mod session;
+mod tracks;
 
 use gpui::{
     point, px, AnyView, App, AppContext, Context, IntoElement, Modifiers, MouseMoveEvent,
@@ -16,6 +17,11 @@ use gpui::{
 use crate::shell::Shell;
 
 pub use session::{plugins, session};
+
+/// The song the Tracks area's pictures and tests use.
+pub fn tracks_song() -> prowave_studio::session::Session {
+    tracks::session()
+}
 
 /// A named view.
 pub struct Scene {
@@ -40,6 +46,8 @@ pub const SCENES: &[Scene] = &[
     scene("shell-editor", |_, cx| {
         cx.new(|cx| Shell::new(session::editor(), cx)).into()
     }),
+    scene("shell-tracks", tracks::build),
+    scene("shell-tracks-heavy", tracks::build_heavy),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
     scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
     scene("notes-10k", |_, cx| cx.new(|_| notes::Notes).into()),
