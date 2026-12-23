@@ -187,6 +187,7 @@ pub mod tidemark;
 pub mod tinge;
 pub mod to_sampler;
 pub mod tooltips;
+pub mod track_art;
 pub mod track_dialogs;
 pub mod tracks_area;
 pub mod tracks_content;
