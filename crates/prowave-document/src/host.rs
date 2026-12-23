@@ -71,6 +71,13 @@ mod inline {
     }
 }
 
+/// A folder in memory that no other import or open uses.
+pub fn fresh_folder(kind: &str) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::path::Path::new("/web").join(kind).join(n.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::inline::{spawn, Builder};
@@ -86,11 +93,4 @@ mod tests {
         spawn(move || tx.send(2));
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [1, 2]);
     }
-}
-
-/// A folder in memory that no other import or open uses.
-pub fn fresh_folder(kind: &str) -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::path::Path::new("/web").join(kind).join(n.to_string())
 }

@@ -57,6 +57,11 @@ impl Alternatives {
         self.slots.len().max(1)
     }
 
+    /// Never: a project always has the version being edited.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
     /// The names, in order.
     pub fn names(&self) -> Vec<String> {
         if self.slots.is_empty() {
