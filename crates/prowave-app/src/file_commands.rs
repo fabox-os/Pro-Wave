@@ -1,7 +1,7 @@
 //! The interface of [`prowave_studio::file_commands`].
 pub(crate) use prowave_studio::file_commands::*;
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 #[cfg(test)]
 use crate::keys::Key;
 use crate::model::Project;
@@ -9,17 +9,29 @@ use crate::model::Project;
 use crate::project_io;
 use crate::{egui_edge::ContextWaker, App};
 pub use prowave_document::project_io::content;
+use prowave_studio::file_dialog::{revert_prompt, save_prompt, FileAsk, Picker};
 pub use reveal::{open_external, reveal};
 use rfd::FileDialog;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn dialog() -> FileDialog {
-    FileDialog::new().add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
-}
-
-/// File > Open's picker: Pro Wave projects, and Logic Pro bundles (which open as a new project).
-fn open_dialog() -> FileDialog {
-    dialog().add_filter(tr("Logic Pro Project"), &["logicx"])
+/// Puts up the dialog `ask` describes and returns the path chosen, `None` if cancelled.
+pub(crate) fn pick(ask: FileAsk, p: &Project) -> Option<PathBuf> {
+    let spec = ask.dialog(p);
+    let mut dialog = FileDialog::new();
+    for (name, extensions) in &spec.filters {
+        dialog = dialog.add_filter(name, extensions);
+    }
+    if let Some(title) = &spec.title {
+        dialog = dialog.set_title(title);
+    }
+    if let Some(name) = spec.file_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match spec.picker {
+        Picker::OpenFile => dialog.pick_file(),
+        Picker::OpenFolder => dialog.pick_folder(),
+        Picker::SaveFile => dialog.save_file(),
+    }
 }
 
 /// The answer to the "save changes?" prompt.
@@ -50,7 +62,7 @@ impl App {
                     crate::web::ask_open();
                     return;
                 }
-                if let Some(path) = open_dialog().set_title(tr("Open Project")).pick_file() {
+                if let Some(path) = pick(FileAsk::Open, &self.session.project) {
                     self.open(&path, ctx);
                 }
             }
@@ -93,11 +105,9 @@ impl App {
             ui.set_width(380.0);
             ui.heading("Pro Wave");
             ui.add_space(6.0);
-            ui.label(trf(
-                "Do you want to save the changes made to the project \"{}\"?",
-                &[&self.session.project.name],
-            ));
-            ui.label(tr("Your changes will be lost if you don't save them."));
+            let [question, warning] = save_prompt(&self.session.project);
+            ui.label(question);
+            ui.label(warning);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(tr("Don't Save")).clicked() {
@@ -143,11 +153,9 @@ impl App {
             ui.set_width(380.0);
             ui.heading("Pro Wave");
             ui.add_space(6.0);
-            ui.label(trf(
-                "Do you want to revert the project \"{}\" to the last saved version?",
-                &[&self.session.project.name],
-            ));
-            ui.label(tr("All changes made since it was saved will be lost."));
+            let [question, warning] = revert_prompt(&self.session.project);
+            ui.label(question);
+            ui.label(warning);
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(tr("Revert")).clicked() {
@@ -202,16 +210,7 @@ impl App {
             crate::web::ask_name(self);
             return false;
         }
-        let name = format!(
-            "{}.{}",
-            self.session.project.name,
-            prowave_project::EXTENSION
-        );
-        match dialog()
-            .set_title(tr("Save As"))
-            .set_file_name(name)
-            .save_file()
-        {
+        match pick(FileAsk::SaveAs, &self.session.project) {
             Some(path) => self.save_to(&path),
             None => false,
         }
@@ -223,16 +222,7 @@ impl App {
         {
             return crate::web::download(self);
         }
-        let name = format!(
-            "{} copy.{}",
-            self.session.project.name,
-            prowave_project::EXTENSION
-        );
-        match dialog()
-            .set_title(tr("Save A Copy As"))
-            .set_file_name(name)
-            .save_file()
-        {
+        match pick(FileAsk::SaveCopy, &self.session.project) {
             Some(path) => self.session.save_copy_to(&path),
             None => false,
         }

@@ -59,6 +59,15 @@ const FIT_STEP: f32 = 0.05;
 /// How long the window's size must stay put before the fit changes.
 pub const SETTLE: Duration = Duration::from_millis(200);
 
+/// The interface size saved by [`save`], or 100 %.
+pub fn load() -> f32 {
+    file()
+        .and_then(|f| crate::settings_store::read(&f, 64).ok())
+        .and_then(|t| t.trim().parse::<f32>().ok())
+        .filter(|s| s.is_finite())
+        .map_or(1.0, |s| s.clamp(MIN, MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

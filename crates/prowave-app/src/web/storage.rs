@@ -18,7 +18,7 @@ pub(crate) fn can_import(path: &Path) -> bool {
     crate::import::is_audio_path(path)
         || crate::midi_file::is_midi_path(path)
         || crate::score_import::is_supported_path(path)
-        || crate::rex_import::is_supported_path(path)
+        || prowave_document::rex_import::is_supported_path(path)
 }
 
 /// The project of an archive, named `name`, and warnings about media that could not be read.

@@ -8,11 +8,11 @@
 use prowave_document::chords;
 use prowave_document::{
     alternatives, apple_loops, aria_voice, arrangement, arrangement_ripple, audio_takes,
-    event_edit, event_ops, fx_banks, groove_quantize, host, hosted_plugins, hydrogen_archive, i18n,
-    import, ir_files, logicx, logicx_import, midi_file, midi_fx, model, note_edit, pattern,
-    piano_ops, plugins, project_assets, project_io, recent_files, region_automation, rex_import,
-    rgb, sampler_load, scales, score_import, settings_store, synth_use, track_delay, track_icons,
-    transform, transform_presets, trim, undo, waker,
+    event_edit, event_ops, fx_banks, garageband, groove_quantize, host, hosted_plugins,
+    hydrogen_archive, i18n, import, ir_files, logicx, logicx_import, midi_file, midi_fx, model,
+    note_edit, pattern, piano_ops, plugins, project_assets, project_io, recent_files,
+    region_automation, rex_import, rgb, sampler_load, scales, score_import, settings_store,
+    synth_use, track_delay, track_icons, transform, transform_presets, trim, undo, waker,
 };
 
 pub mod aaf_export;
@@ -62,6 +62,7 @@ pub mod export_job;
 pub mod export_tracks;
 pub mod file_browser;
 pub mod file_commands;
+pub mod file_dialog;
 pub mod file_menu;
 pub mod flex_edit;
 pub mod fx_tap;
@@ -79,7 +80,9 @@ pub mod instrument_slot;
 pub mod instruments;
 pub mod keys;
 pub mod lantern;
+pub mod launch;
 pub mod library;
+pub mod list_text;
 pub mod live;
 pub mod live_keys;
 pub mod lookalike;
@@ -120,6 +123,7 @@ pub mod piano_lane;
 pub mod piano_quantize;
 pub mod piano_roll;
 pub mod picture;
+pub mod plugin_list;
 pub mod plugin_picker;
 pub mod plugin_ui_prefs;
 pub mod pre_fader;
@@ -166,6 +170,7 @@ pub mod space_designer_ui;
 pub mod spotlight;
 pub mod stack_dialog;
 pub mod start_screen;
+pub mod startup;
 pub mod stem_splitter;
 pub mod step_editor;
 pub mod step_lanes;

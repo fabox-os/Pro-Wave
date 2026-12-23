@@ -8,26 +8,6 @@ use crate::prompts::{self, Reply};
 use crate::undo::UndoCmd;
 use crate::UiState;
 
-/// After another alternative was put on screen: forget what indexes into the one before, and its
-/// undo steps (each alternative has its own editing).
-fn shown(s: &mut UiState, p: &Project) {
-    let windows = std::mem::take(&mut s.file_menu);
-    s.reset_views();
-    s.file_menu = windows;
-    s.undo_cmd = Some(UndoCmd::Clear);
-    let names = p.alternatives.names();
-    if let Some(name) = names.get(p.alternatives.current()) {
-        s.status = Some(trf("alternative: {}", &[name]));
-    }
-}
-
-/// Puts alternative `to` on screen (a line of the Alternatives submenu or of the window).
-pub(crate) fn show_alternative(p: &mut Project, s: &mut UiState, to: usize) {
-    if can_switch(p, s) && alternatives::switch(p, to) {
-        shown(s, p);
-    }
-}
-
 /// Why `name` cannot be the name of alternative `at` (`None`: a new one), if it cannot.
 fn refusal(p: &Project, name: &str, at: Option<usize>) -> Option<String> {
     if at.is_none() && p.alternatives.len() >= alternatives::MAX_ALTERNATIVES {
