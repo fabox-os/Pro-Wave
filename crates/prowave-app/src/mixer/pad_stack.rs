@@ -5,7 +5,6 @@
 use egui::{pos2, vec2, Color32, Painter, Rect, Sense, Ui};
 
 use super::*;
-use crate::drum_tracks::is_drum_stack;
 
 /// The triangle that opens and closes the stack, on the strip of its main track.
 pub(super) fn disclosure(
@@ -17,16 +16,15 @@ pub(super) fn disclosure(
     r: &Rows,
 ) {
     let StripKey::Track(t) = key else { return };
-    let (Some(icon_top), true) = (r.icon, p.tracks.get(t).is_some_and(is_drum_stack)) else {
+    let (Some(icon_top), Some(shown)) = (r.icon, pad_triangle(p, t)) else {
         return;
     };
     let at = Rect::from_center_size(pos2(strip.left() + 13.0, icon_top + 12.0), vec2(18.0, 18.0));
-    let shown = !p.tracks[t].folded;
     let resp = ui
         .interact(at, id("pad_stack", t), Sense::click())
         .on_hover_text(tr("Show or hide the strips of the pads"));
     if resp.clicked() {
-        p.tracks[t].folded = shown;
+        toggle_pads(p, t);
     }
     let c = at.center();
     let points = if shown {

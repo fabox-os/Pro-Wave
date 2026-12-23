@@ -1,9 +1,9 @@
 //! The Track Inspector's MIDI In Port, MIDI In Channel and Flex Mode rows.
 
 use crate::egui_edge::ContextWaker;
-use crate::waker::Waker;
 use egui::{pos2, vec2, Painter, Rect, Ui};
 use prowave_engine::FlexMode;
+pub(crate) use prowave_studio::inspector::choices::set_flex_mode;
 
 use crate::i18n::tr;
 use crate::inspector::{label, popup, ROW_H};
@@ -70,38 +70,6 @@ pub(crate) fn midi_rows(
     *y += ROW_H;
 }
 
-/// Sets audio track `ti`'s Flex mode. A mode turns Flex on for its regions with that
-/// algorithm. Off turns it off where nothing was edited; regions with Flex edits keep them.
-pub(crate) fn set_flex_mode(p: &mut Project, ti: usize, mode: Option<FlexMode>, waker: &Waker) {
-    let Some(t) = p.tracks.get_mut(ti) else {
-        return;
-    };
-    t.params.flex_mode = mode;
-    for r in 0..t.regions.len() {
-        if let Some(mode) = mode {
-            crate::flex_edit::set_mode(p, ti, r, mode);
-            continue;
-        }
-        let Some(a) = p.tracks[ti].regions[r].audio.as_ref() else {
-            continue;
-        };
-        let unedited = a
-            .flex
-            .as_ref()
-            .is_some_and(|f| f.markers.is_empty() && f.pitch.is_empty() && f.shapes.is_empty());
-        if !unedited {
-            continue;
-        }
-        // `remove` goes back to the whole recording: keep the part the region plays.
-        let part = (a.start_frame, a.len_frames);
-        crate::flex_edit::remove(p, ti, r, waker);
-        if let Some(a) = p.tracks[ti].regions[r].audio.as_mut() {
-            (a.start_frame, a.len_frames) = part;
-        }
-    }
-    p.song_rev += 1;
-}
-
 /// The Flex Mode row of an audio track.
 pub(crate) fn flex_row(ui: &Ui, g: &Painter, c: &Columns, y: &mut f32, p: &mut Project, ti: usize) {
     let now = p.tracks[ti].params.flex_mode;
@@ -130,6 +98,7 @@ pub(crate) fn flex_row(ui: &Ui, g: &Painter, c: &Columns, y: &mut f32, p: &mut P
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use crate::waker::Waker;
 
     #[test]
     fn the_track_flex_mode_covers_its_regions_and_off_keeps_edited_ones() {

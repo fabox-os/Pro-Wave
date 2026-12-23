@@ -6,14 +6,7 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
 use prowave_engine::spatial::{Monitor, Role, MAX_OBJECTS};
-
-pub(crate) fn role_label(role: Role) -> &'static str {
-    match role {
-        Role::Stereo => tr("Stereo"),
-        Role::Surround => tr("Surround Panner"),
-        Role::Object => tr("3D Object"),
-    }
-}
+pub(crate) use prowave_studio::atmos::panner::{role_label, ROLES};
 
 /// The list of ways a track can go into the room.
 pub(super) fn role_choice(
@@ -24,7 +17,7 @@ pub(super) fn role_choice(
     egui::ComboBox::from_id_salt(id)
         .selected_text(role_label(*role))
         .show_ui(ui, |ui| {
-            for r in [Role::Stereo, Role::Surround, Role::Object] {
+            for r in ROLES {
                 ui.selectable_value(role, r, role_label(r));
             }
         });

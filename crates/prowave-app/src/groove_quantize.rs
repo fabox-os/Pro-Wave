@@ -1,32 +1,6 @@
 //! Quantizing to a groove template (Logic's Quantize menu > a groove): notes move to where the
 //! groove's hits are, and Q-Velocity and Q-Length take on their velocities and lengths.
-use crate::groove::Saved;
 pub(crate) use prowave_document::groove_quantize::*;
-
-/// The grooves under the grids in the Region Inspector's Quantize menu; picking one clears
-/// the `grid`. True when Make Groove Template was picked.
-pub fn region_menu(
-    ui: &mut egui::Ui,
-    grooves: &[Saved],
-    grid: &mut Option<f32>,
-    groove: &mut Option<u16>,
-) -> bool {
-    ui.separator();
-    for (i, saved) in (0u16..).zip(grooves) {
-        if ui
-            .selectable_label(*groove == Some(i), &saved.name)
-            .clicked()
-        {
-            (*grid, *groove) = (None, Some(i));
-            ui.close();
-        }
-    }
-    let make = ui.button(crate::i18n::tr("Make Groove Template")).clicked();
-    if make {
-        ui.close();
-    }
-    make
-}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

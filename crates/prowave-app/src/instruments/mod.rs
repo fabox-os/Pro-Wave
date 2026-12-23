@@ -8,7 +8,6 @@ pub mod pad_quick;
 mod quick_slicing;
 mod quick_wave;
 mod quick_window;
-pub(crate) use quick_window::load as load_quick;
 mod sampler_window;
 mod synth_ui;
 pub mod waveform;

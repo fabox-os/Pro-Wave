@@ -5,21 +5,9 @@ pub(crate) use prowave_document::region_midi::*;
 
 use crate::i18n::tr;
 use crate::inspector::{checkbox, drag_value, label, popup, ROW_H};
-
-fn dynamics_text(d: Dynamics) -> String {
-    match d {
-        Dynamics::Percent(pct) => format!("{pct}%"),
-        Dynamics::Fixed => tr("Fixed").into(),
-    }
-}
-
-fn gate_text(g: Gate) -> String {
-    match g {
-        Gate::Percent(pct) => format!("{pct}%"),
-        Gate::Legato => tr("Legato").into(),
-        Gate::Fixed => tr("Fixed").into(),
-    }
-}
+use crate::model::{Project, RegionParams};
+use prowave_studio::inspector::choices::{value_items, RegionFlag};
+use prowave_studio::inspector::number::{dynamics_text, gate_text, RegionKind, RegionNum};
 
 /// Where the Region Inspector's rows go: the panel's left edge, the value column and its width.
 pub(crate) struct Columns {
@@ -29,54 +17,60 @@ pub(crate) struct Columns {
 }
 
 impl Columns {
-    fn field(&self, y: f32) -> Rect {
+    pub(crate) fn field(&self, y: f32) -> Rect {
         Rect::from_min_size(pos2(self.vx, y + 2.0), vec2(self.vw, ROW_H - 4.0))
     }
 }
 
 /// A number row: a label and a field dragged up and down.
 #[allow(clippy::too_many_arguments)]
-fn number(
+pub(crate) fn number(
     ui: &Ui,
     g: &Painter,
     c: &Columns,
     y: &mut f32,
     (name, key): (&str, &str),
-    value: i32,
-    range: (i32, i32),
-    default: i32,
-    text: String,
-    enabled: bool,
-) -> i32 {
-    label(g, c.left, *y, name, enabled);
+    num: RegionNum,
+    params: &mut RegionParams,
+    kind: &RegionKind,
+) {
+    let n = num.get(params, kind);
+    label(g, c.left, *y, name, n.enabled);
     let new = drag_value(
         ui,
         g,
         c.field(*y),
         key,
-        value,
-        range,
-        default,
-        text,
-        enabled,
+        n.value,
+        n.range,
+        n.default,
+        n.text,
+        n.enabled,
     );
+    if let Some(v) = new {
+        num.set(params, v);
+    }
     *y += ROW_H;
-    new.unwrap_or(value)
 }
 
-/// The Q-Swing row, under Quantize.
-pub(crate) fn swing_row(
+/// A check box row of the region.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn flag(
     ui: &Ui,
     g: &Painter,
     c: &Columns,
     y: &mut f32,
-    m: &mut MidiParams,
+    (name, key): (&str, &str),
+    flag: RegionFlag,
+    params: &mut RegionParams,
     enabled: bool,
+    at: (&Project, Option<(usize, usize)>),
 ) {
-    let text = format!("{}%", m.q_swing);
-    let value = i32::from(m.q_swing);
-    let row = (tr("Q-Swing:"), "region_q_swing");
-    m.q_swing = number(ui, g, c, y, row, value, SWING_RANGE, 50, text, enabled) as u8;
+    label(g, c.left, *y, name, enabled);
+    if checkbox(ui, g, pos2(c.vx, *y), key, flag.get(params), enabled) {
+        flag.toggle(params, at.0, at.1);
+    }
+    *y += ROW_H;
 }
 
 /// A pick-one row.
@@ -95,11 +89,8 @@ fn choice<T: Copy + PartialEq>(
     label(g, c.left, *y, name, enabled);
     if let Some(resp) = popup(ui, g, c.field(*y), key, &text(*value), enabled) {
         egui::Popup::menu(&resp).show(|ui| {
-            for &item in all {
-                if ui.selectable_label(*value == item, text(item)).clicked() {
-                    *value = item;
-                    ui.close();
-                }
+            if let Some(item) = crate::native_popup::lines(ui, &value_items(all, *value, &text)) {
+                *value = item;
             }
         });
     }
@@ -113,61 +104,52 @@ pub(crate) fn more_rows(
     g: &Painter,
     c: &Columns,
     y: &mut f32,
-    m: &mut MidiParams,
-    enabled: bool,
+    params: &mut RegionParams,
+    kind: &RegionKind,
+    at: (&Project, Option<(usize, usize)>),
 ) {
+    let enabled = kind.midi;
     let row = (tr("Dynamics:"), "region_dynamics");
+    let dynamics = &mut params.midi.dynamics;
     choice(
         ui,
         g,
         c,
         y,
         row,
-        &mut m.dynamics,
+        dynamics,
         &DYNAMICS,
         dynamics_text,
         enabled,
     );
     let row = (tr("Gate Time:"), "region_gate");
-    choice(ui, g, c, y, row, &mut m.gate, &GATES, gate_text, enabled);
-    for (name, key, value) in [
-        (tr("Clip Length:"), "region_clip_length", &mut m.clip_length),
-        (tr("Score:"), "region_score", &mut m.score),
+    let gate = &mut params.midi.gate;
+    choice(ui, g, c, y, row, gate, &GATES, gate_text, enabled);
+    for (name, key, which) in [
+        (
+            tr("Clip Length:"),
+            "region_clip_length",
+            RegionFlag::ClipLength,
+        ),
+        (tr("Score:"), "region_score", RegionFlag::Score),
     ] {
-        label(g, c.left, *y, name, enabled);
-        if checkbox(ui, g, pos2(c.vx, *y), key, *value, enabled) {
-            *value = !*value;
-        }
-        *y += ROW_H;
+        flag(ui, g, c, y, (name, key), which, params, enabled, at);
     }
-    let grooved = enabled && m.groove.is_some();
-    for (row, value) in [
-        ((tr("Q-Velocity:"), "region_q_velocity"), &mut m.q_velocity),
-        ((tr("Q-Length:"), "region_q_length"), &mut m.q_length),
+    for (row, num) in [
+        (
+            (tr("Q-Velocity:"), "region_q_velocity"),
+            RegionNum::QVelocity,
+        ),
+        ((tr("Q-Length:"), "region_q_length"), RegionNum::QLength),
+        ((tr("Q-Flam:"), "region_q_flam"), RegionNum::Flam),
+        ((tr("Q-Range:"), "region_q_range"), RegionNum::QRange),
+        (
+            (tr("Q-Strength:"), "region_q_strength"),
+            RegionNum::Strength,
+        ),
     ] {
-        let text = format!("{value}%");
-        let now = i32::from(*value);
-        *value = number(ui, g, c, y, row, now, (-100, 100), 0, text, grooved) as i8;
+        number(ui, g, c, y, row, num, params, kind);
     }
-    let ticks = |v: i16| {
-        if v > 0 {
-            format!("+{v}")
-        } else {
-            v.to_string()
-        }
-    };
-    let text = ticks(m.q_flam);
-    let row = (tr("Q-Flam:"), "region_q_flam");
-    let value = i32::from(m.q_flam);
-    m.q_flam = number(ui, g, c, y, row, value, TICK_RANGE, 0, text, enabled) as i16;
-    let text = ticks(m.q_range);
-    let row = (tr("Q-Range:"), "region_q_range");
-    let value = i32::from(m.q_range);
-    m.q_range = number(ui, g, c, y, row, value, TICK_RANGE, 0, text, enabled) as i16;
-    let text = format!("{}%", m.q_strength);
-    let row = (tr("Q-Strength:"), "region_q_strength");
-    let value = i32::from(m.q_strength);
-    m.q_strength = number(ui, g, c, y, row, value, (0, 100), 100, text, enabled) as u8;
 }
 
 #[cfg(test)]

@@ -172,6 +172,10 @@ pub mod components;
 
 pub mod edit;
 
+pub mod insert_move;
+
+pub mod menus;
+
 pub mod slot_menus;
 
 pub mod strip_keys;

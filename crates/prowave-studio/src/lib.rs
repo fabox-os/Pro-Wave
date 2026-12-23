@@ -12,7 +12,8 @@ use prowave_document::{
     hydrogen_archive, i18n, import, ir_files, logicx, logicx_import, midi_file, midi_fx, model,
     note_edit, pattern, piano_ops, plugins, project_assets, project_io, recent_files,
     region_automation, rex_import, rgb, sampler_load, scales, score_import, settings_store,
-    synth_use, track_delay, track_icons, transform, transform_presets, trim, undo, waker,
+    smart_layout, synth_use, track_delay, track_icons, transform, transform_presets, trim, undo,
+    waker,
 };
 
 pub mod aaf_export;
@@ -92,6 +93,7 @@ pub mod low_latency;
 pub mod mastering_assistant;
 pub mod menu_features;
 pub mod menus;
+pub mod midi_fx_slot;
 pub mod midi_in;
 pub mod midi_out;
 pub mod midi_setups;

@@ -2,11 +2,11 @@
 
 mod hosted;
 use crate::i18n::tr;
-use crate::instrument_slot::{current, has_window, pick, Instrument};
+use crate::instrument_slot::{current, has_window, Instrument};
 use crate::model::{EPianoUse, Project, Track};
 use crate::UiState;
 use egui::{Context, Id, Ui};
-use prowave_instruments::{Kind, ParamSpec};
+use prowave_instruments::ParamSpec;
 
 fn open_id() -> Id {
     Id::unique("instrument-windows")
@@ -29,33 +29,6 @@ fn close(ctx: &Context, ti: usize) {
     let mut list = opened(ctx);
     list.retain(|t| *t != ti);
     ctx.data_mut(|d| d.insert_temp(open_id(), list));
-}
-
-/// What the Inspector's instrument row says when the track has no file instrument.
-pub(crate) fn shown(t: &Track) -> String {
-    match current(t) {
-        Instrument::Plugin(kind) => kind.name().to_string(),
-        Instrument::Hosted(plugin) => crate::hosted_plugins::name(plugin).to_string(),
-        Instrument::Pad => tr("Drum Pad").to_string(),
-        _ => tr("None").to_string(),
-    }
-}
-
-/// The Inspector's lines: choose a software instrument, or open the one the track has.
-pub(crate) fn inspector_menu(ui: &mut Ui, t: &mut Track, ti: usize) {
-    ui.menu_button(tr("Software Instrument"), |ui| {
-        for kind in Kind::ALL {
-            if ui.button(kind.name()).clicked() {
-                pick(t, Instrument::Plugin(kind));
-                open(ui.ctx(), ti);
-                ui.close();
-            }
-        }
-    });
-    if has_window(current(t)) && ui.button(tr("Open Instrument Window")).clicked() {
-        open(ui.ctx(), ti);
-        ui.close();
-    }
 }
 
 /// The Electric Piano's dials as knobs. The dials are the Inspector's.
@@ -161,7 +134,10 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instrument_slot::pick;
     use crate::model::TrackKind;
+    use prowave_instruments::Kind;
+    use prowave_studio::inspector::instrument::shown;
 
     #[test]
     fn a_window_opens_once_and_closes_when_the_track_loses_its_instrument() {

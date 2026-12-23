@@ -1,5 +1,6 @@
 //! The interface of [`prowave_studio::mixer`].
 pub(crate) use prowave_studio::mixer::edit::*;
+pub(crate) use prowave_studio::mixer::menus::*;
 pub(crate) use prowave_studio::mixer::slot_menus::*;
 pub(crate) use prowave_studio::mixer::*;
 
@@ -10,6 +11,7 @@ use crate::i18n::{tr, trf};
 #[cfg(test)]
 use crate::model::AutoTarget;
 use crate::model::{AutoMode, Project, SendSlot, TrackKind, MAX_SENDS};
+#[cfg(test)]
 use crate::native_popup::Item;
 #[cfg(test)]
 use crate::plugin_ui_prefs::PluginUiMode;
@@ -713,21 +715,6 @@ fn insert_fill(off: bool, missing: bool) -> Color32 {
     }
 }
 
-/// What the hover text of a slot whose plug-in is not installed says: that, and what the
-/// project knows of the plug-in (its manufacturer and format).
-fn missing_note(plugin: u32) -> String {
-    let mut note = tr("Plug-in not found").to_string();
-    if let Some(info) = crate::hosted_plugins::info(plugin) {
-        let known: Vec<&str> = [info.vendor.as_str(), info.format.name()]
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect();
-        note.push('\n');
-        note.push_str(&known.join(" \u{b7} "));
-    }
-    note
-}
-
 /// One Audio FX slot of track `i`: the effect in it (blue, grey when bypassed or silenced),
 /// or the empty slot after the last. A filled slot has three zones, as in Logic: the left
 /// edge toggles Bypass, the right edge opens the plug-in menu, and the middle opens the
@@ -862,36 +849,9 @@ fn automation_slot(
         );
     }
     let resp = ui.interact(r, uid, Sense::click());
-    #[derive(Clone, Copy)]
-    enum Pick {
-        Mode(AutoMode),
-        Trim,
-        Show,
-    }
-    let trim = p.tracks[i].auto.trim;
-    let choice = crate::native_popup::menu(&resp, || {
-        let mut items: Vec<Item<Pick>> = AutoMode::ALL
-            .into_iter()
-            .map(|m| Item::checked(tr(m.label()), m == mode, Pick::Mode(m)))
-            .collect();
-        items.push(Item::Separator);
-        items.push(Item::checked(tr("Trim"), trim, Pick::Trim));
-        items.push(Item::action(tr("Show Automation"), Pick::Show));
-        items
-    });
-    let (mut picked, mut open_editor) = (None, false);
-    match choice {
-        Some(Pick::Mode(m)) => picked = Some(m),
-        Some(Pick::Trim) => p.tracks[i].auto.trim = !trim,
-        Some(Pick::Show) => open_editor = true,
-        None => {}
-    }
-    if let Some(m) = picked {
-        let beat = p.position_beats;
-        crate::automation::set_mode(&mut p.tracks[i], m, beat);
-    }
-    if open_editor {
-        v.auto_editor.track = Some(i);
+    let choice = crate::native_popup::menu(&resp, || automation_items(&p.tracks[i]));
+    if let Some(pick) = choice {
+        apply_automation(p, v, i, pick);
     }
 }
 

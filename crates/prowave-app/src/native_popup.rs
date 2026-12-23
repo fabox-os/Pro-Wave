@@ -23,8 +23,9 @@ pub(crate) use prowave_studio::native_popup::*;
 
 use egui::{Response, Ui};
 
-/// The menu drawn by egui; returns the action of the line that was clicked.
-fn draw<A: Clone>(ui: &mut Ui, items: &[Item<A>]) -> Option<A> {
+/// The menu drawn by egui; returns the action of the line that was clicked. A panel with its
+/// own egui pop-up draws a menu described by the studio with this.
+pub(crate) fn lines<A: Clone>(ui: &mut Ui, items: &[Item<A>]) -> Option<A> {
     let mut picked = None;
     for item in items {
         match item {
@@ -54,7 +55,7 @@ fn draw<A: Clone>(ui: &mut Ui, items: &[Item<A>]) -> Option<A> {
                 ui.add_enabled_ui(*enabled, |ui| {
                     ui.menu_button(text.as_str(), |ui| {
                         ui.set_min_width(190.0);
-                        if let Some(action) = scrolled(ui, |ui| draw(ui, items)) {
+                        if let Some(action) = scrolled(ui, |ui| lines(ui, items)) {
                             picked = Some(action);
                         }
                     });
@@ -116,7 +117,7 @@ fn show<A: Clone + Send + 'static>(
         return popup
             .show(|ui| {
                 ui.set_min_width(190.0);
-                scrolled(ui, |ui| draw(ui, &items()))
+                scrolled(ui, |ui| lines(ui, &items()))
             })
             .and_then(|shown| shown.inner);
     }
@@ -446,7 +447,7 @@ mod tests {
         ];
         let mut picked = None;
         let frame = |ui: &mut Ui, picked: &mut Option<char>| {
-            if let Some(action) = draw(ui, &items) {
+            if let Some(action) = lines(ui, &items) {
                 *picked = Some(action);
             }
         };

@@ -27,3 +27,7 @@ impl Default for InspectorView {
         }
     }
 }
+
+pub mod choices;
+pub mod instrument;
+pub mod number;

@@ -6,25 +6,16 @@ use crate::midi_fx::{
     ArpPattern, ChordKind, FxSlot, LfoShape, MidiFx, ModTarget, MAX_FX, MOD_PERIODS,
 };
 use crate::model::Project;
-use crate::native_popup::{self, Item};
+use crate::native_popup;
 use crate::pattern::StepRate;
 use crate::step_editor::NOTE_NAMES;
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
-
-pub(crate) fn title(fx: &MidiFx) -> &'static str {
-    match fx {
-        MidiFx::Scripter { .. } => tr("Scripter"),
-        MidiFx::Modulator { .. } => tr("Modulator"),
-        MidiFx::Transposer { .. } => tr("Transposer"),
-        MidiFx::Velocity { .. } => tr("Velocity Processor"),
-        MidiFx::Scale { .. } => tr("Scale Quantizer"),
-        MidiFx::Chord { .. } => tr("Chord Trigger"),
-        MidiFx::Repeater { .. } => tr("Note Repeater"),
-        MidiFx::Arpeggiator { .. } => tr("Arpeggiator"),
-        MidiFx::Randomizer { .. } => tr("Randomizer"),
-    }
-}
+pub(crate) use prowave_studio::midi_fx_slot::{
+    add_items, apply, chain_items, label as slot_label, title,
+};
+#[cfg(test)]
+pub(crate) use prowave_studio::midi_fx_slot::{apply_to as apply_slot, SlotAction};
 
 fn shape_name(s: LfoShape) -> &'static str {
     match s {
@@ -306,90 +297,21 @@ fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize) -> bool {
     changed
 }
 
-/// A line of a channel strip's MIDI FX slot menu.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum SlotAction {
-    /// Adds the effect at this place in [`MidiFx::all_defaults`].
-    Add(usize),
-    Open,
-    Bypass(usize),
-    Remove(usize),
-}
-
-/// What the slot reads: the first effect's name and how many more there are.
-pub(crate) fn slot_label(chain: &[FxSlot]) -> Option<String> {
-    let first = title(&chain.first()?.fx);
-    Some(match chain.len() {
-        1 => first.to_string(),
-        n => format!("{first} +{}", n - 1),
-    })
-}
-
-fn add_items() -> Vec<Item<SlotAction>> {
-    MidiFx::all_defaults()
-        .iter()
-        .enumerate()
-        .map(|(i, fx)| Item::action(title(fx), SlotAction::Add(i)))
-        .collect()
-}
-
-fn chain_items(chain: &[FxSlot]) -> Vec<Item<SlotAction>> {
-    let mut items = vec![Item::action(tr("Open"), SlotAction::Open)];
-    for (i, slot) in chain.iter().enumerate() {
-        items.push(Item::sub(
-            title(&slot.fx),
-            vec![
-                Item::checked(tr("Bypass"), !slot.on, SlotAction::Bypass(i)),
-                Item::action(tr("Remove"), SlotAction::Remove(i)),
-            ],
-        ));
-    }
-    items.push(Item::Separator);
-    items.push(Item::sub(tr("Add MIDI FX"), add_items()).enabled(chain.len() < MAX_FX));
-    items
-}
-
-/// Does `action` to the chain. Returns true if the chain changed.
-fn apply_slot(chain: &mut Vec<FxSlot>, action: SlotAction) -> bool {
-    match action {
-        SlotAction::Add(kind) if chain.len() < MAX_FX => {
-            let Some(fx) = MidiFx::all_defaults().into_iter().nth(kind) else {
-                return false;
-            };
-            chain.push(FxSlot { fx, on: true });
-            true
-        }
-        SlotAction::Bypass(i) => chain.get_mut(i).map(|s| s.on = !s.on).is_some(),
-        SlotAction::Remove(i) if i < chain.len() => {
-            chain.remove(i);
-            true
-        }
-        _ => false,
-    }
-}
-
 /// The clicks on track `ti`'s MIDI FX slot, as Logic's: an empty slot opens the menu of
 /// effects, a filled one opens the window and right-clicks to its menu. Returns true when the
 /// window is wanted.
 pub(crate) fn slot_menu(response: &egui::Response, p: &mut Project, ti: usize) -> bool {
-    let Some(track) = p.tracks.get_mut(ti) else {
+    let Some(track) = p.tracks.get(ti) else {
         return false;
     };
-    let chain = &mut track.midi_fx;
-    let (action, mut open) = if chain.is_empty() {
+    let chain = &track.midi_fx;
+    let (action, open) = if chain.is_empty() {
         (native_popup::menu(response, add_items), false)
     } else {
         let action = native_popup::context_menu(response, || chain_items(chain));
         (action, response.clicked())
     };
-    if let Some(action) = action {
-        // A new effect shows its settings, as in Logic.
-        open |= matches!(action, SlotAction::Add(_) | SlotAction::Open);
-        if apply_slot(chain, action) {
-            p.song_rev += 1;
-        }
-    }
-    open
+    action.is_some_and(|action| apply(p, ti, action)) || open
 }
 
 /// Draws the window when it is open.
