@@ -25,7 +25,7 @@
 679 crates/prowave-app/src/recorder.rs
 570 crates/prowave-app/src/region_edit.rs
 577 crates/prowave-app/src/region_midi.rs
-1027 crates/prowave-app/src/semaphore.rs
+711 crates/prowave-app/src/semaphore.rs
 668 crates/prowave-app/src/shelf_ui.rs
 566 crates/prowave-app/src/smart_targets.rs
 1916 crates/prowave-app/src/space_designer_ui.rs
