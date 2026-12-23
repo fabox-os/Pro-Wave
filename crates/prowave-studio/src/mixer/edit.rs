@@ -208,17 +208,31 @@ pub fn move_fader(p: &mut Project, v: &MixerView, key: StripKey, db: f32) {
     match key {
         StripKey::Track(i) if i < p.tracks.len() => match fader_bus(p, v, key) {
             Some(bus) => set_send_level(&mut p.tracks[i].sends, bus, db),
-            None => {
-                let delta = db - fader_db(p, v, key);
-                automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);
-                for j in p.group_mates(i, |g| g.volume) {
-                    let to = p.tracks[j].volume_db + delta;
-                    automation::moved(&mut p.tracks[j], AutoTarget::Volume, to);
-                }
-            }
+            None => move_track_volume(p, i, db),
         },
         StripKey::StereoOut => p.master_vol = 10f32.powf(db / 20.0).min(2.0),
         _ => {}
+    }
+}
+
+/// Sets the level of track `i`'s own fader, its group's faders going along, and writes it into
+/// automation that records: what a track header's slider does.
+pub fn move_track_volume(p: &mut Project, i: usize, db: f32) {
+    let Some(track) = p.tracks.get(i) else {
+        return;
+    };
+    let delta = db - track.volume_db;
+    automation::moved(&mut p.tracks[i], AutoTarget::Volume, db);
+    for j in p.group_mates(i, |g| g.volume) {
+        let to = p.tracks[j].volume_db + delta;
+        automation::moved(&mut p.tracks[j], AutoTarget::Volume, to);
+    }
+}
+
+/// A track header's slider was let go.
+pub fn release_track_volume(p: &mut Project, i: usize) {
+    if i < p.tracks.len() {
+        release(p, i, AutoTarget::Volume, |g| g.volume);
     }
 }
 
@@ -227,8 +241,8 @@ pub fn release_fader(p: &mut Project, v: &MixerView, key: StripKey) {
     let StripKey::Track(i) = key else {
         return;
     };
-    if i < p.tracks.len() && fader_bus(p, v, key).is_none() {
-        release(p, i, AutoTarget::Volume, |g| g.volume);
+    if fader_bus(p, v, key).is_none() {
+        release_track_volume(p, i);
     }
 }
 

@@ -389,3 +389,38 @@ pub fn drag_flex_marker(
         crate::flex_edit::move_marker(&mut f.markers, marker, dst);
     }
 }
+
+// ------------------------------------------------------------------ the rubber band
+
+/// The Pointer's box over empty lanes, from beat `beats.0` to `beats.1` and from `band.0` to
+/// `band.1` points down the rows `rows` (see [`super::row_layout`]): selects the regions it
+/// touches, together with `base`, the ones selected before when Shift or Command is held. The
+/// track of the first one becomes the selected track.
+pub fn rubber_select(
+    p: &mut Project,
+    v: &mut TracksView,
+    rows: &[(f32, f32)],
+    beats: (f64, f64),
+    band: (f32, f32),
+    base: &[(usize, usize)],
+) {
+    let mut picked = base.to_vec();
+    for (t, (track, &(top, height))) in p.tracks.iter().zip(rows).enumerate() {
+        let bottom = top + height - super::take_rows_height(track);
+        if height <= 0.0 || top >= band.1 || bottom <= band.0 {
+            continue;
+        }
+        for (r, region) in track.regions.iter().enumerate() {
+            if p.region_start_beats(region) < beats.1
+                && p.region_end_beats(region) > beats.0
+                && !picked.contains(&(t, r))
+            {
+                picked.push((t, r));
+            }
+        }
+    }
+    v.select_many(&picked);
+    if let Some(&(t, _)) = picked.first() {
+        p.selected_track = t;
+    }
+}

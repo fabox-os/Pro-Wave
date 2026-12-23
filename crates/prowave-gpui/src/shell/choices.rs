@@ -277,6 +277,36 @@ pub(super) fn line(label: &'static str, on: bool) -> MenuEntry {
     entry
 }
 
+/// [`studio_menu`] with the key of each entry that has one: `key` names the command.
+pub(super) fn studio_menu_keyed<A: Clone>(
+    items: Vec<Item<A>>,
+    key: impl Fn(&A) -> Option<&'static str>,
+) -> Menu<A> {
+    let mut menu = studio_menu(items);
+    let mac = cfg!(target_os = "macos");
+    let actions = menu.actions.clone();
+    add_keys(&mut menu.entries, &|id| {
+        let action = actions.get(id.parse::<usize>().ok()?)?;
+        let shortcut = keys::shortcut_of(key(action)?)?;
+        Some(shortcut_text(shortcut, mac).into())
+    });
+    menu
+}
+
+fn add_keys(entries: &mut [MenuEntry], key: &impl Fn(&str) -> Option<SharedString>) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => item.shortcut = key(&item.id),
+            MenuEntry::Submenu(menu) => {
+                let mut inner = menu.entries.to_vec();
+                add_keys(&mut inner, key);
+                menu.entries = inner.into();
+            }
+            MenuEntry::Separator | MenuEntry::Label(_) => {}
+        }
+    }
+}
+
 /// A menu the studio lays out, its lines as entries.
 pub(super) fn studio_menu<A: Clone>(items: Vec<Item<A>>) -> Menu<A> {
     let mut ids = Ids(Vec::new());

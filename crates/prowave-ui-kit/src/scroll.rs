@@ -4,6 +4,8 @@
 //! the handle and moves it. Draw a scrollbar after what it scrolls, so that it knows this
 //! frame's size. It shows only while the content does not fit.
 
+use std::rc::Rc;
+
 use gpui::{
     canvas, div, px, quad, size, App, BorderStyle, Bounds, DispatchPhase, ElementId, Entity,
     Hitbox, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -47,6 +49,50 @@ fn thumb(track: f32, view: f32, most: f32, at: f32, least: f32) -> Option<(f32, 
     Some((from, length))
 }
 
+/// What a scrollbar scrolls.
+#[derive(Clone)]
+enum Source {
+    /// GPUI's own scrolling.
+    Handle(ScrollHandle),
+    /// A view that keeps its position itself, all in points.
+    Position {
+        view: f32,
+        most: f32,
+        at: f32,
+        to: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    },
+}
+
+impl Source {
+    /// What shows, how far it can scroll and where it is, in pixels.
+    fn extent(&self, axis: ScrollAxis, point: f32) -> (Pixels, Pixels, Pixels) {
+        match self {
+            Source::Handle(handle) => (
+                axis.length(handle.bounds()),
+                axis.of(handle.max_offset()),
+                -axis.of(handle.offset()),
+            ),
+            Source::Position { view, most, at, .. } => {
+                (px(view * point), px(most * point), px(at * point))
+            }
+        }
+    }
+
+    fn move_to(&self, axis: ScrollAxis, to: Pixels, window: &mut Window, cx: &mut App) {
+        match self {
+            Source::Handle(handle) => scroll_to(handle, axis, to),
+            Source::Position { most, to: tell, .. } => {
+                let point = point_of(window);
+                tell(
+                    (f32::from(to) / point).clamp(0.0, most.max(0.0)),
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+}
+
 /// Moves `handle` along `axis` to `to` pixels from the start.
 fn scroll_to(handle: &ScrollHandle, axis: ScrollAxis, to: Pixels) {
     let most = axis.of(handle.max_offset());
@@ -70,7 +116,7 @@ struct Drawn {
 #[derive(IntoElement)]
 pub struct Scrollbar {
     id: ElementId,
-    handle: ScrollHandle,
+    source: Source,
     axis: ScrollAxis,
     /// Room left at its far end, for the corner two scrollbars share.
     short: f32,
@@ -80,7 +126,28 @@ pub struct Scrollbar {
 pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, axis: ScrollAxis) -> Scrollbar {
     Scrollbar {
         id: id.into(),
-        handle: handle.clone(),
+        source: Source::Handle(handle.clone()),
+        axis,
+        short: 0.0,
+    }
+}
+
+/// The scrollbar of a view that keeps its position itself: `view` points of `view + most` show,
+/// from `at`; `to` is told where the user moves it.
+pub fn scrollbar_at(
+    id: impl Into<ElementId>,
+    axis: ScrollAxis,
+    (view, most, at): (f32, f32, f32),
+    to: impl Fn(f32, &mut Window, &mut App) + 'static,
+) -> Scrollbar {
+    Scrollbar {
+        id: id.into(),
+        source: Source::Position {
+            view,
+            most,
+            at,
+            to: Rc::new(to),
+        },
         axis,
         short: 0.0,
     }
@@ -99,14 +166,13 @@ impl RenderOnce for Scrollbar {
         let (theme, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
         // Where on the thumb it was taken hold of.
         let held: Entity<Option<Pixels>> = window.use_keyed_state(self.id.clone(), cx, |_, _| None);
-        let (handle, axis) = (self.handle, self.axis);
-        let read = handle.clone();
+        let (source, axis) = (self.source, self.axis);
+        let read = source.clone();
         let bar = canvas(
             move |bounds, window, _| {
                 let point = point_of(window);
-                let most = f32::from(axis.of(read.max_offset()));
-                let at = -f32::from(axis.of(read.offset()));
-                let view = f32::from(axis.length(read.bounds()));
+                let (view, most, at) = read.extent(axis, point);
+                let (view, most, at) = (f32::from(view), f32::from(most), f32::from(at));
                 let track = f32::from(axis.length(bounds));
                 let least = m.thumb_min * point;
                 let thumb = thumb(track, view, most, at, least).map(|(a, b)| (px(a), px(b)));
@@ -117,7 +183,7 @@ impl RenderOnce for Scrollbar {
             },
             move |bounds, drawn, window, cx| {
                 paint_thumb(bounds, &drawn, axis, held.read(cx).is_some(), theme, window);
-                listen(bounds, drawn, &handle, axis, held.clone(), window);
+                listen(bounds, drawn, &source, axis, held.clone(), window);
             },
         )
         .size_full();
@@ -185,7 +251,7 @@ fn axis_radius(area: Bounds<Pixels>, axis: ScrollAxis) -> Pixels {
 fn listen(
     bounds: Bounds<Pixels>,
     drawn: Drawn,
-    handle: &ScrollHandle,
+    source: &Source,
     axis: ScrollAxis,
     held: Entity<Option<Pixels>>,
     window: &mut Window,
@@ -195,7 +261,7 @@ fn listen(
     };
     let start = axis.of(bounds.origin);
     let track = axis.length(bounds);
-    let (pressed, scrolled, holding) = (hitbox.clone(), handle.clone(), held.clone());
+    let (pressed, scrolled, holding) = (hitbox.clone(), source.clone(), held.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble
             || event.button != MouseButton::Left
@@ -210,14 +276,13 @@ fn listen(
             holding.update(cx, |held, _| *held = Some(along - from));
         } else {
             // Beside the thumb: one view further that way, as macOS does.
-            let view = axis.length(scrolled.bounds());
-            let at = -axis.of(scrolled.offset());
+            let (view, _, at) = scrolled.extent(axis, point_of(window));
             let by = if along < from { -view } else { view };
-            scroll_to(&scrolled, axis, at + by);
+            scrolled.move_to(axis, at + by, window, cx);
         }
         window.refresh();
     });
-    let (moved, holding) = (handle.clone(), held.clone());
+    let (moved, holding) = (source.clone(), held.clone());
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         let Some(grip) = *holding.read(cx) else {
             return;
@@ -230,8 +295,8 @@ fn listen(
         } else if track > length {
             let along = axis.of(event.position) - start - grip;
             let fraction = f32::from(along) / f32::from(track - length);
-            let most = axis.of(moved.max_offset());
-            scroll_to(&moved, axis, most * fraction.clamp(0.0, 1.0));
+            let (_, most, _) = moved.extent(axis, point_of(window));
+            moved.move_to(axis, most * fraction.clamp(0.0, 1.0), window, cx);
             cx.stop_propagation();
         }
         window.refresh();

@@ -12,7 +12,7 @@ use prowave_studio::Bottom;
 
 use crate::shell::PluginSource;
 
-fn over(project: Project) -> Session {
+pub(super) fn over(project: Project) -> Session {
     let mut session = Session::new(project, env!("CARGO_PKG_VERSION"));
     // No server for other programs, and no remembered settings.
     session.ui.control_on = false;

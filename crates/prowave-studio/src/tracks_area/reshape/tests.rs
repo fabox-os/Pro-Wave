@@ -135,3 +135,18 @@ fn tracks_inside_a_folded_stack_have_no_row_to_drop_on() {
     assert_eq!(track_below(&p, 0, 2), Some(3));
     assert_eq!(track_below(&p, 0, -1), None);
 }
+
+#[test]
+fn a_rubber_band_selects_what_it_touches() {
+    let (mut p, mut v) = song();
+    p.add_midi_region(1, 7.0, 1.0).unwrap();
+    let rows = crate::tracks_area::row_layout(&p, 50.0);
+    let beats = (p.bar_to_beats(3.0), p.bar_to_beats(7.0));
+    crate::tracks_area::rubber_select(&mut p, &mut v, &rows, beats, (10.0, 90.0), &[]);
+    assert_eq!(v.selection(), [(0, 0), (1, 0)]);
+    // Only the first row, and with Shift what was selected stays.
+    crate::tracks_area::rubber_select(&mut p, &mut v, &rows, beats, (10.0, 20.0), &[(1, 0)]);
+    assert_eq!(v.selection(), [(0, 0), (1, 0)]);
+    crate::tracks_area::rubber_select(&mut p, &mut v, &rows, (0.0, 1.0), (0.0, 90.0), &[]);
+    assert!(v.selection().is_empty());
+}

@@ -271,7 +271,8 @@ fn files_dropped_on_the_window_go_into_the_project(cx: &mut TestAppContext) {
         (names.collect::<Vec<_>>(), s.ui.status.clone())
     });
     assert_eq!(tracks.0.len(), 2, "{tracks:?}");
-    assert!(drawn(cx, "regions-hint"), "what is not drawn is said");
+    let regions = read(&shell, cx, |s| s.project.tracks[1].regions.len());
+    assert_eq!(regions, 1, "the file is a region of its new track");
 }
 
 /// A tenth of a second of silence.

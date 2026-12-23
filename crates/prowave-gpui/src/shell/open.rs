@@ -7,6 +7,8 @@ use prowave_document::model::{SendSlot, TrackKind};
 use prowave_studio::mixer::{edit, slot_menus};
 use prowave_studio::native_popup::Item;
 use prowave_studio::new_track_dialog::{self, Entry, NewTrackDialog};
+use prowave_studio::stack_dialog::{self, StackChoice};
+use prowave_studio::tracks_area::CtxAction;
 use prowave_studio::{instrument_slot, midi_out, plugin_picker, send_menu};
 use prowave_ui_kit::{Anchoring, MenuSpec, SlotEvent, Target};
 
@@ -27,6 +29,48 @@ pub enum SlotKind {
 }
 
 impl Shell {
+    /// Shows a right-click menu of the Tracks area at `at`.
+    pub(super) fn context_menu(
+        &mut self,
+        items: Vec<Item<CtxAction>>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let menu = choices::studio_menu_keyed(items, |action| action.shortcut_id());
+        self.show_at(
+            menu,
+            at,
+            |shell, action, window, cx| shell.run_ctx(action, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// Track > Create Track Stack: the two kinds, where the pointer is.
+    pub(super) fn open_stack_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = vec![
+            Item::Label(tr("Create Track Stack…").to_string()),
+            Item::action(tr("Folder Stack"), StackChoice::Folder),
+            Item::action(tr("Summing Stack"), StackChoice::Summing),
+        ];
+        let at = window.mouse_position();
+        self.show_at(
+            choices::studio_menu(items),
+            at,
+            |shell, choice, _, _| {
+                let (p, s) = (&mut shell.session.project, &mut shell.session.ui);
+                s.stack_dialog.choice = choice;
+                stack_dialog::create(p, s);
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Says in the status line that what was asked for is not here yet.
     pub(super) fn unavailable(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let name = tr(name);
@@ -51,7 +95,7 @@ impl Shell {
     }
 
     /// Shows a menu at `at`, and does `run` with what is chosen, as one undo step.
-    fn show_at<A: Clone + 'static>(
+    pub(super) fn show_at<A: Clone + 'static>(
         &mut self,
         menu: Menu<A>,
         at: Point<Pixels>,

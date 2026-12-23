@@ -11,7 +11,6 @@ mod editor;
 mod files;
 mod inspector;
 mod keys;
-mod lanes;
 mod layout;
 mod lists;
 mod menubar;
@@ -27,7 +26,6 @@ mod render;
 mod strip;
 mod texts;
 mod toolbars;
-mod track_header;
 mod tracks;
 mod unported;
 
@@ -80,6 +78,7 @@ pub struct Shell {
     choice_targets: [Target; Choice::ALL.len()],
     toolbar_targets: [Target; Toolbar::ALL.len()],
     scrolls: Scrolls,
+    tracks: tracks::State,
     /// The height the editor pane was dragged to.
     editor_h: Option<f32>,
     /// The interface size last given to the window.
@@ -103,13 +102,9 @@ pub struct Shell {
     _events: Vec<Subscription>,
 }
 
-/// The scroll positions of the areas.
+/// The scroll positions of the areas. The Tracks area keeps its own in the view state.
 #[derive(Default)]
 struct Scrolls {
-    /// The headers and lanes, down.
-    tracks: ScrollHandle,
-    /// The ruler and lanes, along the song.
-    time: ScrollHandle,
     /// The Mixer's strips, sideways.
     mixer: ScrollHandle,
 }
@@ -145,6 +140,7 @@ impl Shell {
             choice_targets: Default::default(),
             toolbar_targets: Default::default(),
             scrolls: Scrolls::default(),
+            tracks: tracks::State::default(),
             editor_h: None,
             scale: 1.0,
             panels,
@@ -262,8 +258,8 @@ impl Shell {
     pub fn scroll_to(&mut self, down: f32, along: f32, across: f32, window: &Window) {
         let point = f32::from(window.rem_size()) / 16.0;
         let at = |x: f32, y: f32| gpui::point(gpui::px(-x * point), gpui::px(-y * point));
-        self.scrolls.tracks.set_offset(at(0.0, down));
-        self.scrolls.time.set_offset(at(along, 0.0));
+        let v = &mut self.session.ui.tracks;
+        (v.scroll_y, v.scroll_x) = (down.max(0.0), along.max(0.0));
         self.scrolls.mixer.set_offset(at(across, 0.0));
     }
 

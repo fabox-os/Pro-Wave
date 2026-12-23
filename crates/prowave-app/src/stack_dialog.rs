@@ -98,17 +98,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         });
 
     if create {
-        let picked = s.tracks.selected_tracks(p);
-        if picked.len() >= 2 {
-            let summing = s.stack_dialog.choice == StackChoice::Summing;
-            if p.create_track_stack(&picked, summing).is_some() {
-                // Track numbers shift: the remembered selections may point at other tracks.
-                s.tracks.clear_selection();
-                s.tracks.track_extra.clear();
-                s.piano.selected.clear();
-            }
-        }
-        s.stack_dialog.open = false;
+        prowave_studio::stack_dialog::create(p, s);
     } else if cancel {
         s.stack_dialog.open = false;
     }

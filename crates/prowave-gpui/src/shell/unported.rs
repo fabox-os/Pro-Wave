@@ -125,7 +125,6 @@ const GAPS: &[Gap] = &[
     option!("Go to Position", goto),
     flag!("Web Remote", remote.open),
     option!("Track settings", track_dialog),
-    flag!("Track Stack", stack_dialog.open),
     flag!("Automation Quick Access", quick_access.open),
     flag!("Live Loops", live.open),
     flag!("Mixer window", mixer_window.open),
@@ -137,7 +136,6 @@ const GAPS: &[Gap] = &[
     gap!("Global Tracks", global_tracks::any, global_tracks::toggle),
     flag!("Step Input Keyboard", key_commands.memory.step_input.open),
     option!("Rename", key_commands.memory.naming),
-    option!("Rename Region", tracks.tools.renaming),
     option!("Piano Roll editing", piano.command),
     option!("Project Chooser", chooser),
 ];
