@@ -4,7 +4,11 @@ struct Probe;
 
 impl Render for Probe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(rgb(0x3a3a3a)).text_color(white()).child("Pro Wave")
+        div()
+            .size_full()
+            .bg(rgb(0x3a3a3a))
+            .text_color(white())
+            .child("Pro Wave")
     }
 }
 
