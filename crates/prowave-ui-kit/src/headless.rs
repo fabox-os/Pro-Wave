@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use gpui::{px, size, App, Entity, HeadlessAppContext, PlatformHeadlessRenderer, Render, Window};
+use gpui::{
+    px, size, App, Entity, HeadlessAppContext, PlatformHeadlessRenderer, PlatformInput, Render,
+    Window,
+};
 use gpui_renderer_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
 use image::{ImageFormat, RgbaImage};
 
@@ -72,6 +75,22 @@ impl Harness {
         scale: f32,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> Result<Shot> {
+        self.shot_after(width, height, scale, build, Vec::new())
+    }
+
+    /// Like [`Harness::shot`], after the window received `input`, a frame between each event: a
+    /// picture of a hover, a press or a drag under way.
+    ///
+    /// # Errors
+    /// As [`Harness::shot`].
+    pub fn shot_after<V: Render + 'static>(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+        input: Vec<PlatformInput>,
+    ) -> Result<Shot> {
         let bounds = size(px(width as f32), px(height as f32));
         let window = self.cx.open_window(bounds, |window, cx| {
             set_ui_scale(window, scale);
@@ -81,6 +100,13 @@ impl Harness {
         // The test window starts at 2 pixels per point.
         self.cx.simulate_window_scale_factor_change(window, 1.0);
         self.cx.run_until_parked();
+        for event in input {
+            self.cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(event, cx);
+                window.refresh();
+            })?;
+            self.cx.run_until_parked();
+        }
 
         let start = Instant::now();
         self.cx
