@@ -2,6 +2,14 @@
 
 Status: in progress. The work is done on `port/gpui` and lands as one pull request.
 
+## Scope: desktop only
+
+Decided by Maxime: GPUI is for the desktop app, and the browser build does not matter. It goes away with egui
+at the end of the port (`crates/prowave-wasm`, `xtask web` and `wasm-check`, `docs/WEB.md`, the CI job). The
+Web Remote stays: the desktop app serves it. Read the plan below with that in mind: its web rules, the web
+half of lot P3, experiment E1 and the web risks no longer apply, and nothing needs an in-window stand-in for
+a native window except in tests.
+
 ## Experiments run so far
 
 - **E0, workspace: passed with one constraint.** `gpui_platform` cannot sit beside egui: its web part pins
