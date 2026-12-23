@@ -2,20 +2,10 @@
 //! each under its row. A click on a lane plays that version instead.
 use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
-use crate::model::{Project, Track};
+use crate::model::Project;
 use crate::note_lines::draw_note_lines;
+use crate::tracks_area::ALTERNATIVE_LANE_H;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
-
-pub(crate) const LANE_H: f32 = 22.0;
-
-/// The extra height of a track's row for its listed versions.
-pub(crate) fn lanes_height(t: &Track) -> f32 {
-    if t.extra.show_alternatives {
-        t.extra.alternatives.len() as f32 * LANE_H
-    } else {
-        0.0
-    }
-}
 
 /// Draws track `i`'s lanes at the bottom of its row (`lanes` is the area of all the lanes,
 /// `bottom` the bottom of the row on screen).
@@ -31,12 +21,12 @@ pub(crate) fn show(
     if !p.tracks[i].extra.show_alternatives || count == 0 {
         return;
     }
-    let top = bottom - count as f32 * LANE_H;
+    let top = bottom - count as f32 * ALTERNATIVE_LANE_H;
     let mut clicked = None;
     for (k, version) in p.tracks[i].extra.alternatives.iter().enumerate() {
         let lane = Rect::from_min_size(
-            pos2(lanes.left(), top + k as f32 * LANE_H),
-            vec2(lanes.width(), LANE_H - 1.0),
+            pos2(lanes.left(), top + k as f32 * ALTERNATIVE_LANE_H),
+            vec2(lanes.width(), ALTERNATIVE_LANE_H - 1.0),
         );
         let seen = lane.intersect(lanes);
         if seen.height() <= 0.0 {

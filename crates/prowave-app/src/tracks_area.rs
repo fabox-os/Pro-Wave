@@ -4,6 +4,7 @@ pub(crate) use prowave_studio::tracks_area::*;
 use crate::drag_feedback::{drag_feedback, pan_text, volume_text};
 use crate::i18n::{tr, trf};
 use crate::model::{HeaderPart, Project, Region, Track, TrackKind, STACK_COLOR};
+use crate::native_popup::Item;
 use crate::note_lines::draw_note_lines;
 use crate::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, DIVISION_FONT};
 use crate::track_icons::{draw_icon, track_icon};
@@ -39,9 +40,6 @@ const SOLO_ON: Color32 = Color32::from_rgb(0xe6, 0xc2, 0x2e);
 const REC_ON: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x30);
 const MON_ON: Color32 = Color32::from_rgb(0xe8, 0x8a, 0x2c);
 
-/// The shortest region the Pencil draws, in bars (a 16th note of a 4/4 bar).
-const PENCIL_MIN_BARS: f32 = 1.0 / 16.0;
-
 /// Logic's tool menu: its width and the height of a row, in points.
 const TOOL_MENU_W: f32 = 240.0;
 const TOOL_ROW_H: f32 = 24.0;
@@ -51,9 +49,6 @@ const TOOL_ROW_LIT: Color32 = Color32::from_rgb(20, 70, 190);
 const TOOL_ROW_TEXT: Color32 = Color32::from_rgb(0xd2, 0xd2, 0xd2);
 
 pub(crate) use prowave_studio::mixer::edit::silenced_by_solo;
-
-/// A region while it is being recorded.
-const RECORDING_FILL: Color32 = Color32::from_rgb(86, 14, 14);
 
 /// The outline of a selected region.
 const SELECTED_EDGE: Color32 = Color32::from_rgb(176, 200, 72);
@@ -83,121 +78,11 @@ pub(crate) fn playhead_colors(recording: bool) -> (Color32, Color32, Color32) {
 /// Half the width of the playhead head's grab zone in the ruler.
 const PLAYHEAD_GRAB: f32 = 8.0;
 
-/// Beat under screen x `x` while dragging the playhead (never before the start of the song).
-fn playhead_beat(x: f32, lanes_left: f32, scroll_x: f32, beat_px: f32) -> f64 {
-    ((x - lanes_left + scroll_x) / beat_px.max(1e-3)).max(0.0) as f64
-}
-
 /// Half the height of the grab zone on a track's lower edge.
 const RESIZE_GRIP: f32 = 3.0;
 
-/// `(top, height)` of every track row in points, from the top of the first track (unscrolled):
-/// the global track zoom `row_h` times each track's own height factor.
-fn row_layout(p: &Project, row_h: f32) -> Vec<(f32, f32)> {
-    let mut top = 0.0;
-    p.tracks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            // Folded and hidden tracks take no room (every loop below skips them).
-            let h = if p.row_hidden(i) {
-                0.0
-            } else {
-                (row_h * t.height).round().max(1.0) + take_rows_height(t)
-            };
-            let row = (top, h);
-            top += h;
-            row
-        })
-        .collect()
-}
-
-/// Index of the track row containing `y` (same origin as [`row_layout`]).
-fn row_at(rows: &[(f32, f32)], y: f32) -> Option<usize> {
-    rows.iter().position(|&(top, h)| y >= top && y < top + h)
-}
-
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("tracks_area", key))
-}
-
-/// Fade tool steps per quarter note (1/16 notes, as the Inspector's fades).
-const FADE_STEPS_PER_BEAT: f64 = 4.0;
-
-/// The fade (in quarter notes) the Fade tool sets when dragged to `at`, for a region that
-/// starts at `start` and is `len` long: from its start for a fade in, from its end for a fade
-/// out; in 1/16 notes and never longer than the region.
-fn fade_for_drag(at: f64, start: f64, len: f64, fade_in: bool) -> f32 {
-    let raw = if fade_in {
-        at - start
-    } else {
-        start + len - at
-    };
-    ((raw * FADE_STEPS_PER_BEAT).round().max(0.0) / FADE_STEPS_PER_BEAT).min(len) as f32
-}
-
-/// How near (in points) the pointer must be to a Flex marker to take it.
-const FLEX_GRAB_W: f32 = 6.0;
-/// How much Waveform Zoom magnifies the waveforms.
-const WAVE_ZOOM: f32 = 4.0;
-
-/// The Flex marker of region `r` of track `t` under screen x `x` (within [`FLEX_GRAB_W`]), and
-/// the length of the sound it plays, in seconds. `full` is where the region is.
-fn flex_marker_under(p: &Project, t: usize, r: usize, full: Rect, x: f32) -> Option<(usize, f64)> {
-    let a = p.tracks.get(t)?.regions.get(r)?.audio.as_ref()?;
-    let f = a.flex.as_ref()?;
-    // The scale is the length of the Flex result, not of the file it replaces: after a drag
-    // the sound is longer (or shorter) than the original.
-    let (from, secs) = crate::flex_edit::shown_span(a);
-    let per_sec = f64::from(full.width()) / secs;
-    if per_sec <= 0.0 {
-        return None;
-    }
-    let dst = from + f64::from(x - full.left()) / per_sec;
-    crate::flex_edit::marker_near(&f.markers, dst, f64::from(FLEX_GRAB_W) / per_sec)
-        .map(|i| (i, secs))
-}
-
-/// A double-click on region `r` of track `t` with Flex Time: on a marker it removes it,
-/// elsewhere it adds one where the pointer is (Logic: click to add a Flex marker,
-/// double-click it to remove it). The message to show when the edit changed.
-fn flex_double_click(
-    p: &mut Project,
-    t: usize,
-    r: usize,
-    full: Rect,
-    x: f32,
-) -> Option<&'static str> {
-    let a = p.tracks.get_mut(t)?.regions.get_mut(r)?.audio.as_mut()?;
-    let (from, secs) = crate::flex_edit::shown_span(a);
-    let f = a.flex.as_mut()?;
-    let per_sec = f64::from(full.width()) / secs;
-    if per_sec <= 0.0 {
-        return None;
-    }
-    let dst = from + (f64::from(x - full.left()) / per_sec).clamp(0.0, secs);
-    if let Some(i) =
-        crate::flex_edit::marker_near(&f.markers, dst, f64::from(FLEX_GRAB_W) / per_sec)
-    {
-        return crate::flex_edit::remove_marker(&mut f.markers, i)
-            .then_some("Flex: marker removed");
-    }
-    let src = crate::flex_edit::source_at(&f.markers, dst);
-    crate::flex_edit::add_marker(&mut f.markers, src, dst)
-        .is_some()
-        .then_some("Flex: marker added")
-}
-
-/// Whether region `ri` of track `ti` overlaps another region of the track.
-fn overlaps_another(p: &Project, ti: usize, ri: usize) -> bool {
-    let track = &p.tracks[ti];
-    let (s, e) = (
-        p.region_start_beats(&track.regions[ri]),
-        p.region_end_beats(&track.regions[ri]),
-    );
-    track.regions.iter().enumerate().any(|(j, o)| {
-        j != ri && p.region_start_beats(o) < e - 1e-9 && p.region_end_beats(o) > s + 1e-9
-    })
 }
 
 // ------------------------------------------------------------------ small widgets
@@ -1090,563 +975,63 @@ fn tool_menu_rows(ui: &mut Ui, tool: &mut TrackTool) {
 
 // ------------------------------------------------------------------ right-click menus
 
-/// An entry picked in one of the Tracks area's right-click menus; run once the menus are drawn.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum CtxAction {
-    NewTrack(TrackKind),
-    ZoomToFit,
-    OpenPianoRoll,
-    /// A Pattern or Drummer region becomes an ordinary MIDI region.
-    ConvertToMidi(usize, usize),
-    /// An empty MIDI region at `bar` on `track`, opened in the Piano Roll.
-    CreateMidiRegion {
-        track: usize,
-        bar: f32,
-    },
-    /// A generated Pattern region at `bar`.
-    CreatePatternRegion {
-        track: usize,
-        bar: f32,
-    },
-    /// A Drummer region at `bar`.
-    CreateDrummerRegion {
-        track: usize,
-        bar: f32,
-    },
-    ToggleRegionMute(usize, usize),
-    ToggleReverse(usize, usize),
-    ToggleTakeFolder(usize, usize),
-    FlattenTakeFolder(usize, usize),
-    Normalize(usize, usize),
-    /// Lookout: the region's spectrogram in a window.
-    ShowSpectrogram(usize, usize),
-    /// Inkwave: asks for a picture and paints it into a new audio track.
-    PaintImage,
-    /// Smart Tempo: say the region's tempo (false) or make it the project's (true).
-    DetectTempo(usize, usize, bool),
-    /// Smart Tempo of every audio region together (multitrack).
-    AdaptTempoToAll,
-    SmartTempoEditor(usize, usize),
-    FlexMode(usize, usize, prowave_engine::FlexMode),
-    Flex(usize, usize, crate::flex_edit::Command),
-    FlexRemove(usize, usize),
-    FlexKeepFormants(usize, usize),
-    RepeatRegion,
-    LocatorsByRegion,
-    DeleteRegion,
-    CreateStack(usize),
-    ReleaseStack(usize),
-    ToggleMute(usize),
-    ToggleSolo(usize),
-    ResetHeight(usize),
-    DeleteTrack(usize),
-    /// Makes the track the Groove Track, or (if it is) no track.
-    ToggleGrooveTrack(usize),
-    ToggleFollowGroove(usize),
-}
-
-/// What the track menu needs to know about the track that was right-clicked.
-struct TrackInfo {
-    i: usize,
-    folder: bool,
-    /// Two or more tracks are selected, so they can be made into a track stack.
-    stackable: bool,
-    mute: bool,
-    solo: bool,
-    custom_height: bool,
-    last: bool,
-    /// The Groove Track, and whether this track follows it (`None`: there is none).
-    groove: bool,
-    follow_groove: Option<bool>,
-}
-
-fn pick(ui: &mut Ui, label: &str, key: &str, action: CtxAction, picked: &mut Option<CtxAction>) {
-    if ui
-        .add(egui::Button::new(label).shortcut_text(key))
-        .clicked()
-    {
-        *picked = Some(action);
-    }
-}
-
-fn new_track_items(ui: &mut Ui, picked: &mut Option<CtxAction>) {
-    for (label, kind) in [
-        (tr("New Software Instrument Track"), TrackKind::Instrument),
-        (tr("New Audio Track"), TrackKind::Audio),
-        (tr("New Aux Track"), TrackKind::Aux),
-        (tr("New VCA Track"), TrackKind::Vca),
-        (tr("New External MIDI Track"), TrackKind::ExternalMidi),
-    ] {
-        pick(ui, label, "", CtxAction::NewTrack(kind), picked);
-    }
-    ui.separator();
-    pick(
-        ui,
-        tr("Paint Image to Audio…"),
-        "",
-        CtxAction::PaintImage,
-        picked,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn region_items(
-    ui: &mut Ui,
-    is_audio: bool,
-    muted: bool,
-    folder: Option<bool>,
-    generated: bool,
-    keep_formants: Option<bool>,
-    ti: usize,
-    ri: usize,
-    picked: &mut Option<CtxAction>,
-) {
-    if !is_audio {
-        let open = if generated {
-            tr("Open Editor")
-        } else {
-            tr("Open in Piano Roll")
-        };
-        pick(ui, open, "", CtxAction::OpenPianoRoll, picked);
-        if generated {
-            pick(
-                ui,
-                tr("Convert to MIDI Region"),
-                "",
-                CtxAction::ConvertToMidi(ti, ri),
-                picked,
-            );
-        }
-        ui.separator();
-    }
-    if let Some(open) = folder {
-        let toggle = if open {
-            tr("Close Take Folder")
-        } else {
-            tr("Open Take Folder")
-        };
-        pick(ui, toggle, "", CtxAction::ToggleTakeFolder(ti, ri), picked);
-        pick(
-            ui,
-            tr("Flatten Take Folder"),
-            "",
-            CtxAction::FlattenTakeFolder(ti, ri),
-            picked,
-        );
-        ui.separator();
-    }
-    let mute = if muted {
-        tr("Unmute Region")
-    } else {
-        tr("Mute Region")
-    };
-    pick(ui, mute, "", CtxAction::ToggleRegionMute(ti, ri), picked);
-    if is_audio {
-        pick(
-            ui,
-            tr("Normalize Region Gain"),
-            "",
-            CtxAction::Normalize(ti, ri),
-            picked,
-        );
-        pick(
-            ui,
-            tr("Show Spectrogram"),
-            "",
-            CtxAction::ShowSpectrogram(ti, ri),
-            picked,
-        );
-        ui.menu_button(tr("Smart Tempo"), |ui| {
-            pick(
-                ui,
-                tr("Smart Tempo Editor…"),
-                "",
-                CtxAction::SmartTempoEditor(ti, ri),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Detect Tempo"),
-                "",
-                CtxAction::DetectTempo(ti, ri, false),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Adapt Project Tempo to Region"),
-                "",
-                CtxAction::DetectTempo(ti, ri, true),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Adapt Project Tempo to All Audio Regions"),
-                "",
-                CtxAction::AdaptTempoToAll,
-                picked,
-            );
-            pick(
-                ui,
-                tr("Region Follows Project Tempo"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::FollowProjectTempo),
-                picked,
-            );
-        });
-        ui.menu_button(tr("Flex Time"), |ui| {
-            ui.menu_button(tr("Flex Mode"), |ui| {
-                for mode in prowave_engine::FlexMode::ALL {
-                    pick(
-                        ui,
-                        crate::flex_edit::mode_label(mode),
-                        "",
-                        CtxAction::FlexMode(ti, ri, mode),
-                        picked,
-                    );
-                }
-            });
-            pick(
-                ui,
-                tr("Quantize Audio to 1/16"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.25 }),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Quantize Audio to 1/8"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::Quantize { grid: 0.5 }),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Quantize Audio to Groove Track"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::QuantizeGroove(None)),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Make Groove Template"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::MakeGroove),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Remove Flex Edits"),
-                "",
-                CtxAction::FlexRemove(ti, ri),
-                picked,
-            );
-        });
-        ui.menu_button(tr("Flex Pitch"), |ui| {
-            pick(
-                ui,
-                tr("Correct Pitch to Key"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::CorrectPitch),
-                picked,
-            );
-            pick(
-                ui,
-                tr("Create MIDI Track from Flex Pitch"),
-                "",
-                CtxAction::Flex(ti, ri, crate::flex_edit::Command::MidiFromPitch),
-                picked,
-            );
-            // Only a region with a Flex edit has pitch moves to keep the formants of.
-            if let Some(keep) = keep_formants {
-                ui.separator();
-                let label = if keep {
-                    tr("Let Formants Follow Pitch")
-                } else {
-                    tr("Keep Formants")
+/// The lines of a right-click menu as the studio lays them out. What is picked is run once the
+/// menus are drawn.
+fn ctx_items(ui: &mut Ui, items: Vec<Item<CtxAction>>, picked: &mut Option<CtxAction>) {
+    for item in items {
+        match item {
+            Item::Action {
+                text,
+                enabled,
+                action,
+                ..
+            } => {
+                let button = egui::Button::new(text);
+                let button = match action {
+                    // These show no room for a key.
+                    CtxAction::CreateMidiRegion { .. }
+                    | CtxAction::CreatePatternRegion { .. }
+                    | CtxAction::CreateDrummerRegion { .. }
+                    | CtxAction::ZoomToFit
+                    | CtxAction::CreateStack(_)
+                    | CtxAction::DeleteTrack(_) => button,
+                    _ => {
+                        let key = action.shortcut_id();
+                        let key = key.map(|id| crate::keys::hint(ui.ctx(), id));
+                        button.shortcut_text(key.unwrap_or_default())
+                    }
                 };
-                pick(ui, label, "", CtxAction::FlexKeepFormants(ti, ri), picked);
+                if ui.add_enabled(enabled, button).clicked() {
+                    *picked = Some(action);
+                }
             }
-        });
-        pick(
-            ui,
-            tr("Reverse Region"),
-            "",
-            CtxAction::ToggleReverse(ti, ri),
-            picked,
-        );
-    }
-    let repeat_key = crate::keys::hint(ui.ctx(), "region.repeat");
-    pick(
-        ui,
-        tr("Repeat Region"),
-        &repeat_key,
-        CtxAction::RepeatRegion,
-        picked,
-    );
-    pick(
-        ui,
-        tr("Set Locators by Region"),
-        "",
-        CtxAction::LocatorsByRegion,
-        picked,
-    );
-    ui.separator();
-    let delete_key = crate::keys::hint(ui.ctx(), "Delete");
-    pick(
-        ui,
-        tr("Delete"),
-        &delete_key,
-        CtxAction::DeleteRegion,
-        picked,
-    );
-}
-
-fn track_items(ui: &mut Ui, t: &TrackInfo, picked: &mut Option<CtxAction>) {
-    new_track_items(ui, picked);
-    ui.separator();
-    if ui
-        .add_enabled(t.stackable, egui::Button::new(tr("Create Track Stack")))
-        .clicked()
-    {
-        *picked = Some(CtxAction::CreateStack(t.i));
-    }
-    if t.folder {
-        pick(
-            ui,
-            tr("Release Track Stack"),
-            "",
-            CtxAction::ReleaseStack(t.i),
-            picked,
-        );
-    }
-    ui.separator();
-    let mute = if t.mute {
-        tr("Unmute Track")
-    } else {
-        tr("Mute Track")
-    };
-    pick(ui, mute, "", CtxAction::ToggleMute(t.i), picked);
-    let solo = if t.solo {
-        tr("Unsolo Track")
-    } else {
-        tr("Solo Track")
-    };
-    pick(ui, solo, "", CtxAction::ToggleSolo(t.i), picked);
-    if t.custom_height {
-        pick(
-            ui,
-            tr("Reset Track Height"),
-            "",
-            CtxAction::ResetHeight(t.i),
-            picked,
-        );
-    }
-    ui.separator();
-    let groove = if t.groove {
-        tr("Clear Groove Track")
-    } else {
-        tr("Set as Groove Track")
-    };
-    pick(ui, groove, "", CtxAction::ToggleGrooveTrack(t.i), picked);
-    if let Some(follows) = t.follow_groove {
-        let label = if follows {
-            tr("Stop Following Groove Track")
-        } else {
-            tr("Follow Groove Track")
-        };
-        pick(ui, label, "", CtxAction::ToggleFollowGroove(t.i), picked);
-    }
-    ui.separator();
-    let delete = ui.add_enabled(!t.last, egui::Button::new(tr("Delete Track")));
-    if delete.clicked() {
-        *picked = Some(CtxAction::DeleteTrack(t.i));
-    }
-}
-
-/// Runs a right-click menu entry.
-fn apply_ctx(action: CtxAction, p: &mut Project, s: &mut UiState, lanes_w: f32) {
-    let v = &mut s.tracks;
-    match action {
-        CtxAction::NewTrack(kind) => {
-            p.add_track(kind);
-        }
-        CtxAction::ZoomToFit => zoom_to_fit(p, v, lanes_w),
-        CtxAction::OpenPianoRoll => s.bottom = Bottom::PianoRoll,
-        CtxAction::ConvertToMidi(t, r) => p.convert_to_midi_region(t, r),
-        CtxAction::CreateMidiRegion { track, bar } => {
-            if let Some(ri) = p.add_empty_region(track, bar) {
-                p.selected_track = track;
-                v.select_only(track, ri);
-                s.bottom = Bottom::PianoRoll;
+            Item::Sub { text, items, .. } => {
+                ui.menu_button(text, |ui| ctx_items(ui, items, picked));
             }
-        }
-        CtxAction::CreatePatternRegion { track, bar } => {
-            if let Some(ri) = p.add_generated_region(track, false, bar) {
-                p.selected_track = track;
-                v.select_only(track, ri);
-                s.bottom = Bottom::PianoRoll;
+            Item::Separator => {
+                ui.separator();
             }
-        }
-        CtxAction::CreateDrummerRegion { track, bar } => {
-            if let Some(ri) = p.add_generated_region(track, true, bar) {
-                p.selected_track = track;
-                v.select_only(track, ri);
-            }
-        }
-        CtxAction::ToggleRegionMute(t, r) => {
-            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                region.params.mute = !region.params.mute;
-                p.song_rev += 1;
-            }
-        }
-        CtxAction::ToggleTakeFolder(t, r) => {
-            if let Some(f) = p
-                .tracks
-                .get_mut(t)
-                .and_then(|t| t.regions.get_mut(r))
-                .and_then(|r| r.folder.as_mut())
-            {
-                f.open = !f.open;
-            }
-        }
-        // The comp as it is becomes an ordinary region: the other takes are let go.
-        CtxAction::FlattenTakeFolder(t, r) => {
-            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                region.folder = None;
-            }
-        }
-        CtxAction::ToggleReverse(t, r) => {
-            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
-                region.params.reverse = !region.params.reverse;
-                // The engine plays a clip's edits only after the song is rebuilt.
-                p.song_rev += 1;
-            }
-        }
-        CtxAction::Normalize(t, r) => start_normalize(p, s, t, r),
-        CtxAction::ShowSpectrogram(t, r) => crate::lookout_ui::open(p, s, t, r),
-        CtxAction::PaintImage => s.inkwave.pick = true,
-        CtxAction::DetectTempo(t, r, adapt) => crate::smart_tempo::start(p, s, t, r, adapt),
-        CtxAction::AdaptTempoToAll => crate::smart_tempo::start_all(p, s),
-        CtxAction::ToggleGrooveTrack(i) => {
-            let was = p.tracks.get(i).is_some_and(|t| t.params.groove);
-            crate::groove::set_groove_track(p, (!was).then_some(i));
-        }
-        CtxAction::ToggleFollowGroove(i) => {
-            if let Some(t) = p.tracks.get_mut(i) {
-                t.params.follow_groove = !t.params.follow_groove;
-                p.song_rev += 1;
-            }
-        }
-        CtxAction::SmartTempoEditor(t, r) => crate::smart_tempo::open_editor(p, s, t, r),
-        CtxAction::FlexMode(t, r, mode) => {
-            crate::flex_edit::set_mode(p, t, r, mode);
-            p.song_rev += 1;
-        }
-        CtxAction::Flex(t, r, command) => crate::flex_edit::start(p, s, t, r, command),
-        CtxAction::FlexRemove(t, r) => s.flex.remove_later(t, r),
-        CtxAction::FlexKeepFormants(t, r) => {
-            crate::flex_edit::toggle_keep_formants(p, t, r);
-            p.song_rev += 1;
-        }
-        CtxAction::RepeatRegion => repeat_selected(p, v),
-        CtxAction::LocatorsByRegion => set_locators_by_region(p, v),
-        CtxAction::DeleteRegion => delete_selected(p, v),
-        CtxAction::CreateStack(_) => s.stack_dialog.open(),
-        CtxAction::ReleaseStack(i) => {
-            if p.release_track_stack(i) {
-                forget_track_indexes(s);
-            }
-        }
-        CtxAction::ToggleMute(i) => {
-            let mute = !p.tracks[i].mute;
-            p.set_folder_flags(i, Some(mute), None);
-        }
-        CtxAction::ToggleSolo(i) => {
-            let solo = !p.tracks[i].solo;
-            p.set_folder_flags(i, None, Some(solo));
-        }
-        CtxAction::ResetHeight(i) => p.tracks[i].height = 1.0,
-        CtxAction::DeleteTrack(i) => {
-            if p.delete_track(i) {
-                forget_track_indexes(s);
+            Item::Label(text) => {
+                ui.label(text);
             }
         }
     }
-}
-
-/// Track numbers shifted, so a remembered region or note selection may point at another track.
-fn forget_track_indexes(s: &mut UiState) {
-    s.tracks.clear_selection();
-    s.tracks.track_extra.clear();
-    s.piano.selected.clear();
 }
 
 // ------------------------------------------------------------------ drawing
 
-/// The body colour of a region. Logic draws regions deeper than the track colour; these four
-/// were measured from Logic Pro itself (yellow is estimated from the others).
-const LOGIC_REGION_COLORS: [([u8; 3], [u8; 3]); 4] = [
-    ([0x4e, 0xb0, 0x4a], [43, 150, 53]),
-    ([0x3f, 0x5f, 0xc0], [60, 102, 176]),
-    ([0xd9, 0xaa, 0x2a], [196, 158, 26]),
-    ([0x7a, 0x4f, 0xc0], [97, 63, 175]),
-];
-
-/// A selected region keeps its colour but gets deeper and more saturated (Logic: a green
-/// region goes from 43, 150, 53 to 15, 136, 29).
-fn selected_fill(c: Color32) -> Color32 {
-    let (r, g, b) = (c.r() as f32, c.g() as f32, c.b() as f32);
-    let lum = 0.3 * r + 0.59 * g + 0.11 * b;
-    let k = |v: f32| ((lum + (v - lum) * 1.45) * 0.8).clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(k(r), k(g), k(b))
-}
-
-fn region_fill(c: Color32) -> Color32 {
-    if let Some((_, [r, g, b])) = LOGIC_REGION_COLORS
-        .iter()
-        .find(|(track, _)| *track == [c.r(), c.g(), c.b()])
-    {
-        return Color32::from_rgb(*r, *g, *b);
-    }
-    // Any other colour gets the same kind of darkening.
-    let ch = |v: u8| v as f32 * 0.72;
-    let (r, g, b) = (ch(c.r()), ch(c.g()), ch(c.b()));
-    let lum = 0.3 * r + 0.59 * g + 0.11 * b;
-    let sat = |v: f32| (lum + (v - lum) * 1.1).clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(sat(r), sat(g), sat(b))
-}
-
 // ------------------------------------------------------------------ take folders
-
-/// Height of one take's row in an opened take folder.
-const TAKE_ROW_H: f32 = 22.0;
-/// The yellow header of a take folder.
-const FOLDER_HEAD_H: f32 = 14.0;
-/// Logic's take folder header is yellow.
-const FOLDER_YELLOW: Color32 = Color32::from_rgb(253, 197, 0);
-
-/// Extra height a track's row needs for its opened take folders (one row per take).
-fn take_rows_height(t: &Track) -> f32 {
-    t.regions
-        .iter()
-        .filter_map(|r| r.folder.as_ref())
-        .filter(|f| f.open)
-        .map(|f| f.takes.len() as f32 * TAKE_ROW_H)
-        .fold(0.0, f32::max)
-        + crate::track_alternatives::lanes_height(t)
-}
 
 /// The triangle that opens and closes a take folder, at the left of its header.
 fn folder_toggle_rect(full: Rect) -> Rect {
-    Rect::from_min_size(full.min, vec2(16.0, FOLDER_HEAD_H))
+    Rect::from_min_size(full.min, vec2(FOLDER_TOGGLE_W, FOLDER_HEAD_H))
 }
 
 /// The row of take number `take` (0 = first take) in an opened folder: the latest take is on
 /// top, as in Logic. `full` is the folder's own rectangle.
 fn take_row_rect(full: Rect, takes: usize, take: usize) -> Rect {
-    let k = takes - 1 - take;
     Rect::from_min_size(
-        pos2(full.left(), full.bottom() + 1.0 + k as f32 * TAKE_ROW_H),
+        pos2(full.left(), take_row_top(full.bottom(), takes, take)),
         vec2(full.width(), TAKE_ROW_H - 2.0),
     )
 }
@@ -1690,23 +1075,15 @@ fn draw_take_folder(
     selected: bool,
     silenced: bool,
 ) {
-    let base = if region.params.mute {
-        Color32::from_gray(0x6a)
-    } else {
-        region.params.color.unwrap_or(track.color).color32()
+    let base = base_color(track, region.params.mute, region.params.color);
+    let state = RegionState {
+        // A silenced folder is not lit by being selected.
+        selected: selected && !silenced,
+        recording: false,
+        silenced,
     };
-    let fill = if silenced {
-        Color32::from_rgb(0x2e, 0x2e, 0x30)
-    } else if selected {
-        selected_fill(region_fill(base))
-    } else {
-        region_fill(base)
-    };
-    let ink = if silenced {
-        Color32::from_gray(0x8c)
-    } else {
-        fill.lerp_to_gamma(Color32::WHITE, if selected { 0.75 } else { 0.6 })
-    };
+    let colors = region_colors(base, state);
+    let (fill, ink) = (colors.body.color32(), colors.ink.color32());
     let head_h = FOLDER_HEAD_H.min(full.height() * 0.4);
     let round = 4;
     let body = Rect::from_min_max(pos2(full.left(), full.top() + head_h), full.max);
@@ -1734,7 +1111,7 @@ fn draw_take_folder(
     let head_fill = if silenced {
         Color32::from_gray(0x70)
     } else {
-        FOLDER_YELLOW
+        FOLDER_YELLOW.color32()
     };
     g.rect_filled(
         head,
@@ -1882,13 +1259,6 @@ fn draw_take_folder(
     }
 }
 
-/// Lowest and highest pitch of `notes` (a default span when there are none).
-fn pitch_range(notes: &[crate::model::Note]) -> (f32, f32) {
-    let lo = notes.iter().map(|n| n.pitch).min().unwrap_or(48) as f32;
-    let hi = notes.iter().map(|n| n.pitch).max().unwrap_or(72) as f32;
-    (lo, hi)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn draw_region(
     g: &Painter,
@@ -1905,23 +1275,14 @@ fn draw_region(
     seed: u32,
 ) {
     // Muted regions are drawn grey, like Logic.
-    let base = if region.params.mute {
-        Color32::from_gray(0x6a)
-    } else {
-        region.params.color.unwrap_or(track.color).color32()
+    let base = base_color(track, region.params.mute, region.params.color);
+    let state = RegionState {
+        selected,
+        recording,
+        silenced,
     };
-    let body = if recording {
-        // The region being recorded is red until the recording stops.
-        RECORDING_FILL
-    } else if silenced {
-        // Another track is soloed: dark grey body, grey content, name in the track colour.
-        Color32::from_rgb(0x2e, 0x2e, 0x30)
-            .lerp_to_gamma(Color32::WHITE, if selected { 0.06 } else { 0.0 })
-    } else if selected {
-        selected_fill(region_fill(base))
-    } else {
-        region_fill(base)
-    };
+    let colors = region_colors(base, state);
+    let body = colors.body.color32();
     g.rect_filled(rr, 3.0, body);
     let head_h = 14.0f32.min(rr.height() * 0.4);
     let head = Rect::from_min_size(rr.min, vec2(rr.width(), head_h));
@@ -1933,13 +1294,9 @@ fn draw_region(
             sw: 0,
             se: 0,
         },
-        body.lerp_to_gamma(Color32::WHITE, if silenced { 0.03 } else { 0.0 }),
+        colors.head.color32(),
     );
-    let name_color = if silenced {
-        base.lerp_to_gamma(Color32::WHITE, 0.15)
-    } else {
-        body.lerp_to_gamma(Color32::WHITE, if selected { 0.7 } else { 0.85 })
-    };
+    let name_color = colors.name.color32();
     if let Some(generated) = &region.generated {
         if head.width() > 44.0 {
             draw_generated_mark(
@@ -1992,14 +1349,7 @@ fn draw_region(
             }
         }
     }
-    let ink = if recording {
-        Color32::from_rgb(236, 152, 155)
-    } else if silenced {
-        Color32::from_gray(0x8c)
-    } else {
-        // Logic draws the content in a pale tint of the region colour, not pure white.
-        body.lerp_to_gamma(Color32::WHITE, if selected { 0.75 } else { 0.6 })
-    };
+    let ink = colors.ink.color32();
     let edit = region.audio.is_some() || track.kind == TrackKind::Audio;
     // A sung region (Aria) shows its notes, not the waveform of the voice made from them.
     let sung = track.kind == TrackKind::Aria;
@@ -2032,11 +1382,7 @@ fn draw_region(
     } else if track.kind == TrackKind::Audio {
         fake_waveform(g, inner, full.left(), beat_px, ink, seed);
     } else if !region.notes.is_empty() {
-        let lo = region.notes.iter().map(|n| n.pitch).min().unwrap_or(48) as f32;
-        let hi = region.notes.iter().map(|n| n.pitch).max().unwrap_or(72) as f32;
-        // Logic keeps a fixed, small step per semitone and centres the notes in the region.
-        let step = (2.0f32).min((inner.height() - 4.0) / (hi - lo).max(1.0));
-        let mid = (lo + hi) / 2.0;
+        let (step, mid) = note_step(inner.height(), pitch_range(&region.notes));
         for n in &region.notes {
             let nx = full.left() + n.start * beat_px;
             if nx > inner.right() || nx + n.len * beat_px < inner.left() {
@@ -2101,19 +1447,6 @@ fn draw_generated_mark(g: &Painter, head: Rect, drummer: bool, color: Color32) {
     }
 }
 
-/// Height (0.3..1.0) of a demo audio track's pseudo-waveform `beats` into its region. It
-/// depends only on the position in the region, so the waveform moves with the region when the
-/// view scrolls or zooms.
-fn fake_level(seed: u32, beats: f32) -> f32 {
-    let step = (beats * 16.0).floor() as u32;
-    let mut s = seed ^ step.wrapping_mul(0x9e37_79b9);
-    s = s.wrapping_mul(1664525).wrapping_add(1013904223);
-    s ^= s >> 15;
-    s = s.wrapping_mul(0x2c1b_3c6d);
-    s ^= s >> 12;
-    ((beats * 1.6).sin().abs() * 0.6 + 0.3) * ((s >> 24) as f32 / 255.0 * 0.6 + 0.4)
-}
-
 /// Demo audio tracks without a file get a stable pseudo-waveform. `rect` is the visible part
 /// of the region; `x0` is where the whole region starts on screen.
 fn fake_waveform(g: &Painter, rect: Rect, x0: f32, beat_px: f32, col: Color32, seed: u32) {
@@ -2127,7 +1460,6 @@ fn fake_waveform(g: &Painter, rect: Rect, x0: f32, beat_px: f32, col: Color32, s
     }
 }
 
-/// Real waveform from min/max peaks. `x0`/`full_w` describe the unclipped region.
 /// Shades what the region's fades take away: a triangle from the region's start up to where
 /// the fade in ends, and one down to the region's end for the fade out, with the curve's line.
 fn draw_fades(
@@ -2180,19 +1512,6 @@ fn draw_fades(
 
 /// Draws a recorded waveform: `full_x` is the left edge and width of the whole region on
 /// screen, `gain` its region gain (linear) and `reverse` plays it back to front.
-/// How tall a waveform sample of size `a` (0 to 1, or more when the region is boosted) is
-/// drawn, as a fraction of the full height: a soft logarithmic curve, so a quiet recording (a
-/// microphone peaks at 0.05 to 0.2) shows its shape instead of a flat line, while silence stays
-/// a line and full scale stays full height. It only changes the picture, never the audio.
-pub(crate) fn display_amp(a: f32) -> f32 {
-    const K: f32 = 40.0;
-    if !a.is_finite() {
-        return 0.0;
-    }
-    let m = a.abs().min(4.0);
-    (1.0 + K * m).ln() / (1.0 + K).ln() * a.signum()
-}
-
 fn draw_peaks(
     g: &Painter,
     body: Rect,
@@ -2209,26 +1528,12 @@ fn draw_peaks(
     let half = body.height() * 0.48;
     let mut x = body.left().floor();
     while x < body.right() {
-        let a = (((x - x0) / full_w) * peaks.len() as f32).max(0.0) as usize;
-        if a >= peaks.len() {
+        let part = ((x - x0) / full_w, (x + 1.0 - x0) / full_w);
+        let Some((lo, hi)) = waveform_column(peaks, part, gain, reverse) else {
             break;
-        }
-        let b =
-            ((((x + 1.0 - x0) / full_w) * peaks.len() as f32) as usize).clamp(a + 1, peaks.len());
-        let (a, b) = if reverse {
-            (peaks.len() - b, peaks.len() - a)
-        } else {
-            (a, b)
         };
-        let (lo, hi) = peaks[a..b]
-            .iter()
-            .fold((0f32, 0f32), |(l, h), p| (l.min(p.0), h.max(p.1)));
-        let (lo, hi) = (display_amp(lo * gain), display_amp(hi * gain));
         g.line_segment(
-            [
-                pos2(x, mid - hi.min(1.0) * half),
-                pos2(x, mid - lo.max(-1.0) * half),
-            ],
+            [pos2(x, mid - hi * half), pos2(x, mid - lo * half)],
             Stroke::new(1.0, col),
         );
         x += 1.0;
@@ -2285,29 +1590,6 @@ fn folder_buttons(ui: &Ui, g: &Painter, p: &mut Project, i: usize, x: f32, y: f3
 
 const SLIDER_W: f32 = 58.0;
 const SLIDER_H: f32 = 14.0;
-
-/// Where 0 dB sits on a track header's volume slider (Logic puts unity about two thirds up).
-const SLIDER_UNITY: f32 = 0.65;
-
-/// Slider position (0..1) for a volume in dB (-60..+6): most of the travel is below unity,
-/// the last third is the boost to +6 dB.
-fn db_to_slider(db: f32) -> f32 {
-    let db = db.clamp(-60.0, 6.0);
-    if db >= 0.0 {
-        SLIDER_UNITY + (1.0 - SLIDER_UNITY) * db / 6.0
-    } else {
-        SLIDER_UNITY * ((db + 60.0) / 60.0).sqrt()
-    }
-}
-
-fn slider_to_db(f: f32) -> f32 {
-    let f = f.clamp(0.0, 1.0);
-    if f >= SLIDER_UNITY {
-        (f - SLIDER_UNITY) / (1.0 - SLIDER_UNITY) * 6.0
-    } else {
-        -60.0 + 60.0 * (f / SLIDER_UNITY).powi(2)
-    }
-}
 
 /// Draws track `i`'s header and returns the response of its background (for the right-click
 /// menu; the buttons on it handle their own clicks).
@@ -2397,20 +1679,6 @@ fn pan_knob(ui: &Ui, g: &Painter, t: &mut Track, i: usize, hdr: Rect) {
         t.pan = 0.0;
     }
     crate::widgets::draw_knob(g, kc, 9.0, t.pan);
-}
-
-/// The lane band of a track stack: the span, in quarter notes, of the regions of the tracks
-/// inside it. `None` when none of them has a region.
-fn stack_band(p: &Project, i: usize) -> Option<(f64, f64)> {
-    let end = p.folder_end(i);
-    let mut span: Option<(f64, f64)> = None;
-    for t in &p.tracks[i + 1..end] {
-        for r in &t.regions {
-            let (a, b) = (p.region_start_beats(r), p.region_end_beats(r));
-            span = Some(span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
-        }
-    }
-    span
 }
 
 /// What a track header shows besides the project: the level meters, whether solo silences the
@@ -2698,36 +1966,18 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let hover = ui.input(|i| i.pointer.hover_pos());
     if hover.is_some_and(|pt| lanes.contains(pt) || headers.contains(pt) || ruler.contains(pt)) {
         let (delta, mods) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
-        if mods.command && delta.y != 0.0 {
-            let pointer_x = hover.map_or(lanes.left(), |p| p.x);
-            let beat_at = (pointer_x - lanes.left() + v.scroll_x) / (v.bar_w / bpb as f32);
-            v.bar_w = (v.bar_w * (1.0 + delta.y * 0.003)).clamp(6.0, 600.0);
-            v.scroll_x = beat_at * (v.bar_w / bpb as f32) - (pointer_x - lanes.left());
-        } else if mods.shift {
-            v.scroll_x -= delta.y + delta.x;
-        } else {
-            v.scroll_x -= delta.x;
-            v.scroll_y -= delta.y;
-        }
+        let pointer_x = hover.map_or(lanes.left(), |p| p.x) - lanes.left();
+        let held = (mods.command, mods.shift);
+        wheel(v, bpb, pointer_x, (delta.x, delta.y), held);
     }
     let rows = row_layout(p, v.row_h);
-    let content_h = rows.last().map_or(0.0, |(top, h)| top + h);
-    v.scroll_y = v
-        .scroll_y
-        .clamp(0.0, (content_h - lanes.height() + 40.0).max(0.0));
-    v.scroll_x = v.scroll_x.clamp(0.0, 1000.0 * v.bar_w);
+    clamp_scroll(v, &rows, lanes.height());
 
     if v.tools.auto_zoom {
         zoom_to_fit(p, v, lanes.width());
     }
     let beat_px = v.bar_w / bpb as f32;
-    // Catch: page the view when the playhead leaves it.
-    if v.catch && p.playing {
-        let px = p.position_beats as f32 * beat_px - v.scroll_x;
-        if px > lanes.width() - 30.0 || px < 0.0 {
-            v.scroll_x = (p.position_beats as f32 * beat_px - lanes.width() * 0.1).max(0.0);
-        }
-    }
+    catch_playhead(v, p, beat_px, lanes.width());
     let (scroll_x, scroll_y) = (v.scroll_x, v.scroll_y);
     let x_of = |beat: f64| lanes.left() + beat as f32 * beat_px - scroll_x;
     let beat_of = |x: f32| ((x - lanes.left() + scroll_x) / beat_px).max(0.0) as f64;
@@ -2804,77 +2054,28 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     let lane_resp = ui.interact(lanes, id("lanes"), Sense::click_and_drag());
     let mut picked: Option<CtxAction> = None;
     if lane_resp.clicked() || context_click(&lane_resp) {
-        if let Some(pt) = lane_resp.interact_pointer_pos() {
-            if let Some(row) = row_at(&rows, pt.y - lanes.top() + scroll_y) {
-                p.selected_track = row;
-                if context_click(&lane_resp) {
-                    v.lane_menu = Some((
-                        row,
-                        p.beats_to_bar(beat_of(pt.x)).floor().max(0.0) as f32 + 1.0,
-                    ));
-                }
-            }
-        }
-        v.clear_selection();
+        let at = lane_resp.interact_pointer_pos();
+        let row = at.and_then(|pt| row_at(&rows, pt.y - lanes.top() + scroll_y));
+        let bar = at
+            .filter(|_| context_click(&lane_resp))
+            .map(|pt| bar_of(p, beat_of(pt.x)));
+        click_lane(p, v, row, bar);
     }
     // Double-click on an empty stretch of a Drummer track: a Drummer region there, as in Logic.
     if lane_resp.double_clicked() {
         if let Some(pt) = lane_resp.interact_pointer_pos() {
-            let drummer_row = row_at(&rows, pt.y - lanes.top() + scroll_y)
-                .filter(|row| p.tracks[*row].kind == TrackKind::Drummer);
-            if let Some(row) = drummer_row {
-                let bar = p.beats_to_bar(beat_of(pt.x)).floor() as f32 + 1.0;
-                if let Some(ri) = p.add_generated_region(row, true, bar) {
-                    p.selected_track = row;
-                    v.select_only(row, ri);
-                }
+            if let Some(row) = row_at(&rows, pt.y - lanes.top() + scroll_y) {
+                add_drummer_region(p, v, row, beat_of(pt.x));
             }
         }
     }
     context_menu(&lane_resp, |ui| {
-        if let Some((row, bar)) = v.lane_menu {
-            if let Some(track) = p.tracks.get(row) {
-                if track.kind.has_regions() && track.kind != TrackKind::Audio {
-                    if ui.button("Create MIDI Region").clicked() {
-                        picked = Some(CtxAction::CreateMidiRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Instrument
-                        && ui.button("Create Pattern Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreatePatternRegion { track: row, bar });
-                        ui.close();
-                    }
-                    if track.kind == TrackKind::Drummer
-                        && ui.button("Create Drummer Region").clicked()
-                    {
-                        picked = Some(CtxAction::CreateDrummerRegion { track: row, bar });
-                        ui.close();
-                    }
-                    ui.separator();
-                }
-            }
-        }
-        new_track_items(ui, &mut picked);
-        ui.separator();
-        if ui.button(tr("Zoom to Fit")).clicked() {
-            picked = Some(CtxAction::ZoomToFit);
-        }
+        ctx_items(ui, lane_menu(p, v.lane_menu), &mut picked);
     });
 
     // ---- regions
-    let unit = p.beat_unit_at(beat_of(lanes.left()));
-    let step = v.mooring.step(v.snap, beat_px, bpb, unit);
-    // Snapping to bars follows the signature, so it goes to the nearest bar line.
-    let snap_bars = v.mooring.snaps_to_bars(v.snap, beat_px, unit);
-    let sig_owned = p.sigs().to_owned();
-    let snap_pos = move |b: f64| -> f64 {
-        if snap_bars {
-            sig_owned.as_ref().nearest_bar_line(b)
-        } else {
-            snap_to(b, step)
-        }
-    };
+    let grid = Grid::new(p, v, beat_px, beat_of(lanes.left()));
+    let snap_pos = move |b: f64| -> f64 { grid.snap(b) };
     // The tool in hand for the rest of the frame: Command swaps in the Command-click tool.
     let picked_tool = v.tool;
     v.tool = crate::tracks_tools::in_hand(ui, v);
@@ -2945,42 +2146,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     // Pencil tool (Logic: draw a MIDI region): a click on an empty stretch of a MIDI track
     // makes a region one bar long; a drag sets its length, both snapped as the grid is.
     if v.tool == TrackTool::Pencil {
-        let pencil_row = |pt: egui::Pos2| {
-            row_at(&rows, pt.y - lanes.top() + scroll_y)
-                .filter(|row| p.tracks[*row].kind.has_regions())
-                .filter(|row| p.tracks[*row].kind != TrackKind::Audio)
-        };
         if lane_resp.drag_started() || lane_resp.clicked() {
             if let Some(pt) = lane_resp.interact_pointer_pos() {
-                if let Some(row) = pencil_row(pt) {
+                if let Some(row) =
+                    row_at(&rows, pt.y - lanes.top() + scroll_y).filter(|&row| pencil_takes(p, row))
+                {
                     let at = snap_pos(beat_of(pt.x).max(0.0));
-                    let start_bar = p.beats_to_bar(at) as f32 + 1.0;
-                    let bar_len = if lane_resp.clicked() {
-                        1.0
-                    } else {
-                        PENCIL_MIN_BARS
-                    };
-                    if let Some(ri) = p.add_midi_region(row, start_bar, bar_len) {
-                        p.selected_track = row;
-                        v.selected = Some((row, ri));
-                        if lane_resp.drag_started() {
-                            v.pencil_drag = Some((row, ri));
-                        } else {
-                            moved = true;
-                        }
+                    let click = lane_resp.clicked();
+                    if pencil_press(p, v, row, at, click) && click {
+                        moved = true;
                     }
                 }
             }
         }
-        if let (Some((row, ri)), true, Some(pt)) = (
-            v.pencil_drag,
+        if let (true, true, Some(pt)) = (
+            v.pencil_drag.is_some(),
             lane_resp.dragged(),
             lane_resp.interact_pointer_pos(),
         ) {
-            let start = p.region_start_beats(&p.tracks[row].regions[ri]);
-            let end = snap_pos(beat_of(pt.x).max(0.0));
-            let len = (p.beats_to_bar(end) - p.beats_to_bar(start)) as f32;
-            p.tracks[row].regions[ri].len_bars = len.max(PENCIL_MIN_BARS);
+            pencil_to(p, v, snap_pos(beat_of(pt.x).max(0.0)));
             moved = true;
         }
         if lane_resp.drag_stopped() {
@@ -3012,6 +2196,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 pos2(x_of(start_beat), y + 1.0),
                 pos2(x_of(start_beat + len_beats), y + base_h - 1.0),
             );
+            let span = Span {
+                left: full.left(),
+                width: full.width(),
+            };
             let rr = full.intersect(lanes);
             if rr.width() <= 0.0 || rr.height() <= 0.0 {
                 continue;
@@ -3077,16 +2265,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 }
                 // Shift or Command click adds to the selection (or takes the region out of it). A
                 // plain click or drag on a region that is selected keeps the whole selection.
-                if resp.clicked() && ui.input(|i| i.modifiers.shift || i.modifiers.command) {
-                    v.toggle(ti, ri);
-                    p.selected_track = ti;
-                } else if resp.clicked() || resp.drag_started() || context_click(&resp) {
-                    if !v.is_selected(ti, ri) {
-                        v.select_only(ti, ri);
-                    } else if resp.clicked() {
-                        v.make_primary(ti, ri);
-                    }
-                    p.selected_track = ti;
+                if resp.clicked() {
+                    let extend = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+                    click_region(p, v, (ti, ri), extend);
+                } else if resp.drag_started() || context_click(&resp) {
+                    grab_region(p, v, (ti, ri));
                 }
                 if resp.double_clicked() {
                     if p.tracks[ti].kind != TrackKind::Audio {
@@ -3099,7 +2282,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         {
                             s.bottom = crate::Bottom::Pane(crate::editor_pane::Pane::AudioEditor);
                         } else if let Some(pt) = resp.interact_pointer_pos() {
-                            if let Some(message) = flex_double_click(p, ti, ri, full, pt.x) {
+                            if let Some(message) = flex_double_click(p, (ti, ri), span, pt.x) {
                                 s.status = Some(tr(message).into());
                                 moved = true;
                             }
@@ -3113,7 +2296,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     None
                 } else {
                     ui.input(|i| i.pointer.hover_pos())
-                        .and_then(|pt| flex_marker_under(p, ti, ri, full, pt.x))
+                        .and_then(|pt| flex_marker_under(p, (ti, ri), span, pt.x))
                 };
                 if flex_hover.is_some() && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -3123,7 +2306,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 } else {
                     ui.input(|i| i.pointer.press_origin())
                         .or_else(|| resp.interact_pointer_pos())
-                        .and_then(|pt| flex_marker_under(p, ti, ri, full, pt.x))
+                        .and_then(|pt| flex_marker_under(p, (ti, ri), span, pt.x))
                 };
                 if let (Some((marker, secs)), true) = (flex_hit, resp.drag_started()) {
                     v.flex_drag = Some((ti, ri, marker, secs));
@@ -3137,13 +2320,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     if let (true, Some((_, _, marker, secs)), Some(pt)) =
                         (resp.dragged(), v.flex_drag, resp.interact_pointer_pos())
                     {
-                        if let Some(a) = p.tracks[ti].regions[ri].audio.as_mut() {
-                            let (from, _) = crate::flex_edit::shown_span(a);
-                            let dst = from + f64::from((pt.x - full.left()) / full.width()) * secs;
-                            if let Some(f) = a.flex.as_mut() {
-                                crate::flex_edit::move_marker(&mut f.markers, marker, dst);
-                            }
-                        }
+                        drag_flex_marker(p, (ti, ri), (marker, secs), span, pt.x);
                     }
                     if resp.drag_stopped() {
                         v.flex_drag = None;
@@ -3165,122 +2342,37 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                     }
                     if resp.drag_started() {
                         if let Some(pt) = resp.interact_pointer_pos() {
-                            let at = beat_of(pt.x);
-                            let targets = crate::ebbtide::targets(p, &v.selection(), (ti, ri));
-                            if reshape && crate::swell::fade_at(p, (ti, ri), at).is_some() {
-                                // Control-Shift on a fade: its shape follows the pointer up and down.
-                                v.swell_drag = crate::swell::begin(p, targets, (ti, ri), pt.y);
-                            } else if !alt {
-                                v.fade_drag = Some(at < start_beat + len_beats / 2.0);
-                                v.fade_targets = targets;
-                            }
+                            let at = (beat_of(pt.x), pt.y);
+                            fade_press(p, v, (ti, ri), at, reshape, alt);
                         }
                     }
-                    if let (true, Some(sw), Some(pt)) = (
-                        resp.dragged(),
-                        v.swell_drag.as_ref(),
-                        resp.interact_pointer_pos(),
-                    ) {
-                        crate::swell::drag_to(p, sw, pt.y);
-                    }
-                    if let (true, Some(fade_in), Some(pt)) =
-                        (resp.dragged(), v.fade_drag, resp.interact_pointer_pos())
-                    {
-                        let beats = fade_for_drag(beat_of(pt.x), start_beat, len_beats, fade_in);
-                        crate::ebbtide::set_fade(p, &v.fade_targets, fade_in, beats);
+                    if let (true, Some(pt)) = (resp.dragged(), resp.interact_pointer_pos()) {
+                        fade_to(p, v, (ti, ri), (beat_of(pt.x), pt.y));
                     }
                     if resp.drag_stopped() {
-                        v.fade_drag = None;
-                        v.swell_drag = None;
-                        v.fade_targets.clear();
+                        fade_end(v);
                         moved = true;
                     }
                 } else {
                     if resp.drag_started() {
-                        if let Some(pt) = resp.interact_pointer_pos() {
-                            v.grab_beats = beat_of(pt.x) - start_beat;
-                        }
-                        // Every selected region moves with the one being dragged: each remembers
-                        // where it started.
-                        let mut group: Vec<(usize, usize, f64)> = v
-                            .selection()
-                            .into_iter()
-                            .filter_map(|(gt, gr)| {
-                                let reg = p.tracks.get(gt)?.regions.get(gr)?;
-                                Some((gt, gr, p.region_start_beats(reg)))
-                            })
-                            .collect();
-                        if !group.iter().any(|g| (g.0, g.1) == (ti, ri)) {
-                            group.push((ti, ri, start_beat));
-                        }
-                        v.group_drag = group;
+                        let beat = resp
+                            .interact_pointer_pos()
+                            .map_or(start_beat + v.grab_beats, |pt| beat_of(pt.x));
+                        begin_move(p, v, (ti, ri), beat);
                     }
-                    if resp.dragged() {
-                        if let Some(pt) = resp.interact_pointer_pos() {
-                            let grabbed = v
-                                .group_drag
-                                .iter()
-                                .find(|g| (g.0, g.1) == (ti, ri))
-                                .map_or(start_beat, |g| g.2);
-                            let nb = v.mooring.region_start(
-                                (beat_of(pt.x) - v.grab_beats).max(0.0),
-                                grabbed,
-                                &snap_pos,
-                            );
-                            let delta = nb - grabbed;
-                            let moves: Vec<(usize, usize, f32)> = v
-                                .group_drag
-                                .iter()
-                                .map(|&(gt, gr, s0)| {
-                                    let bar = p.beats_to_bar((s0 + delta).max(0.0)) as f32 + 1.0;
-                                    (gt, gr, bar)
-                                })
-                                .collect();
-                            for (gt, gr, bar) in moves {
-                                if let Some(reg) = p.tracks[gt].regions.get_mut(gr) {
-                                    reg.start_bar = bar;
-                                }
-                            }
-                        }
+                    if let (true, Some(pt)) = (resp.dragged(), resp.interact_pointer_pos()) {
+                        move_to(p, v, (ti, ri), beat_of(pt.x), &snap_pos);
                     }
                     if resp.drag_stopped() {
-                        // No Overlap and Shuffle L and R: the other regions of the track follow.
-                        let group = std::mem::take(&mut v.group_drag);
-                        crate::undertow::after_drop(p, &group, v.drag_mode);
+                        end_move(p, v, (ti, ri));
                         moved = true;
-                        // Dropped on another audio region: X-Fade crossfades them, the other
-                        // modes leave them overlapping.
-                        if p.tracks[ti].kind == TrackKind::Audio && overlaps_another(p, ti, ri) {
-                            p.tracks[ti].regions[ri].params.crossfade =
-                                v.drag_mode == DragMode::XFade;
-                        }
                     }
                 }
             }
-            let (is_audio, muted) = (
-                p.tracks[ti].kind == TrackKind::Audio,
-                p.tracks[ti].regions[ri].params.mute,
-            );
             let folder_open = p.tracks[ti].regions[ri].folder.as_ref().map(|f| f.open);
-            let generated = p.tracks[ti].regions[ri].generated.is_some();
-            let keep_formants = p.tracks[ti].regions[ri]
-                .audio
-                .as_ref()
-                .and_then(|a| a.flex.as_ref())
-                .map(|f| f.keep_formants);
             let shown = v.shot_menu == Some((ti, Some(ri)));
             crate::widgets::context_menu_shown(&resp, shown, |ui| {
-                region_items(
-                    ui,
-                    is_audio,
-                    muted,
-                    folder_open,
-                    generated,
-                    keep_formants,
-                    ti,
-                    ri,
-                    &mut picked,
-                );
+                ctx_items(ui, region_menu(p, ti, ri), &mut picked);
             });
             let selected = v.is_selected(ti, ri);
             if folder_open.is_some() {
@@ -3310,27 +2402,22 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                             id(("take_row", ti, ri, take)),
                             Sense::click_and_drag(),
                         );
-                        let Some(region) = p.tracks[ti].regions.get_mut(ri) else {
+                        if p.tracks[ti]
+                            .regions
+                            .get(ri)
+                            .is_none_or(|r| r.folder.is_none())
+                        {
                             continue;
-                        };
-                        let Some(folder) = region.folder.as_mut() else {
-                            continue;
-                        };
+                        }
                         let grab =
                             |pt: egui::Pos2| snap_pos((beat_of(pt.x) - start_beat).max(0.0)) as f32;
                         if resp.drag_started() {
                             if let Some(pt) = resp.interact_pointer_pos() {
-                                v.swipe = Some((folder.comp.clone(), grab(pt)));
+                                swipe_begin(p, v, (ti, ri), grab(pt));
                             }
                         }
-                        if resp.dragged() {
-                            if let (Some((orig, anchor)), Some(pt)) =
-                                (v.swipe.as_ref(), resp.interact_pointer_pos())
-                            {
-                                folder.comp = orig.clone();
-                                folder.swipe(take, *anchor, grab(pt));
-                                folder.apply(&mut region.notes, &mut region.controls);
-                            }
+                        if let (true, Some(pt)) = (resp.dragged(), resp.interact_pointer_pos()) {
+                            swipe_to(p, v, (ti, ri), take, grab(pt));
                         }
                         let mut picked_take = resp.drag_stopped();
                         if resp.drag_stopped() {
@@ -3338,9 +2425,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                         }
                         if resp.clicked() {
                             // A click picks the whole take.
-                            let len = folder.len;
-                            folder.swipe(take, 0.0, len);
-                            folder.apply(&mut region.notes, &mut region.controls);
+                            pick_take(p, (ti, ri), take);
                             picked_take = true;
                         }
                         if picked_take {
@@ -3377,7 +2462,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
                 rec_targets.contains(&(ti, ri)),
                 silenced_by_solo(p, ti),
                 v.tools.wave_factor(WAVE_ZOOM),
-                ti as u32 * 77 + ri as u32 * 13 + 3,
+                fake_seed(ti, ri),
             );
         }
     }
@@ -3456,26 +2541,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
         } else if crate::widgets::context_click(&resp) && !v.track_selected(p, i) {
             v.click_track(p, i, false, false);
         }
-        let stackable = v.selected_tracks(p).len() >= 2;
-        let t = &p.tracks[i];
-        let info = TrackInfo {
-            i,
-            folder: t.is_stack_parent(),
-            stackable,
-            mute: t.mute,
-            solo: t.solo,
-            custom_height: t.height != 1.0,
-            last: p.tracks.len() == 1,
-            groove: t.params.groove,
-            follow_groove: crate::groove::groove_track(p)
-                .filter(|g| *g != i)
-                .map(|_| t.params.follow_groove),
-        };
         let shown = v.shot_menu == Some((i, None));
-        crate::widgets::context_menu_shown(&resp, shown, |ui| track_items(ui, &info, &mut picked));
+        crate::widgets::context_menu_shown(&resp, shown, |ui| {
+            ctx_items(ui, track_menu(p, v, i), &mut picked);
+        });
     }
     if let Some(action) = picked {
-        apply_ctx(action, p, s, lanes.width());
+        if let Some(CtxAction::ShowSpectrogram(t, r)) = apply_ctx(action, p, s, lanes.width()) {
+            crate::lookout_ui::open(p, s, t, r);
+        }
     }
     let v = &mut s.tracks;
 
@@ -3499,9 +2573,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             .interact(edge, id(("track_edge", i)), Sense::drag())
             .on_hover_cursor(egui::CursorIcon::ResizeVertical);
         if resp.dragged() {
-            if let (Some(pt), Some(t)) = (resp.interact_pointer_pos(), p.tracks.get_mut(i)) {
-                let wanted = pt.y - (bottom - row_h) - take_rows_height(t);
-                t.height = (wanted / v.row_h).clamp(Track::MIN_HEIGHT, Track::MAX_HEIGHT);
+            if let Some(pt) = resp.interact_pointer_pos() {
+                set_track_height(p, v, i, pt.y - (bottom - row_h));
             }
         }
         if resp.double_clicked() {

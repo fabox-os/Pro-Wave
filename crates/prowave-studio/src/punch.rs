@@ -37,6 +37,34 @@ pub fn apply(_label: &str, p: &mut Project, _s: &mut ViewState) {
     }
 }
 
+/// The shortest punch range, in beats.
+const MIN: f64 = 0.25;
+/// How wide the ends' grab areas are, in points.
+pub const EDGE: f32 = 6.0;
+
+/// What a drag of the punch range in the ruler holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Move,
+    In,
+    Out,
+}
+
+/// The pointer of a drag of `part` is at `beat` (snapped), `by` beats further than it was.
+pub fn drag(p: &mut Project, part: Part, beat: f64, by: f64) {
+    let Some((start, end)) = range(p) else {
+        return;
+    };
+    match part {
+        Part::In => p.punch_start = beat.min(end - MIN),
+        Part::Out => p.punch_end = beat.max(start + MIN),
+        Part::Move => {
+            let to = (start + by).max(0.0);
+            (p.punch_start, p.punch_end) = (to, to + (end - start));
+        }
+    }
+}
+
 /// Cuts what was on track `t` out of the punched region `r`'s stretch, so the recording takes
 /// its place. Regions that cannot be cut are left unless they lie wholly inside it. Returns
 /// the recording's new index.
