@@ -1,9 +1,10 @@
 //! The Tracks area: menu bar, ruler, one empty audio track and its lane.
 
 use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
-use prowave_ui_kit::{dp, icon, DpStyled, Icon, Painter};
+use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon, Painter, Slider, Taper};
 
-use super::parts::{caption, letter, menu_button, popup, slider, spacer, tool, toolbar};
+use super::demo::{Demo, Param, AUDIO};
+use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
 use super::Look;
 
 /// Points per bar at this zoom (measured: bar numbers every other bar, 112 points apart).
@@ -29,45 +30,63 @@ pub(super) fn tracks(look: &Look) -> Div {
         )
 }
 
+/// A zoom slider of the toolbar.
+fn zoom(look: &Look, id: &'static str, param: Param, label: &'static str) -> Slider {
+    Slider::new(id, look.demo.value(param), Taper::linear(0.0, 1.0))
+        .width(50.0)
+        .label(label)
+        .on_edit(look.edit(param))
+}
+
 fn bar(look: &Look) -> Div {
     let w = look.layout.main_w;
-    let pair = |a, b| div().flex().gap(dp(1.0)).child(a).child(b);
+    let pair = |a: Button, b: Button| div().flex().gap(dp(1.0)).child(a).child(b);
+    let view = |button: Button, name| look.choice(button, &["live loops", "tracks view"], name);
+    let live = tool("live-loops", Icon::LiveLoops, "Live Loops");
+    let tracks = tool("tracks-view", Icon::TracksView, "Tracks");
+    let automation = tool("automation", Icon::Automation, "Automation");
+    let flex = tool("flex", Icon::Flex, "Flex");
+    let catch = tool("catch", Icon::Catch, "Catch Playhead");
+    let waveform = tool("waveform", Icon::Waveform, "Waveform Zoom");
     toolbar(look)
-        .child(tool(look, Icon::BackUp, false))
+        .child(tool("tracks-up", Icon::BackUp, "Back"))
         .child(menu_button(look, "Edit"))
         .child(menu_button(look, "Functions"))
         .child(menu_button(look, "View"))
+        .child(pair(view(live, "live loops"), view(tracks, "tracks view")))
         .child(pair(
-            tool(look, Icon::LiveLoops, false),
-            tool(look, Icon::TracksView, true),
+            look.switch(automation, "automation"),
+            look.switch(flex, "flex"),
         ))
-        .child(pair(
-            tool(look, Icon::Automation, false),
-            tool(look, Icon::Flex, false),
-        ))
-        .child(tool(look, Icon::Catch, false))
+        .child(look.switch(catch, "catch"))
         .child(spacer())
         .children((w >= 900.0).then(|| {
-            pair(
-                popup_tool(look, Icon::Pointer),
-                popup_tool(look, Icon::Crosshair),
-            )
+            div()
+                .flex()
+                .gap(dp(1.0))
+                .child(popup_tool(look, Icon::Pointer))
+                .child(popup_tool(look, Icon::Crosshair))
         }))
         .child(spacer())
         .child(caption(look, "Snap:"))
         .child(popup(look, "Smart", if w >= 1100.0 { 120.0 } else { 80.0 }))
         .children((w >= 1300.0).then(|| caption(look, "Drag:")))
         .children((w >= 1300.0).then(|| popup(look, "No Overlap", 108.0)))
-        .child(tool(look, Icon::Waveform, true))
+        .child(look.switch(waveform, "waveform"))
         .children((w >= 1100.0).then(|| {
             div()
                 .flex()
                 .items_center()
                 .gap(dp(4.0))
                 .child(icon(Icon::ZoomVertical, 12.0, look.theme.label))
-                .child(slider(look, 50.0, 0.4))
+                .child(zoom(look, "zoom-v", Param::ZoomVertical, "Vertical Zoom"))
                 .child(icon(Icon::ZoomHorizontal, 12.0, look.theme.label))
-                .child(slider(look, 50.0, 0.2))
+                .child(zoom(
+                    look,
+                    "zoom-h",
+                    Param::ZoomHorizontal,
+                    "Horizontal Zoom",
+                ))
         }))
 }
 
@@ -100,10 +119,14 @@ fn ruler(look: &Look) -> Div {
         .border_r_dp(1.0)
         .border_b_dp(1.0)
         .border_color(t.header_line)
-        .child(tool(look, Icon::Plus, false))
-        .child(tool(look, Icon::DuplicateTrack, false))
+        .child(tool("add-track", Icon::Plus, "Add Track"))
+        .child(tool(
+            "duplicate-track",
+            Icon::DuplicateTrack,
+            "Duplicate Track",
+        ))
         .child(spacer())
-        .child(tool(look, Icon::HideTracks, false));
+        .child(tool("hide-tracks", Icon::HideTracks, "Hide Tracks"));
     let ticks = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -153,15 +176,47 @@ fn ruler(look: &Look) -> Div {
         .child(numbers)
 }
 
+/// M, S, R or I in a track header: the same state as the strips'.
+fn letter(
+    look: &Look,
+    id: &'static str,
+    text: &'static str,
+    on: bool,
+    set: fn(&mut Demo, bool),
+) -> Button {
+    let t = look.theme;
+    let button = Button::new(id)
+        .look(ButtonLook::Letter)
+        .text(text)
+        .width(18.0);
+    let button = match text {
+        "M" => button.lit(t.mute_on).label("Mute"),
+        "S" => button.lit(t.solo_on).lit_ink(t.solo_ink).label("Solo"),
+        "R" => button.lit(t.arm_on).label("Record Enable"),
+        _ => button.lit(t.monitor_on).label("Input Monitoring"),
+    };
+    look.toggle(button, on, set)
+}
+
 fn headers(look: &Look) -> Div {
     let (t, m) = (look.theme, look.m);
+    let strip = &look.demo.channels[AUDIO];
     let controls = div()
         .flex()
         .items_center()
         .gap(dp(1.0))
-        .child(letter(look, "M", 18.0))
-        .child(letter(look, "S", 18.0))
-        .child(letter(look, "R", 18.0));
+        .child(letter(look, "track-M", "M", strip.mute, |demo, on| {
+            demo.channels[AUDIO].mute = on;
+        }))
+        .child(letter(look, "track-S", "S", strip.solo, |demo, on| {
+            demo.channels[AUDIO].solo = on;
+        }))
+        .child(letter(look, "track-R", "R", strip.arm, |demo, on| {
+            demo.channels[AUDIO].arm = on;
+        }))
+        .child(letter(look, "track-I", "I", strip.monitor, |demo, on| {
+            demo.channels[AUDIO].monitor = on;
+        }));
     let track = div()
         .flex()
         .flex_shrink_0()

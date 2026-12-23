@@ -6016,6 +6016,8 @@ dependencies = [
  "gpui_platform_linux",
  "gpui_platform_macos",
  "gpui_platform_windows",
+ "prowave-document",
+ "prowave-engine",
  "prowave-ui-kit",
 ]
 

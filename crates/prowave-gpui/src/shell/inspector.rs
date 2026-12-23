@@ -3,7 +3,8 @@
 use gpui::{div, Div, ParentElement, Styled};
 use prowave_ui_kit::{dp, icon, DpStyled, Icon};
 
-use super::strip::{strip, Kind, Rows};
+use super::demo::{AUDIO, STEREO_OUT};
+use super::strip::{strip, Rows};
 use super::Look;
 
 fn head(look: &Look, title: &'static str) -> Div {
@@ -45,7 +46,7 @@ pub(super) fn inspector(look: &Look) -> Div {
                 .h(dp((height + 40.0).min(470.0)))
                 .border_t_dp(1.0)
                 .border_color(t.split)
-                .child(strip(look, Kind::Audio, "Audio 1", rows))
-                .child(strip(look, Kind::Output, "Stereo Out", rows)),
+                .child(strip(look, "inspector", AUDIO, rows))
+                .child(strip(look, "inspector", STEREO_OUT, rows)),
         )
 }

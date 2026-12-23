@@ -1,8 +1,6 @@
-//! Opens the (still empty) main window.
+//! Opens the main window, whose controls work on the shell's own state for now.
 
-use gpui::{
-    px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
-};
+use gpui::{px, size, App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use prowave_gpui::shell::{Pane, Shell};
 use prowave_ui_kit::Assets;
 
@@ -48,7 +46,7 @@ fn main() {
                 app_id: Some("studio.prowave.Studio".into()),
                 ..Default::default()
             };
-            cx.open_window(options, move |_, cx| cx.new(|_| Shell::new(pane)))
+            cx.open_window(options, move |window, cx| Shell::open(pane, window, cx))
                 .detach();
             cx.activate(true);
         });

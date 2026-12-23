@@ -16,11 +16,11 @@ pub struct Scene {
 pub const SCENES: &[Scene] = &[
     Scene {
         name: "shell-mixer",
-        build: |cx| cx.new(|_| Shell::new(Pane::Mixer)).into(),
+        build: |cx| cx.new(|cx| Shell::new(Pane::Mixer, cx)).into(),
     },
     Scene {
         name: "shell-editor",
-        build: |cx| cx.new(|_| Shell::new(Pane::Editor)).into(),
+        build: |cx| cx.new(|cx| Shell::new(Pane::Editor, cx)).into(),
     },
     Scene {
         name: "gallery",

@@ -84,7 +84,6 @@ theme! {
     meter_bg: 0x2f2f2f,
     meter_green: 0x3ed157,
     peak_green: 0x58a068,
-    pan_body: 0x333333,
     pan_dot: 0x4fd766,
     fader_track: 0x303030,
     fader_cap: 0xb0b4b3,

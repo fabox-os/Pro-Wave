@@ -1,9 +1,10 @@
 //! The editor pane, shown as an empty Piano Roll: menus, the local inspector, keyboard and grid.
 
 use gpui::{canvas, div, Div, IntoElement, ParentElement, Styled};
-use prowave_ui_kit::{dp, DpStyled, Icon, Painter};
+use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Painter, Slider, Taper};
 
-use super::parts::{caption, menu_button, popup, slider, spacer, tool, toolbar};
+use super::demo::Param;
+use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
 use super::Look;
 
 const KEYS_W: f32 = 44.0;
@@ -38,22 +39,29 @@ pub(super) fn editor(look: &Look) -> Div {
         )
 }
 
+const TABS: [&str; 3] = ["tracks", "score", "steps"];
+
 fn bar(look: &Look) -> Div {
-    let t = look.theme;
-    let tabs = ["Piano Roll", "Score", "Step Sequencer"]
-        .iter()
-        .enumerate()
-        .fold(div().flex(), |row, (i, name)| {
-            let b = div()
-                .flex()
-                .justify_center()
-                .px(dp(10.0))
-                .rounded(dp(look.m.radius))
-                .child(*name);
-            row.child(if i == 0 { b.bg(t.button_on) } else { b })
-        });
+    let tabs = [
+        ("Piano Roll", TABS[0]),
+        ("Score", TABS[1]),
+        ("Step Sequencer", TABS[2]),
+    ]
+    .into_iter()
+    .fold(div().flex(), |row, (text, name)| {
+        let button = Button::new(name).look(ButtonLook::Plain).text(text);
+        row.child(look.choice(button, &TABS, name))
+    });
+    let zoom = Slider::new(
+        "editor-zoom",
+        look.demo.value(Param::ZoomHorizontal),
+        Taper::linear(0.0, 1.0),
+    )
+    .width(60.0)
+    .label("Horizontal Zoom")
+    .on_edit(look.edit(Param::ZoomHorizontal));
     toolbar(look)
-        .child(tool(look, Icon::BackUp, false))
+        .child(tool("editor-up", Icon::BackUp, "Back"))
         .child(menu_button(look, "Edit"))
         .child(menu_button(look, "Functions"))
         .child(menu_button(look, "View"))
@@ -62,7 +70,7 @@ fn bar(look: &Look) -> Div {
         .child(spacer())
         .child(caption(look, "Snap:"))
         .child(popup(look, "Smart", 80.0))
-        .children((look.layout.main_w >= 1100.0).then(|| slider(look, 60.0, 0.3)))
+        .children((look.layout.main_w >= 1100.0).then_some(zoom))
 }
 
 fn local_inspector(look: &Look) -> Div {
@@ -89,7 +97,12 @@ fn local_inspector(look: &Look) -> Div {
         .child(line("Quantize", "1/16 Note"))
         .child(line("Scale", "Off"))
         .child(caption(look, "Velocity"))
-        .child(slider(look, SIDE_W - 16.0, 0.6))
+        .child(
+            Slider::new("velocity", look.demo.velocity, Taper::linear(0.0, 1.0))
+                .width(SIDE_W - 16.0)
+                .label("Velocity")
+                .on_edit(look.edit(Param::Velocity)),
+        )
 }
 
 /// Keyboard, ruler and grid, all painted.

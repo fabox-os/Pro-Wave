@@ -1,19 +1,50 @@
 //! The Mixer pane: its menu bar, the column of row labels and the strips.
 
 use gpui::{div, Div, ParentElement, Styled};
-use prowave_ui_kit::{dp, icon, DpStyled, Icon};
+use prowave_document::fader::db_to_frac;
+use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon};
 
+use super::demo::{AUDIO, MASTER, STEREO_OUT};
 use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
-use super::strip::{
-    strip, Kind, Rows, DB_H, FADER_SCALE, GROUP_H, INPUT_H, OUTPUT_H, PAN_H, SENDS_H,
-};
+use super::strip::{strip, Rows, ARM_H, DB_H, GROUP_H, INPUT_H, MUTE_H, OUTPUT_H, PAN_H, SENDS_H};
 use super::Look;
+
+/// The dB figures beside the faders, after Logic.
+const FIGURES: [(f32, &str); 9] = [
+    (6.0, "6"),
+    (3.0, "3"),
+    (0.0, "0"),
+    (-3.0, "-3"),
+    (-6.0, "-6"),
+    (-10.0, "-10"),
+    (-20.0, "-20"),
+    (-40.0, "-40"),
+    (-60.0, "∞"),
+];
+
+const MODES: [&str; 3] = ["single", "tracks", "all"];
 
 /// The strips area below the menu bar.
 pub(super) fn mixer(look: &Look) -> Div {
     let t = look.theme;
     let height = look.layout.pane_h - look.m.toolbar_h;
     let rows = Rows::fitting(height);
+    let strips = [
+        (AUDIO, "filter Audio"),
+        (STEREO_OUT, "filter Output"),
+        (MASTER, "filter Master/VCA"),
+    ];
+    let area = div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .child(labels(look, rows))
+        .children(
+            strips
+                .into_iter()
+                .filter(|&(_, filter)| look.demo.is_lit(filter))
+                .map(|(channel, _)| strip(look, "mixer", channel, rows)),
+        );
     div()
         .flex()
         .flex_col()
@@ -23,62 +54,49 @@ pub(super) fn mixer(look: &Look) -> Div {
         .border_t_dp(1.0)
         .border_color(t.split)
         .child(bar(look))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(labels(look, rows))
-                .child(strip(look, Kind::Audio, "Audio 1", rows))
-                .child(strip(look, Kind::Output, "Stereo Out", rows))
-                .child(strip(look, Kind::Master, "Master", rows)),
-        )
+        .child(area)
 }
 
 fn bar(look: &Look) -> Div {
     let w = look.layout.main_w;
     let t = look.theme;
-    let modes = ["Single", "Tracks", "All"];
-    let mode = modes
-        .iter()
-        .enumerate()
-        .fold(div().flex(), |row, (i, name)| {
-            let b = div()
-                .flex()
-                .justify_center()
-                .w(dp(52.0))
-                .rounded(dp(look.m.radius))
-                .child(*name);
-            row.child(if i == 1 { b.bg(t.button_on) } else { b })
-        });
-    let chips = [
-        "Audio",
-        "Inst",
-        "Aux",
-        "Bus",
-        "Input",
-        "Output",
-        "Master/VCA",
-        "MIDI",
-    ];
-    let filters = chips.iter().fold(div().flex().gap(dp(1.0)), |row, name| {
-        row.child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .px(dp(7.0))
-                .rounded(dp(look.m.radius - 1.0))
-                .bg(t.button_on)
-                .child(*name),
-        )
+    let mode = [
+        ("Single", MODES[0]),
+        ("Tracks", MODES[1]),
+        ("All", MODES[2]),
+    ]
+    .into_iter()
+    .fold(div().flex(), |row, (text, name)| {
+        let button = Button::new(name)
+            .look(ButtonLook::Plain)
+            .text(text)
+            .width(52.0);
+        row.child(look.choice(button, &MODES, name))
     });
+    let chips = [
+        ("Audio", "filter Audio"),
+        ("Inst", "filter Inst"),
+        ("Aux", "filter Aux"),
+        ("Bus", "filter Bus"),
+        ("Input", "filter Input"),
+        ("Output", "filter Output"),
+        ("Master/VCA", "filter Master/VCA"),
+        ("MIDI", "filter MIDI"),
+    ];
+    let filters = chips
+        .into_iter()
+        .fold(div().flex().gap(dp(1.0)), |row, (text, name)| {
+            let button = Button::new(name).look(ButtonLook::Plain).text(text);
+            row.child(look.switch(button, name))
+        });
+    let power = tool("sends-on-faders", Icon::Power, "Sends on Faders");
     toolbar(look)
-        .child(tool(look, Icon::BackUp, false))
+        .child(tool("mixer-up", Icon::BackUp, "Back"))
         .child(menu_button(look, "Edit"))
         .child(menu_button(look, "Options"))
         .child(menu_button(look, "View"))
         .children((w >= 1400.0).then(|| caption(look, "Sends on Faders:")))
-        .children((w >= 1400.0).then(|| tool(look, Icon::Power, false)))
+        .children((w >= 1400.0).then(|| look.switch(power, "sends on faders")))
         .children((w >= 1400.0).then(|| popup(look, "Off", 90.0)))
         .child(spacer())
         .child(mode)
@@ -101,12 +119,12 @@ fn labels(look: &Look, rows: Rows) -> Div {
     };
     // A short Mixer has room for every other figure only.
     let step = if look.layout.pane_h < 420.0 { 2 } else { 1 };
-    let scale = FADER_SCALE.iter().step_by(step).fold(
+    let figures = FIGURES.iter().step_by(step).fold(
         div().relative().flex_1().min_h_0(),
-        |col, &(db, at)| {
+        |column, &(db, figure)| {
             // As the fader places its ticks: the ends are half a cap inside the area.
-            let cap = look.m.fader_cap_h;
-            col.child(
+            let (cap, at) = (look.m.fader_cap_h, 1.0 - db_to_frac(db));
+            column.child(
                 div()
                     .absolute()
                     .right(dp(6.0))
@@ -114,7 +132,7 @@ fn labels(look: &Look, rows: Rows) -> Div {
                     .mt(dp(cap / 2.0 - at * cap - 5.0))
                     .text_size(dp(8.0))
                     .line_height(dp(10.0))
-                    .child(db),
+                    .child(figure),
             )
         },
     );
@@ -138,7 +156,7 @@ fn labels(look: &Look, rows: Rows) -> Div {
         .child(line("Group", GROUP_H))
         .child(line("Pan", PAN_H))
         .child(line("dB", DB_H))
-        .child(scale)
+        .child(figures)
         // R I, M S and the name block below the faders.
-        .child(div().h(dp(16.0 + 20.0 + 3.0 + look.m.name_block_h)))
+        .child(div().h(dp(ARM_H + MUTE_H + 3.0 + look.m.name_block_h)))
 }
