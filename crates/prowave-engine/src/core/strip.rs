@@ -140,7 +140,12 @@ impl StripJob {
         }
         // An Aux strip feeds no bus.
         if self.route.bus_in == 0 {
-            for (slot, lane) in sends.chunks_exact_mut(MAX_SEGMENT).enumerate() {
+            for (slot, lane) in sends
+                .as_chunks_mut::<MAX_SEGMENT>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 let s = self.route.sends[slot];
                 if s.bus == 0 {
                     continue;

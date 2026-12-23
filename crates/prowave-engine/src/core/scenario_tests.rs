@@ -123,7 +123,7 @@ impl Rig {
             let gen = rig.core.song.clips[usize::from(*t)].gen;
             for b in 0..BLOCKS {
                 let mut data = [0.0; 2048];
-                for (i, pair) in data.chunks_exact_mut(2).enumerate() {
+                for (i, pair) in data.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                     let n = (b * 1024 + i) as f32;
                     let tone = (n * 0.01 * (1.0 + f32::from(*t))).sin();
                     // Loud and quiet by turns, so the compressors and the gate move.

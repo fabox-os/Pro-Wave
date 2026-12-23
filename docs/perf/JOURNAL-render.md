@@ -164,3 +164,31 @@ The long look is a little faster and costs processor time. A bounce keeps 40 000
 time. Playback now takes 2 000 (**accepted**, not measured): with 40 000 (some milliseconds) a
 real-time helper would still be spinning when the next callback arrived, holding a core all the
 time. Nothing here can measure live playback; it needs real audio hardware.
+
+## 6. Verdict of record, shipped release profile (commit b337f2c)
+
+`reaper-bench`, best of 5 (REAPER in brackets): 16x60 plain 1.11 s (0.95), 16x60 effects 3.36 s
+(1.31), 64x30 plain 1.68 s (1.28), 64x30 effects 4.77 s (1.96).
+
+Baseline and final binaries in turns, best of 5, all files and hashes identical:
+
+| Song | baseline | final, Automatic (4) | final, 1 thread (second series) |
+|---|---|---|---|
+| 16x60 plain | 1.240 | 1.068 (1.16x) | 1.074 |
+| 16x60 effects | 7.844 | 2.931 (2.67x) | 3.812 (2.03x) |
+| 64x30 plain | 2.097 | 1.834 (1.14x) | 1.960 |
+| 64x30 effects | 12.279 | 4.721 (2.60x) | 5.720 (2.41x) |
+
+Worst of the grid: 1.14x (64x30 plain); the two effects songs 2.6x.
+
+Threads in the final build, ten runs in turns, best / median:
+
+| Song with effects | 1 | 2 | 4 |
+|---|---|---|---|
+| 16x60 | 3.58 / 3.98 | 3.23 / 3.49 | 2.89 / 3.51 |
+| 64x30 | 5.43 / 5.64 | 4.64 / 4.98 | 4.48 / 4.88 |
+
+Processor time of the whole program, one run each: 16x60 4.4 s at 1 thread, 8.0 at 2, 13.2 at 4
+(baseline 9.2); 64x30 8.2, 12.4, 21.9 (baseline 15.4). One of these single runs had 4 threads
+slower than 1 on 64x30 (5.84 against 5.29 s): with a gain this small and a machine this noisy,
+a single run does not show it.
