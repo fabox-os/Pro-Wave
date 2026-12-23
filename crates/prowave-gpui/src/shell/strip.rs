@@ -3,12 +3,12 @@
 use gpui::{div, Div, ParentElement, Rgba, SharedString, Styled};
 use prowave_document::fader::{db_to_frac, frac_to_db};
 use prowave_ui_kit::{
-    dp, Button, ButtonLook, DpStyled, Fader, Icon, Knob, Meter, PeakReadout, Slot, SlotEvent,
-    SlotState, SlotTone, Taper,
+    dp, Button, ButtonLook, DpStyled, Fader, Icon, Knob, Meter, PeakReadout, Slot, SlotState,
+    SlotTone, Taper,
 };
 
-use super::demo::{fader_marks, Demo, Insert, Param, AUDIO, EFFECTS, MASTER, STEREO_OUT};
-use super::{texts, Look};
+use super::demo::{fader_marks, Demo, Param, AUDIO, MASTER, STEREO_OUT};
+use super::{choices, texts, Look, SlotKind};
 
 /// Which rows there is room for, shared by the strips and the Mixer's labels.
 #[derive(Clone, Copy)]
@@ -80,30 +80,6 @@ impl Ids {
     }
 }
 
-/// The menus come with lot G3: until then a click on an insert slot goes to the next effect, and
-/// a right click empties it.
-fn insert_event(demo: &mut Demo, channel: usize, k: usize, event: SlotEvent) {
-    let inserts = &mut demo.channels[channel].inserts;
-    match (event, inserts.get_mut(k)) {
-        (SlotEvent::ToggleBypass, Some(fx)) => fx.bypass = !fx.bypass,
-        (SlotEvent::Menu(_), Some(fx)) => {
-            let at = EFFECTS
-                .iter()
-                .position(|&name| name == fx.name)
-                .unwrap_or(0);
-            fx.name = EFFECTS[(at + 1) % EFFECTS.len()];
-        }
-        (SlotEvent::Menu(_), None) => inserts.push(Insert {
-            name: EFFECTS[k % EFFECTS.len()],
-            bypass: false,
-        }),
-        (SlotEvent::ContextMenu(_), Some(_)) => {
-            inserts.remove(k);
-        }
-        _ => {}
-    }
-}
-
 fn inserts(look: &Look, ids: Ids, rows: Rows) -> Div {
     let channel = ids.channel;
     let strip = &look.demo.channels[channel];
@@ -119,9 +95,8 @@ fn inserts(look: &Look, ids: Ids, rows: Rows) -> Div {
             if k > strip.inserts.len() {
                 return column.child(blank(look, look.theme.slot_empty));
             }
-            let report = look.update(move |demo, event| insert_event(demo, channel, k, event));
             let mut slot = Slot::new(ids.id(&format!("fx{k}")), "Audio FX")
-                .on_event(move |&event, window, cx| report(event, window, cx));
+                .on_event(look.slot(channel, SlotKind::Effect(k)));
             if let Some(fx) = strip.inserts.get(k) {
                 let state = if fx.bypass || silent {
                     SlotState::Bypassed
@@ -143,17 +118,9 @@ fn sends(look: &Look, ids: Ids) -> Div {
         return row;
     }
     let level = look.demo.channels[channel].send;
-    let report = look.update(move |demo, event| match event {
-        SlotEvent::Menu(_) => {
-            demo.channels[channel].send.get_or_insert(0.5);
-        }
-        SlotEvent::ContextMenu(_) => demo.channels[channel].send = None,
-        _ => {}
-    });
-    let mut slot = Slot::new(ids.id("send"), "Sends")
-        .on_event(move |&event, window, cx| report(event, window, cx));
+    let mut slot = Slot::new(ids.id("send"), "Sends").on_event(look.slot(channel, SlotKind::Send));
     if level.is_some() {
-        slot = slot.text("Bus 1");
+        slot = slot.text(format!("Bus {}", look.demo.channels[channel].send_bus));
     }
     row.child(div().flex_1().min_w_0().child(slot))
         .children(level.map(|level| {
@@ -165,18 +132,16 @@ fn sends(look: &Look, ids: Ids) -> Div {
 
 fn input(look: &Look, ids: Ids) -> Div {
     let channel = ids.channel;
-    let report = look.update(move |demo, event| {
-        if let SlotEvent::Menu(_) = event {
-            let input = &mut demo.channels[channel].input;
-            *input = *input % 4 + 1;
-        }
-    });
     row(INPUT_H).children((channel == AUDIO).then(|| {
-        Slot::new(ids.id("input"), "Input")
-            .text(format!("Input {}", look.demo.channels[channel].input))
+        let mut slot = Slot::new(ids.id("input"), "Input")
             .tone(SlotTone::Input)
-            .mark(Icon::Mono)
-            .on_event(move |&event, window, cx| report(event, window, cx))
+            .on_event(look.slot(channel, SlotKind::Input));
+        let input = look.demo.channels[channel].input;
+        // No Input is an empty slot.
+        if input > 0 {
+            slot = slot.text(format!("Input {input}")).mark(Icon::Mono);
+        }
+        slot
     }))
 }
 
@@ -218,13 +183,16 @@ fn letter(
         .look(ButtonLook::Letter)
         .text(text)
         .width(width);
-    let button = match text {
+    let mut button = match text {
         "M" => button.lit(t.mute_on).label("Mute"),
         "S" => button.lit(t.solo_on).lit_ink(t.solo_ink).label("Solo"),
         "R" => button.lit(t.arm_on).label("Record Enable"),
         "I" => button.lit(t.monitor_on).label("Input Monitoring"),
         _ => button.label("Dim"),
     };
+    if let Some(tip) = choices::button_tip(text) {
+        button = button.tooltip(tip);
+    }
     look.toggle(button, on, move |demo, on| set(demo, channel, on))
 }
 
@@ -300,9 +268,14 @@ pub(super) fn strip(look: &Look, place: &'static str, channel: usize, rows: Rows
     };
     let not_master = channel != MASTER;
     let output = row(OUTPUT_H).children(not_master.then(|| {
+        let text = match strip.output {
+            0 => "St Out".to_string(),
+            bus => format!("Bus {bus}"),
+        };
         Slot::new(ids.id("output"), "Output")
-            .text("St Out")
+            .text(text)
             .tone(SlotTone::Output)
+            .on_event(look.slot(channel, SlotKind::Output))
     }));
     let pan = row(PAN_H).children(not_master.then(|| {
         Knob::pan(ids.id("pan"), strip.pan)

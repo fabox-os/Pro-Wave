@@ -3,19 +3,20 @@
 //!
 //! As in the egui app (and Logic), a filled effect slot with [`Slot::zones`] has three parts:
 //! the left edge bypasses, the right edge opens the plug-in menu and the middle opens the
-//! plug-in. Any other slot opens its menu. A right click (on macOS also a Control click) on a
-//! filled slot asks for its context menu.
+//! plug-in. Any other slot opens its menu, which goes under it. A right click (on macOS also a
+//! Control click) on a filled slot asks for its context menu, which goes at the pointer.
 
 use std::rc::Rc;
 
 use gpui::{
-    div, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled,
+    Window,
 };
 
 use super::button::{focus_of, keep_press};
 use super::{focus_ring, hovered, shows_focus, Preview};
-use crate::{dp, icon, Icon, Metrics, Theme};
+use crate::{dp, icon, Icon, Metrics, Target, Theme};
 
 /// The width of the two edges of a slot with zones, in points.
 const EDGE_W: f32 = 14.0;
@@ -43,6 +44,9 @@ pub enum SlotState {
     /// Its plug-in is not installed here.
     Missing,
 }
+
+/// Where the slot `id` was laid out.
+struct Place(Target);
 
 /// What the user asked of a slot. A position is where to put a menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +174,11 @@ impl RenderOnce for Slot {
             (theme.slot_empty, theme.text)
         };
         let focus = focus_of(self.id.clone(), window, cx);
+        let place = {
+            let key = SharedString::from(format!("{}-place", self.id));
+            let kept = window.use_keyed_state(key, cx, |_, _| Place(Target::new()));
+            kept.read(cx).0.clone()
+        };
         let focused =
             !self.disabled && shows_focus(&focus, window) || self.preview == Preview::Focused;
         let name = self.id.to_string();
@@ -214,7 +223,13 @@ impl RenderOnce for Slot {
             .whitespace_nowrap()
             .role(Role::Button)
             .aria_label(SharedString::from(label))
-            .bg(if lit { hovered(rest) } else { rest });
+            .bg(if lit { hovered(rest) } else { rest })
+            .child({
+                let place = place.clone();
+                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
+                    .absolute()
+                    .size_full()
+            });
         match self.text {
             Some(text) => {
                 slot = slot
@@ -265,10 +280,10 @@ impl RenderOnce for Slot {
                 context(SlotEvent::ContextMenu(click.position()), window, cx);
             }
         });
+        let under = move |place: &Target| SlotEvent::Menu(place.get().bottom_left());
         if !zoned {
             return slot.on_click(move |click, window, cx| {
-                let event = asked(click, filled, SlotEvent::Menu(click.position()));
-                send(event, window, cx);
+                send(asked(click, filled, under(&place)), window, cx);
             });
         }
 
@@ -333,8 +348,7 @@ impl RenderOnce for Slot {
                 .right_0()
                 .w(dp(EDGE_W))
                 .on_click(move |click, window, cx| {
-                    let event = asked(click, true, SlotEvent::Menu(click.position()));
-                    menu(event, window, cx);
+                    menu(asked(click, true, under(&place)), window, cx);
                 }),
         )
     }

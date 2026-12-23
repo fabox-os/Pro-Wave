@@ -4,15 +4,13 @@
 use prowave_document::fader::{lin_to_db, SCALE};
 use prowave_ui_kit::{Edit, MeterBallistics, SILENCE_DB};
 
+use super::choices::{Choice, PluginAct, SendAct, Set, SlotAct};
 use super::Pane;
 
 /// The three strips.
 pub const AUDIO: usize = 0;
 pub const STEREO_OUT: usize = 1;
 pub const MASTER: usize = 2;
-
-/// The effects the menu of an insert slot goes through.
-pub const EFFECTS: [&str; 4] = ["Channel EQ", "Compressor", "Space D", "Tape Delay"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Insert {
@@ -28,11 +26,14 @@ pub struct Channel {
     pub solo: bool,
     pub arm: bool,
     pub monitor: bool,
-    /// The input, counted from 1.
+    /// The device input, counted from 1; 0 for No Input.
     pub input: u8,
+    /// The bus the strip goes to; 0 for Stereo Out.
+    pub output: u16,
     pub inserts: Vec<Insert>,
-    /// The level of the send to bus 1, once there is one.
+    /// The level of the send, once there is one, and its bus.
     pub send: Option<f32>,
+    pub send_bus: u16,
     pub meter: MeterBallistics,
 }
 
@@ -73,6 +74,12 @@ pub struct Demo {
     pub beats: f32,
     pub zoom: [f32; 2],
     pub velocity: f32,
+    /// What each pop-up button shows, by [`Choice`].
+    chosen: [usize; Choice::ALL.len()],
+    /// The note value of the grid, in the Snap menu.
+    pub division: u16,
+    /// What the last menu entry chosen was, shown after the menus.
+    pub status: Option<String>,
     /// The toggles that change nothing yet, by name.
     lit: Vec<&'static str>,
     pub history: Vec<Step>,
@@ -99,6 +106,9 @@ impl Demo {
             beats: 4.0,
             zoom: [0.4, 0.2],
             velocity: 0.6,
+            chosen: Choice::ALL.map(Choice::default_index),
+            division: 16,
+            status: None,
             lit: vec![
                 "filter Audio",
                 "filter Inst",
@@ -126,6 +136,76 @@ impl Demo {
         self.lit.retain(|&n| n != name);
         if on {
             self.lit.push(name);
+        }
+    }
+
+    /// The index of what a pop-up button shows, in the order of its menu.
+    pub fn chosen(&self, choice: Choice) -> usize {
+        self.chosen[choice as usize]
+    }
+
+    pub(super) fn set_choice(&mut self, choice: Choice, set: Set) {
+        match set {
+            Set::Index(index) => self.chosen[choice as usize] = index,
+            Set::Grid => {
+                let on = !self.is_lit("snap to grid");
+                self.set_lit("snap to grid", on);
+            }
+            Set::Division(division) => self.division = division,
+            Set::Relative(on) => self.set_lit("snap relative", on),
+        }
+    }
+
+    /// Puts a plug-in in the Audio FX slot `k`, or empties it.
+    pub(super) fn plug(&mut self, channel: usize, k: usize, act: PluginAct) {
+        let inserts = &mut self.channels[channel].inserts;
+        match act {
+            PluginAct::NoPlugin if k < inserts.len() => {
+                inserts.remove(k);
+            }
+            PluginAct::NoPlugin => {}
+            PluginAct::Effect(kind) => {
+                let insert = Insert {
+                    name: kind.name(),
+                    bypass: false,
+                };
+                match inserts.get_mut(k) {
+                    Some(slot) => *slot = insert,
+                    None => inserts.push(insert),
+                }
+            }
+        }
+    }
+
+    /// What the context menu of a filled Audio FX slot does. Opening a plug-in comes with its
+    /// window.
+    pub(super) fn slot(&mut self, channel: usize, k: usize, act: SlotAct) {
+        let inserts = &mut self.channels[channel].inserts;
+        if k >= inserts.len() {
+            return;
+        }
+        match act {
+            SlotAct::Open => {}
+            SlotAct::Bypass => inserts[k].bypass = !inserts[k].bypass,
+            SlotAct::Up if k > 0 => inserts.swap(k, k - 1),
+            SlotAct::Down if k + 1 < inserts.len() => inserts.swap(k, k + 1),
+            SlotAct::Up | SlotAct::Down => {}
+            SlotAct::Remove => {
+                inserts.remove(k);
+            }
+        }
+    }
+
+    /// The choices of the send menu the shell can show: a bus, or no send.
+    pub(super) fn send(&mut self, channel: usize, act: SendAct) {
+        let strip = &mut self.channels[channel];
+        match act {
+            SendAct::Bus(bus) => {
+                strip.send_bus = bus;
+                strip.send.get_or_insert(0.5);
+            }
+            SendAct::NoSend => strip.send = None,
+            _ => {}
         }
     }
 

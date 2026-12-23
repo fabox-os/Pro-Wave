@@ -4,6 +4,7 @@
 use gpui::{div, Div, IntoElement, ParentElement, Styled};
 use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, DragValue, Icon, Slider, Taper};
 
+use super::choices::bar_tip;
 use super::demo::{Demo, Param, MASTER};
 use super::layout::{LEFT_GROUPS_W, RIGHT_GROUPS_W};
 use super::parts::{bar_button, capsule, spacer};
@@ -15,8 +16,10 @@ pub(super) fn control_bar(look: &Look) -> Div {
     let count = Button::new("count-in")
         .look(ButtonLook::Bar)
         .text("1234")
-        .label("Count-in");
-    let metronome = bar_button("metronome", Icon::Metronome, "Metronome");
+        .label("Count-in")
+        .tooltip(bar_tip("countin"));
+    let metronome =
+        bar_button("metronome", Icon::Metronome, "Metronome").tooltip(bar_tip("metronome"));
     div()
         .flex()
         .flex_shrink_0()
@@ -60,13 +63,14 @@ pub(super) fn control_bar(look: &Look) -> Div {
 }
 
 fn views(look: &Look) -> Div {
-    let inspector = bar_button("view-inspector", Icon::Inspector, "Inspector");
+    let inspector =
+        bar_button("view-inspector", Icon::Inspector, "Inspector").tooltip(bar_tip("view1"));
     let inspector = look.toggle(inspector, look.layout.inspector, |demo, on| {
         demo.inspector = on;
     });
-    let library = bar_button("view-library", Icon::Library, "Library");
-    let help = bar_button("view-help", Icon::QuickHelp, "Quick Help");
-    let toolbar = bar_button("view-toolbar", Icon::Toolbar, "Toolbar");
+    let library = bar_button("view-library", Icon::Library, "Library").tooltip(bar_tip("view0"));
+    let help = bar_button("view-help", Icon::QuickHelp, "Quick Help").tooltip(bar_tip("view2"));
+    let toolbar = bar_button("view-toolbar", Icon::Toolbar, "Toolbar").tooltip(bar_tip("view3"));
     capsule(look)
         .child(look.switch(library, "library"))
         .child(inspector)
@@ -80,15 +84,16 @@ fn panes(look: &Look) -> Div {
             demo.pane = shows;
         })
     };
-    let smart = bar_button("pane-smart", Icon::SmartControls, "Smart Controls");
+    let smart =
+        bar_button("pane-smart", Icon::SmartControls, "Smart Controls").tooltip(bar_tip("panes0"));
     capsule(look)
         .child(look.switch(smart, "smart controls"))
         .child(pane(
-            bar_button("pane-mixer", Icon::Mixer, "Mixer"),
+            bar_button("pane-mixer", Icon::Mixer, "Mixer").tooltip(bar_tip("panes1")),
             Pane::Mixer,
         ))
         .child(pane(
-            bar_button("pane-editors", Icon::Editors, "Editors"),
+            bar_button("pane-editors", Icon::Editors, "Editors").tooltip(bar_tip("panes2")),
             Pane::Editor,
         ))
 }
@@ -103,7 +108,8 @@ fn transport(look: &Look) -> Div {
     let play = look.toggle(
         button("play", Icon::Play, "Play")
             .lit(t.play_on)
-            .lit_ink(t.text),
+            .lit_ink(t.text)
+            .tooltip(bar_tip("play")),
         look.demo.playing,
         |demo, on| demo.playing = on,
     );
@@ -111,7 +117,8 @@ fn transport(look: &Look) -> Div {
         button("record", Icon::Record, "Record")
             .ink(t.record)
             .lit(t.record)
-            .lit_ink(t.text),
+            .lit_ink(t.text)
+            .tooltip(bar_tip("rec")),
         look.demo.recording,
         |demo: &mut Demo, on| {
             demo.recording = on;
@@ -119,7 +126,7 @@ fn transport(look: &Look) -> Div {
         },
     );
     let cycle = look.toggle(
-        button("cycle", Icon::Cycle, "Cycle"),
+        button("cycle", Icon::Cycle, "Cycle").tooltip(bar_tip("cycle")),
         look.demo.cycle,
         |demo, on| demo.cycle = on,
     );
@@ -132,14 +139,14 @@ fn transport(look: &Look) -> Div {
 
 fn lists(look: &Look) -> Div {
     [
-        ("lists", Icon::ListEditors, "List Editors"),
-        ("note-pad", Icon::NotePad, "Note Pad"),
-        ("loops", Icon::Loops, "Loop Browser"),
-        ("browsers", Icon::Browsers, "Browsers"),
+        ("lists", Icon::ListEditors, "List Editors", "right0"),
+        ("note-pad", Icon::NotePad, "Note Pad", "right1"),
+        ("loops", Icon::Loops, "Loop Browser", "right2"),
+        ("browsers", Icon::Browsers, "Browsers", "right3"),
     ]
     .into_iter()
-    .fold(capsule(look), |row, (id, name, label)| {
-        row.child(look.switch(bar_button(id, name, label), id))
+    .fold(capsule(look), |row, (id, name, label, tip)| {
+        row.child(look.switch(bar_button(id, name, label).tooltip(bar_tip(tip)), id))
     })
 }
 

@@ -17,6 +17,9 @@ fn platform() -> std::rc::Rc<dyn gpui::Platform> {
 }
 
 fn main() {
+    // The language and the key commands the menus print.
+    prowave_document::i18n::init();
+    prowave_studio::keys::load_saved();
     let pane = if std::env::args().any(|a| a == "--editor") {
         Pane::Editor
     } else {
@@ -26,6 +29,9 @@ fn main() {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             prowave_ui_kit::init(cx);
+            if cfg!(target_os = "macos") {
+                prowave_gpui::shell::install_system_menus(cx);
+            }
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

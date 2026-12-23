@@ -136,6 +136,34 @@ theme! {
     key_black: 0x242424,
     /// The line between two panes.
     split: 0x161616,
+
+    // Menus. *Measured* on Apple's Human Interface Guidelines menu pictures (developer.apple.com,
+    // "menus-groups-visual-treatment" and "menus-toggled-item", dark, fetched 2026-12-23; not in
+    // this repository). They show a later macOS than Logic Pro 11 runs on.
+    /// Measured.
+    menu: 0x2d2d2d,
+    /// Measured: the fine edge round a menu.
+    menu_line: 0x585858,
+    /// Measured.
+    menu_separator: 0x414141,
+    /// Measured.
+    menu_text: 0xffffff,
+    /// Measured: key commands and submenu chevrons.
+    menu_dim: 0x7a7a7a,
+    /// An entry that cannot be chosen (estimated).
+    menu_disabled: 0x6b6b6b,
+    /// The highlighted entry (estimated: the egui app's).
+    menu_hot: 0x2f6fd8,
+    /// The menu bar drawn in the window where there is no system one (estimated).
+    menu_bar: 0x282828,
+    /// The title under the pointer or whose menu is open (estimated).
+    menu_bar_hot: 0x55555a,
+    /// An error or a note after the menus (the egui app's warning orange).
+    status: 0xffb040,
+    /// Estimated.
+    tooltip: 0x3a3a3c,
+    /// Estimated.
+    tooltip_line: 0x58585a,
 }
 
 impl Global for Theme {}

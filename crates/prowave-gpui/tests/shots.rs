@@ -10,11 +10,12 @@ use prowave_ui_kit::{Metrics, Theme};
 
 fn shoot(harness: &mut Harness, scene: &Scene, w: u32, h: u32, scale: f32) -> Shot {
     let build = scene.build;
+    let build = move |window: &mut gpui::Window, cx: &mut gpui::App| {
+        let view = build(window, cx);
+        cx.new(|_| Root(view))
+    };
     harness
-        .shot(w, h, scale, move |_, cx| {
-            let view = build(cx);
-            cx.new(|_| Root(view))
-        })
+        .shot_after(w, h, scale, build, scene.input(scale))
         .expect(scene.name)
 }
 
@@ -50,10 +51,17 @@ fn the_shell_panes_follow_the_layout_and_the_scale() {
     for scale in [1u32, 2] {
         let (w, h) = (1280, 800);
         let shot = shoot(&mut harness, scene, w * scale, h * scale, scale as f32);
-        let layout = Layout::new(w as f32, h as f32, &m);
-        let bar = m.control_bar_h as u32 * scale;
+        // The menu bar is drawn in the window where headless pictures are made.
+        let layout = Layout::new(w as f32, h as f32 - m.menu_bar_h, &m);
+        let menus = m.menu_bar_h as u32 * scale;
+        assert_eq!(shot.pixel(2, menus / 2), rgb(theme.menu_bar), "x{scale}");
+        let bar = menus + m.control_bar_h as u32 * scale;
         // Left of the first button group, so only the bar's background.
-        assert_eq!(shot.pixel(2, bar / 2), rgb(theme.control_bar), "x{scale}");
+        assert_eq!(
+            shot.pixel(2, (menus + bar) / 2),
+            rgb(theme.control_bar),
+            "x{scale}"
+        );
         assert_eq!(
             shot.pixel(2, bar - scale - 1),
             rgb(theme.control_bar),

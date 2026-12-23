@@ -11,11 +11,14 @@ gpui = "0.3.0"
 # The fader law and the send gain, which the egui app uses too.
 prowave-document = { path = "../prowave-document" }
 prowave-engine = { path = "../prowave-engine" }
+# The menu tables, key commands, tooltips and pop-up lists the egui app uses.
+prowave-studio = { path = "../prowave-studio" }
 prowave-ui-kit = { path = "../prowave-ui-kit" }
 
 # The test platform, for the tests that drive the shell: no display and no renderer.
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }
+prowave-studio = { path = "../prowave-studio", features = ["test-support"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 gpui_platform_linux = { version = "0.3.0", features = ["x11", "wayland"] }

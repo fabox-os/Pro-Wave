@@ -4,8 +4,9 @@ use gpui::{div, Div, ParentElement, Styled};
 use prowave_document::fader::db_to_frac;
 use prowave_ui_kit::{dp, icon, Button, ButtonLook, DpStyled, Icon};
 
+use super::choices::{Choice, Toolbar};
 use super::demo::{AUDIO, MASTER, STEREO_OUT};
-use super::parts::{caption, menu_button, popup, spacer, tool, toolbar};
+use super::parts::{caption, spacer, tool, toolbar};
 use super::strip::{strip, Rows, ARM_H, DB_H, GROUP_H, INPUT_H, MUTE_H, OUTPUT_H, PAN_H, SENDS_H};
 use super::Look;
 
@@ -92,12 +93,16 @@ fn bar(look: &Look) -> Div {
     let power = tool("sends-on-faders", Icon::Power, "Sends on Faders");
     toolbar(look)
         .child(tool("mixer-up", Icon::BackUp, "Back"))
-        .child(menu_button(look, "Edit"))
-        .child(menu_button(look, "Options"))
-        .child(menu_button(look, "View"))
+        .child(look.pull_down("mixer-edit", "Edit", Toolbar::MixerEdit))
+        .child(look.pull_down("mixer-options", "Options", Toolbar::MixerOptions))
+        .child(look.pull_down("mixer-view", "View", Toolbar::MixerView))
         .children((w >= 1400.0).then(|| caption(look, "Sends on Faders:")))
         .children((w >= 1400.0).then(|| look.switch(power, "sends on faders")))
-        .children((w >= 1400.0).then(|| popup(look, "Off", 90.0)))
+        .children((w >= 1400.0).then(|| {
+            look.pop_up("sends-bus", Choice::SendsOnFaders)
+                .width(90.0)
+                .label("Sends on Faders")
+        }))
         .child(spacer())
         .child(mode)
         .child(spacer())
