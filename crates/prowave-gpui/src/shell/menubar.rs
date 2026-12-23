@@ -2,7 +2,7 @@
 //! commands, check marks, greyed entries and translations as the egui app. Choosing an entry
 //! only reports it until lot S runs the commands on the session.
 //!
-//! This file and `choices.rs` are the only ones that read `prowave-studio`.
+//! In the shell, only this file and `choices.rs` read `prowave-studio`.
 
 use gpui::SharedString;
 use prowave_document::i18n::tr;
