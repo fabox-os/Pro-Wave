@@ -80,6 +80,7 @@ pub(crate) fn start() {
     if !host::has_window() {
         return;
     }
+    let _ = prowave_studio::bounce::DELIVER.set(deliver);
     spawn_local(async {
         let Ok(canvas) = host::canvas_element().dyn_into::<eframe::web_sys::HtmlCanvasElement>()
         else {

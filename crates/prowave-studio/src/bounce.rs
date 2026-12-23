@@ -156,6 +156,10 @@ impl Settings {
     }
 }
 
+/// How the page hands rendered files over as downloads; the browser build sets it when it starts.
+#[cfg(target_arch = "wasm32")]
+pub static DELIVER: std::sync::OnceLock<fn(&[(String, Vec<u8>)])> = std::sync::OnceLock::new();
+
 /// A finished bounce: the file.
 pub struct Finished {
     pub path: PathBuf,
@@ -377,8 +381,8 @@ impl Bounce {
                 let finished = running.finish();
                 // A browser hands the files over as downloads.
                 #[cfg(target_arch = "wasm32")]
-                if let Ok(Some(done)) = &finished {
-                    crate::web::deliver(&done.files);
+                if let (Some(deliver), Ok(Some(done))) = (DELIVER.get(), &finished) {
+                    deliver(&done.files);
                 }
                 finished
             }
