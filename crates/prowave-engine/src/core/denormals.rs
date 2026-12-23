@@ -14,11 +14,11 @@ pub(super) fn flush_denormals() {
     }
 }
 
-#[cfg(test)]
+// Only x86-64 changes a mode: there is nothing to test elsewhere.
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn denormals_become_zero_on_the_audio_thread() {
         use std::hint::black_box;
