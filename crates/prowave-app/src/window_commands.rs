@@ -1,9 +1,10 @@
 //! View > Enter Full Screen and the Window menu's Minimize, Zoom and Bring All to Front. On
 //! macOS the native menu has the system's own items for them; these serve the menus drawn in
 //! the window on Linux and Windows.
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::UiState;
-use egui::{Context, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use egui::{Context, ViewportCommand};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WindowCommand {
@@ -41,13 +42,13 @@ fn command(label: &str) -> Option<WindowCommand> {
 
 /// Logic's Command-M for Minimize; F11 for full screen, the usual key outside macOS (where
 /// the system's menu has its own).
-fn shortcut(label: &str) -> Option<KeyboardShortcut> {
+fn shortcut(label: &str) -> Option<Shortcut> {
     if cfg!(target_os = "macos") {
         return None;
     }
     match command(label)? {
-        WindowCommand::FullScreen => Some(KeyboardShortcut::new(Modifiers::NONE, Key::F11)),
-        WindowCommand::Minimize => Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::M)),
+        WindowCommand::FullScreen => Some(Shortcut::new(Modifiers::NONE, Key::F11)),
+        WindowCommand::Minimize => Some(Shortcut::new(Modifiers::COMMAND, Key::M)),
         WindowCommand::Zoom | WindowCommand::Front => None,
     }
 }

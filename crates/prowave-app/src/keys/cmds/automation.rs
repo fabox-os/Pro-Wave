@@ -2,9 +2,9 @@
 use super::Reg;
 use crate::automation_lanes::LaneKind;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Project};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Automation";
 const CTRL: Modifiers = Modifiers::CTRL;

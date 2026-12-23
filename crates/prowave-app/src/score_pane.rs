@@ -2,10 +2,11 @@
 //! of the selected MIDI region, drawn by [`crate::score`].
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, KeyboardShortcut, Modifiers, Ui};
+use egui::Ui;
 
 const LABELS: &[&str] = &["Show Score Editor", "Score Editor"];
 
@@ -22,7 +23,7 @@ pub(crate) const FEATURE: Feature = Feature {
     },
     // Logic's key command for the Score Editor.
     shortcut: |label| {
-        (label == "Show Score Editor").then_some(KeyboardShortcut::new(Modifiers::NONE, Key::N))
+        (label == "Show Score Editor").then_some(Shortcut::new(Modifiers::NONE, Key::N))
     },
     show: |ctx, p, s| {
         editor_pane::window(ctx, p, s, Pane::Score);

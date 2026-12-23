@@ -1,10 +1,10 @@
 //! Piano Roll commands: selecting notes, moving and trimming them, quantize and velocity.
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Note, Project};
 use crate::note_select::{self, NoteCommand};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Piano Roll";
 const SHIFT: Modifiers = Modifiers::SHIFT;

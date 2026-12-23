@@ -6,6 +6,7 @@
 //! word and runs of letters score higher. Up and Down choose, Enter runs, Escape (or a click
 //! outside) closes. Running goes through the same `menus::apply` as the menu bar, so a command
 //! does exactly what its menu entry does.
+use crate::egui_edge::KeyText;
 use crate::i18n::tr;
 use crate::menus;
 use crate::model::Project;
@@ -218,9 +219,7 @@ fn draw(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if let Some(k) = menus::shortcut(hit.label) {
-                                        ui.label(
-                                            RichText::new(ctx.format_shortcut(&k)).small().weak(),
-                                        );
+                                        ui.label(RichText::new(ctx.key_text(k)).small().weak());
                                     }
                                     ui.label(
                                         RichText::new(tr(hit.menu)).small().color(Color32::GRAY),

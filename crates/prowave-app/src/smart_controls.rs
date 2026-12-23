@@ -3,13 +3,14 @@
 //! is in [`crate::smart_targets`]; the mapping view is [`crate::smart_mapping`].
 use crate::editor_pane::{self, Pane};
 use crate::i18n::{tr, trf};
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::smart_layout::{self, Knob, KNOBS};
 use crate::smart_targets::{self as targets, Scope};
 use crate::widgets::{draw_knob, TEXT, TEXT_DIM};
 use crate::UiState;
-use egui::{pos2, vec2, Align2, FontId, Id, Key, KeyboardShortcut, Modifiers, Rect, Sense, Ui};
+use egui::{pos2, vec2, Align2, FontId, Id, Rect, Sense, Ui};
 
 const LABELS: &[&str] = &["Show Smart Controls"];
 
@@ -19,7 +20,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checked: |_, _, s| editor_pane::docked(s, Pane::SmartControls),
     apply: |_, _, s| editor_pane::toggle(s, Pane::SmartControls),
     // Logic's key command for Smart Controls.
-    shortcut: |_| Some(KeyboardShortcut::new(Modifiers::NONE, Key::B)),
+    shortcut: |_| Some(Shortcut::new(Modifiers::NONE, Key::B)),
     // Learn also listens while the plug-in windows are used and the pane is hidden.
     show: |_, p, s| crate::smart_mapping::poll(p, s),
     ..Feature::NONE
@@ -224,9 +225,7 @@ mod tests {
         crate::menus::apply("Show Smart Controls", &mut p, &mut s);
         assert!(crate::menus::checked("Show Smart Controls", &p, &s));
         assert_eq!(
-            (FEATURE.shortcut)("Show Smart Controls")
-                .unwrap()
-                .logical_key,
+            (FEATURE.shortcut)("Show Smart Controls").unwrap().key,
             Key::B
         );
         crate::menus::apply("Show Smart Controls", &mut p, &mut s);

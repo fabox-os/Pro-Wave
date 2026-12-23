@@ -5,9 +5,11 @@ use super::command::{commands, find, Command};
 use super::dispatch::key_of;
 use super::keymap::{self, Keymap, DEFAULT_PRESET, NO_SINGLE_KEYS};
 use super::layouts::{AZERTY, QWERTZ};
+use super::{Key, Modifiers, Shortcut};
+use crate::egui_edge::KeyText;
 use crate::i18n::{tr, trf};
 use crate::UiState;
-use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
+use egui::{Context, Event};
 use std::path::PathBuf;
 
 const BUILTINS: [&str; 4] = [DEFAULT_PRESET, NO_SINGLE_KEYS, AZERTY, QWERTZ];
@@ -19,7 +21,7 @@ pub struct WindowState {
     /// The command waiting for a key, and whether the key is added to those it has.
     learning: Option<(&'static str, bool)>,
     /// A key other commands have: the command, the key, and whether to add it.
-    pending: Option<(&'static str, KeyboardShortcut, bool)>,
+    pending: Option<(&'static str, Shortcut, bool)>,
     preset_name: String,
     message: Option<String>,
     /// Where settings and presets are kept, instead of the config folder (tests).
@@ -59,7 +61,7 @@ impl WindowState {
     }
 
     /// Gives the command the key pressed, asking first when another command has it.
-    fn learn(&mut self, id: &'static str, key: KeyboardShortcut, add: bool) {
+    fn learn(&mut self, id: &'static str, key: Shortcut, add: bool) {
         let Some(c) = find(id) else { return };
         if keymap::with(|m| m.users(&key, c)).is_empty() {
             self.edit(|m| m.assign(c, key, add));
@@ -99,8 +101,7 @@ pub fn capture(ctx: &Context, s: &mut UiState) {
     if key == Key::Escape && modifiers == Modifiers::NONE {
         return;
     }
-    s.key_commands
-        .learn(id, KeyboardShortcut::new(modifiers, key), add);
+    s.key_commands.learn(id, Shortcut::new(modifiers, key), add);
 }
 
 /// The name a command is listed under, with the submenu a menu entry is in.
@@ -114,7 +115,7 @@ fn name_of(c: &Command) -> String {
 fn keys_text(ctx: &Context, map: &Keymap, c: &Command) -> String {
     map.keys(c)
         .iter()
-        .map(|k| ctx.format_shortcut(k))
+        .map(|k| ctx.key_text(*k))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -287,7 +288,7 @@ fn conflicts(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
                     warn,
                     trf(
                         "{} is used by {}.",
-                        &[&ui.ctx().format_shortcut(&key), &others.join(", ")],
+                        &[&ui.ctx().key_text(key), &others.join(", ")],
                     ),
                 );
                 if ui.button(tr("Replace")).clicked() {
@@ -304,8 +305,8 @@ fn conflicts(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
     if !found.is_empty() {
         ui.colored_label(warn, trf("Conflicts: {}", &[&found.len()]));
         for (a, b, key) in found.iter().take(8) {
-            let shown = keymap::from_text(key)
-                .map_or_else(|| key.clone(), |k| ui.ctx().format_shortcut(&k));
+            let shown =
+                keymap::from_text(key).map_or_else(|| key.clone(), |k| ui.ctx().key_text(k));
             ui.colored_label(warn, format!("{shown}: {} / {}", name_of(a), name_of(b)));
         }
     }

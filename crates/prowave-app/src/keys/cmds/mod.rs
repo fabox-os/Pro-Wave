@@ -1,8 +1,8 @@
 //! The key commands that are not menu entries, one module for each area.
 use super::command::{Action, Command, DefaultKey, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 mod audio;
 mod audio_file;

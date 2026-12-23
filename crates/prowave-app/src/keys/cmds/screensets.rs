@@ -5,9 +5,9 @@ use super::Reg;
 use crate::editor_pane::Pane;
 use crate::i18n::{tr, trf};
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Layout, Project};
 use crate::{Bottom, UiState};
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Screensets";
 const NUMBERS: [Key; 9] = [

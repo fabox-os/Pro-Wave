@@ -4,9 +4,9 @@ use super::Reg;
 use crate::audio_editor::View;
 use crate::flex_edit;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Audio Editor";
 const ALT: Modifiers = Modifiers::ALT;

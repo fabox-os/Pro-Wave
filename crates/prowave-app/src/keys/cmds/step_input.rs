@@ -4,9 +4,9 @@ use super::common::span;
 use super::Reg;
 use crate::i18n::{tr, trf};
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Note, Project, TrackKind};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Step Input Keyboard";
 const SHIFT: Modifiers = Modifiers::SHIFT;

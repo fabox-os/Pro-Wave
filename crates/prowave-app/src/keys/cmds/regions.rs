@@ -4,10 +4,10 @@ use super::naming::{ask, What};
 use super::Reg;
 use crate::arrangement_ripple::Piece;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Project, Region, RegionParams};
 use crate::region_edit::{can_split_at_beat, join_selected, split_region};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 use super::region_stretch::{self as stretch, Target};
 

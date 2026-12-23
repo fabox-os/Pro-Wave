@@ -5,9 +5,9 @@ use super::Reg;
 use crate::editor_pane::{self, Pane};
 use crate::event_list::ListTab;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Project, TrackKind};
 use crate::{Bottom, UiState};
-use egui::{Key, Modifiers};
 
 const PLAIN: Modifiers = Modifiers::NONE;
 const ALT: Modifiers = Modifiers::ALT;

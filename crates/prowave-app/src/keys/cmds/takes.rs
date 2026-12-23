@@ -2,9 +2,9 @@
 use super::common::{select, selection, span};
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Project, Region, Take, TakeFolder};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Takes";
 const ALT: Modifiers = Modifiers::ALT;

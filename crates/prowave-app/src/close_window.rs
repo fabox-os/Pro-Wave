@@ -1,9 +1,9 @@
 //! File > Close (Logic: ⌘W): closes the window opened last; with no window open, the project,
 //! after the "save changes?" question, as File > Close Project does.
 use crate::file_commands::FileCmd;
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::UiState;
-use egui::{Key, KeyboardShortcut, Modifiers};
 
 const LABELS: &[&str] = &["Close"];
 
@@ -103,7 +103,7 @@ fn close(s: &mut UiState) {
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| close(s),
-    shortcut: |_| Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::W)),
+    shortcut: |_| Some(Shortcut::new(Modifiers::COMMAND, Key::W)),
     show: |_, _, s| track(s),
     ..Feature::NONE
 };

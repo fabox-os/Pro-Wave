@@ -4,9 +4,9 @@ use super::naming::{ask, What};
 use super::transport::selected_span;
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::Project;
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Markers";
 const SHIFT: Modifiers = Modifiers::SHIFT;

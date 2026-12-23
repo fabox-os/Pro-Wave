@@ -3,11 +3,11 @@
 //! with its own horizontal scroll. Where the system has no separate windows it floats inside
 //! the main one.
 use crate::i18n::{tr, trf};
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::mixer::{self, Meters};
 use crate::model::Project;
 use crate::UiState;
-use egui::{KeyboardShortcut, Modifiers};
 
 const LABELS: &[&str] = &["Mixer"];
 
@@ -16,7 +16,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checkable: LABELS,
     checked: |_, _, s| s.mixer_window.open,
     apply: |_, _, s| s.mixer_window.open = !s.mixer_window.open,
-    shortcut: |_| Some(KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Num2)),
+    shortcut: |_| Some(Shortcut::new(Modifiers::COMMAND, Key::Num2)),
     ..Feature::NONE
 };
 

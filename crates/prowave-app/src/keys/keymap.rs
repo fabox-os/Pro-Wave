@@ -3,7 +3,7 @@
 use super::command::{commands, find, Command};
 use super::defaults;
 use super::layouts;
-use egui::{Key, KeyboardShortcut, Modifiers};
+use super::{Key, Modifiers, Shortcut};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -49,7 +49,7 @@ pub fn pressed(m: Modifiers) -> Modifiers {
 }
 
 /// `s` as written in the settings file.
-pub fn to_text(s: &KeyboardShortcut) -> String {
+pub fn to_text(s: &Shortcut) -> String {
     let m = normal(s.modifiers);
     let mut out = String::new();
     for (on, name) in [
@@ -62,12 +62,12 @@ pub fn to_text(s: &KeyboardShortcut) -> String {
             out.push_str(name);
         }
     }
-    out.push_str(s.logical_key.name());
+    out.push_str(s.key.name());
     out
 }
 
 /// The shortcut written as `text`, if it is one.
-pub fn from_text(text: &str) -> Option<KeyboardShortcut> {
+pub fn from_text(text: &str) -> Option<Shortcut> {
     let mut parts: Vec<&str> = text.split('+').collect();
     let key = Key::from_name(parts.pop()?)?;
     let mut m = Modifiers::NONE;
@@ -80,18 +80,18 @@ pub fn from_text(text: &str) -> Option<KeyboardShortcut> {
             _ => return None,
         }
     }
-    Some(KeyboardShortcut::new(m, key))
+    Some(Shortcut::new(m, key))
 }
 
 /// Whether pressing `key` with `modifiers` is `s`. Every modifier must match, except Shift on
 /// the characters some keyboards only type with it.
-pub fn matches(s: &KeyboardShortcut, key: Key, modifiers: Modifiers) -> bool {
+pub fn matches(s: &Shortcut, key: Key, modifiers: Modifiers) -> bool {
     let (want, got) = (normal(s.modifiers), pressed(modifiers));
     let shifted_character = matches!(
         key,
         Key::Plus | Key::Questionmark | Key::Colon | Key::Pipe | Key::Exclamationmark
     );
-    s.logical_key == key
+    s.key == key
         && want.command == got.command
         && want.ctrl == got.ctrl
         && want.alt == got.alt
@@ -100,17 +100,17 @@ pub fn matches(s: &KeyboardShortcut, key: Key, modifiers: Modifiers) -> bool {
 
 /// Whether a key press with no Command or Control types something: what the preset without
 /// single keys removes, and what Musical Typing plays.
-pub fn is_typing_key(s: &KeyboardShortcut) -> bool {
+pub fn is_typing_key(s: &Shortcut) -> bool {
     let m = normal(s.modifiers);
-    let name = s.logical_key.name();
+    let name = s.key.name();
     let character = name.len() == 1 && name.chars().all(|c| c.is_ascii_alphanumeric())
-        || matches!(s.logical_key, Key::Semicolon | Key::Quote | Key::Tab);
+        || matches!(s.key, Key::Semicolon | Key::Quote | Key::Tab);
     !m.command && !m.ctrl && !m.alt && character
 }
 
 impl Keymap {
     /// The keys of command `c`.
-    pub fn keys(&self, c: &Command) -> Vec<KeyboardShortcut> {
+    pub fn keys(&self, c: &Command) -> Vec<Shortcut> {
         match self.changes.get(c.id) {
             Some(texts) => texts.iter().filter_map(|t| from_text(t)).collect(),
             None => defaults::keys_of(c),
@@ -118,7 +118,7 @@ impl Keymap {
     }
 
     /// Gives `c` these keys.
-    pub fn set(&mut self, c: &Command, keys: &[KeyboardShortcut]) {
+    pub fn set(&mut self, c: &Command, keys: &[Shortcut]) {
         let texts: Vec<String> = keys.iter().take(MAX_KEYS).map(to_text).collect();
         let default: Vec<String> = defaults::keys_of(c).iter().map(to_text).collect();
         if texts == default {
@@ -137,7 +137,7 @@ impl Keymap {
     }
 
     /// The other commands that would also run on `key`, where `c` runs.
-    pub fn users(&self, key: &KeyboardShortcut, c: &Command) -> Vec<&'static Command> {
+    pub fn users(&self, key: &Shortcut, c: &Command) -> Vec<&'static Command> {
         let text = to_text(key);
         commands()
             .iter()
@@ -169,7 +169,7 @@ impl Keymap {
 
     /// Takes `key` away from the commands that would run on it where `c` runs, then adds it to
     /// `c` (`add`) or makes it `c`'s only key.
-    pub fn assign(&mut self, c: &Command, key: KeyboardShortcut, add: bool) {
+    pub fn assign(&mut self, c: &Command, key: Shortcut, add: bool) {
         let text = to_text(&key);
         for other in self.users(&key, c) {
             let kept: Vec<_> = self

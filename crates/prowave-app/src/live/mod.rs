@@ -14,9 +14,9 @@ mod pads;
 mod record;
 mod window;
 
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::model::{Project, Region};
-use egui::{Key, KeyboardShortcut, Modifiers};
 
 /// The most scenes a grid has.
 pub const MAX_SCENES: u8 = 64;
@@ -205,7 +205,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checked: |_, _, s| s.live.open,
     apply: |_, _, s| s.live.open = !s.live.open,
     // Logic's key command for showing Live Loops.
-    shortcut: |_| Some(KeyboardShortcut::new(Modifiers::ALT, Key::L)),
+    shortcut: |_| Some(Shortcut::new(Modifiers::ALT, Key::L)),
     show: window::show,
     ..Feature::NONE
 };

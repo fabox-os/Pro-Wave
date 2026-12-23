@@ -1,6 +1,6 @@
 //! The keys Pro Wave starts with: Logic's default key commands where this app has the command.
 use super::command::{Action, Command};
-use egui::{Key, KeyboardShortcut, Modifiers};
+use super::{Key, Modifiers, Shortcut};
 
 const PLAIN: Modifiers = Modifiers::NONE;
 const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -171,28 +171,28 @@ const CTRL_SHIFT_CMD: Modifiers = Modifiers {
 };
 
 /// The keys command `c` has until the user changes them.
-pub fn keys_of(c: &Command) -> Vec<KeyboardShortcut> {
+pub fn keys_of(c: &Command) -> Vec<Shortcut> {
     keys_on(c, cfg!(target_os = "macos"))
 }
 
 /// [`keys_of`] on a Mac or elsewhere.
-pub fn keys_on(c: &Command, mac: bool) -> Vec<KeyboardShortcut> {
+pub fn keys_on(c: &Command, mac: bool) -> Vec<Shortcut> {
     let mac_table = if mac { MAC_TABLE } else { &[] };
-    let mut keys: Vec<KeyboardShortcut> = TABLE
+    let mut keys: Vec<Shortcut> = TABLE
         .iter()
         .chain(mac_table)
         .filter(|(id, ..)| *id == c.id)
-        .map(|&(_, m, k)| KeyboardShortcut::new(m, k))
+        .map(|&(_, m, k)| Shortcut::new(m, k))
         .chain(
             c.keys
                 .iter()
                 .flatten()
                 .filter(|d| mac || !d.mac_only)
-                .map(|d| KeyboardShortcut::new(d.modifiers, d.key)),
+                .map(|d| Shortcut::new(d.modifiers, d.key)),
         )
         .collect();
     if matches!(c.action, Action::Menu) {
-        let mut add = |k: Option<KeyboardShortcut>| {
+        let mut add = |k: Option<Shortcut>| {
             if let Some(k) = k.filter(|k| !keys.contains(k)) {
                 keys.push(k);
             }
@@ -201,11 +201,11 @@ pub fn keys_on(c: &Command, mac: bool) -> Vec<KeyboardShortcut> {
         add(crate::menu_features::of(c.id).and_then(|f| (f.shortcut)(c.id)));
         // Ctrl+Y is Redo too on Windows and Linux.
         if c.id == "Redo" && !mac {
-            add(Some(KeyboardShortcut::new(COMMAND, Key::Y)));
+            add(Some(Shortcut::new(COMMAND, Key::Y)));
         }
         // Cmd/Ctrl + = also comes as Plus on keyboards where = needs no Shift.
         if c.id == "Bigger Interface" {
-            add(Some(KeyboardShortcut::new(COMMAND, Key::Plus)));
+            add(Some(Shortcut::new(COMMAND, Key::Plus)));
         }
     }
     keys

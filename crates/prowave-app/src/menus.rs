@@ -2,15 +2,17 @@
 //! menu item: check-mark column, title, key command on the right; entries that do not apply
 //! now, or are not implemented yet, are greyed out (see [`enabled`]). Option-clicking the Smart
 //! Controls button in the control bar switches the bar and its menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
+use crate::egui_edge::KeyText;
 use crate::file_commands::FileCmd;
 use crate::i18n::{self, tr, trf, Lang};
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features;
 use crate::model::{Project, TrackKind};
 use crate::project_settings::SettingsTab;
 use crate::track_dialogs;
 use crate::undo::UndoCmd;
 use crate::Bottom;
-use egui::{pos2, vec2, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Sense, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontId, Sense, Stroke};
 
 mod language;
 use language::LANGUAGE;
@@ -445,24 +447,19 @@ pub fn bar_fill(light: bool) -> Color32 {
 }
 
 /// The key in use for a menu entry (Key Commands).
-pub(crate) fn shortcut_of(label: &str) -> Option<KeyboardShortcut> {
+pub(crate) fn shortcut_of(label: &str) -> Option<Shortcut> {
     crate::keys::shortcut_of(label)
 }
 
 /// Logic's default key commands for some entries; `keys/defaults.rs` has the others.
-pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
+pub(crate) fn shortcut(label: &str) -> Option<Shortcut> {
     if let Some(cmd) = FileCmd::from_menu(label) {
         return cmd.shortcut();
     }
     match label {
-        "Undo" => return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Z)),
-        "Redo" => {
-            return Some(KeyboardShortcut::new(
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::Z,
-            ))
-        }
-        "Delete" => return Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+        "Undo" => return Some(Shortcut::new(Modifiers::COMMAND, Key::Z)),
+        "Redo" => return Some(Shortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)),
+        "Delete" => return Some(Shortcut::new(Modifiers::NONE, Key::Delete)),
         _ => {}
     }
     let interface_key = match label {
@@ -472,7 +469,7 @@ pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
         _ => None,
     };
     if let Some(key) = interface_key {
-        return Some(KeyboardShortcut::new(Modifiers::COMMAND, key));
+        return Some(Shortcut::new(Modifiers::COMMAND, key));
     }
     let key = match label {
         "Show Library" => Key::Y,
@@ -481,17 +478,12 @@ pub(crate) fn shortcut(label: &str) -> Option<KeyboardShortcut> {
         "Show Mixer" => Key::X,
         // Logic's key command for Musical Typing.
         "Show Musical Typing" => {
-            return Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::K));
+            return Some(Shortcut::new(Modifiers::COMMAND, Key::K));
         }
-        "Chartroom" => {
-            return Some(KeyboardShortcut::new(
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::P,
-            ))
-        }
+        "Chartroom" => return Some(Shortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P)),
         _ => return None,
     };
-    Some(KeyboardShortcut::new(Modifiers::NONE, key))
+    Some(Shortcut::new(Modifiers::NONE, key))
 }
 
 /// Whether track `t` has a Space Designer or has room for one.
@@ -1024,7 +1016,7 @@ fn menu_width(ui: &egui::Ui, labels: &[String]) -> f32 {
     for it in labels.iter().filter(|l| *l != "-") {
         title = title.max(width(tr(it)));
         if let Some(k) = shortcut_of(it) {
-            key = key.max(width(&ui.ctx().format_shortcut(&k)));
+            key = key.max(width(&ui.ctx().key_text(k)));
         }
         if submenu(it).is_some() || it == "Open Recent" {
             key = key.max(8.0);
@@ -1186,7 +1178,7 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
             }
             continue;
         }
-        let key = shortcut_of(it).map(|k| ui.ctx().format_shortcut(&k));
+        let key = shortcut_of(it).map(|k| ui.ctx().key_text(k));
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);

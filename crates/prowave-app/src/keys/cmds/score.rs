@@ -2,9 +2,9 @@
 use super::piano::in_order;
 use super::Reg;
 use crate::keys::command::{Command, Scope};
+use crate::keys::{Key, Modifiers};
 use crate::model::{Note, Project, TrackKind};
 use crate::UiState;
-use egui::{Key, Modifiers};
 
 const GROUP: &str = "Score Editor";
 const ALT: Modifiers = Modifiers::ALT;

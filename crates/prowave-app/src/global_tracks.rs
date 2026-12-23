@@ -1,6 +1,7 @@
 //! The global tracks between the ruler and the tracks, in Logic's order: Arrangement, Marker,
 //! Movie, Chord, Signature, Tempo. View > Show Global Tracks (key command G, and the button in the
 //! corner above the track headers) hides the ones that are shown, and brings them back.
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::model::{Project, SigOwned};
 use crate::UiState;
@@ -136,12 +137,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checkable: LABELS,
     checked: |_, _, s| any(s),
     apply: |_, _, s| toggle(s),
-    shortcut: |_| {
-        Some(egui::KeyboardShortcut::new(
-            egui::Modifiers::NONE,
-            egui::Key::G,
-        ))
-    },
+    shortcut: |_| Some(Shortcut::new(Modifiers::NONE, Key::G)),
     ..Feature::NONE
 };
 

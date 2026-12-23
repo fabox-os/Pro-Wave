@@ -3,9 +3,9 @@
 //! commands run its shortcuts, and its windows are drawn once a frame.
 //!
 //! `cargo xtask status` counts the entries in the `const LABELS` list of each module.
+use crate::keys::Shortcut;
 use crate::model::Project;
 use crate::UiState;
-use egui::KeyboardShortcut;
 
 /// One module's menu entries. Start from [`Feature::NONE`] and set what the module needs.
 pub(crate) struct Feature {
@@ -18,7 +18,7 @@ pub(crate) struct Feature {
     pub checked: fn(&str, &Project, &UiState) -> bool,
     pub apply: fn(&str, &mut Project, &mut UiState),
     /// Logic's key command of an entry, if it has one here.
-    pub shortcut: fn(&str) -> Option<KeyboardShortcut>,
+    pub shortcut: fn(&str) -> Option<Shortcut>,
     /// Draws the module's windows and does its per-frame work.
     pub show: fn(&egui::Context, &mut Project, &mut UiState),
 }

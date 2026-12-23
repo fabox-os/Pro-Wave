@@ -2,9 +2,9 @@
 //! native dialogs (rfd), key commands and the "save changes?" and "revert?" prompts.
 mod reveal;
 use crate::i18n::{tr, trf};
+use crate::keys::{Key, Modifiers, Shortcut};
 use crate::{egui_edge::ContextWaker, project_io, App};
 use crate::{model::Project, start_screen::Template};
-use egui::{Key, KeyboardShortcut, Modifiers};
 use prowave_project::ProjectDoc;
 pub use reveal::{open_external, reveal};
 use rfd::FileDialog;
@@ -37,7 +37,7 @@ pub enum FileCmd {
 impl FileCmd {
     /// Logic's key commands: Cmd+N, Cmd+O, Cmd+S, Shift+Cmd+S (Ctrl on Windows/Linux). The
     /// other commands are menu-only.
-    pub fn shortcut(self) -> Option<KeyboardShortcut> {
+    pub fn shortcut(self) -> Option<Shortcut> {
         let (modifiers, key) = match self {
             FileCmd::New => (Modifiers::COMMAND, Key::N),
             FileCmd::Open => (Modifiers::COMMAND, Key::O),
@@ -52,7 +52,7 @@ impl FileCmd {
             | FileCmd::Rename
             | FileCmd::Quit => return None,
         };
-        Some(KeyboardShortcut::new(modifiers, key))
+        Some(Shortcut::new(modifiers, key))
     }
 
     /// The File menu entry that runs this command.
@@ -486,7 +486,7 @@ pub(crate) mod tests {
         assert_eq!(FileCmd::from_menu("Bounce"), None);
         assert_eq!(FileCmd::from_menu("Close Project"), Some(FileCmd::Close));
         let save_as = FileCmd::SaveAs.shortcut().unwrap();
-        assert!(save_as.modifiers.shift && save_as.logical_key == Key::S);
+        assert!(save_as.modifiers.shift && save_as.key == Key::S);
         assert!(!FileCmd::Save.shortcut().unwrap().modifiers.shift);
         assert_eq!(
             FileCmd::from_menu("Save A Copy As…"),
