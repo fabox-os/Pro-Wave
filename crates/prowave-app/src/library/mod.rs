@@ -14,9 +14,9 @@ mod rows;
 pub(crate) mod samples;
 pub(crate) mod user;
 
+pub(crate) use load::factory_patch;
 pub(crate) use prowave_document::library::catalog;
 pub use prowave_document::library::CATEGORIES;
-pub(crate) use load::factory_patch;
 
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};

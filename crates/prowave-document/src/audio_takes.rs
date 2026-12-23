@@ -120,12 +120,7 @@ pub fn split_passes(
 }
 
 /// Writes `stereo` to a new file in `dir` named after `stem`.
-pub fn write(
-    dir: &Path,
-    stem: &str,
-    stereo: &[f32],
-    rate: u32,
-) -> Result<AudioFile, String> {
+pub fn write(dir: &Path, stem: &str, stereo: &[f32], rate: u32) -> Result<AudioFile, String> {
     let path = free_path(dir, stem);
     prowave_engine::write_wav(&path, stereo, rate).map_err(|e| e.to_string())?;
     AudioFile::open(&path).map_err(|e| e.to_string())

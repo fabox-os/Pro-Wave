@@ -1,8 +1,8 @@
 //! What each kind of lane moves: the control's value, the lane's name, its text and its
 //! height in the editor.
 
-use crate::i18n::{tr, trf};
 use crate::fader::{db_to_frac, frac_to_db};
+use crate::i18n::{tr, trf};
 use crate::model::{AutoTarget, Automation, Track};
 
 /// The lanes every strip has: its fader, its pan knob and, for a placed track, its position.

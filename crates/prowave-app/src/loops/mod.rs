@@ -16,9 +16,9 @@ pub use factory::ensure as factory_folder;
 #[cfg(test)]
 pub(crate) use factory::write_all as write_factory_loops;
 pub(crate) use follow::FollowState;
-pub(crate) use prowave_document::loops::{adapt, link};
 pub(crate) use place::loops_dir;
 pub use place::{add, poll, Job, Target};
+pub(crate) use prowave_document::loops::{adapt, link};
 
 /// Whether region `r` is an audio loop that follows the project.
 pub(crate) fn follows(r: &crate::model::Region) -> bool {

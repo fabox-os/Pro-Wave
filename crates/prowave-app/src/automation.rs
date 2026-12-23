@@ -5,13 +5,12 @@
 //! module records them ([`tick`] and the helpers the Mixer and the effect windows call when a
 //! control is moved) and has the Automation editor window, where the points of a lane are
 //! added, moved and removed and the stretches between them are bent.
-pub(crate) use prowave_document::automation::*;
 use crate::i18n::{tr, trf};
 use crate::model::{AutoMode, AutoPoint, AutoTarget, Project};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
+pub(crate) use prowave_document::automation::*;
 use prowave_engine::curve_shape;
-
 
 /// What is being dragged in the editor.
 #[derive(Clone, Copy, PartialEq, Debug)]

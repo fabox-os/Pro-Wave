@@ -167,4 +167,3 @@ fn an_older_project_gets_its_pads_tracks_with_their_strips() {
     let snare = q.pad_track(i, 2).expect("snare's track");
     assert_eq!(q.tracks[snare].volume_db, 0.0);
 }
-

@@ -20,9 +20,9 @@
 //!   - Take folders join when they have the same number of takes and touch.
 //! - Flex Time and Flex Pitch regions are neither split nor joined: the edit is made from the whole
 //!   recording, which a piece does not play.
-pub(crate) use prowave_document::region_edit::*;
 use crate::model::{Project, Region};
 use crate::tracks_area::TracksView;
+pub(crate) use prowave_document::region_edit::*;
 
 /// Copies every selected region to the clipboard. Returns whether there was one.
 pub(crate) fn copy_selected(p: &Project, v: &TracksView, clip: &mut RegionClip) -> bool {
@@ -244,8 +244,8 @@ pub(crate) fn quantize_selected(p: &mut Project, v: &TracksView) {
 mod tests {
     use super::*;
     use crate::model::{AudioRegion, Generator, Note, Take, TakeFolder};
-    use crate::pattern::{DrumStyle, DrummerParams};
     use crate::model::{Generated, TrackKind};
+    use crate::pattern::{DrumStyle, DrummerParams};
 
     fn test_audio() -> AudioRegion {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

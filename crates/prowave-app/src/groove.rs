@@ -6,10 +6,10 @@
 //! A MIDI groove track gives its notes' starts; an audio one the hits found in its recordings,
 //! read in the background whenever its regions or the tempo change. Following MIDI tracks are
 //! moved as they play; following audio tracks get Flex markers (see `groove_follow`).
-pub(crate) use prowave_document::groove::*;
 use crate::model::{Project, TrackKind};
 use crate::waker::Waker;
 use crate::UiState;
+pub(crate) use prowave_document::groove::*;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 

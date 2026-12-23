@@ -1,10 +1,10 @@
 //! File > Page Setup…: the paper, orientation and margins File > Print lays the project out on.
 //! They are saved with the project.
-pub(crate) use prowave_document::page_setup::*;
 use crate::i18n::tr;
 use crate::menu_features::Feature;
 use crate::model::Project;
 use crate::UiState;
+pub(crate) use prowave_document::page_setup::*;
 
 const LABELS: &[&str] = &["Page Setup…"];
 

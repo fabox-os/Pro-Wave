@@ -11,7 +11,6 @@
 //! drawn but not functional yet.
 //!
 //! [`channel_strip`] is also used by the Inspector's two strips.
-pub(crate) use prowave_document::fader::*;
 use crate::drag_feedback::{
     drag_feedback, pan_number, pan_text, send_db_text, send_text, volume_text,
 };
@@ -27,6 +26,7 @@ use crate::{egui_edge::ToColor32, UiState};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
+pub(crate) use prowave_document::fader::*;
 use prowave_engine::InputSource;
 use std::collections::HashMap;
 

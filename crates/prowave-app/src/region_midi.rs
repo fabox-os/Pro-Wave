@@ -1,7 +1,7 @@
 //! Logic Pro's MIDI region parameters that change what a region plays without changing its
 //! notes: Q-Swing, Q-Strength, Q-Range, Q-Flam, Dynamics, Gate Time, Clip Length and Score.
-pub(crate) use prowave_document::region_midi::*;
 use egui::{pos2, vec2, Painter, Rect, Ui};
+pub(crate) use prowave_document::region_midi::*;
 
 use crate::i18n::tr;
 use crate::inspector::{checkbox, drag_value, label, popup, ROW_H};

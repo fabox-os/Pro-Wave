@@ -1,7 +1,7 @@
 //! What the project file keeps of how it is looked at (screensets, hidden tracks on show, the
 //! score's page): saved with the project, but not an edit for Undo to step back over.
-use crate::project_io::content;
 use crate::model::Project;
+use crate::project_io::content;
 use prowave_project::{ProjectDoc, ProjectExtrasDoc};
 
 /// [`content`] without the view state.

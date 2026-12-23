@@ -3,7 +3,6 @@ use crate::i18n::tr;
 
 pub mod page;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Staff {
     Treble,

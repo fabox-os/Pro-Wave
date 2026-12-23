@@ -1,7 +1,7 @@
 //! Quantizing to a groove template (Logic's Quantize menu > a groove): notes move to where the
 //! groove's hits are, and Q-Velocity and Q-Length take on their velocities and lengths.
-pub(crate) use prowave_document::groove_quantize::*;
 use crate::groove::Saved;
+pub(crate) use prowave_document::groove_quantize::*;
 
 /// The grooves under the grids in the Region Inspector's Quantize menu; picking one clears
 /// the `grid`. True when Make Groove Template was picked.

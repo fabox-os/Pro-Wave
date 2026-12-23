@@ -1,11 +1,11 @@
 //! Automation of a hosted instrument's parameters (Logic: the instrument's parameters in the
 //! track's automation menu): their lanes, their names, and which lane a slider of a plug-in's
 //! parameter list writes.
-pub(crate) use prowave_document::instrument_automation::*;
 use crate::hosted_plugins as plugins;
 use crate::i18n::tr;
 use crate::model::{AutoTarget, Track};
 use egui::Ui;
+pub(crate) use prowave_document::instrument_automation::*;
 
 /// The instrument's submenu in a lane's list of what it can show: its parameters.
 pub(crate) fn menu(ui: &mut Ui, t: &Track, pick: &mut Option<AutoTarget>) {

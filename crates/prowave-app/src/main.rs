@@ -281,8 +281,15 @@ mod web_remote;
 mod window_commands;
 
 use egui_edge::ContextWaker;
-use prowave_document::{alternatives, apple_loops, aria_voice, arrangement, arrangement_ripple, audio_takes, chords, drum_tracks, drummers, event_edit, event_ops, fx_banks, garageband, host, hosted_plugins, hydrogen_archive, import, ir_files, logicx_import, midi_file, midi_fx, model, note_edit, pattern, piano_ops, plugins, project_assets, project_io, recent_files, region_automation, rex_import, rgb, sampler_load, scales, score_export, score_import, scripter, settings_store, smart_layout, synth_use, track_delay, transform, transform_presets, trim, undo, waker};
 use model::Project;
+use prowave_document::{
+    alternatives, apple_loops, aria_voice, arrangement, arrangement_ripple, audio_takes, chords,
+    drum_tracks, drummers, event_edit, event_ops, fx_banks, garageband, host, hosted_plugins,
+    hydrogen_archive, import, ir_files, logicx_import, midi_file, midi_fx, model, note_edit,
+    pattern, piano_ops, plugins, project_assets, project_io, recent_files, region_automation,
+    rex_import, rgb, sampler_load, scales, score_export, score_import, scripter, settings_store,
+    smart_layout, synth_use, track_delay, transform, transform_presets, trim, undo, waker,
+};
 
 pub struct UiState {
     /// The Web Remote and its window.

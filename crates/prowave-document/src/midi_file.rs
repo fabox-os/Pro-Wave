@@ -132,13 +132,9 @@ fn export_track(
         } else {
             f64::INFINITY
         };
-        for (mut event, note) in crate::playback::region_notes_with_source(
-            t,
-            r,
-            origin,
-            ti as u16,
-            &p.groove_templates,
-        ) {
+        for (mut event, note) in
+            crate::playback::region_notes_with_source(t, r, origin, ti as u16, &p.groove_templates)
+        {
             if event.start_beat >= end - 1e-9 {
                 continue;
             }

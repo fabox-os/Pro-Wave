@@ -4,8 +4,8 @@
 //!
 //! Original vector drawings (no Apple artwork): every icon is designed on a 36Ã—36 box and
 //! scaled to the target rect; gradients come from per-vertex mesh colours.
-pub(crate) use prowave_document::track_icons::*;
 use egui::{epaint::Mesh, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+pub(crate) use prowave_document::track_icons::*;
 
 /// Drawing context: design coordinates are a 36Ã—36 box centred on `c`, scaled by `s`.
 struct Pen<'a> {

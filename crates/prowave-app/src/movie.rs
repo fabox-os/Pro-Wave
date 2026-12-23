@@ -2,12 +2,12 @@
 //! sound, mark its cuts, write the song into it), View > Show Movie (the filmstrip pane),
 //! Window > Video and Track > Show Movie Track. The project keeps the movie's path and where in
 //! the song it starts; the pictures are [`crate::movie_view`]'s and [`crate::movie_track`]'s.
-pub(crate) use prowave_document::movie::*;
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
 use crate::keys::{Key, Modifiers, Shortcut};
 use crate::menu_features::Feature;
 use crate::movie_jobs::Kind;
+pub(crate) use prowave_document::movie::*;
 
 const LABELS: &[&str] = &[
     "Open Movie…",
@@ -58,8 +58,8 @@ pub(crate) const FEATURE: Feature = Feature {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::{Bottom, UiState};
     use crate::model::Project;
+    use crate::{Bottom, UiState};
     use prowave_project::MovieDoc;
 
     fn here(name: &str) -> String {

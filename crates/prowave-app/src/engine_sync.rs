@@ -1,5 +1,4 @@
 //! Bridges the UI project model to `prowave-engine` using only `Command`s (never direct mutation).
-pub(crate) use prowave_document::playback::*;
 use crate::drum_kit::DrumsUse;
 use crate::model::{Insert, Project, Region, SamplerUse, SoundFontUse, TempoPoint, Track};
 use crate::model::{TrackKind, NOTE_CHANNEL};
@@ -8,10 +7,11 @@ use crate::patches::synth_patch;
 use crate::pdc::latency_of;
 use crate::pdc::pdc_plan;
 use crate::track_delay::Delay;
+pub(crate) use prowave_document::playback::*;
 use prowave_engine::{
     AutoLane, AutoTarget, Chain, Command, ControlEvent, Engine, Fx, InputSource, MonitorTrack,
-    NoteEvent, Pdc, Route, SendDelays, SfPlayer, Song, SynthPatch, TrackMix,
-    MAX_MONITORS, MAX_TRACKS,
+    NoteEvent, Pdc, Route, SendDelays, SfPlayer, Song, SynthPatch, TrackMix, MAX_MONITORS,
+    MAX_TRACKS,
 };
 
 /// The player for a track's SoundFont preset. The file's first preset plays if it has none

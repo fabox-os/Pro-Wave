@@ -1,11 +1,11 @@
 //! What the Smart Controls knobs move: the channel strip (level, pan, sends), the parameters of
 //! the effects in the inserts, and the dials of the instrument. How the eight knobs are mapped
 //! onto them is [`crate::smart_layout`].
-pub(crate) use prowave_document::smart_targets::*;
 use crate::automation;
 use crate::i18n::{tr, trf};
 use crate::mixer::lin_to_db;
 use crate::model::{AutoTarget, Insert, Project, Track};
+pub(crate) use prowave_document::smart_targets::*;
 use prowave_engine::deepwater::DEEPWATER_PARAMS;
 use prowave_engine::{FxKind, ParamInfo};
 

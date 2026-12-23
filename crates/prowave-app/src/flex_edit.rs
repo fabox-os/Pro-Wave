@@ -11,11 +11,11 @@
 //! The commands that need to know the recording (where the hits are, which notes are sung)
 //! read it on a thread too and apply their result when it comes back, if the region is still
 //! there.
-pub(crate) use prowave_document::flex_edit::*;
 use crate::groove::Template;
 use crate::i18n::{tr, trf};
 use crate::model::{Note, Project, Region, Track, TrackKind};
 use crate::{scales::Scale, waker::Waker, UiState};
+pub(crate) use prowave_document::flex_edit::*;
 use prowave_engine::{AudioFile, PitchShift, TempoMap, WarpPoint};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};

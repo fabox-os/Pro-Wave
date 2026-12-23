@@ -55,14 +55,11 @@ mod tests {
         files.sort();
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
-            let code = [
-                "\n#[cfg(test)]\nmod tests",
-                "\n#[cfg(test)]\npub mod tests",
-            ]
-            .iter()
-            .filter_map(|m| text.find(m))
-            .min()
-            .map_or(text.as_str(), |end| &text[..end]);
+            let code = ["\n#[cfg(test)]\nmod tests", "\n#[cfg(test)]\npub mod tests"]
+                .iter()
+                .filter_map(|m| text.find(m))
+                .min()
+                .map_or(text.as_str(), |end| &text[..end]);
             for call in ["tr(", "trf("] {
                 for (at, _) in code.match_indices(call) {
                     let ident_before = code[..at]

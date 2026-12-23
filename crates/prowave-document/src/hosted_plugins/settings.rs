@@ -84,12 +84,7 @@ pub fn list(folder: &Path) -> Vec<String> {
 
 /// Keeps `state` as the setting `name` of `info`, in place of one of the same name. The name
 /// it is listed under is returned.
-pub fn save(
-    folder: &Path,
-    name: &str,
-    info: &PluginInfo,
-    state: &[u8],
-) -> std::io::Result<String> {
+pub fn save(folder: &Path, name: &str, info: &PluginInfo, state: &[u8]) -> std::io::Result<String> {
     let invalid = |why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why);
     let name = file_name(name).ok_or_else(|| invalid("no name"))?;
     if state.len() > MAX_STATE {
