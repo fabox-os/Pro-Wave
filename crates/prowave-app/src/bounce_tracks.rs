@@ -4,7 +4,7 @@
 use crate::egui_edge::ContextWaker;
 use crate::export_tracks;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region, Track, TrackKind};
 use crate::output_ui::normalize_name;
 use crate::render_queue::{self, End, Job, RenderQueue};
@@ -320,7 +320,7 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, p, s);
     let Some(mut o) = s.file_menu.in_place.dialog.clone() else {
         return;
@@ -384,7 +384,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && !selected(p, s).is_empty(),
     apply: |_, p, s| s.file_menu.in_place.dialog = Some(options_for(p, &selected(p, s))),
-    show,
+    window: Some(WindowId::BounceTracks),
     ..Feature::NONE
 };
 

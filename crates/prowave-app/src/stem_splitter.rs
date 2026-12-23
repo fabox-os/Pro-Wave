@@ -4,7 +4,7 @@
 //! says what that means); the window says so too. It runs on a worker thread.
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region, Track, TrackKind};
 use crate::waker::Waker;
 use crate::UiState;
@@ -19,7 +19,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled,
     apply,
-    show,
+    window: Some(WindowId::StemSplitter),
     ..Feature::NONE
 };
 
@@ -344,7 +344,7 @@ fn window(ui: &mut egui::Ui, w: &mut StemSplitter) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.stems.is_open() {
         return;
     }

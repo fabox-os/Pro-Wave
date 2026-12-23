@@ -11,7 +11,7 @@
 //! The Score editor writes the chord names above its staves.
 use crate::chords::{self, note_name, Quality, MIN_LEN};
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::widgets::{context_menu, TEXT_DIM};
 use crate::UiState;
@@ -77,7 +77,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checkable: LABELS,
     checked: |_, _, s| s.chords.shown,
     apply: |_, _, s| s.chords.shown = !s.chords.shown,
-    show: editor,
+    window: Some(WindowId::ChordEditor),
     ..Feature::NONE
 };
 
@@ -356,7 +356,7 @@ pub(crate) fn take_delete(ui: &Ui) -> bool {
 }
 
 /// The chord editor window.
-fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let st = &mut s.chords;
     let Some(i) = st.editing else {
         return;

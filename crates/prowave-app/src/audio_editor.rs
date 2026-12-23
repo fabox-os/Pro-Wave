@@ -5,7 +5,7 @@
 use crate::editor_pane::{self, Pane};
 use crate::flex_edit::{self, Command};
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{AudioRegion, Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::scales::{self, Scale};
 use crate::waker::Waker;
@@ -29,16 +29,19 @@ pub(crate) const FEATURE: Feature = Feature {
             editor_pane::toggle(s, Pane::AudioEditor);
         }
     },
-    show: |ctx, p, s| {
-        editor_pane::window(ctx, p, s, Pane::AudioEditor);
-        // A drag that ended without the editor seeing it (it was closed) is over too.
-        if !ctx.input(|i| i.pointer.any_down()) {
-            s.flex.editor_dragging = false;
-            s.audio_editor.drag = None;
-        }
-    },
+    window: Some(WindowId::AudioEditor),
     ..Feature::NONE
 };
+
+/// The entries' window and per-frame work.
+pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    editor_pane::window(ctx, p, s, Pane::AudioEditor);
+    // A drag that ended without the editor seeing it (it was closed) is over too.
+    if !ctx.input(|i| i.pointer.any_down()) {
+        s.flex.editor_dragging = false;
+        s.audio_editor.drag = None;
+    }
+}
 
 pub(crate) mod file_ops;
 

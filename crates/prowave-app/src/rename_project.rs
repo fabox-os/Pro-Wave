@@ -3,7 +3,7 @@
 //! unsaved.
 use crate::file_commands::{content, FileCmd};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::{App, UiState};
@@ -113,7 +113,7 @@ fn answer(s: &mut UiState, reply: Reply) {
     }
 }
 
-fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.rename.window.as_mut() else {
         return;
     };
@@ -133,7 +133,7 @@ fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, p, s| open(p, s),
-    show,
+    window: Some(WindowId::RenameProject),
     ..Feature::NONE
 };
 

@@ -8,7 +8,7 @@ use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
 use crate::export_tracks;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region, TrackKind};
 use crate::render_queue;
 use crate::UiState;
@@ -272,7 +272,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.aaf.dialog else {
         return;
@@ -332,7 +332,7 @@ pub(crate) const FEATURE: Feature = Feature {
             })
     },
     apply: |_, _, s| s.file_menu.aaf.dialog = Some(Options::default()),
-    show,
+    window: Some(WindowId::AafExport),
     ..Feature::NONE
 };
 

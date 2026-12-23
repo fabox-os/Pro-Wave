@@ -4,7 +4,7 @@
 use crate::editor_pane::{self, Pane};
 use crate::i18n::{tr, trf};
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::smart_layout::{self, Knob, KNOBS};
 use crate::smart_targets::{self as targets, Scope};
@@ -22,7 +22,7 @@ pub(crate) const FEATURE: Feature = Feature {
     // Logic's key command for Smart Controls.
     shortcut: |_| Some(Shortcut::new(Modifiers::NONE, Key::B)),
     // Learn also listens while the plug-in windows are used and the pane is hidden.
-    show: |_, p, s| crate::smart_mapping::poll(p, s),
+    window: Some(WindowId::SmartControls),
     ..Feature::NONE
 };
 

@@ -3,7 +3,7 @@
 //! the clipboard) uses, and deletes the checked ones after asking. Nothing outside that folder
 //! is ever touched: files imported from elsewhere stay where they are.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region};
 use crate::project_assets::{self, AssetKind};
 use crate::prompts::{self, Reply};
@@ -205,7 +205,7 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(list) = s.file_menu.clean_up.window.as_mut() else {
         return;
     };
@@ -253,7 +253,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled: |_, p, s| !p.recording && !s.bouncing && !s.file_menu.rendering(),
     apply: |_, p, s| open(p, s),
-    show,
+    window: Some(WindowId::CleanUp),
     ..Feature::NONE
 };
 

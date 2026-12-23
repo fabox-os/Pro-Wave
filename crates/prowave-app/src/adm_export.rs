@@ -5,7 +5,7 @@ use crate::atmos::ObjectSource;
 use crate::bounce;
 use crate::export_job::{ExportJob, Progress};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::render_queue;
 use crate::UiState;
@@ -295,7 +295,7 @@ fn dialog(ui: &mut egui::Ui, p: &mut Project, o: &mut Options) -> (bool, bool) {
     .inner
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.adm.dialog else {
         return;
@@ -322,7 +322,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && render_queue::song_end(p) > 0.0,
     apply: |_, _, s| s.file_menu.adm.dialog = Some(Options::default()),
-    show,
+    window: Some(WindowId::AdmExport),
     ..Feature::NONE
 };
 

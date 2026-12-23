@@ -4,7 +4,7 @@
 //! inside it. The copying runs on a thread; the project then points at the copies and is saved.
 use crate::file_commands::FileCmd;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, SamplerUse};
 use crate::project_assets::{self, AssetKind, ASSET_DIR};
 use crate::sampler_load::SamplerSource;
@@ -300,7 +300,7 @@ fn start(p: &mut Project, s: &mut UiState, wanted: [bool; 4]) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, p, s);
     let Some(mut wanted) = s.file_menu.consolidate.choice else {
         return;
@@ -357,7 +357,7 @@ pub(crate) const FEATURE: Feature = Feature {
     // The copies only last in a saved project.
     enabled: |_, _, s| s.has_path && !s.file_menu.consolidate.is_open(),
     apply: |_, _, s| s.file_menu.consolidate.choice = Some([true; 4]),
-    show,
+    window: Some(WindowId::Consolidate),
     ..Feature::NONE
 };
 

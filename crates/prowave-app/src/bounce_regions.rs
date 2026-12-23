@@ -7,7 +7,7 @@ use crate::bounce::RegionContent;
 use crate::bounce_tracks::{self, Source};
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, Region, TrackKind};
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::tracks_area::TracksView;
@@ -456,7 +456,7 @@ fn open(p: &Project, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, p, s);
     if std::mem::take(&mut s.file_menu.in_regions.asked) {
         open(p, s);
@@ -482,7 +482,7 @@ pub(crate) const FEATURE: Feature = Feature {
             open(p, s);
         }
     },
-    show,
+    window: Some(WindowId::BounceRegions),
     ..Feature::NONE
 };
 

@@ -2,7 +2,7 @@
 //! Project Alternatives…, the window that lists them. See `alternatives` for what they are.
 use crate::alternatives;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::undo::UndoCmd;
@@ -283,7 +283,7 @@ fn list_window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     list_window(ctx, p, s);
     question(ctx, p, s);
 }
@@ -292,7 +292,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled,
     apply,
-    show,
+    window: Some(WindowId::Alternatives),
     ..Feature::NONE
 };
 

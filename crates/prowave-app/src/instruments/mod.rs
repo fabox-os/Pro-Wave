@@ -30,7 +30,7 @@ pub(crate) use prowave_document::instruments::{
 };
 use std::path::Path;
 
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, SamplerUse};
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
@@ -62,12 +62,12 @@ pub struct State {
 }
 
 pub(crate) const FEATURE: Feature = Feature {
-    show: |ctx, p, s| show(ctx, p, s),
+    window: Some(WindowId::Instruments),
     ..Feature::NONE
 };
 
 /// Draws the open windows and lets go of held keys.
-pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     sampler_window::show(ctx, p, s);
     quick_window::show(ctx, p, s);
     pad_quick::show(ctx, p, s);

@@ -4,7 +4,7 @@
 //! out, as in Logic. Muted tracks are not exported.
 use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, TrackKind};
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
@@ -150,7 +150,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut options) = s.file_menu.export.dialog else {
         return;
@@ -197,7 +197,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && !tracks(p).is_empty(),
     apply: |_, _, s| s.file_menu.export.dialog = Some(Options::default()),
-    show,
+    window: Some(WindowId::ExportTracks),
     ..Feature::NONE
 };
 

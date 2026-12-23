@@ -1,11 +1,54 @@
 //! Menu entries whose work lives in its own module. Each module declares a [`Feature`]: the
 //! menu bar asks it whether its entries can be chosen or are checked and runs them, the key
-//! commands run its shortcuts, and its windows are drawn once a frame.
+//! commands run its shortcuts, and the interface draws the [`WindowId`] it names once a frame.
 //!
 //! `cargo xtask status` counts the entries in the `const LABELS` list of each module.
 use crate::keys::Shortcut;
 use crate::model::Project;
 use crate::UiState;
+
+/// A module's window and per-frame work, by name: the interface decides how to draw it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WindowId {
+    QuickAccess,
+    SoundLibrary,
+    Mastering,
+    StepEditor,
+    ChordEditor,
+    ExportTracks,
+    Templates,
+    StemSplitter,
+    ShareSong,
+    RenameProject,
+    PrintProject,
+    Signing,
+    CustomizeToolbar,
+    CleanUp,
+    CloseWindow,
+    AafExport,
+    About,
+    Synth,
+    GotoPosition,
+    BounceRegions,
+    WindowCommands,
+    ArrangementRename,
+    Consolidate,
+    Instruments,
+    AudioEditor,
+    WebRemote,
+    BounceTracks,
+    StepLanes,
+    Alternatives,
+    Bounce,
+    Movie,
+    Atmos,
+    LiveLoops,
+    PageSetup,
+    Score,
+    SmartControls,
+    ProjectAudio,
+    AdmExport,
+}
 
 /// One module's menu entries. Start from [`Feature::NONE`] and set what the module needs.
 pub(crate) struct Feature {
@@ -19,8 +62,9 @@ pub(crate) struct Feature {
     pub apply: fn(&str, &mut Project, &mut UiState),
     /// Logic's key command of an entry, if it has one here.
     pub shortcut: fn(&str) -> Option<Shortcut>,
-    /// Draws the module's windows and does its per-frame work.
-    pub show: fn(&egui::Context, &mut Project, &mut UiState),
+    /// The window the module has, if any. The interface draws it, and does the module's
+    /// per-frame work with it.
+    pub window: Option<WindowId>,
 }
 
 impl Feature {
@@ -31,7 +75,7 @@ impl Feature {
         checked: |_, _, _| false,
         apply: |_, _, _| {},
         shortcut: |_| None,
-        show: |_, _, _| {},
+        window: None,
     };
 }
 
@@ -104,10 +148,58 @@ pub(crate) fn is_checkable(label: &str) -> bool {
     FEATURES.iter().any(|f| f.checkable.contains(&label))
 }
 
-/// Draws every module's windows.
+/// Draws one module's window.
+pub(crate) fn draw(window: WindowId, ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    use crate::editor_pane::Pane;
+    match window {
+        WindowId::QuickAccess => crate::quick_access::show(ctx, p, s),
+        WindowId::SoundLibrary => crate::sound_library::show(ctx, p, s),
+        WindowId::Mastering => crate::mastering_assistant::show(ctx, p, s),
+        WindowId::StepEditor => crate::editor_pane::window(ctx, p, s, Pane::Steps),
+        WindowId::ChordEditor => crate::chord_track::editor(ctx, p, s),
+        WindowId::ExportTracks => crate::export_tracks::show(ctx, p, s),
+        WindowId::Templates => crate::templates::show(ctx, p, s),
+        WindowId::StemSplitter => crate::stem_splitter::show(ctx, p, s),
+        WindowId::ShareSong => crate::share_song::show(ctx, p, s),
+        WindowId::RenameProject => crate::rename_project::show(ctx, p, s),
+        WindowId::PrintProject => crate::print_project::show(ctx, p, s),
+        WindowId::Signing => crate::signing::show(ctx, p, s),
+        WindowId::CustomizeToolbar => crate::customize_toolbar::window(ctx, s),
+        WindowId::CleanUp => crate::clean_up::show(ctx, p, s),
+        WindowId::CloseWindow => crate::close_window::track(s),
+        WindowId::AafExport => crate::aaf_export::show(ctx, p, s),
+        WindowId::About => crate::about::window(ctx, s),
+        WindowId::Synth => crate::synth_window::show(ctx, p, s),
+        WindowId::GotoPosition => crate::goto_position::window(ctx, p, s),
+        WindowId::BounceRegions => crate::bounce_regions::show(ctx, p, s),
+        WindowId::WindowCommands => crate::window_commands::run(ctx, s),
+        WindowId::ArrangementRename => crate::arrangement_track::rename_window(ctx, p, s),
+        WindowId::Consolidate => crate::consolidate::show(ctx, p, s),
+        WindowId::Instruments => crate::instruments::show(ctx, p, s),
+        WindowId::AudioEditor => crate::audio_editor::frame(ctx, p, s),
+        #[cfg(not(target_arch = "wasm32"))]
+        WindowId::WebRemote => crate::web_remote::window(ctx, &mut s.remote),
+        #[cfg(target_arch = "wasm32")]
+        WindowId::WebRemote => {}
+        WindowId::BounceTracks => crate::bounce_tracks::show(ctx, p, s),
+        WindowId::StepLanes => crate::step_lanes::show(ctx, p, s),
+        WindowId::Alternatives => crate::alternatives_ui::show(ctx, p, s),
+        WindowId::Bounce => crate::bounce_dialog::show(ctx, p, s),
+        WindowId::Movie => crate::movie_view::show(ctx, p, s),
+        WindowId::Atmos => crate::atmos::window::show(ctx, p, s),
+        WindowId::LiveLoops => crate::live::window::show(ctx, p, s),
+        WindowId::PageSetup => crate::page_setup::show(ctx, p, s),
+        WindowId::Score => crate::score_pane::frame(ctx, p, s),
+        WindowId::SmartControls => crate::smart_mapping::poll(p, s),
+        WindowId::ProjectAudio => crate::project_audio::window::show(ctx, p, s),
+        WindowId::AdmExport => crate::adm_export::show(ctx, p, s),
+    }
+}
+
+/// Draws every module's windows, in the order of [`FEATURES`].
 pub(crate) fn show_all(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    for f in FEATURES {
-        (f.show)(ctx, p, s);
+    for window in FEATURES.iter().filter_map(|f| f.window) {
+        draw(window, ctx, p, s);
     }
 }
 

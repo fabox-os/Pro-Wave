@@ -1,7 +1,7 @@
 //! Navigate > Go to Position… (key command `/`): puts the playhead on a bar position
 //! (bar, beat, division, tick) or on a SMPTE time. The field typed in last is the one used.
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 
@@ -27,7 +27,7 @@ const LABELS: &[&str] = &["Go to Position…"];
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, p, s| s.goto = Some(GotoDialog::at(p)),
-    show: window,
+    window: Some(WindowId::GotoPosition),
     ..Feature::NONE
 };
 
@@ -108,7 +108,7 @@ pub(crate) fn parse_time(p: &Project, text: &str) -> Option<f64> {
     Some(beat.max(0.0))
 }
 
-fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(d) = s.goto.as_mut() else {
         return;
     };
@@ -200,7 +200,14 @@ mod tests {
         let (mut p, mut s) = (Project::empty(), UiState::new());
         let mut h = crate::ui_test::Harness::new(900.0, 600.0);
         (FEATURE.apply)("Go to Position…", &mut p, &mut s);
-        let mut run = |ui: &mut egui::Ui| (FEATURE.show)(ui.ctx(), &mut p, &mut s);
+        let mut run = |ui: &mut egui::Ui| {
+            crate::menu_features::draw(
+                crate::menu_features::WindowId::GotoPosition,
+                ui.ctx(),
+                &mut p,
+                &mut s,
+            )
+        };
         for _ in 0..3 {
             h.frame(vec![], &mut run);
         }

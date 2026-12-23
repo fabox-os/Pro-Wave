@@ -1,7 +1,7 @@
 //! View > Customize Toolbar…: which entries the Toolbar under the control bar offers. The
 //! choice is kept in `toolbar.txt` with the other preferences, one entry per line.
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::UiState;
 
 /// Everything the Toolbar can offer, in the groups it shows them in. They are menu entries, so
@@ -138,11 +138,11 @@ pub(crate) const FEATURE: Feature = Feature {
         // Changes are seen as they are made.
         s.show_toolbar = true;
     },
-    show: |ctx, _, s| window(ctx, s),
+    window: Some(WindowId::CustomizeToolbar),
     ..Feature::NONE
 };
 
-fn window(ctx: &egui::Context, s: &mut UiState) {
+pub(crate) fn window(ctx: &egui::Context, s: &mut UiState) {
     let bar = &mut s.toolbar;
     if !bar.customizing {
         return;

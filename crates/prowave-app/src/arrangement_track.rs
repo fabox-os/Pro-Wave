@@ -13,7 +13,7 @@ use crate::arrangement::{self as arr, Section, MAX_BAR};
 use crate::chord_track::take_delete;
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Project, MARKER_COLORS};
 use crate::rgb::Rgb;
 use crate::widgets::context_menu;
@@ -54,7 +54,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checkable: LABELS,
     checked: |_, _, s| s.arrangement.shown,
     apply: |_, _, s| s.arrangement.shown = !s.arrangement.shown,
-    show: rename_window,
+    window: Some(WindowId::ArrangementRename),
     ..Feature::NONE
 };
 
@@ -473,7 +473,7 @@ pub fn show(
 }
 
 /// The window that renames a section.
-fn rename_window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn rename_window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let st = &mut s.arrangement;
     let Some((i, text)) = st.renaming.as_mut() else {
         return;

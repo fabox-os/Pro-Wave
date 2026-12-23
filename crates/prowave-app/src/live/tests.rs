@@ -310,7 +310,12 @@ fn the_view_menu_entry_opens_the_window_and_it_draws() {
     let ctx = egui::Context::default();
     for _ in 0..3 {
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            (FEATURE.show)(ui.ctx(), &mut p, &mut s)
+            crate::menu_features::draw(
+                crate::menu_features::WindowId::LiveLoops,
+                ui.ctx(),
+                &mut p,
+                &mut s,
+            )
         });
         out.textures_delta.clear();
     }

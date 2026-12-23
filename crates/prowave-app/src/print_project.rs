@@ -3,7 +3,7 @@
 //! the "Print" verb on Windows).
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::waker::Waker;
 use crate::{pdf, print_arrange, print_score, UiState};
@@ -121,7 +121,7 @@ fn poll(waker: &Waker, s: &mut UiState) {
     });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(&ctx.waker(), s);
     let Some(mut parts) = s.file_menu.print.dialog else {
         return;
@@ -191,7 +191,7 @@ pub(crate) const FEATURE: Feature = Feature {
             score: false,
         });
     },
-    show,
+    window: Some(WindowId::PrintProject),
     ..Feature::NONE
 };
 

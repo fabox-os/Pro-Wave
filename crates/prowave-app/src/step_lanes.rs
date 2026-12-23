@@ -2,7 +2,7 @@
 //! sixteenth steps. A note lane holds one pitch and shows velocities; a controller lane shows
 //! values. A click or drag sets a step, the right button clears it.
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Control, Note, Project, Region, Track, TrackKind, PITCH_BEND};
 use crate::piano_lane::LaneParam;
 use crate::{piano_ops, UiState};
@@ -24,7 +24,7 @@ const LABELS: &[&str] = &["Step Editor"];
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| s.step_lanes.open = true,
-    show,
+    window: Some(WindowId::StepLanes),
     ..Feature::NONE
 };
 
@@ -295,7 +295,7 @@ fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usiz
     changed
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.step_lanes.open {
         return;
     }

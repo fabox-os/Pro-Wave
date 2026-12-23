@@ -2,7 +2,7 @@
 //! Project Chooser (File > New from Template…) offers these beside the built-in templates, and
 //! starting from one gives a new, untitled project.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::UiState;
@@ -117,7 +117,7 @@ fn answer(p: &Project, s: &mut UiState, reply: Reply) {
     });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.template.window.as_mut() else {
         return;
     };
@@ -147,7 +147,7 @@ fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, p, s| open(p, s),
-    show,
+    window: Some(WindowId::Templates),
     ..Feature::NONE
 };
 

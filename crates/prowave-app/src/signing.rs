@@ -2,7 +2,7 @@
 //! signing on every save and checking the signature of a project as it opens. The signature
 //! itself is `prowave_project::signature`.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use prowave_project::signature::{self, Fault, Identity, Status};
@@ -296,7 +296,7 @@ fn file_status(ui: &mut egui::Ui, state: &mut State, store: &Store) {
     }
 }
 
-fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     let Some(mut prefs) = s.file_menu.signing.dialog.clone() else {
         return;
     };
@@ -369,7 +369,7 @@ pub(crate) const FEATURE: Feature = Feature {
         }
         state.dialog = Some(state.store().prefs());
     },
-    show,
+    window: Some(WindowId::Signing),
     ..Feature::NONE
 };
 

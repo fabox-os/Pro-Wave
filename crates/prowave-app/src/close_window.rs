@@ -2,7 +2,7 @@
 //! after the "save changes?" question, as File > Close Project does.
 use crate::file_commands::FileCmd;
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::UiState;
 
 const LABELS: &[&str] = &["Close"];
@@ -81,7 +81,7 @@ pub(crate) struct State {
 }
 
 /// Brings the order up to date with what is open.
-fn track(s: &mut UiState) {
+pub(crate) fn track(s: &mut UiState) {
     let mut opened = std::mem::take(&mut s.file_menu.close.opened);
     opened.retain(|&i| WINDOWS.get(i).is_some_and(|w| (w.open)(s)));
     for (i, w) in WINDOWS.iter().enumerate() {
@@ -104,7 +104,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| close(s),
     shortcut: |_| Some(Shortcut::new(Modifiers::COMMAND, Key::W)),
-    show: |_, _, s| track(s),
+    window: Some(WindowId::CloseWindow),
     ..Feature::NONE
 };
 
@@ -117,9 +117,19 @@ mod tests {
     fn close_shuts_the_window_opened_last_then_the_project() {
         let (mut p, mut s) = (Project::demo(), UiState::new());
         s.show_groups = true;
-        (FEATURE.show)(&egui::Context::default(), &mut p, &mut s);
+        crate::menu_features::draw(
+            crate::menu_features::WindowId::CloseWindow,
+            &egui::Context::default(),
+            &mut p,
+            &mut s,
+        );
         s.show_plugin_manager = true;
-        (FEATURE.show)(&egui::Context::default(), &mut p, &mut s);
+        crate::menu_features::draw(
+            crate::menu_features::WindowId::CloseWindow,
+            &egui::Context::default(),
+            &mut p,
+            &mut s,
+        );
         crate::menus::apply("Close", &mut p, &mut s);
         assert!(!s.show_plugin_manager && s.show_groups, "the newest first");
         crate::menus::apply("Close", &mut p, &mut s);

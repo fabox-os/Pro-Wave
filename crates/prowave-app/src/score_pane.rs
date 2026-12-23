@@ -3,7 +3,7 @@
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use egui::Ui;
@@ -25,18 +25,21 @@ pub(crate) const FEATURE: Feature = Feature {
     shortcut: |label| {
         (label == "Show Score Editor").then_some(Shortcut::new(Modifiers::NONE, Key::N))
     },
-    show: |ctx, p, s| {
-        editor_pane::window(ctx, p, s, Pane::Score);
-        // A note just added stops sounding even when the score went away meanwhile.
-        if let Some((pitch, until)) = s.score_heard {
-            if ctx.input(|i| i.time) >= until {
-                s.audition.push(crate::piano_roll::Audition::Off { pitch });
-                s.score_heard = None;
-            }
-        }
-    },
+    window: Some(WindowId::Score),
     ..Feature::NONE
 };
+
+/// The entries' window and per-frame work.
+pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    editor_pane::window(ctx, p, s, Pane::Score);
+    // A note just added stops sounding even when the score went away meanwhile.
+    if let Some((pitch, until)) = s.score_heard {
+        if ctx.input(|i| i.time) >= until {
+            s.audition.push(crate::piano_roll::Audition::Off { pitch });
+            s.score_heard = None;
+        }
+    }
+}
 
 /// The score of the selected MIDI region, or why there is none to show.
 pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {

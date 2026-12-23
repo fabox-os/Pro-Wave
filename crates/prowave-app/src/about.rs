@@ -1,6 +1,6 @@
 //! Help > About Pro Wave: the version, the licence and the credits.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::UiState;
 
 const HOME: &str = "https://github.com/fabox-os/Pro-Wave";
@@ -19,11 +19,11 @@ const LABELS: &[&str] = &["About Pro Wave"];
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| s.show_about = true,
-    show: |ctx, _, s| window(ctx, s),
+    window: Some(WindowId::About),
     ..Feature::NONE
 };
 
-fn window(ctx: &egui::Context, s: &mut UiState) {
+pub(crate) fn window(ctx: &egui::Context, s: &mut UiState) {
     if !s.show_about {
         return;
     }

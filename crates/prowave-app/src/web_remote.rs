@@ -3,7 +3,7 @@
 //! start. The server and its safeguards are `prowave-remote`; here it is started and stopped and
 //! fed; `state` says what a device is sent and may change.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::mixer::Meters;
 use crate::model::Project;
 use crate::waker::Waker;
@@ -23,7 +23,7 @@ const LABELS: &[&str] = &["Web Remote…"];
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| s.remote.open = !s.remote.open,
-    show: |ctx, _, s| window(ctx, &mut s.remote),
+    window: Some(WindowId::WebRemote),
     ..Feature::NONE
 };
 
@@ -157,7 +157,7 @@ pub(crate) fn tick(waker: &Waker, now: f64, p: &mut Project, remote: &mut Remote
     }
 }
 
-fn window(ctx: &egui::Context, remote: &mut Remote) {
+pub(crate) fn window(ctx: &egui::Context, remote: &mut Remote) {
     if !remote.open {
         return;
     }

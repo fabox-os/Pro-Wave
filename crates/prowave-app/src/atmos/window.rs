@@ -3,7 +3,7 @@
 
 use super::{objects, placeable};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use prowave_engine::spatial::{Monitor, Role, MAX_OBJECTS};
@@ -109,7 +109,7 @@ fn tracks(ui: &mut egui::Ui, p: &mut Project, s: &mut State) {
         });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let state = &mut s.file_menu.atmos;
     if let Some(track) = super::panner::requested(ctx) {
         state.panner = Some(track);
@@ -137,7 +137,7 @@ pub(crate) const FEATURE: Feature = Feature {
             s.file_menu.atmos.panner = Some(p.selected_track);
         }
     },
-    show,
+    window: Some(WindowId::Atmos),
     ..Feature::NONE
 };
 

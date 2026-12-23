@@ -2,7 +2,7 @@
 //! macOS the native menu has the system's own items for them; these serve the menus drawn in
 //! the window on Linux and Windows.
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::UiState;
 use egui::{Context, ViewportCommand};
 
@@ -26,7 +26,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |label, _, s| s.window_command = command(label),
     shortcut,
-    show: |ctx, _, s| run(ctx, s),
+    window: Some(WindowId::WindowCommands),
     ..Feature::NONE
 };
 
@@ -54,7 +54,7 @@ fn shortcut(label: &str) -> Option<Shortcut> {
 }
 
 /// Sends what was asked for to the window.
-fn run(ctx: &Context, s: &mut UiState) {
+pub(crate) fn run(ctx: &Context, s: &mut UiState) {
     let Some(command) = s.window_command.take() else {
         return;
     };
@@ -85,7 +85,12 @@ mod tests {
         let (mut p, mut s) = (Project::empty(), UiState::new());
         (FEATURE.apply)(label, &mut p, &mut s);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            (FEATURE.show)(ui.ctx(), &mut p, &mut s)
+            crate::menu_features::draw(
+                crate::menu_features::WindowId::WindowCommands,
+                ui.ctx(),
+                &mut p,
+                &mut s,
+            )
         });
         // Nothing paints this frame.
         out.textures_delta.clear();

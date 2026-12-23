@@ -3,7 +3,7 @@
 //! the device (or of the folder that is synced to it), under a name that is not taken.
 use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
@@ -110,7 +110,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(ctx, s);
     let Some(mut o) = s.file_menu.share.dialog.clone() else {
         return;
@@ -184,7 +184,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled: |_, p, s| !s.bouncing && !s.file_menu.rendering() && render_queue::song_end(p) > 0.0,
     apply: |label, p, s| open(p, s, label == "Song to Mobile Device…"),
-    show,
+    window: Some(WindowId::ShareSong),
     ..Feature::NONE
 };
 

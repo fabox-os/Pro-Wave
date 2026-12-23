@@ -89,7 +89,7 @@ pub fn open_window(s: &mut UiState, pane: Pane) {
 }
 
 /// Draws the window of `pane` while it is open.
-pub fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState, pane: Pane) {
+pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState, pane: Pane) {
     let mut open = match pane {
         Pane::Score => s.editors.score,
         Pane::Steps => s.editors.steps,

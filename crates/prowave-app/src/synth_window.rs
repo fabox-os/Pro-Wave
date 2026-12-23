@@ -7,14 +7,14 @@ pub(crate) use hosted::close_editor;
 
 use crate::i18n::tr;
 use crate::instrument_slot::{current, has_window, pick, Instrument};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{EPianoUse, Project, Track};
 use crate::UiState;
 use egui::{Context, Id, Ui};
 use prowave_instruments::{Kind, ParamSpec};
 
 pub(crate) const FEATURE: Feature = Feature {
-    show,
+    window: Some(WindowId::Synth),
     ..Feature::NONE
 };
 
@@ -112,7 +112,7 @@ pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     }
 }
 
-fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     let beat = p.playing.then_some(p.position_beats);
     for ti in opened(ctx) {
         let Some(t) = p.tracks.get_mut(ti) else {

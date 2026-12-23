@@ -2,7 +2,7 @@
 //! Hydrogen drum kits it installed and the saved project templates), with their sizes, to install,
 //! show in the file manager or remove. Only what is in those folders can be removed.
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::UiState;
@@ -173,7 +173,7 @@ fn answer(s: &mut UiState, reply: Reply) {
     s.file_menu.library.window = Some(read(s));
 }
 
-fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.library.window.as_mut() else {
         return;
     };
@@ -253,7 +253,7 @@ fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
 pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| s.file_menu.library.window = Some(read(s)),
-    show,
+    window: Some(WindowId::SoundLibrary),
     ..Feature::NONE
 };
 

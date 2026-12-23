@@ -2,7 +2,7 @@
 //! of the selected Pattern region, drawn by [`crate::step_editor`].
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Generator, Project, Region};
 use crate::UiState;
 use egui::Ui;
@@ -20,7 +20,7 @@ pub(crate) const FEATURE: Feature = Feature {
             editor_pane::toggle(s, Pane::Steps);
         }
     },
-    show: |ctx, p, s| editor_pane::window(ctx, p, s, Pane::Steps),
+    window: Some(WindowId::StepEditor),
     ..Feature::NONE
 };
 

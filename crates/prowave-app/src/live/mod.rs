@@ -11,10 +11,10 @@ pub(crate) mod control;
 mod feed;
 mod pads;
 mod record;
-mod window;
+pub(crate) mod window;
 
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 pub(crate) use prowave_document::live::*;
 
 pub(crate) use feed::drive;
@@ -44,7 +44,7 @@ pub(crate) const FEATURE: Feature = Feature {
     apply: |_, _, s| s.live.open = !s.live.open,
     // Logic's key command for showing Live Loops.
     shortcut: |_| Some(Shortcut::new(Modifiers::ALT, Key::L)),
-    show: window::show,
+    window: Some(WindowId::LiveLoops),
     ..Feature::NONE
 };
 

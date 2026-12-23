@@ -4,7 +4,7 @@
 use crate::bounce::{self, Settings};
 use crate::bounce_output::{FileKind, Output};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use prowave_export::{Dither, Normalize, Resolution};
@@ -197,7 +197,7 @@ fn contents(ui: &mut egui::Ui, window: &mut Window, device_rate: u32) {
     });
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(mut window) = s.file_menu.bounce.window.clone() else {
         return;
     };
@@ -250,7 +250,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled,
     apply: |label, p, s| open(p, s, (label == TRACK).then_some(p.selected_track)),
-    show,
+    window: Some(WindowId::Bounce),
     ..Feature::NONE
 };
 

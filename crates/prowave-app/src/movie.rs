@@ -5,7 +5,7 @@
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
 use crate::keys::{Key, Modifiers, Shortcut};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::movie_jobs::Kind;
 pub(crate) use prowave_document::movie::*;
 
@@ -51,7 +51,7 @@ pub(crate) const FEATURE: Feature = Feature {
         (label == "Open Movie…")
             .then_some(Shortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::O))
     },
-    show: crate::movie_view::show,
+    window: Some(WindowId::Movie),
 };
 
 #[cfg(test)]

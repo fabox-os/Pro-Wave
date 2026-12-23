@@ -3,7 +3,7 @@
 //! measures it and suggests a Channel EQ, a Compressor and a Limiter that reach a loudness
 //! target (see `prowave_engine::mastering` for the rules).
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{Insert, Project};
 use crate::UiState;
 use prowave_engine::mastering::{master, MasterSettings, Mastered, Measure, DEFAULT_TARGET_LUFS};
@@ -16,7 +16,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     enabled,
     apply,
-    show,
+    window: Some(WindowId::Mastering),
     ..Feature::NONE
 };
 
@@ -301,7 +301,7 @@ fn window(ui: &mut egui::Ui, p: &mut Project, m: &mut Mastering) {
     }
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let m = &mut s.mastering;
     if !m.open {
         return;

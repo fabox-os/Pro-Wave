@@ -27,7 +27,7 @@ pub fn begin(p: &Project, scope: Scope, knob: usize) -> Learn {
 }
 
 /// While Learn listens, takes the first control that moved.
-pub fn poll(p: &mut Project, s: &mut UiState) {
+pub(crate) fn poll(p: &mut Project, s: &mut UiState) {
     let Some(learn) = &s.smart.learn else {
         return;
     };

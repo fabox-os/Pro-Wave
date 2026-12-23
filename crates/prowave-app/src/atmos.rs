@@ -4,7 +4,7 @@
 //! is a 3D object of its own. See `prowave_engine::spatial` for the room.
 
 mod panner;
-mod window;
+pub(crate) mod window;
 
 pub(crate) use panner::knob;
 pub(crate) use prowave_document::atmos::*;

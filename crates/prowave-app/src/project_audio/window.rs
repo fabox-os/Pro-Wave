@@ -1,7 +1,7 @@
 //! The Project Audio window.
 use super::ops::{self, FileRow};
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::Project;
 use crate::UiState;
 use std::collections::BTreeSet;
@@ -36,7 +36,7 @@ pub(crate) const FEATURE: Feature = Feature {
     checkable: LABELS,
     checked: |_, _, s| s.browser.project_audio.open,
     apply: |_, _, s| s.browser.project_audio.open = !s.browser.project_audio.open,
-    show,
+    window: Some(WindowId::ProjectAudio),
     ..Feature::NONE
 };
 const LABELS: &[&str] = &["Project Audio"];
@@ -99,7 +99,7 @@ fn answer(_: &mut Project, s: &mut UiState, _: Request) {
     s.status = Some(tr("Not available in the browser").into());
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if let Some(request) = s.browser.project_audio.request.take() {
         answer(p, s, request);
     }

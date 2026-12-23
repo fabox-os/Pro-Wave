@@ -7,7 +7,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use crate::i18n::{tr, trf};
-use crate::menu_features::Feature;
+use crate::menu_features::{Feature, WindowId};
 use crate::model::{AutoTarget, Project};
 use crate::UiState;
 
@@ -15,7 +15,7 @@ pub(crate) const FEATURE: Feature = Feature {
     labels: LABELS,
     checkable: &[],
     apply,
-    show,
+    window: Some(WindowId::QuickAccess),
     ..Feature::NONE
 };
 
@@ -151,7 +151,7 @@ fn apply(_label: &str, _p: &mut Project, s: &mut UiState) {
     s.quick_access.learning = false;
 }
 
-fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let q = &mut s.quick_access;
     if !q.open {
         return;
