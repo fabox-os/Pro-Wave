@@ -36,7 +36,8 @@ struct Heard {
 
 #[derive(Clone, Copy)]
 pub(crate) struct NoteDrag {
-    id: egui::Id,
+    /// The widget being dragged, as the interface numbers it.
+    id: u64,
     y: f32,
     pitch: f32,
 }
@@ -396,12 +397,15 @@ pub(crate) fn canvas(
             let baseline = if resp.drag_started() {
                 ui.input(|input| input.pointer.press_origin())
                     .map(|pt| NoteDrag {
-                        id: resp.id,
+                        id: resp.id.value(),
                         y: pt.y,
                         pitch: now,
                     })
             } else {
-                previous_drag.as_ref().filter(|d| d.id == resp.id).copied()
+                previous_drag
+                    .as_ref()
+                    .filter(|d| d.id == resp.id.value())
+                    .copied()
             };
             if let (Some(baseline), Some(pt)) = (baseline, resp.interact_pointer_pos()) {
                 changed |= apply(p, tgt, n, baseline.pitch_at(pt.y) - n.pitch);

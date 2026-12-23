@@ -260,7 +260,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     match job.poll() {
-        None => job.window(ctx, tr("Exporting AAF")),
+        None => crate::export_job::window(&job, ctx, tr("Exporting AAF")),
         Some(outcome) => {
             s.file_menu.aaf.job = None;
             s.status = Some(match outcome {

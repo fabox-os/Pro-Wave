@@ -92,7 +92,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     let end = queue.poll();
-    let cancel = end.is_none() && queue.window(ctx, tr("Sharing the song"));
+    let cancel = end.is_none() && crate::render_queue::window(&queue, ctx, tr("Sharing the song"));
     if cancel {
         s.file_menu.share.queue = None;
         s.status = Some(tr("Share cancelled.").into());

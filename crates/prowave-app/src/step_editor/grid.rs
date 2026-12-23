@@ -2,11 +2,13 @@
 //! the playhead, the selection and the pointer's gestures.
 use super::values::EditMode;
 use super::{row_label, velocity_at, LABEL_W, ROW_H};
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::keys::command::Scope;
 use crate::model::Project;
 use crate::pattern::{PatternParams, PatternRow, DEFAULT_VELOCITY};
-use crate::piano_roll::{velocity_color, Audition};
+use crate::piano_color::velocity_color;
+use crate::piano_roll::Audition;
 use crate::widgets::{context_menu, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
@@ -130,7 +132,7 @@ fn level(mode: EditMode, row: &PatternRow, k: usize, gate: f32) -> (f32, Color32
         },
         EditMode::Note => (fraction(i32::from(row.opts.note_at(k))), blue),
         EditMode::Octave => (fraction(i32::from(row.opts.octave_at(k))), blue),
-        _ => (f32::from(vel) / 127.0, velocity_color(vel)),
+        _ => (f32::from(vel) / 127.0, velocity_color(vel).color32()),
     }
 }
 

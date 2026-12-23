@@ -134,7 +134,7 @@ fn poll(ctx: &egui::Context, s: &mut UiState) {
         return;
     };
     let end = queue.poll();
-    let cancel = end.is_none() && queue.window(ctx, tr("Exporting tracks"));
+    let cancel = end.is_none() && crate::render_queue::window(&queue, ctx, tr("Exporting tracks"));
     if cancel {
         s.file_menu.export.queue = None;
         s.status = Some(tr("Export cancelled.").into());

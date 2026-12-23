@@ -39,7 +39,7 @@ pub struct State {
     pub wave_zoom: bool,
     /// Waveform Vertical Zoom In and Out: steps from the usual height.
     pub(crate) wave_level: i8,
-    zoom_from: Option<Pos2>,
+    zoom_from: Option<[f32; 2]>,
     /// The views a Zoom tool drag left: bar width, row height and scroll.
     zoom_back: Vec<[f32; 4]>,
 }
@@ -443,9 +443,9 @@ pub(crate) fn zoom(ui: &Ui, v: &mut TracksView, lanes: Rect) {
         )
     });
     if pressed {
-        v.tools.zoom_from = pos.filter(|p| lanes.contains(*p));
+        v.tools.zoom_from = pos.filter(|p| lanes.contains(*p)).map(Into::into);
     }
-    let (Some(from), Some(at)) = (v.tools.zoom_from, pos) else {
+    let (Some(from), Some(at)) = (v.tools.zoom_from.map(Pos2::from), pos) else {
         return;
     };
     let at = at.clamp(lanes.min, lanes.max);

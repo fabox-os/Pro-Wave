@@ -4,6 +4,7 @@ use crate::egui_edge::ContextWaker;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::movie_decode::{self, Frame, Info, Tools};
+use crate::picture::Picture;
 use crate::waker::Waker;
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
@@ -36,7 +37,7 @@ fn lock(m: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
 pub(crate) struct Strip {
     path: PathBuf,
     shared: Shared,
-    pictures: HashMap<i64, TextureHandle>,
+    pictures: HashMap<i64, Picture>,
     /// Times ffmpeg gave no picture for.
     none: HashSet<i64>,
 }
@@ -62,34 +63,34 @@ impl Strip {
             none: HashSet::new(),
         }
     }
+}
 
-    /// Takes the pictures made and asks for those of `visible` still missing.
-    fn update(&mut self, ctx: &egui::Context, visible: &[i64]) {
-        let done = std::mem::take(&mut lock(&self.shared.0).done);
-        for (ms, frame) in done {
-            match frame {
-                Some(f) => {
-                    let image = ColorImage::from_rgb([f.size.0, f.size.1], &f.rgb);
-                    let name = format!("movie-track-{ms}");
-                    let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-                    self.pictures.insert(ms, texture);
-                }
-                None => {
-                    self.none.insert(ms);
-                }
+/// Takes the pictures made and asks for those of `visible` still missing.
+fn update(strip: &mut Strip, ctx: &egui::Context, visible: &[i64]) {
+    let done = std::mem::take(&mut lock(&strip.shared.0).done);
+    for (ms, frame) in done {
+        match frame {
+            Some(f) => {
+                let image = ColorImage::from_rgb([f.size.0, f.size.1], &f.rgb);
+                let name = format!("movie-track-{ms}");
+                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+                strip.pictures.insert(ms, Picture::new(texture));
+            }
+            None => {
+                strip.none.insert(ms);
             }
         }
-        if self.pictures.len() > CACHE {
-            self.pictures.retain(|ms, _| visible.contains(ms));
-        }
-        let missing: Vec<i64> = visible
-            .iter()
-            .filter(|ms| !self.pictures.contains_key(ms) && !self.none.contains(ms))
-            .copied()
-            .collect();
-        lock(&self.shared.0).wanted = missing;
-        self.shared.1.notify_one();
     }
+    if strip.pictures.len() > CACHE {
+        strip.pictures.retain(|ms, _| visible.contains(ms));
+    }
+    let missing: Vec<i64> = visible
+        .iter()
+        .filter(|ms| !strip.pictures.contains_key(ms) && !strip.none.contains(ms))
+        .copied()
+        .collect();
+    lock(&strip.shared.0).wanted = missing;
+    strip.shared.1.notify_one();
 }
 
 fn make(
@@ -213,7 +214,7 @@ pub(crate) fn show(
         .take(512)
         .collect();
     let keys: Vec<i64> = cells.iter().map(|t| (t * 1000.0).round() as i64).collect();
-    strip.update(&ctx, &keys);
+    update(strip, &ctx, &keys);
     for (&t, ms) in cells.iter().zip(&keys) {
         let left = x_at(t);
         let right = x_at((t + step).min(info.seconds)).min(left + width);
@@ -221,7 +222,8 @@ pub(crate) fn show(
             pos2(left, lane.top() + 1.0),
             pos2(right.max(left), lane.bottom() - 1.0),
         );
-        if let Some(picture) = strip.pictures.get(ms) {
+        let made = strip.pictures.get(ms);
+        if let Some(picture) = made.and_then(|p| p.get::<TextureHandle>()) {
             // A narrow cell shows the middle of its picture rather than a squeezed one.
             let used = (cell.width() / width).clamp(0.0, 1.0);
             let side = (1.0 - used) / 2.0;

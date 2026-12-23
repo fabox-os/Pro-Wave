@@ -38,19 +38,6 @@ const TOOLBAR_BG: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
 const ROW_WHITE: Color32 = Color32::from_rgb(26, 26, 26);
 const ROW_BLACK: Color32 = Color32::from_rgb(20, 20, 20);
 const NOTE_SEL: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
-/// Logic's velocity colours for a note: green when soft, yellow, then red when hard.
-pub(crate) fn velocity_color(vel: u8) -> Color32 {
-    let t = (vel as f32 / 127.0).clamp(0.0, 1.0);
-    let green = Color32::from_rgb(60, 185, 70);
-    let yellow = Color32::from_rgb(232, 200, 40);
-    let red = Color32::from_rgb(216, 43, 40);
-    if t < 0.5 {
-        green.lerp_to_gamma(yellow, t / 0.5)
-    } else {
-        yellow.lerp_to_gamma(red, ((t - 0.5) / 0.37).min(1.0))
-    }
-}
-
 /// The bright bar colour Logic gives a region in the editor (a yellow track: 253, 197, 0).
 fn region_bar_color(c: Color32) -> Color32 {
     let max = c.r().max(c.g()).max(c.b()).max(1) as f32;
@@ -109,7 +96,7 @@ enum Drag {
         orig: Vec<(usize, f32)>,
     },
     Marquee {
-        from: Pos2,
+        from: [f32; 2],
     },
     Brush {
         beat: f32,
@@ -1112,7 +1099,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     if !shift {
                         v.selected.clear();
                     }
-                    v.drag = Drag::Marquee { from: pt };
+                    v.drag = Drag::Marquee { from: pt.into() };
                 }
             }
         }
@@ -1164,6 +1151,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     v.dirty = true;
                 }
                 Drag::Marquee { from } => {
+                    let from = Pos2::from(*from);
                     let (b0, p0) = (beat_at(from.x), pitch_at(from.y));
                     v.selected = note_edit::marquee(notes, b0, beat, p0 as u8, pitch as u8);
                 }
@@ -1609,7 +1597,11 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
         let selected = v.selected.contains(&i);
         // Logic draws a note with a light edge of its velocity colour around a deeper body.
-        let color = v.extras.color.of(n, region_color);
+        let color = v
+            .extras
+            .color
+            .of(n, crate::egui_edge::rgb(region_color))
+            .color32();
         let (fill, edge) = if selected {
             (NOTE_SEL, Color32::WHITE)
         } else {
@@ -1637,7 +1629,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     }
     if let Drag::Marquee { from } = &v.drag {
         if let Some(now) = ui.input(|i| i.pointer.hover_pos()) {
-            let r = Rect::from_two_pos(*from, now);
+            let r = Rect::from_two_pos(Pos2::from(*from), now);
             gg.rect_filled(r, 0.0, Color32::from_white_alpha(22));
             gg.rect_stroke(
                 r,

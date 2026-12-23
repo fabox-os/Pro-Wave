@@ -216,7 +216,7 @@ pub fn run(command: NoteCommand, t: Target<'_>) -> bool {
             });
         }
         NoteCommand::EqualColors => {
-            let region = egui::Color32::GRAY;
+            let region = crate::rgb::Rgb(160, 160, 160);
             *selected = matching(&|a, n| color.of(a, region) == color.of(n, region));
         }
         NoteCommand::EqualChannels => *selected = matching(&|a, n| n.chan == a.chan),

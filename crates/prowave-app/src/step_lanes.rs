@@ -1,6 +1,7 @@
 //! Window > Step Editor (Logic Pro: the Step Editor): the selected MIDI region as lanes of
 //! sixteenth steps. A note lane holds one pitch and shows velocities; a controller lane shows
 //! values. A click or drag sets a step, the right button clears it.
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::menu_features::{Feature, WindowId};
 use crate::model::{Control, Note, Project, Region, Track, TrackKind, PITCH_BEND};
@@ -280,7 +281,7 @@ fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usiz
                 pos2(cell.right() - 2.0, cell.bottom()),
             );
             let color = match lane {
-                Lane::Note(_) => crate::piano_roll::velocity_color(v.min(127) as u8),
+                Lane::Note(_) => crate::piano_color::velocity_color(v.min(127) as u8).color32(),
                 Lane::Control(_) => Color32::from_rgb(115, 197, 113),
             };
             g.rect_filled(bar, 1.0, color);

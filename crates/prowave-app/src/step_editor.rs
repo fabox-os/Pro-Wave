@@ -12,13 +12,14 @@
 //!   how often it fills, the pieces of the kit that play, and a new variation. The lanes show
 //!   what it plays.
 use crate::drummers;
+use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::model::{Generator, Project, Track, TrackKind};
 use crate::pattern::{
     drums, parts, Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate,
     MAX_ROWS,
 };
-use crate::piano_roll::velocity_color;
+use crate::piano_color::velocity_color;
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 pub(crate) mod grid;
@@ -580,7 +581,7 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
                 lane_top + lane_h - 4.0,
             ),
         );
-        lg.rect_filled(r, 1.0, velocity_color(n.vel));
+        lg.rect_filled(r, 1.0, velocity_color(n.vel).color32());
     }
     let now = p.position_beats - origin;
     if now >= 0.0 && now < len_beats {

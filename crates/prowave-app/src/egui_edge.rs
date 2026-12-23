@@ -14,6 +14,11 @@ impl ToColor32 for Rgb {
     }
 }
 
+/// An opaque egui colour in the data's own colour type.
+pub fn rgb(color: Color32) -> Rgb {
+    Rgb(color.r(), color.g(), color.b())
+}
+
 pub trait ContextWaker {
     fn waker(&self) -> Waker;
 }
@@ -64,6 +69,23 @@ impl KeyText for egui::Context {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::piano_color::velocity_color;
+
+    #[test]
+    fn velocity_colours_are_the_ones_egui_mixes() {
+        let green = Color32::from_rgb(60, 185, 70);
+        let yellow = Color32::from_rgb(232, 200, 40);
+        let red = Color32::from_rgb(216, 43, 40);
+        for vel in 0..=127u8 {
+            let t = f32::from(vel) / 127.0;
+            let mixed = if t < 0.5 {
+                green.lerp_to_gamma(yellow, t / 0.5)
+            } else {
+                yellow.lerp_to_gamma(red, ((t - 0.5) / 0.37).min(1.0))
+            };
+            assert_eq!(velocity_color(vel).color32(), mixed, "{vel}");
+        }
+    }
 
     #[test]
     fn keys_are_named_and_read_as_egui_names_and_reads_them() {

@@ -8,6 +8,7 @@
 //! region is the selected plain MIDI region of the track, or else its first one; a track with
 //! none gets one at bar 1 when the first step is switched on.
 use crate::drum_kit::DrumsUse;
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::{Note, Project, TrackKind};
 use crate::UiState;
@@ -240,7 +241,7 @@ fn grid(
                 Color32::from_gray(0x36)
             };
             let colour = match on {
-                Some(vel) => crate::piano_roll::velocity_color(vel),
+                Some(vel) => crate::piano_color::velocity_color(vel).color32(),
                 None => base,
             };
             g.rect_filled(r, 3.0, colour);

@@ -167,6 +167,7 @@ mod piano_handles;
 mod piano_lane;
 mod piano_quantize;
 mod piano_roll;
+mod picture;
 mod plugin_manager;
 mod plugin_outputs_ui;
 mod plugin_picker;
@@ -1014,7 +1015,7 @@ impl App {
         if self.ui.quick_access.holding() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        self.ui.typing.read_keys(ctx); // Musical Typing makes the same live notes.
+        musical_typing::read_keys(&mut self.ui.typing, ctx); // Musical Typing makes the same live notes.
         input.extend(self.ui.typing.take());
         step_editor::hear(&mut self.project, &mut self.ui, &input);
         let p = &mut self.project;

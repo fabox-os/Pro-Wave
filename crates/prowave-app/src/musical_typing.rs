@@ -14,8 +14,10 @@
 //! Keys are read from where they are on the keyboard (not what letter they print), and nothing is
 //! taken while a text field has the focus or Ctrl, Cmd or Alt is held.
 
+use crate::egui_edge::own_key;
+use crate::keys::Key;
 use crate::recorder::LiveNote;
-use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 /// The semitone (from the lowest C) each note key plays.
 const NOTE_KEYS: [(Key, u8); 18] = [
@@ -323,62 +325,60 @@ impl MusicalTyping {
             self.pending.push(LiveNote::Off { pitch });
         }
     }
+}
 
-    /// Reads this frame's key events. Call every frame; it does nothing while the window is
-    /// closed (a key that was down then is let go).
-    pub fn read_keys(&mut self, ctx: &egui::Context) {
-        if !self.open {
-            if !self.down.is_empty() || !self.sustained.is_empty() {
-                self.release_all();
-            }
-            return;
+/// Reads this frame's key events. Call every frame; it does nothing while the window is
+/// closed (a key that was down then is let go).
+pub fn read_keys(typing: &mut MusicalTyping, ctx: &egui::Context) {
+    if !typing.open {
+        if !typing.down.is_empty() || !typing.sustained.is_empty() {
+            typing.release_all();
         }
-        // Typing in a text field is typing, not playing (a focused button is not).
-        if ctx.text_edit_focused() {
-            self.release_all();
-            return;
-        }
-        let events = ctx.input(|i| i.events.clone());
+        return;
+    }
+    // Typing in a text field is typing, not playing (a focused button is not).
+    if ctx.text_edit_focused() {
+        typing.release_all();
+        return;
+    }
+    let events = ctx.input(|i| i.events.clone());
 
-        for event in events {
-            let egui::Event::Key {
-                key,
-                physical_key,
-                pressed,
-                repeat,
-                modifiers,
-                ..
-            } = event
-            else {
+    for event in events {
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed,
+            repeat,
+            modifiers,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        let Some(key) = own_key(physical_key.unwrap_or(key)) else {
+            continue;
+        };
+        let Some(action) = action_of(key) else {
+            continue;
+        };
+        if pressed {
+            // Ctrl, Cmd and Alt are for the app's own key commands (Ctrl+Z, Cmd+K…).
+            if repeat || modifiers.command || modifiers.alt || modifiers.ctrl || modifiers.mac_cmd {
                 continue;
-            };
-            let key = physical_key.unwrap_or(key);
-            let Some(action) = action_of(key) else {
-                continue;
-            };
-            if pressed {
-                // Ctrl, Cmd and Alt are for the app's own key commands (Ctrl+Z, Cmd+K…).
-                if repeat
-                    || modifiers.command
-                    || modifiers.alt
-                    || modifiers.ctrl
-                    || modifiers.mac_cmd
-                {
-                    continue;
-                }
-                self.press(Source::Key(key), action);
-            } else {
-                self.release(Source::Key(key));
             }
+            typing.press(Source::Key(key), action);
+        } else {
+            typing.release(Source::Key(key));
         }
-        // A key that was let go while the window had no focus never sends its release: the
-        // keys that are no longer down are let go.
-        let held: Vec<Source> = self.down.iter().map(|d| d.source).collect();
-        for s in held {
-            if let Source::Key(k) = s {
-                if !ctx.input(|i| i.key_down(k)) {
-                    self.release(s);
-                }
+    }
+    // A key that was let go while the window had no focus never sends its release: the
+    // keys that are no longer down are let go.
+    let held: Vec<Source> = typing.down.iter().map(|d| d.source).collect();
+    for s in held {
+        if let Source::Key(k) = s {
+            let down = egui::Key::from_name(k.name());
+            if !ctx.input(|i| down.is_some_and(|k| i.key_down(k))) {
+                typing.release(s);
             }
         }
     }
@@ -976,7 +976,7 @@ mod tests {
     }
 
     /// A frame of events through a real egui context.
-    fn key_event(key: Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
         egui::Event::Key {
             key,
             physical_key: Some(key),
@@ -991,36 +991,40 @@ mod tests {
         let mut h = crate::ui_test::Harness::new(400.0, 300.0);
         let mut t = MusicalTyping::new();
         // Closed: a key does nothing.
-        h.frame(vec![key_event(Key::A, true, egui::Modifiers::NONE)], |ui| {
-            t.read_keys(ui.ctx())
-        });
+        h.frame(
+            vec![key_event(egui::Key::A, true, egui::Modifiers::NONE)],
+            |ui| read_keys(&mut t, ui.ctx()),
+        );
         assert!(t.take().is_empty());
         h.frame(
-            vec![key_event(Key::A, false, egui::Modifiers::NONE)],
-            |ui| t.read_keys(ui.ctx()),
+            vec![key_event(egui::Key::A, false, egui::Modifiers::NONE)],
+            |ui| read_keys(&mut t, ui.ctx()),
         );
         t.open = true;
-        h.frame(vec![key_event(Key::A, true, egui::Modifiers::NONE)], |ui| {
-            t.read_keys(ui.ctx())
-        });
+        h.frame(
+            vec![key_event(egui::Key::A, true, egui::Modifiers::NONE)],
+            |ui| read_keys(&mut t, ui.ctx()),
+        );
         assert_eq!(t.take(), vec![on(60, 93)]);
         h.frame(
-            vec![key_event(Key::A, false, egui::Modifiers::NONE)],
-            |ui| t.read_keys(ui.ctx()),
+            vec![key_event(egui::Key::A, false, egui::Modifiers::NONE)],
+            |ui| read_keys(&mut t, ui.ctx()),
         );
         assert_eq!(t.take(), vec![LiveNote::Off { pitch: 60 }]);
         // Ctrl+A is the app's own command, not a note.
-        h.frame(vec![key_event(Key::S, true, egui::Modifiers::CTRL)], |ui| {
-            t.read_keys(ui.ctx())
-        });
+        h.frame(
+            vec![key_event(egui::Key::S, true, egui::Modifiers::CTRL)],
+            |ui| read_keys(&mut t, ui.ctx()),
+        );
         assert!(t.take().is_empty());
         // The window closes with a key down: it is let go.
-        h.frame(vec![key_event(Key::D, true, egui::Modifiers::NONE)], |ui| {
-            t.read_keys(ui.ctx())
-        });
+        h.frame(
+            vec![key_event(egui::Key::D, true, egui::Modifiers::NONE)],
+            |ui| read_keys(&mut t, ui.ctx()),
+        );
         t.take();
         t.open = false;
-        h.frame(vec![], |ui| t.read_keys(ui.ctx()));
+        h.frame(vec![], |ui| read_keys(&mut t, ui.ctx()));
         assert_eq!(t.take(), vec![LiveNote::Off { pitch: 64 }]);
     }
 

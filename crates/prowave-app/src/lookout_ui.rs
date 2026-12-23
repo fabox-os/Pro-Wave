@@ -6,6 +6,7 @@
 //! from the measurement already made.
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::picture::Picture;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use prowave_engine::LookoutMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -35,35 +36,35 @@ impl Colors {
             Colors::Grey => tr("Grey"),
         }
     }
+}
 
-    /// The colour of `t`, from 0 (quietest shown) to 1 (loudest).
-    pub fn at(self, t: f32) -> Color32 {
-        let stops: &[[u8; 3]] = match self {
-            Colors::Magma => &[
-                [0, 0, 4],
-                [59, 15, 112],
-                [140, 41, 129],
-                [222, 73, 104],
-                [254, 159, 109],
-                [252, 253, 191],
-            ],
-            Colors::Viridis => &[
-                [68, 1, 84],
-                [65, 68, 135],
-                [42, 120, 142],
-                [34, 168, 132],
-                [122, 209, 81],
-                [253, 231, 37],
-            ],
-            Colors::Grey => &[[0, 0, 0], [255, 255, 255]],
-        };
-        let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
-        let i = (t.floor() as usize).min(stops.len() - 2);
-        let f = t - i as f32;
-        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f).round() as u8;
-        let (a, b) = (stops[i], stops[i + 1]);
-        Color32::from_rgb(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
-    }
+/// The colour of `t`, from 0 (quietest shown) to 1 (loudest).
+fn color_at(colors: Colors, t: f32) -> Color32 {
+    let stops: &[[u8; 3]] = match colors {
+        Colors::Magma => &[
+            [0, 0, 4],
+            [59, 15, 112],
+            [140, 41, 129],
+            [222, 73, 104],
+            [254, 159, 109],
+            [252, 253, 191],
+        ],
+        Colors::Viridis => &[
+            [68, 1, 84],
+            [65, 68, 135],
+            [42, 120, 142],
+            [34, 168, 132],
+            [122, 209, 81],
+            [253, 231, 37],
+        ],
+        Colors::Grey => &[[0, 0, 0], [255, 255, 255]],
+    };
+    let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    let f = t - i as f32;
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f).round() as u8;
+    let (a, b) = (stops[i], stops[i + 1]);
+    Color32::from_rgb(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
 }
 
 /// What the picture is drawn with: when one of these changes it is drawn again.
@@ -88,7 +89,7 @@ struct Window {
     map: Option<LookoutMap>,
     error: Option<String>,
     look: Look,
-    texture: Option<(Look, egui::TextureHandle)>,
+    texture: Option<(Look, Picture)>,
     /// The region's length, known before it is measured.
     secs: f64,
 }
@@ -168,7 +169,7 @@ fn picture(map: &LookoutMap, look: Look, rows: usize) -> egui::ColorImage {
     for m in 0..map.frames {
         for (r, &(lo, hi)) in spans.iter().enumerate() {
             let db = row_level(map, m, lo, hi);
-            pixels[r * width + m] = look.colors.at((db - (top_db - range)) / range);
+            pixels[r * width + m] = color_at(look.colors, (db - (top_db - range)) / range);
         }
     }
     egui::ColorImage::new([width, rows], pixels)
@@ -320,9 +321,13 @@ pub fn show(ctx: &egui::Context, s: &mut crate::UiState) {
                     let img = picture(map, w.look, ROWS);
                     let tex =
                         ctx.load_texture("lookout-picture", img, egui::TextureOptions::LINEAR);
-                    w.texture = Some((w.look, tex));
+                    w.texture = Some((w.look, Picture::new(tex)));
                 }
-                if let Some((_, tex)) = &w.texture {
+                if let Some(tex) = w
+                    .texture
+                    .as_ref()
+                    .and_then(|(_, t)| t.get::<egui::TextureHandle>())
+                {
                     g.image(
                         tex.id(),
                         plot,

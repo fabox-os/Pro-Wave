@@ -83,23 +83,23 @@ impl RenderQueue {
         let current = self.running.as_ref().map_or(0.0, |(b, p)| b.progress(p));
         (self.done.len() as f32 + current) / self.total.max(1) as f32
     }
+}
 
-    /// The progress window. Returns true when the person cancels (drop the queue then: that
-    /// stops the render).
-    pub(crate) fn window(&self, ctx: &egui::Context, title: &str) -> bool {
-        let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::unique("render-queue")).show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.heading(title);
-            let file = (self.done.len() + 1).min(self.total);
-            ui.label(trf("File {} of {}", &[&file, &self.total]));
-            ui.add(egui::ProgressBar::new(self.progress()).show_percentage());
-            ui.add_space(8.0);
-            cancel = ui.button(tr("Cancel")).clicked();
-        });
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        cancel || modal.should_close()
-    }
+/// The progress window. Returns true when the person cancels (drop the queue then: that
+/// stops the render).
+pub(crate) fn window(queue: &RenderQueue, ctx: &egui::Context, title: &str) -> bool {
+    let mut cancel = false;
+    let modal = egui::Modal::new(egui::Id::unique("render-queue")).show(ctx, |ui| {
+        ui.set_width(320.0);
+        ui.heading(title);
+        let file = (queue.done.len() + 1).min(queue.total);
+        ui.label(trf("File {} of {}", &[&file, &queue.total]));
+        ui.add(egui::ProgressBar::new(queue.progress()).show_percentage());
+        ui.add_space(8.0);
+        cancel = ui.button(tr("Cancel")).clicked();
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    cancel || modal.should_close()
 }
 
 /// The beat the last region of the project ends at (0 when there is none).

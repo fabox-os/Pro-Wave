@@ -5,6 +5,7 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::movie::{self, MovieRef, MAX_START};
 use crate::movie_decode::{self, Decoder, Frame, Info, Tools, THUMB_BOX};
+use crate::picture::Picture;
 use crate::waker::Waker;
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
@@ -51,7 +52,7 @@ struct Loaded {
     /// Filled by the thread that asks ffprobe.
     info: Arc<OnceLock<Option<Info>>>,
     decoder: Option<Decoder>,
-    picture: Option<TextureHandle>,
+    picture: Option<Picture>,
     serial: u64,
     thumbs: Option<Thumbs>,
 }
@@ -59,7 +60,7 @@ struct Loaded {
 /// The filmstrip's pictures, made one after the other on a thread.
 struct Thumbs {
     made: Arc<Mutex<Vec<Frame>>>,
-    textures: Vec<(TextureHandle, f64)>,
+    textures: Vec<(Picture, f64)>,
     stop: Arc<AtomicBool>,
 }
 
@@ -198,7 +199,7 @@ fn follow(ctx: &Context, s: &mut MovieState, info: Info, at: f64) {
     let (serial, frame) = decoder.frame();
     if let Some(frame) = frame.filter(|_| serial != loaded.serial) {
         loaded.serial = serial;
-        loaded.picture = Some(texture(ctx, "movie-frame", &frame));
+        loaded.picture = Some(Picture::new(texture(ctx, "movie-frame", &frame)));
     }
 }
 
@@ -222,6 +223,7 @@ fn draw_picture(ui: &Ui, s: &MovieState, info: Info, at: f64, area: Rect) {
     let g = ui.painter_at(area);
     g.rect_filled(area, 0.0, Color32::BLACK);
     let picture = s.loaded.as_ref().and_then(|l| l.picture.as_ref());
+    let picture = picture.and_then(|p| p.get::<TextureHandle>());
     let Some(picture) = picture.filter(|_| (0.0..info.seconds).contains(&at)) else {
         return;
     };
@@ -321,7 +323,7 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
             let name = format!("movie-thumb-{}", thumbs.textures.len());
             thumbs
                 .textures
-                .push((texture(&ctx, &name, frame), frame.seconds));
+                .push((Picture::new(texture(&ctx, &name, frame)), frame.seconds));
         }
     }
     let resp = ui.interact(area, Id::unique("filmstrip"), Sense::click_and_drag());
@@ -331,6 +333,9 @@ fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let cell = area.width() / THUMBS as f32;
     for (picture, seconds) in &thumbs.textures {
+        let Some(picture) = picture.get::<TextureHandle>() else {
+            continue;
+        };
         let size = picture.size_vec2();
         let scale = (cell / size.x).min(area.height() / size.y);
         let at = pos2(x_of(*seconds), area.center().y - size.y * scale / 2.0);

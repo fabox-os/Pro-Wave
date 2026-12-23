@@ -7,6 +7,7 @@
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::picture::Picture;
 use crate::waker::Waker;
 use prowave_engine::{Canvas, InkSettings, PitchScale, MAX_INK_SECONDS};
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ struct Dialog {
     picture: Arc<Canvas>,
     /// The picture's own size, before any scaling down.
     size: (u32, u32),
-    preview: Option<egui::TextureHandle>,
+    preview: Option<Picture>,
     settings: InkSettings,
 }
 
@@ -276,22 +277,25 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
         let preview = d
             .preview
             .get_or_insert_with(|| {
-                ctx.load_texture(
+                Picture::new(ctx.load_texture(
                     "inkwave-preview",
                     preview_image(&d.picture, PREVIEW as usize * 2),
                     egui::TextureOptions::LINEAR,
-                )
+                ))
             })
-            .clone();
+            .get::<egui::TextureHandle>()
+            .cloned();
         egui::Window::new(tr("Paint Image to Audio"))
             .collapsible(false)
             .resizable(false)
             .open(&mut keep)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let size = preview.size_vec2();
-                    let fit = (PREVIEW / size.x.max(size.y).max(1.0)).min(1.0);
-                    ui.add(egui::Image::new(&preview).fit_to_exact_size(size * fit));
+                    if let Some(preview) = &preview {
+                        let size = preview.size_vec2();
+                        let fit = (PREVIEW / size.x.max(size.y).max(1.0)).min(1.0);
+                        ui.add(egui::Image::new(preview).fit_to_exact_size(size * fit));
+                    }
                     ui.vertical(|ui| {
                         ui.strong(&d.name);
                         ui.label(trf("{} × {} pixels", &[&d.size.0, &d.size.1]));

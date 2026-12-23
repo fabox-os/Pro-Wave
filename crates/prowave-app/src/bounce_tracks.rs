@@ -294,7 +294,8 @@ fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         return;
     };
     let end = queue.poll();
-    let cancel = end.is_none() && queue.window(ctx, tr("Bouncing tracks in place"));
+    let cancel =
+        end.is_none() && crate::render_queue::window(&queue, ctx, tr("Bouncing tracks in place"));
     if cancel {
         s.file_menu.in_place.running = None;
         s.status = Some(tr("Bounce cancelled.").into());

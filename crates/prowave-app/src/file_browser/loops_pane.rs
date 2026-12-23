@@ -35,29 +35,6 @@ impl LoopsPane {
         self.found.clear();
     }
 
-    /// Takes what the walk of the folder has found so far.
-    fn collect(&mut self, ui: &egui::Ui) {
-        let dir = self.dir.get_or_insert_with(start_dir).clone();
-        if self.scanned.as_ref() != Some(&dir) {
-            self.found.clear();
-            self.scan = Scan::start(dir.clone());
-            self.scanned = Some(dir);
-        }
-        let Some(scan) = &self.scan else { return };
-        // A part each frame, so that a large library does not stall one.
-        for _ in 0..2_000 {
-            match scan.results.try_recv() {
-                Ok(entry) => self.found.push(entry),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.scan = None;
-                    return;
-                }
-            }
-        }
-        ui.ctx().request_repaint();
-    }
-
     fn shows(&self, entry: &LoopEntry) -> bool {
         let tags = entry.tags.as_ref();
         entry_matches(&entry.name, tags, &self.search)
@@ -74,6 +51,29 @@ impl LoopsPane {
             .filter(|v| !v.is_empty())
             .collect()
     }
+}
+
+/// Takes what the walk of the folder has found so far.
+fn collect(pane: &mut LoopsPane, ui: &egui::Ui) {
+    let dir = pane.dir.get_or_insert_with(start_dir).clone();
+    if pane.scanned.as_ref() != Some(&dir) {
+        pane.found.clear();
+        pane.scan = Scan::start(dir.clone());
+        pane.scanned = Some(dir);
+    }
+    let Some(scan) = &pane.scan else { return };
+    // A part each frame, so that a large library does not stall one.
+    for _ in 0..2_000 {
+        match scan.results.try_recv() {
+            Ok(entry) => pane.found.push(entry),
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => {
+                pane.scan = None;
+                return;
+            }
+        }
+    }
+    ui.ctx().request_repaint();
 }
 
 /// Whether a file shows for `search`: its name, or any of its Apple Loops tags, matches.
@@ -193,7 +193,7 @@ fn header(ui: &mut egui::Ui, v: &mut LoopsPane, gain: &mut f32) {
 
 pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     let v = &mut s.browser.loops;
-    v.collect(ui);
+    collect(v, ui);
     header(ui, v, &mut s.browser.preview.gain);
     ui.separator();
     let shown: Vec<usize> = (0..v.found.len())
