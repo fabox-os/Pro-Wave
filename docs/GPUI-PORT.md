@@ -3,7 +3,8 @@
 Status: in progress, on the branch `gpui`. `main` stays as it is while the upstream pull request is open, so
 nothing from this port is merged into it.
 
-Done so far: N1 (own colour, waker and key types) and N2 (the `prowave-document` crate).
+Done so far: N1 (own colour, waker and key types), N2 (the `prowave-document` crate) and N3 (the
+`prowave-studio` crate).
 
 ## Scope: desktop only
 
@@ -28,6 +29,31 @@ a native window except in tests.
   AudioWorklet (which cannot share a lockfile with egui: test it once egui is gone, or keep the audio module
   separate).
 - **E2 (pixels and speed) and E3 (real macOS and Windows): not run yet.**
+
+## What N3 did differently from the plan
+
+- **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and
+  `apply` call into each area's logic, so that logic had to move with them, along with what the plan lists for
+  `prowave-studio`: engine sync, recorder, bounce, MIDI, the control interface. N5 has that much less to do.
+- **A module with both halves** keeps its name in both crates: the logic is in `prowave-studio`, the drawing
+  stays in `prowave-app`, which re-exports the studio module. A module with no drawing left moved out whole.
+- **`ViewState`** is one struct (`view_state.rs`); each area's part of it is defined in that area's module, not
+  in a file per area made for the purpose. `prowave-app` calls it `UiState`.
+- **Pictures** the view state keeps between frames (textures) are held as `picture::Picture`, which the
+  interface that made them reads back.
+- **Windows.** A menu module names its window (`menu_features::WindowId`); the interface draws it.
+- **`test-support`.** `cfg(test)` is not set in a library when its users' tests run, so `prowave-studio` has
+  the feature `prowave-document` already has. It keeps tests out of the user's folder.
+
+Left for later lots:
+
+- N4: `App::ui` and `track_history` (`main.rs`), and key dispatch (`keys/dispatch.rs`), which reads egui events.
+- N5: state kept in egui memory, and logic that only drawing code calls: editing such as
+  `tracks_area::apply_ctx`, `mixer::{apply_insert, paste_strips}` and
+  `inspector::{use_sampler, use_soundfont_file}`, and the flows that follow their own jobs from the window that
+  shows them (bounce regions and tracks, the exports, consolidate, movie jobs).
+- S: the command line's flags and the screenshot scenes, which drive the egui app.
+- The browser build was not checked: it goes away with egui.
 
 ---
 
@@ -99,7 +125,7 @@ a native window except in tests.
   
   - **Coexistence: two binaries, not cargo features.** `prowave-app` (egui) keeps working on the same studio crate, and `prowave-gpui` grows beside it. At the end, delete the egui code, give the new binary the `prowave-app` name and binary `prowave`, so CI, `dist/` and xtask keep working.
   - **Line budget trap.** `xtask/line-budget.txt` is keyed by path, so a moved file over 550 lines counts as new and fails. `model.rs` (2416 counted), `project_io.rs` (3011) and `engine_sync.rs` (1665) must be split in the same lot that moves them.
-  - **Status trap.** `xtask/src/status/menus.rs` reads `crates/prowave-app/src/menus.rs` as text. Update it in the lot that moves the menus.
+  - **Status trap.** `xtask/src/status/menus.rs` reads the menu tables as text, now `crates/prowave-studio/src/menus.rs` and `menus/`.
   
   ### Platform rules
   | Topic | Approach |
