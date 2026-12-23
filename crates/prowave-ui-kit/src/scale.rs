@@ -3,7 +3,8 @@
 //! [`set_ui_scale`] changes what a rem is.
 
 use gpui::{
-    fill, point, px, quad, rems, size, BorderStyle, Bounds, Pixels, Rems, Rgba, Styled, Window,
+    fill, linear_color_stop, linear_gradient, point, px, quad, rems, size, BorderStyle, Bounds,
+    PathBuilder, Pixels, Point, Rems, Rgba, Styled, Window,
 };
 
 /// The rem size at 100 %.
@@ -88,6 +89,69 @@ impl<'a> Painter<'a> {
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba) {
         let area = self.area(x, y, w, h);
         self.window.paint_quad(fill(area, color));
+    }
+
+    /// A rectangle with rounded corners, shaded from the first colour at the top to the second
+    /// at the bottom.
+    pub fn shaded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, shade: (Rgba, Rgba)) {
+        let area = self.area(x, y, w, h);
+        let paint = linear_gradient(
+            180.0,
+            linear_color_stop(shade.0, 0.0),
+            linear_color_stop(shade.1, 1.0),
+        );
+        let mut face = fill(area, paint);
+        face.corner_radii = px(radius * self.point).into();
+        self.window.paint_quad(face);
+    }
+
+    /// A disc of radius `r` centred on (`x`, `y`).
+    pub fn disc(&mut self, x: f32, y: f32, r: f32, color: Rgba) {
+        self.round(x - r, y - r, 2.0 * r, 2.0 * r, r, color);
+    }
+
+    /// A straight line `width` points thick.
+    pub fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
+        self.path(&[from, to], width, color);
+    }
+
+    /// An arc of radius `r` round `centre`. The angles it runs between are in degrees, clockwise
+    /// from 12 o'clock; nothing is drawn when they are equal.
+    pub fn arc(&mut self, centre: (f32, f32), r: f32, angles: (f32, f32), width: f32, color: Rgba) {
+        let ((x, y), (from, to)) = (centre, angles);
+        let sweep = to - from;
+        if sweep.abs() < 0.5 {
+            return;
+        }
+        let steps = (sweep.abs() / 6.0).ceil() as usize;
+        let points: Vec<_> = (0..=steps)
+            .map(|i| {
+                let angle = from + sweep * i as f32 / steps as f32;
+                let (sin, cos) = angle.to_radians().sin_cos();
+                (x + sin * r, y - cos * r)
+            })
+            .collect();
+        self.path(&points, width, color);
+    }
+
+    fn at(&self, (x, y): (f32, f32)) -> Point<Pixels> {
+        self.bounds.origin + point(px(x * self.point), px(y * self.point))
+    }
+
+    /// A line through `points`, `width` points thick.
+    fn path(&mut self, points: &[(f32, f32)], width: f32, color: Rgba) {
+        let Some((&first, rest)) = points.split_first() else {
+            return;
+        };
+        let mut path = PathBuilder::stroke(px(width * self.point));
+        path.move_to(self.at(first));
+        for &p in rest {
+            path.line_to(self.at(p));
+        }
+        // It only fails on coordinates that are not numbers: nothing is drawn then.
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
     }
 
     /// A rectangle with rounded corners.

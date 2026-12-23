@@ -94,6 +94,36 @@ theme! {
     strip_master: 0x8a3fc8,
     armed_green: 0x41d859,
 
+    // Controls. The lit states are not visible on the public pictures: they come from the egui
+    // theme (estimated).
+    mute_on: 0x3b8ce6,
+    solo_on: 0xe6c22e,
+    solo_ink: 0x000000,
+    arm_on: 0xe03a30,
+    monitor_on: 0xe88a2c,
+    /// Measured on the narrow Mixer picture of the same page.
+    knob_body: 0x868686,
+    /// Measured: the light falling on the top of a knob.
+    knob_light: 0xa2a2a2,
+    /// Measured.
+    knob_ring: 0x313131,
+    knob_mark: 0x1c1c1c,
+    /// Meter segments above -6 dB and above 0 dB (estimated).
+    meter_yellow: 0xd8d03a,
+    meter_red: 0xe83a2c,
+    meter_off: 0x707070,
+    /// Measured.
+    slot_instrument: 0x267933,
+    /// Measured: a bypassed effect's slot.
+    slot_bypassed: 0x5f5f5f,
+    /// A plug-in that is not installed (estimated).
+    slot_missing: 0xe08a1c,
+    fader_edge: 0x262626,
+    fader_shine: 0xd4d6d6,
+    thumb: 0x8a8a8a,
+    /// The floating value shown while a control is dragged (estimated).
+    drag_label: 0x161616,
+
     // Shared.
     text: 0xf0f0f0,
     text_dim: 0x9a9a9a,

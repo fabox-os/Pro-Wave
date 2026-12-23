@@ -1,7 +1,9 @@
 //! What every Pro Wave view is drawn with: colours and sizes as data, lengths that scale with the
-//! interface, the embedded fonts, our own icons, and screenshots with no display server.
+//! interface, the embedded fonts, our own icons, the controls, and screenshots with no display
+//! server.
 
 mod assets;
+mod control;
 mod icon;
 mod metrics;
 mod scale;
@@ -11,6 +13,13 @@ mod theme;
 pub mod headless;
 
 pub use assets::{load_fonts, Assets, FONT_FAMILY};
+pub use control::button::{Button, ButtonLook};
+pub use control::drag_value::DragValue;
+pub use control::fader::{Fader, Slider, SliderLook};
+pub use control::knob::Knob;
+pub use control::meter::{Meter, MeterBallistics, PeakReadout, HOLD_FALL_DB_PER_S, SILENCE_DB};
+pub use control::slot::{Slot, SlotEvent, SlotState, SlotTone};
+pub use control::{Edit, Preview, Taper};
 pub use icon::{icon, Icon};
 pub use metrics::Metrics;
 pub use scale::{dp, set_ui_scale, DpStyled, Painter};
