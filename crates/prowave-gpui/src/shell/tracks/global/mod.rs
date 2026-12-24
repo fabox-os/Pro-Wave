@@ -115,8 +115,8 @@ pub(super) fn global_row(look: &Look) -> Option<Stateful<Div>> {
     let header = look.view().view.track_header;
     Some(
         div()
-            .id("global-tracks")
-            .debug_selector(|| "global-tracks".to_string())
+            .id("global-row")
+            .debug_selector(|| "global-row".to_string())
             .flex()
             .flex_shrink_0()
             .h(dp(top + height))

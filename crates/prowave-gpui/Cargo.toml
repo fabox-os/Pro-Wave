@@ -31,6 +31,8 @@ assert_no_alloc = "1.1.2"
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }
 prowave-studio = { path = "../prowave-studio", features = ["test-support"] }
+# The test movie of the Movie track.
+tempfile = "3.27.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 gpui_platform_linux = { version = "0.3.0", features = ["x11", "wayland"] }

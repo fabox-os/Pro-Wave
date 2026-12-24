@@ -232,7 +232,7 @@ impl Shell {
 
     /// An automation tool just taken up shows the lanes it works on; a drag on lanes that
     /// have been hidden is over.
-    pub(super) fn follow_lane_tools(&mut self) {
+    pub(super) fn follow_lane_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.session.ui;
         if s.tracks.tools.takes_up_automation(s.tracks.tool) && s.auto_lanes.shown.is_none() {
             s.auto_lanes.shown = Some(LaneKind::Track);
@@ -247,8 +247,7 @@ impl Shell {
         if on_lane && s.auto_lanes.shown.is_none() {
             self.tracks.gesture = None;
             self.automation_end();
-            self.driver.dragging = false;
-            self.session.end_gesture();
+            self.drag_dropped(window, cx);
         }
     }
 

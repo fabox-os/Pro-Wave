@@ -72,21 +72,24 @@ fn plot(ed: &AutoEditor, target: AutoTarget, width: f32) -> Plot {
 
 impl Shell {
     /// Closes the editor of a track that is gone and ends a drag whose window was closed.
-    pub(super) fn follow_automation_editor(&mut self) {
+    pub(super) fn follow_automation_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gone = self.session.ui.mixer.auto_editor.track.is_some() && track(self).is_none();
         if gone {
             self.session.ui.mixer.auto_editor.close();
         }
-        let ed = &mut self.session.ui.mixer.auto_editor;
-        if ed.track.is_some() {
+        if let Some(ti) = track(self) {
+            // As in the egui app: a parameter that is gone leaves the fader's lane shown.
+            let t = &mut self.session.project.tracks[ti];
+            t.auto.shown = editor::shown_target(t);
+            let ed = &mut self.session.ui.mixer.auto_editor;
             ed.open_range(&self.session.project);
             return;
         }
+        let ed = &mut self.session.ui.mixer.auto_editor;
         ed.drag = None;
         self.editor.hover = None;
         if self.editor.press.take().is_some() {
-            self.driver.dragging = false;
-            self.session.end_gesture();
+            self.drag_dropped(window, cx);
         }
     }
 

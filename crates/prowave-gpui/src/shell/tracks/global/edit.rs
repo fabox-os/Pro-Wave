@@ -44,7 +44,7 @@ impl Shell {
         {
             if let Some(g) = self.tracks.global.gesture.take() {
                 self.global_drag_ends(g);
-                self.session.end_gesture();
+                self.drag_dropped(window, cx);
             }
         }
         let s = &mut self.session.ui;

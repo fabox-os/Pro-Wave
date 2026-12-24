@@ -76,9 +76,9 @@ impl Shell {
 
     /// Brings the view up to the session after a tick: a selection of what is gone is dropped,
     /// Auto Zoom fits the song and Catch Playhead pages along.
-    pub(in crate::shell) fn follow_tracks(&mut self, window: &Window) {
+    pub(in crate::shell) fn follow_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (width, height) = self.lanes_size(window);
-        self.follow_lane_tools();
+        self.follow_lane_tools(window, cx);
         let (p, v) = (&mut self.session.project, &mut self.session.ui.tracks);
         v.prune(p);
         if width <= 0.0 || height <= 0.0 {

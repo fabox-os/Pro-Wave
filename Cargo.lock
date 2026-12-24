@@ -6025,6 +6025,7 @@ dependencies = [
  "prowave-studio",
  "prowave-ui-kit",
  "rfd",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
