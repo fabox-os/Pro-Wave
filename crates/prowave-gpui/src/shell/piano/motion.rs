@@ -37,7 +37,7 @@ impl Shell {
         let shape = shape.map(|shape| (surface, shape));
         if self.piano.cursor != shape {
             self.piano.cursor = shape;
-            self.redraw_piano(cx);
+            cx.notify();
         }
     }
 
@@ -64,7 +64,6 @@ impl Shell {
             s.piano.wheel(by, command, shift);
         });
         self.prepare_piano(cx);
-        self.redraw_piano(cx);
         cx.notify();
     }
 
@@ -82,7 +81,6 @@ impl Shell {
             s.piano.zoom_around(factor, x - areas.grid.x);
         });
         self.prepare_piano(cx);
-        self.redraw_piano(cx);
         cx.notify();
     }
 }

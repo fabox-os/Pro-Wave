@@ -1,5 +1,5 @@
 //! What a frame of the Piano Roll costs with a region of 5 000 notes: a redraw of the whole
-//! window, and the ticks of a playing transport, which leave the cached roll alone.
+//! window, and the ticks of a playing transport.
 //!
 //! `cargo run --release -p prowave-gpui --example frames` (layout and paint on the processor,
 //! no display server).

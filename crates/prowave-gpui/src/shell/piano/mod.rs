@@ -1,9 +1,6 @@
 //! The Piano Roll: its tabs, bar, inspector and the roll (keys, ruler, grid and lane), docked
 //! in the bottom pane or in a window of its own. The editing is `prowave-studio`'s; this draws
 //! it and hands it the pointer and the keys.
-//!
-//! The roll is a view of its own, drawn again only when what it shows changes, so that the
-//! playhead moving over it costs no notes (see `roll`).
 
 mod bar;
 mod inspector;
@@ -19,8 +16,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, App, AppContext, Bounds, Context, Div, Entity, InteractiveElement, ParentElement, Pixels,
-    Point, Stateful, StatefulInteractiveElement, Styled,
+    div, App, Bounds, Context, Div, InteractiveElement, ParentElement, Pixels, Point, Stateful,
+    StatefulInteractiveElement, Styled,
 };
 use prowave_studio::piano_extras::FxNote;
 use prowave_studio::piano_roll::content::{self, Shown};
@@ -32,7 +29,6 @@ use menus::PianoMenu;
 pub(in crate::shell) use menus::Pick;
 pub(in crate::shell) use step::content as step_content;
 
-use self::roll::RollView;
 use super::{Look, Shell};
 
 /// Where the parts of a roll were last drawn, for tests and screenshots: the window point of
@@ -74,11 +70,8 @@ pub(in crate::shell) struct View {
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Pixels in a point, at the last frame.
     pub point: Rc<Cell<f32>>,
-    pub roll: Option<Entity<RollView>>,
     /// The pointer is over this editor.
     hover: bool,
-    /// What the roll showed when it was last asked to draw.
-    seen: Option<roll::Fingerprint>,
 }
 
 #[derive(Default)]
@@ -174,18 +167,6 @@ pub(super) fn view_of(s: &ViewState, surface: Surface) -> &studio::PianoView {
 }
 
 impl Shell {
-    /// Makes the roll's view the first time its editor shows.
-    pub(in crate::shell) fn make_piano(&mut self, surface: Surface, cx: &mut Context<Self>) {
-        if self.piano.view(surface).roll.is_some() {
-            return;
-        }
-        let shell = cx.weak_entity();
-        let view = self.piano.view(surface);
-        let (bounds, point) = (view.bounds.clone(), view.point.clone());
-        let roll = cx.new(|_| RollView::new(shell, surface, bounds, point));
-        self.piano.view_mut(surface).roll = Some(roll);
-    }
-
     /// Where the roll of `surface` was last drawn, unless it has not been.
     pub fn piano_layout(&self, surface: Surface, cx: &App) -> Option<PianoLayout> {
         let view = self.piano.view(surface);
@@ -282,44 +263,13 @@ impl Shell {
         self.sync_piano_focus();
     }
 
-    /// The roll draws again, after something it shows may have changed.
-    pub(in crate::shell) fn redraw_piano(&mut self, cx: &mut Context<Self>) {
-        for surface in [Surface::Dock, Surface::Window] {
-            let view = self.piano.view_mut(surface);
-            view.seen = None;
-            if let Some(roll) = &view.roll {
-                roll.update(cx, |_, cx| cx.notify());
-            }
-        }
-    }
-
-    /// What a tick does for the editors: waiting menu commands, the notes to let go of, and
-    /// drawing the rolls again. A tick of the clock alone, `timed`, draws a roll only when what
-    /// it shows changed.
-    pub(in crate::shell) fn follow_piano(&mut self, timed: bool, cx: &mut Context<Self>) {
+    /// What a tick does for the editors: waiting menu commands, the focus and the views.
+    pub(in crate::shell) fn follow_piano(&mut self, cx: &App) {
         let (p, s) = (&mut self.session.project, &mut self.session.ui);
         prowave_studio::note_select::run_pending(p, s);
         self.drop_lost_gesture();
         self.sync_piano_focus();
         self.prepare_piano(cx);
-        if !timed || self.session.project.recording {
-            self.redraw_piano(cx);
-            return;
-        }
-        for surface in [Surface::Dock, Surface::Window] {
-            if !open(&self.session.ui, surface) {
-                continue;
-            }
-            let now = roll::Fingerprint::of(&self.session, surface);
-            let view = self.piano.view_mut(surface);
-            if view.seen.as_ref() == Some(&now) {
-                continue;
-            }
-            view.seen = Some(now);
-            if let Some(roll) = &view.roll {
-                roll.update(cx, |_, cx| cx.notify());
-            }
-        }
     }
 
     /// What the MIDI FX make of region `at` that is not in it.

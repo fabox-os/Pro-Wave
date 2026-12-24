@@ -97,6 +97,7 @@ impl Scene<'_> {
         self.keys(c);
         self.lane(c, &bars);
         self.ruler(c, &bars);
+        self.playhead(c);
         self.handles(c);
         for track in [a.hbar, a.vbar] {
             c.rect(area(track), self.theme.roll_ruler);
@@ -477,6 +478,24 @@ impl Scene<'_> {
                 self.theme.lane_dot,
             );
         }
+    }
+
+    /// The playhead's line over the grid and its head in the ruler, in the colour of the
+    /// Tracks area's, red while recording.
+    fn playhead(&self, c: &mut Canvas) {
+        let grid = self.areas.grid;
+        let x = self.geo.x_of(self.info.position as f32);
+        if x < grid.x || x > grid.right() {
+            return;
+        }
+        let color = if self.session.project.recording {
+            self.theme.record
+        } else {
+            self.theme.playhead
+        };
+        c.rect(Area::new(x, grid.y, 1.0, grid.h), color);
+        let top = self.areas.ruler.y + 2.0;
+        c.polygon(&[(x - 5.0, top), (x + 5.0, top), (x, top + 8.0)], color);
     }
 
     /// The Time Handles over the region's strip.

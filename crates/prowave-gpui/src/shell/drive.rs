@@ -39,8 +39,6 @@ pub(super) struct Driver {
     pub dragging: bool,
     /// Escape went down since the last tick.
     pub escape: bool,
-    /// The tick is one the clock asked for, not an action.
-    timed: bool,
     /// Files dropped on the window since the last tick.
     pub dropped: Vec<std::path::PathBuf>,
 }
@@ -64,7 +62,6 @@ impl Driver {
             ticking: false,
             dragging: false,
             escape: false,
-            timed: false,
             dropped: Vec::new(),
         }
     }
@@ -131,7 +128,6 @@ impl Shell {
                 if let Some((_, this)) = shell.driver.next.take() {
                     this.detach();
                 }
-                shell.driver.timed = true;
                 shell.tick(window, cx);
             });
         });
@@ -218,11 +214,6 @@ impl Shell {
             .now()
             .saturating_duration_since(self.driver.origin)
             .as_secs_f64()
-    }
-
-    /// Whether this tick is one the clock asked for, asked once per tick.
-    pub(super) fn take_timed(&mut self) -> bool {
-        std::mem::take(&mut self.driver.timed)
     }
 
     /// Whether something on screen changes by itself, or a device has to be read.

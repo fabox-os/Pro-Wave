@@ -179,13 +179,7 @@ impl Shell {
         self.follow_plugin_manager(window, cx);
         self.follow_panels(window, cx);
         self.follow_mapping_name(window, cx);
-        let timed = self.take_timed();
-        for surface in [piano::Surface::Dock, piano::Surface::Window] {
-            if piano::open(&self.session.ui, surface) {
-                self.make_piano(surface, cx);
-            }
-        }
-        self.follow_piano(timed, cx);
+        self.follow_piano(cx);
         unported::report(&mut self.session.ui);
         // Smart Controls' Learn takes the first control moved.
         prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
@@ -248,7 +242,6 @@ impl Shell {
                     // Its view starts from the docked one's.
                     let ui = &mut self.session.ui;
                     ui.editors.piano_view = PianoView::for_window(&ui.piano);
-                    self.make_piano(piano::Surface::Window, cx);
                 }
                 self.open_panel(kind, title, window, cx);
             }
@@ -391,11 +384,6 @@ impl Render for Shell {
         }
         if shows_notes {
             self.make_notes(window, cx);
-        }
-        for surface in [piano::Surface::Dock, piano::Surface::Window] {
-            if piano::open(&self.session.ui, surface) {
-                self.make_piano(surface, cx);
-            }
         }
         self.sync_piano_focus();
         self.prepare_piano(cx);

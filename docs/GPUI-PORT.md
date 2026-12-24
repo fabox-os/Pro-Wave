@@ -426,29 +426,37 @@ With it went the Piano Roll's part of N5.
   closes the editor during a drag ends the drag.
 - **Keys.** The editor with the keyboard (the pointer over it, or pressed last) takes its own keys before the
   key commands. While the Step Input Keyboard is open, the key commands come first.
-- **The roll is a cached view.** A tick of the playing transport draws it again only when what it shows
-  changed; the playhead and the scrollbars are drawn over it.
+- **The roll is painted with the rest of the window**, so every tick of the playing transport paints its
+  notes again. It was a cached view for a while (see below).
 
 **Frame cost.** `cargo run --release -p prowave-gpui --example frames`: release without LTO, layout and paint on
 the processor (4 cores, no graphics card; not the time of a real window). One region of 5 000 notes, 1470x920,
-90 frames a run, six runs alternating the two builds. Medians of a run, lowest to highest over the runs:
+90 frames a run, six runs alternating the two builds. Medians of a run, lowest to highest over the runs. They
+were taken before the cache was removed, the second column from a build with it switched off; the code as it
+is now was not measured again.
 
-| Case | Roll cached | Roll drawn each tick |
+| Case | Roll cached (removed) | Roll painted each tick (as now) |
 |---|---|---|
 | 5 000 notes over 64 bars, playing, one tick | 3.7 to 5.8 ms | 4.1 to 6.1 ms |
 | the same, the whole window drawn again | 4.0 to 6.0 ms | 3.9 to 6.0 ms |
 | 5 000 notes over 16 bars, all in view, playing | 8.9 to 13.5 ms | 10.2 to 17.5 ms |
 | the same, the whole window drawn again | 10.5 to 16.5 ms | 9.6 to 17.5 ms |
 
-The same project with the editor closed costs about 2.5 ms, so the roll in view is most of a dense frame. The
-slowest single ticks were about 35 ms, over the 33 ms of a tick.
+The same project with the editor closed cost about 2.5 ms, so the roll in view is most of a dense frame. The
+slowest single ticks were about 35 ms in both builds, over the 33 ms of a tick. A note's body and edge are one
+quad and only notes in view are painted; the effect of the one quad could not be told apart from the noise.
 
-**Caching gains next to nothing.** It works (the roll is rendered twice in 90 playing ticks), but GPUI 0.3.0
-inserts every primitive of a cached view into the next frame's scene again (`Scene::replay`), and that is the
-cost here, not the layout. The differences above are within the noise. To make thousands of notes cheap, the
-roll would have to be one picture, drawn again on a change, a scroll or a zoom (as `picture::Picture` is for the
-egui app's textures), or GPUI would have to keep a cached view's primitives. Neither was done. What did help:
-a note's body and edge are one quad, and only notes in view are painted.
+**Why the cache was dropped.** The roll was a cached `AnyView`, told to draw again on a tick of the clock only
+when a hand-written fingerprint of what it shows had changed. It worked (two roll renders in 90 playing ticks)
+and gained nothing that could be told apart from the noise, and anything the roll came to draw without being
+added to the fingerprint would have stayed stale on screen. GPUI 0.3.0 inserts every primitive of a cached view
+into the next frame's scene again (`Scene::replay`): the cache saves layout and the painting code, not the
+primitives, and the primitives are the cost of thousands of notes.
+
+**What a real gain would need.** Either the notes as one picture, drawn again only on a change, a scroll or a
+zoom (as `picture::Picture` holds the egui app's textures), or a GPUI that keeps a cached view's primitives
+from one frame to the next. Neither was tried. The same limit applies to caching the Mixer's strips (lots V3
+and V4 above): it would save their layout, not their primitives.
 
 **Tests.** `tests/piano.rs` has the egui `piano_roll_tests` under their names, and tests of each gesture as one
 undo step, the keys, the menus, the inspector, the Time Handles, the wheel, the metrics, the tabs, the floating
