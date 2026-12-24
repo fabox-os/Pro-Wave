@@ -1,29 +1,17 @@
 //! The interface of [`prowave_studio::piano_lane`].
 pub(crate) use prowave_studio::piano_lane::*;
 
-use crate::i18n::{tr, trf};
-use crate::model::{Control, Note, CHANNEL_PRESSURE, PITCH_BEND};
+use crate::i18n::tr;
+use crate::model::{Control, Note, PITCH_BEND};
 use crate::piano_ops;
 use crate::widgets::TEXT_DIM;
 use egui::{pos2, Align2, Color32, FontId, Id, Painter, Pos2, Rect, Sense, Stroke, Ui};
+use prowave_studio::piano_roll::Area;
 
 const ROW: Color32 = Color32::from_rgb(26, 26, 26);
 const LINE: Color32 = Color32::from_rgb(115, 197, 113);
 const DOT: Color32 = Color32::from_rgb(131, 218, 127);
 const SELECTED: Color32 = Color32::from_rgb(0xe4, 0xff, 0xb0);
-
-/// The controllers offered by name; any other is under "All Controllers".
-const NAMED: [u8; 10] = [1, 2, 7, 10, 11, 64, 71, 74, PITCH_BEND, CHANNEL_PRESSURE];
-
-pub fn name(param: LaneParam) -> String {
-    let LaneParam::Control(num) = param else {
-        return tr("Note Velocity").to_string();
-    };
-    match controller_name(num) {
-        Some(named) => tr(named).to_string(),
-        None => trf("Controller {}", &[&num.to_string()]),
-    }
-}
 
 /// The names of the named controllers, for the translation test.
 #[cfg(test)]
@@ -31,29 +19,8 @@ pub fn all_texts() -> impl Iterator<Item = &'static str> {
     NAMED.into_iter().filter_map(controller_name)
 }
 
-fn controller_name(num: u8) -> Option<&'static str> {
-    Some(match num {
-        1 => "Modulation",
-        2 => "Breath",
-        7 => "Volume",
-        10 => "Pan",
-        11 => "Expression",
-        64 => "Sustain Pedal",
-        71 => "Resonance",
-        74 => "Cutoff",
-        PITCH_BEND => "Pitch Bend",
-        CHANNEL_PRESSURE => "Channel Pressure",
-        _ => return None,
-    })
-}
-
-/// Which kinds of event there are among `controls`, by `Control::num`.
-pub fn used(controls: &[Control]) -> [bool; 256] {
-    let mut used = [false; 256];
-    for c in controls {
-        used[usize::from(c.num)] = true;
-    }
-    used
+fn area(r: Rect) -> Area {
+    Area::new(r.left(), r.top(), r.width(), r.height())
 }
 
 /// The entries of the popup that picks the lane's parameter.
@@ -81,38 +48,11 @@ pub fn menu(ui: &mut Ui, used: &[bool; 256], param: &mut LaneParam) {
         egui::ScrollArea::vertical()
             .max_height(360.0)
             .show(ui, |ui| {
-                for num in 0..120 {
+                for num in 0..CONTROLLERS {
                     item(ui, LaneParam::Control(num));
                 }
             });
     });
-}
-
-/// How beats are laid out in the lane, the same as in the grid above it.
-#[derive(Clone, Copy)]
-pub struct Axis {
-    pub left: f32,
-    pub beat_px: f32,
-    pub scroll_x: f32,
-}
-
-impl Axis {
-    pub fn x(&self, beat: f32) -> f32 {
-        self.left + beat * self.beat_px - self.scroll_x
-    }
-
-    pub fn beat(&self, x: f32) -> f32 {
-        (x - self.left + self.scroll_x) / self.beat_px
-    }
-}
-
-fn value_at(rect: Rect, y: f32, most: u16) -> u16 {
-    let t = ((rect.bottom() - y) / (rect.height() - 6.0).max(1.0)).clamp(0.0, 1.0);
-    (t * f32::from(most)).round() as u16
-}
-
-fn y_of(rect: Rect, value: u16, most: u16) -> f32 {
-    rect.bottom() - f32::from(value.min(most)) / f32::from(most) * (rect.height() - 6.0)
 }
 
 /// What the lane edits.
@@ -144,37 +84,18 @@ pub fn edit(
         )
     });
     let mut changed = false;
+    let lane = area(rect);
     match state.param {
         LaneParam::Velocity => {
             state.drawing = None;
             if resp.drag_started() || resp.clicked() {
                 if let Some(pt) = origin.or(resp.interact_pointer_pos()) {
-                    let near = |n: &Note| (axis.x(n.start) - pt.x).abs();
-                    state.vel_drag = t
-                        .notes
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| near(n) <= 7.0)
-                        .min_by(|a, b| near(a.1).total_cmp(&near(b.1)))
-                        .map(|(i, _)| i);
-                    if let Some(i) = state.vel_drag {
-                        if !t.selected.contains(&i) {
-                            *t.selected = vec![i];
-                        }
-                    }
+                    velocity_press(state, t.notes, t.selected, axis, pt.x);
                 }
             }
-            if let Some(i) = state.vel_drag {
+            if state.vel_drag.is_some() {
                 if let (true, Some(pt)) = (down || resp.clicked(), hover) {
-                    let new = value_at(rect, pt.y, 127).max(1) as i32;
-                    if let Some(old) = t.notes.get(i).map(|n| i32::from(n.vel)) {
-                        let targets = if t.selected.contains(&i) {
-                            t.selected.clone()
-                        } else {
-                            vec![i]
-                        };
-                        changed |= add_velocity(t.notes, &targets, new - old);
-                    }
+                    changed |= velocity_to(state, t.notes, t.selected, lane, pt.y);
                 }
                 if !down {
                     state.vel_drag = None;
@@ -183,31 +104,19 @@ pub fn edit(
         }
         LaneParam::Control(num) => {
             state.vel_drag = None;
-            let most = piano_ops::most(num);
-            let at = |pt: Pos2| {
-                (
-                    axis.beat(pt.x).clamp(0.0, (t.len - 1e-3).max(0.0)),
-                    value_at(rect, pt.y, most),
-                )
-            };
+            let at = |pt: Pos2| control_point(num, axis, lane, t.len, (pt.x, pt.y));
             let inside = hover.filter(|p| rect.contains(*p));
             // The right button rubs events out.
             if right && !down {
                 if let (Some(pt), true) = (inside, resp.contains_pointer()) {
-                    let beat = axis.beat(pt.x);
-                    let reach = 4.0 / axis.beat_px;
-                    changed |=
-                        piano_ops::erase_controls(t.controls, num, beat - reach, beat + reach);
+                    changed |= erase_at(t.controls, num, axis, pt.x);
                 }
             }
             if resp.drag_started() && down {
                 state.drawing = origin.map(at);
             }
-            if let (Some(from), true, Some(pt)) = (state.drawing, down, hover) {
-                let to = at(pt);
-                piano_ops::draw_controls(t.controls, num, from, to, step);
-                state.drawing = Some(to);
-                changed = true;
+            if let (true, Some(pt)) = (down, hover) {
+                changed |= draw_to(state, t.controls, num, at(pt), step);
             }
             if resp.clicked() {
                 if let Some(pt) = resp.interact_pointer_pos() {
@@ -219,19 +128,6 @@ pub fn edit(
             if !down {
                 state.drawing = None;
             }
-        }
-    }
-    changed
-}
-
-/// Raises or lowers the velocity of the notes `targets`. Returns true if any changed.
-pub fn add_velocity(notes: &mut [Note], targets: &[usize], delta: i32) -> bool {
-    let mut changed = false;
-    for &k in targets {
-        if let Some(n) = notes.get_mut(k) {
-            let vel = (i32::from(n.vel) + delta).clamp(1, 127) as u8;
-            changed |= vel != n.vel;
-            n.vel = vel;
         }
     }
     changed
@@ -292,7 +188,7 @@ pub fn draw(
                 if x < rect.left() - 4.0 || x > rect.right() + 4.0 {
                     continue;
                 }
-                let top = y_of(rect, u16::from(n.vel), 127);
+                let top = y_of(area(rect), u16::from(n.vel), 127);
                 let color = if selected.contains(&i) {
                     SELECTED
                 } else {
@@ -307,7 +203,7 @@ pub fn draw(
         LaneParam::Control(num) => {
             let most = piano_ops::most(num);
             // Pitch bend is drawn from its centre.
-            let zero = y_of(rect, if num == PITCH_BEND { 8192 } else { 0 }, most);
+            let zero = y_of(area(rect), if num == PITCH_BEND { 8192 } else { 0 }, most);
             let mut events: Vec<&Control> = controls
                 .iter()
                 .filter(|c| c.num == num && c.chan == 0)
@@ -319,7 +215,7 @@ pub fn draw(
                 if next < rect.left() || x > rect.right() {
                     continue;
                 }
-                let y = y_of(rect, c.val, most);
+                let y = y_of(area(rect), c.val, most);
                 let held = Rect::from_two_pos(pos2(x, y), pos2(next, zero));
                 g.rect_filled(held, 0.0, LINE.gamma_multiply(0.25));
                 g.line_segment([pos2(x, y), pos2(next, y)], Stroke::new(1.5, LINE));

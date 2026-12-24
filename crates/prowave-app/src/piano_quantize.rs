@@ -10,9 +10,6 @@ use crate::piano_roll::{id, small_q};
 use crate::widgets::{popup_button, slider_h, TEXT, TEXT_DIM};
 use egui::{pos2, vec2, Align2, FontId, Painter, Rect, Ui};
 
-/// The most Q-Range either way, in ticks: a quarter note.
-const MOST_RANGE: f32 = 960.0;
-
 /// What the panel asks for.
 #[derive(Default)]
 pub struct Asked {
@@ -47,23 +44,6 @@ fn slider(
     let r = Rect::from_min_size(pos2(ix, *y), vec2(iw, 14.0));
     *y += 18.0;
     slider_h(ui, g, r, id(key), at, true)
-}
-
-/// A slider centred on zero, from `-most` to `most` in steps of `step`.
-fn centred(
-    ui: &mut Ui,
-    g: &Painter,
-    at: (f32, f32),
-    y: &mut f32,
-    name: (&str, &str),
-    value: f32,
-    (most, step): (f32, f32),
-) -> f32 {
-    let text = format!("{}", value.round() as i32);
-    match slider(ui, g, at, y, name, text, 0.5 + value / most / 2.0) {
-        Some(n) => ((n - 0.5) * 2.0 * most / step).round() * step,
-        None => value,
-    }
 }
 
 /// Draws the panel from `y` down, in the column starting at `ix`, `iw` wide.
@@ -120,40 +100,12 @@ pub fn show(
     let button = Rect::from_min_size(pos2(ix + iw - 30.0, *y), vec2(30.0, 20.0));
     asked.quantize = small_q(ui, g, button, "time", true);
     *y += 27.0;
-    for (label, key, value) in [
-        (tr("Strength"), "strength", &mut v.strength),
-        (tr("Swing"), "swing", &mut v.swing),
-    ] {
-        // A groove brings its own swing.
-        if key == "swing" && v.groove.is_some() {
-            continue;
-        }
-        let text = format!("{}", (*value * 100.0).round() as i32);
-        if let Some(n) = slider(ui, g, at, y, (label, key), text, *value) {
-            *value = n;
-        }
-    }
-    // Q-Flam, centred: left rolls a chord downwards, right upwards.
-    let most = crate::piano_extras::MOST_FLAM;
-    *flam_ticks = centred(
-        ui,
-        g,
-        at,
-        y,
-        (tr("Q-Flam"), "flam"),
-        *flam_ticks,
-        (most, 5.0),
-    );
-    let range = f32::from(v.range);
-    let name = (tr("Q-Range"), "q_range");
-    v.range = centred(ui, g, at, y, name, range, (MOST_RANGE, 10.0)) as i16;
-    if v.groove.is_some() {
-        for (name, value) in [
-            ((tr("Q-Velocity"), "q_velocity"), &mut v.velocity),
-            ((tr("Q-Length"), "q_length"), &mut v.length),
-        ] {
-            let now = f32::from(*value);
-            *value = centred(ui, g, at, y, name, now, (100.0, 1.0)) as i8;
+    for &slide in Slide::shown(v) {
+        let text = slide.text(v, *flam_ticks);
+        let name = (tr(slide.label()), slide.key());
+        let now = slide.position(v, *flam_ticks);
+        if let Some(n) = slider(ui, g, at, y, name, text, now) {
+            slide.set(v, flam_ticks, n);
         }
     }
     asked

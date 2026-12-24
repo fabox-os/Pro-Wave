@@ -8,29 +8,6 @@ use crate::model::Note;
 use crate::piano_color::NoteColor;
 use egui::Ui;
 
-/// The Select submenu, in Logic's order, and whether each needs a selection.
-const SELECT_MENU: [(&str, NoteCommand, bool); 11] = [
-    ("Invert Selection", NoteCommand::Invert, false),
-    ("Select All Following", NoteCommand::Following, true),
-    (
-        "Select All Following of Same Pitch",
-        NoteCommand::FollowingSamePitch,
-        true,
-    ),
-    ("Select Equal Pitches", NoteCommand::EqualPitches, true),
-    ("Select Equal Positions", NoteCommand::EqualPositions, true),
-    (
-        "Select Equal Subpositions",
-        NoteCommand::EqualSubpositions,
-        true,
-    ),
-    ("Select Equal Colors", NoteCommand::EqualColors, true),
-    ("Select Equal Channels", NoteCommand::EqualChannels, true),
-    ("Select Highest Notes", NoteCommand::Highest, false),
-    ("Select Lowest Notes", NoteCommand::Lowest, false),
-    ("Deselect All", NoteCommand::DeselectAll, true),
-];
-
 /// The entries of the Select submenu; returns the one picked.
 fn select_menu(ui: &mut Ui, has_selection: bool) -> Option<NoteCommand> {
     let mut picked = None;
@@ -51,16 +28,10 @@ fn select_menu(ui: &mut Ui, has_selection: bool) -> Option<NoteCommand> {
 
 /// The toolbar's Edit menu entries for the notes; returns the one picked.
 pub fn edit_menu(ui: &mut Ui, has_selection: bool, can_paste: bool) -> Option<NoteCommand> {
-    let delete = crate::keys::hint(ui.ctx(), "piano.delete");
-    let all = crate::keys::hint(ui.ctx(), "piano.select_all");
     let mut picked = None;
-    for (label, command, on, keys) in [
-        ("Cut", NoteCommand::Cut, has_selection, String::new()),
-        ("Copy", NoteCommand::Copy, has_selection, String::new()),
-        ("Paste", NoteCommand::Paste, can_paste, String::new()),
-        ("Delete", NoteCommand::Delete, has_selection, delete),
-        ("Select All", NoteCommand::SelectAll, true, all),
-    ] {
+    for (label, command, key) in EDIT_MENU {
+        let keys = key.map_or_else(String::new, |id| crate::keys::hint(ui.ctx(), id));
+        let on = on_offer(command, has_selection, can_paste);
         let button = egui::Button::new(tr(label)).shortcut_text(keys);
         if ui.add_enabled(on, button).clicked() {
             picked = Some(command);

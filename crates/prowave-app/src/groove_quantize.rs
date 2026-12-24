@@ -1,5 +1,6 @@
 //! Quantizing to a groove template (Logic's Quantize menu > a groove): notes move to where the
 //! groove's hits are, and Q-Velocity and Q-Length take on their velocities and lengths.
+#[cfg(test)]
 pub(crate) use prowave_document::groove_quantize::*;
 
 #[cfg(test)]

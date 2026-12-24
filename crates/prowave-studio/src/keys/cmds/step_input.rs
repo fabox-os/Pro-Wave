@@ -10,6 +10,7 @@ use crate::keys::Modifiers;
 use crate::model::Note;
 pub use crate::model::Project;
 pub use crate::model::TrackKind;
+use crate::piano_roll::Audition;
 use crate::ViewState;
 
 const GROUP: &str = "Step Input Keyboard";
@@ -343,3 +344,26 @@ fn delete(p: &mut Project, s: &mut ViewState) {
 
 /// How long the window sounds a note it writes.
 pub const SOUND_SECONDS: f64 = 0.3;
+
+/// Plays the note just written for a moment, at `now` seconds. Returns how long to wait before
+/// asking again: `Some(0.0)` for the next frame.
+pub fn sound(p: &Project, s: &mut ViewState, now: f64) -> Option<f64> {
+    let mut again = None;
+    let memory = &mut s.key_commands.memory;
+    if let Some((pitch, until)) = memory.sounding {
+        if now >= until || memory.step_input.sound.is_some() {
+            s.audition.push(Audition::Off { pitch });
+            memory.sounding = None;
+        } else {
+            again = Some(0.05);
+        }
+    }
+    if let Some(pitch) = memory.step_input.sound.take() {
+        let vel = memory.step_input.velocity;
+        let track = p.selected_track.min(usize::from(u16::MAX)) as u16;
+        s.audition.push(Audition::On { pitch, vel, track });
+        memory.sounding = Some((pitch, now + SOUND_SECONDS));
+        again = Some(0.0);
+    }
+    again
+}

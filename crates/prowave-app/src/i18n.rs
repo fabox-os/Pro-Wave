@@ -150,6 +150,24 @@ mod tests {
             add(c.label());
         }
         crate::piano_roll::TOOL_NAMES.into_iter().for_each(&mut add);
+        {
+            use prowave_studio::piano_roll::content::{Shown, TABS};
+            TABS.into_iter().for_each(&mut add);
+            let messages = [Shown::Empty, Shown::Folder(0, 0)];
+            messages
+                .iter()
+                .filter_map(|s| s.message())
+                .for_each(&mut add);
+            use crate::piano_quantize::{Settings, Slide};
+            let plain = Settings::default();
+            let groove = Settings {
+                groove: Some(0),
+                ..plain
+            };
+            for v in [plain, groove] {
+                Slide::shown(&v).iter().for_each(|s| add(s.label()));
+            }
+        }
         for t in crate::mixer::FILTERS {
             add(t);
         }

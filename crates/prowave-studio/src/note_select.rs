@@ -35,6 +35,71 @@ pub enum NoteCommand {
     Paste,
 }
 
+/// The Edit menu's own entries for the notes: label, command, and the id of the key command
+/// that shows beside it. Each needs a selection but Paste (a clipboard) and Select All.
+pub const EDIT_MENU: [(&str, NoteCommand, Option<&str>); 5] = [
+    ("Cut", NoteCommand::Cut, None),
+    ("Copy", NoteCommand::Copy, None),
+    ("Paste", NoteCommand::Paste, None),
+    ("Delete", NoteCommand::Delete, Some("piano.delete")),
+    (
+        "Select All",
+        NoteCommand::SelectAll,
+        Some("piano.select_all"),
+    ),
+];
+
+/// Whether an entry of [`EDIT_MENU`] is on offer.
+pub fn on_offer(command: NoteCommand, has_selection: bool, can_paste: bool) -> bool {
+    match command {
+        NoteCommand::Paste => can_paste,
+        NoteCommand::SelectAll => true,
+        _ => has_selection,
+    }
+}
+
+/// The Select submenu, in Logic's order, and whether each needs a selection.
+pub const SELECT_MENU: [(&str, NoteCommand, bool); 11] = [
+    ("Invert Selection", NoteCommand::Invert, false),
+    ("Select All Following", NoteCommand::Following, true),
+    (
+        "Select All Following of Same Pitch",
+        NoteCommand::FollowingSamePitch,
+        true,
+    ),
+    ("Select Equal Pitches", NoteCommand::EqualPitches, true),
+    ("Select Equal Positions", NoteCommand::EqualPositions, true),
+    (
+        "Select Equal Subpositions",
+        NoteCommand::EqualSubpositions,
+        true,
+    ),
+    ("Select Equal Colors", NoteCommand::EqualColors, true),
+    ("Select Equal Channels", NoteCommand::EqualChannels, true),
+    ("Select Highest Notes", NoteCommand::Highest, false),
+    ("Select Lowest Notes", NoteCommand::Lowest, false),
+    ("Deselect All", NoteCommand::DeselectAll, true),
+];
+
+/// Runs a menu command that waits in the view state, on the region the Piano Roll shows.
+/// Returns whether there was one.
+pub fn run_pending(p: &mut crate::model::Project, s: &mut ViewState) -> bool {
+    let Some(command) = s.piano.command.take() else {
+        return false;
+    };
+    let Some(at) = crate::piano_roll::target_region(p, s) else {
+        return false;
+    };
+    let region = crate::piano_roll::content::Region::new(p, at);
+    let act = crate::piano_roll::edit::NoteActions {
+        command: Some(command),
+        ..Default::default()
+    };
+    crate::piano_roll::edit::apply(p, s, at, act, (region.position, region.len_beats));
+    crate::piano_roll::edit::commit(p, &mut s.piano, false);
+    true
+}
+
 /// While the Piano Roll has key focus, the menu bar's Edit entries act on its notes. Returns
 /// true when `label` is one of them.
 pub fn menu(label: &str, s: &mut ViewState) -> bool {
