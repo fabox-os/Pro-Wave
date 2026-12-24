@@ -4,6 +4,7 @@
 // Each test binary uses its own part of these.
 #![allow(dead_code)]
 
+pub mod banks;
 pub mod lanes;
 pub mod piano;
 

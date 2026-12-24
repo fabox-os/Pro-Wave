@@ -8,17 +8,21 @@
 //! the window are the frame's.
 
 use gpui::{
-    div, AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Rgba,
+    div, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Rgba,
     SharedString, Styled, Window,
 };
+use prowave_document::fx_banks;
 use prowave_document::model::Insert;
 use prowave_engine::{FxKind, ParamInfo, AMP_CABS, AMP_MODELS};
 use prowave_studio::fx_curves::{Analyzer, FILTER_MODES};
 use prowave_studio::fx_tap::Tap;
 use prowave_studio::fx_ui::{self, Family};
 use prowave_studio::fxp_common::{choices, name_of, sections, Values};
-use prowave_ui_kit::{dp, Button, ButtonLook, DragValue, Edit, Knob, MenuButton, Taper, Theme};
+use prowave_ui_kit::{
+    dp, Button, ButtonLook, DragValue, Edit, Knob, MenuButton, Taper, TextField, Theme,
+};
 
+use super::memory::Memory;
 use super::{faces, Act};
 use crate::shell::{Param, Shell};
 
@@ -43,16 +47,12 @@ pub(super) fn face_of(insert: &Insert) -> Option<FaceDef> {
         _ if insert.hosted != 0 => None,
         K::ChannelEq => face(faces::channel_eq::size, faces::channel_eq::draw),
         K::Compressor => face(faces::compressor::size, faces::compressor::draw),
+        K::Reverb => face(faces::space_designer::size, faces::space_designer::draw),
+        K::DelayDesigner => face(faces::delay_designer::size, faces::delay_designer::draw),
+        K::Pedalboard => face(faces::pedalboard::size, faces::pedalboard::draw),
+        K::MatchEq => face(faces::match_eq::size, faces::match_eq::draw),
         // The faces of the egui app that are not ported yet.
-        K::Reverb
-        | K::Delay
-        | K::Chorus
-        | K::FetComp
-        | K::VortexPulse
-        | K::Plumbline
-        | K::DelayDesigner
-        | K::Pedalboard
-        | K::MatchEq => None,
+        K::Delay | K::Chorus | K::FetComp | K::VortexPulse | K::Plumbline => None,
         K::Amp => face(faces::amp::size, faces::amp::draw),
         kind if !sections(kind).is_empty() => face(faces::grouped::size, faces::grouped::draw),
         _ => face(faces::rack::size, faces::rack::draw),
@@ -98,9 +98,51 @@ pub(super) struct Face<'a> {
     /// The sound of the effect, for an analyzer.
     pub tap: &'a Tap,
     pub analyzer: Analyzer,
+    /// The level going into the effect, linear.
+    pub input: f32,
+    /// What the face remembers of its effect.
+    pub memory: Memory,
+    /// The field a figure is typed in.
+    pub field: Option<Entity<TextField>>,
 }
 
 impl Face<'_> {
+    /// The settings kept in the effect's bank.
+    pub fn bank(&self) -> Vec<f32> {
+        let insert = self.values.insert;
+        fx_banks::of(insert.kind, insert.bank)
+    }
+
+    /// A click that does something with the shell's window `key`.
+    pub fn on_shell(
+        &self,
+        run: impl Fn(&mut Shell, u32, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let (shell, key) = (self.shell.clone(), self.key);
+        move |window, cx| shell.update(cx, |shell, cx| run(shell, key, window, cx))
+    }
+
+    /// A change of what the face remembers.
+    pub fn remember(
+        &self,
+        change: impl Fn(&mut Memory) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        self.on_shell(move |shell, key, window, cx| shell.remember(key, &change, window, cx))
+    }
+
+    /// The gesture handler of a value control of something kept in the bank.
+    pub fn bank_edit(
+        &self,
+        change: impl Fn(&mut Vec<f32>, f32) + 'static,
+    ) -> impl Fn(&Edit, &mut Window, &mut App) + 'static {
+        let (shell, key) = (self.shell.clone(), self.key);
+        move |&edit, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.plugin_bank_edit(key, edit, &change, window, cx);
+            });
+        }
+    }
+
     /// The name of a control of this window.
     pub fn id(&self, what: impl std::fmt::Display) -> SharedString {
         format!("fx{}-{what}", self.key).into()

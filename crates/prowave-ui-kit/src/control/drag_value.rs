@@ -7,7 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
-use super::gesture::{self, Drive, Motion};
+use super::gesture::{self, Drive, Motion, OnReset};
 use super::{focus_ring, hovered, shows_focus, Edit, OnEdit, Preview, Taper};
 use crate::{dp, Metrics, Theme};
 
@@ -36,6 +36,7 @@ pub struct DragValue {
     label: SharedString,
     format: Option<Format>,
     on_edit: Option<OnEdit>,
+    on_reset: Option<OnReset>,
 }
 
 impl DragValue {
@@ -62,6 +63,7 @@ impl DragValue {
             label: SharedString::default(),
             format: None,
             on_edit: None,
+            on_reset: None,
         }
     }
 
@@ -134,6 +136,13 @@ impl DragValue {
 
     pub fn format<T: Into<SharedString>>(mut self, format: impl Fn(f32) -> T + 'static) -> Self {
         self.format = Some(Rc::new(move |value| format(value).into()));
+        self
+    }
+
+    /// Called on a double click and on Backspace, in place of going to a default value: to
+    /// type a figure, say.
+    pub fn on_reset(mut self, on_reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_reset = Some(Rc::new(on_reset));
         self
     }
 
@@ -215,7 +224,7 @@ impl RenderOnce for DragValue {
             wheel: self.wheel,
             disabled: self.disabled,
             on_edit: self.on_edit,
-            reset: None,
+            reset: self.on_reset,
         };
         gesture::drive(control, &state, drive, cx)
     }

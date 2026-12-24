@@ -19,6 +19,9 @@ pub(super) struct Meters {
     reduction: Vec<f32>,
     /// That of the Stereo Out strip.
     master_reduction: f32,
+    /// The level going into each track's Space Designer, linear.
+    input: Vec<f32>,
+    master_input: f32,
     silent: MeterBallistics,
 }
 
@@ -39,6 +42,17 @@ impl Meters {
         self.monitor.update(db(levels.meters.master), dt);
         self.reduction.clone_from(&levels.meters.reduction);
         self.master_reduction = levels.meters.master_reduction;
+        self.input.clone_from(&levels.meters.fx_input);
+        self.master_input = levels.meters.master_fx_input;
+    }
+
+    /// The level going into the Space Designer of track `track`, linear.
+    pub fn input(&self, track: usize) -> f32 {
+        self.input.get(track).copied().unwrap_or(0.0)
+    }
+
+    pub fn master_input(&self) -> f32 {
+        self.master_input
     }
 
     /// How much the compressors of track `track` take off, in dB.

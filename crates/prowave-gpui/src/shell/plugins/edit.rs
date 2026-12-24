@@ -15,6 +15,7 @@ use prowave_studio::session::Session;
 use prowave_ui_kit::NodeEdit;
 
 use super::insert_of;
+use super::memory::follow_curve;
 use crate::shell::Shell;
 
 /// Moves parameter `param` of the effect of the window `key` to `value`, during a gesture or,
@@ -57,6 +58,8 @@ fn apply(session: &mut Session, key: u32, param: usize, value: Option<f32>, ende
             ended,
         }];
         fx_ui::apply_effect(p, strip, slot, insert, insert, &edit);
+        // Smoothing moves Match EQ's curve.
+        follow_curve(session, strip, slot);
         return;
     }
     let Some(instance) = hosted_plugins::instance(insert.hosted) else {

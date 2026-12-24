@@ -202,6 +202,7 @@ impl Shell {
         let waker = self.waker();
         self.listen_analyzer();
         let tick = self.session.tick(&waker, input);
+        self.feed_learning();
         self.driver.was_playing = self.session.project.playing;
         self.meters.update(&tick.levels, since.as_secs_f32());
         self.driver.ticking = false;

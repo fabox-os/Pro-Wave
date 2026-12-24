@@ -42,6 +42,7 @@ pub struct Node {
     text: SharedString,
     label: SharedString,
     locked: bool,
+    solid: bool,
     on_edit: Option<OnNode>,
     on_wheel: Option<OnWheel>,
     on_reset: Option<OnReset>,
@@ -59,10 +60,23 @@ impl Node {
             text: SharedString::default(),
             label: SharedString::default(),
             locked: false,
+            solid: false,
             on_edit: None,
             on_wheel: None,
             on_reset: None,
         }
+    }
+
+    /// Its radius in points.
+    pub fn radius(mut self, points: f32) -> Self {
+        self.radius = points;
+        self
+    }
+
+    /// Filled with its colour, not a ring around the figure.
+    pub fn solid(mut self) -> Self {
+        self.solid = true;
+        self
     }
 
     /// The figure in it.
@@ -161,7 +175,7 @@ impl RenderOnce for Node {
         held.update(cx, |held, _| held.on_edit = self.on_edit.clone());
         let grabbed = held.read(cx).grabbed;
         let (x, y, radius, color) = (self.x, self.y, self.radius, self.color);
-        let locked = self.locked;
+        let (locked, solid) = (self.locked, self.solid);
         let (on_edit, on_wheel, on_reset) = (self.on_edit, self.on_wheel, self.on_reset);
         let area = move |bounds: Bounds<Pixels>, window: &Window| {
             let reach = gpui::px((radius + 4.0) * point_of(window));
@@ -184,7 +198,9 @@ impl RenderOnce for Node {
                 let (w, h) = p.size();
                 let at = (x * w, y * h);
                 p.disc(at.0, at.1, radius + if lit { 2.0 } else { 1.0 }, color);
-                p.disc(at.0, at.1, radius - 1.0, theme.plugin_well);
+                if !solid {
+                    p.disc(at.0, at.1, radius - 1.0, theme.plugin_well);
+                }
                 if !locked {
                     window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
                     let (down, on_edit_down, on_reset) =

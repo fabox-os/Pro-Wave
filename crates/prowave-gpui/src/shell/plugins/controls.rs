@@ -117,6 +117,9 @@ fn built_in(look: &Look, key: u32, insert: Insert, width: f32) -> gpui::Div {
         reduction: 0.0,
         tap: &look.view().fx_tap,
         analyzer: Default::default(),
+        input: 0.0,
+        memory: Default::default(),
+        field: None,
     };
     let kind = insert.kind;
     if kind == FxKind::Plugin {

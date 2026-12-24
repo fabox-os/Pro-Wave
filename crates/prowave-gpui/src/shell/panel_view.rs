@@ -152,6 +152,8 @@ pub struct ShellPanel {
     pub(super) fields: Vec<(Entity<TextField>, Subscription)>,
     /// Whether a plug-in window's name field was showing, so that it takes the focus once.
     pub(super) naming: bool,
+    /// The figure of a tap that is being typed, so that its field takes the focus once.
+    pub(super) typing: Option<prowave_studio::fxp_delay_designer::TapField>,
     /// Where the parameter rows of a hosted plug-in's Controls are scrolled.
     pub(super) rows: UniformListScrollHandle,
 }
@@ -169,6 +171,7 @@ impl ShellPanel {
             toolbar_targets: Default::default(),
             fields: Vec::new(),
             naming: false,
+            typing: None,
             rows: UniformListScrollHandle::new(),
         }
     }
@@ -212,7 +215,10 @@ impl Render for ShellPanel {
             f32::from(size.height) / point,
         );
         match self.kind {
-            PanelKind::Plugin(key) => self.follow_plugin_fields(key, window, cx),
+            PanelKind::Plugin(key) => {
+                self.follow_plugin_fields(key, window, cx);
+                self.follow_tap_field(key, window, cx);
+            }
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
             _ => {}
@@ -237,6 +243,7 @@ impl Render for ShellPanel {
             tracks: &shell.tracks,
             piano: &shell.piano,
             rename: shell.rename.as_ref(),
+            plugins: &shell.plugins,
             editor_h: 0.0,
             targets: (&self.choice_targets, &self.toolbar_targets),
         };

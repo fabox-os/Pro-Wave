@@ -84,8 +84,8 @@ fn the_space_designer_window_draws_and_changes_nothing_by_looking(cx: &mut TestA
         s.project.tracks[0].inserts = vec![Insert::new(FxKind::Reverb)];
     });
     let key = show(&shell, cx, 0, 0);
-    // Its face is not ported: the Controls show.
-    assert!(drawn(cx, &format!("fx{key}-slider0")));
+    assert!(drawn(cx, &format!("fx{key}-response")), "its face");
+    assert!(!drawn(cx, &format!("fx{key}-slider0")));
     assert_eq!(window_at(&shell, cx), Some((0, 0)));
     assert_eq!(
         read(&shell, cx, |s| s.project.tracks[0].inserts[0]),

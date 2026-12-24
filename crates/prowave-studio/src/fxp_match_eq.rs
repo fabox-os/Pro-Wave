@@ -116,8 +116,10 @@ pub fn across(hz: f32) -> f32 {
     (hz / 20.0).log10() / 3.0
 }
 
-/// Where `db` is down the graph, +30 dB at 0 and -30 dB at 1.
+/// Where `db` is down the graph, +30 dB at 0 and -30 dB at 1. A bank read from a file can hold
+/// numbers large enough to add up to none; those are drawn in the middle.
 pub fn down(db: f32) -> f32 {
+    let db = if db.is_nan() { 0.0 } else { db };
     0.5 - db.clamp(-GRAPH_DB, GRAPH_DB) / GRAPH_DB / 2.0
 }
 
@@ -215,5 +217,10 @@ mod tests {
         learn.finish(&mut short, 0.0);
         assert!(!recompute(&mut short, 0.0));
         assert_eq!(lines(&short, 100.0).curve, []);
+        // Numbers from a file that add up to none still have a place.
+        let wild = vec![f32::MAX; prowave_fx::match_eq::BANK];
+        let drawn = lines(&wild, -100.0);
+        let all = [drawn.reference, drawn.current, drawn.curve].concat();
+        assert!(all.iter().all(|(x, y)| x.is_finite() && y.is_finite()));
     }
 }
