@@ -7,9 +7,11 @@
 //! whatever was opened last; with Off each plug-in gets a window; with Multi each window stays
 //! on its slot's row and shows the selected track's plug-in there.
 
+use crate::fx_ui::{forget_editor, EditorWindow};
 use crate::mixer::edit::strip_inserts;
 use crate::mixer::MASTER_STRIP;
 use crate::model::{InsertId, Project};
+use crate::plugin_history::SettingsHistory;
 use crate::plugin_ui_prefs::PluginUiMode;
 
 /// How plug-in windows follow what is opened and selected. One mode for the whole program.
@@ -34,7 +36,7 @@ impl LinkMode {
 }
 
 /// One open window.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PluginWindow {
     /// What the window is known by while it is open, whatever it shows.
     pub key: u32,
@@ -44,6 +46,41 @@ pub struct PluginWindow {
     pub id: InsertId,
     /// Controls or Editor, when chosen for this window.
     pub view: Option<PluginUiMode>,
+    /// The header's Compare, Undo and Redo.
+    pub history: SettingsHistory,
+    /// A hosted plug-in's own window, when it was asked for.
+    pub editor: Option<EditorWindow>,
+    /// The text in the parameter search field of its Controls.
+    pub search: String,
+}
+
+impl PluginWindow {
+    fn new(key: u32, strip: usize, slot: usize, id: InsertId) -> Self {
+        Self {
+            key,
+            strip,
+            slot,
+            id,
+            view: None,
+            history: SettingsHistory::default(),
+            editor: None,
+            search: String::new(),
+        }
+    }
+
+    /// Shows the insert `id` at `strip` and `slot`: another insert starts the window afresh.
+    fn retarget(&mut self, strip: usize, slot: usize, id: InsertId) {
+        if !self.id.same(id) {
+            self.drop_editor();
+            *self = Self::new(self.key, strip, slot, id);
+        }
+        (self.strip, self.slot) = (strip, slot);
+    }
+
+    /// Closes the plug-in's own window, if this one had it up.
+    fn drop_editor(&mut self) {
+        forget_editor(&mut self.editor, None);
+    }
 }
 
 #[derive(Default, Debug)]
@@ -113,18 +150,17 @@ impl PluginWindows {
         self.raise.take()
     }
 
-    pub fn set_view(&mut self, key: u32, view: PluginUiMode) {
-        if let Some(w) = self.open.iter_mut().find(|w| w.key == key) {
-            w.view = Some(view);
-        }
+    pub fn get_mut(&mut self, key: u32) -> Option<&mut PluginWindow> {
+        self.open.iter_mut().find(|w| w.key == key)
     }
 
     /// Follows the project and `fx_window`.
     pub fn sync(&mut self, p: &Project, fx_window: &mut Option<(usize, usize)>) {
         self.open.retain_mut(|w| {
             let place = find(p, w.id, (w.strip, w.slot));
-            if let Some((strip, slot)) = place {
-                (w.strip, w.slot) = (strip, slot);
+            match place {
+                Some((strip, slot)) => (w.strip, w.slot) = (strip, slot),
+                None => w.drop_editor(),
             }
             place.is_some()
         });
@@ -138,8 +174,8 @@ impl PluginWindows {
                 }
                 // A command closed the window used last.
                 None => {
-                    if self.seen.is_some() {
-                        self.open.retain(|w| Some(w.key) != self.current);
+                    if let Some(key) = self.current.filter(|_| self.seen.is_some()) {
+                        self.remove(key);
                     }
                 }
             }
@@ -166,19 +202,10 @@ impl PluginWindows {
             Some(found) => self.open.remove(found),
             None => {
                 self.keys += 1;
-                PluginWindow {
-                    key: self.keys,
-                    strip: at.0,
-                    slot: at.1,
-                    id,
-                    view: None,
-                }
+                PluginWindow::new(self.keys, at.0, at.1, id)
             }
         };
-        if !window.id.same(id) {
-            window.view = None;
-        }
-        (window.strip, window.slot, window.id) = (at.0, at.1, id);
+        window.retarget(at.0, at.1, id);
         window.view = view.or(window.view);
         self.current = Some(window.key);
         self.raise = Some(window.key);
@@ -193,24 +220,38 @@ impl PluginWindows {
             return;
         }
         for w in &mut self.open {
-            if let Some(id) = id_at(p, (selected, w.slot)) {
-                (w.strip, w.id) = (selected, id);
+            let slot = w.slot;
+            if let Some(id) = id_at(p, (selected, slot)) {
+                w.retarget(selected, slot, id);
             }
         }
         // Two windows of one row come to show the same plug-in: one is enough.
         let mut seen: Vec<InsertId> = Vec::new();
-        self.open.retain(|w| {
+        self.open.retain_mut(|w| {
             let new = !seen.iter().any(|id| id.same(w.id));
             seen.push(w.id);
+            if !new {
+                w.drop_editor();
+            }
             new
         });
     }
 
+    fn remove(&mut self, key: u32) {
+        self.open.retain_mut(|w| {
+            if w.key == key {
+                w.drop_editor();
+            }
+            w.key != key
+        });
+    }
+
     fn point_at_current(&mut self, fx_window: &mut Option<(usize, usize)>) {
-        let current = self.current.and_then(|key| self.get(key)).copied();
-        let current = current.or_else(|| self.open.last().copied());
-        self.current = current.map(|w| w.key);
-        *fx_window = current.map(|w| (w.strip, w.slot));
+        let current = self.current.and_then(|key| self.get(key));
+        let current = current.or_else(|| self.open.last());
+        let place = current.map(|w| (w.key, (w.strip, w.slot)));
+        self.current = place.map(|(key, _)| key);
+        *fx_window = place.map(|(_, at)| at);
         self.seen = *fx_window;
     }
 
@@ -229,7 +270,7 @@ impl PluginWindows {
 
     /// The window `key` was closed.
     pub fn close(&mut self, key: u32, fx_window: &mut Option<(usize, usize)>) {
-        self.open.retain(|w| w.key != key);
+        self.remove(key);
         if self.current == Some(key) {
             self.current = None;
         }
@@ -241,6 +282,7 @@ impl PluginWindows {
     /// the command handles itself.
     pub fn toggle_all(&mut self, fx_window: &mut Option<(usize, usize)>) -> bool {
         if self.open.len() > 1 {
+            self.open.iter_mut().for_each(PluginWindow::drop_editor);
             self.hidden = std::mem::take(&mut self.open);
             self.current = None;
         } else if self.open.is_empty() && fx_window.is_none() && !self.hidden.is_empty() {
