@@ -199,15 +199,9 @@ mod tests {
         for kind in [FxKind::Reverb, FxKind::Plumbline] {
             let names = factory_presets(kind);
             assert!(!names.is_empty());
-            for index in 0..names.len() {
+            for (index, name) in names.iter().enumerate() {
                 let set = factory_preset(Insert::new(kind), index);
-                assert_eq!(
-                    preset_of(&set),
-                    Some(index),
-                    "{} {}",
-                    kind.name(),
-                    names[index]
-                );
+                assert_eq!(preset_of(&set), Some(index), "{} {name}", kind.name());
             }
         }
         assert!(factory_presets(FxKind::Gate).is_empty());
