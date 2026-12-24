@@ -555,3 +555,31 @@ fn the_slot_menu_adds_bypasses_and_removes(cx: &mut TestAppContext) {
     choose(cx, &["Arpeggiator", "Remove"]);
     assert!(chain(&shell, cx).is_empty());
 }
+
+#[gpui::test]
+fn the_mixer_follows_the_metrics(cx: &mut TestAppContext) {
+    let (shell, cx) = mixer_project(cx);
+    let m = cx.update(|_, cx| *cx.global::<prowave_ui_kit::Metrics>());
+    edit(&shell, cx, |p| {
+        p.tracks[0].inserts = vec![Insert::new(FxKind::Delay), Insert::new(FxKind::Gate)];
+    });
+    let left = |cx: &mut VisualTestContext, name: &str| f32::from(bounds(cx, name).left());
+    let strip = left(cx, "mixer-t1-output") - left(cx, "mixer-t0-output");
+    assert_eq!(strip, m.strip_w);
+    let (first, second) = (bounds(cx, "mixer-t0-fx0"), bounds(cx, "mixer-t0-fx1"));
+    assert_eq!(f32::from(first.size.height), m.slot_h);
+    assert_eq!(f32::from(second.top() - first.top()), m.slot_pitch);
+    // The strips' column of controls stays inside its strip.
+    let output = bounds(cx, "mixer-t0-output");
+    assert!(f32::from(output.size.width) < m.strip_w);
+    // The bar and the inspector beside the Mixer.
+    let bar = bounds(cx, "mixer-edit");
+    assert!(f32::from(bar.size.height) <= m.toolbar_h);
+    // The inspector's width holds the line that parts it from the rest.
+    let inspector = f32::from(bounds(cx, "inspector").size.width);
+    assert_eq!(inspector + 1.0, m.inspector_w);
+    click(cx, "mixer-view");
+    choose(cx, &["Wide Channel Strips"]);
+    let wide = left(cx, "mixer-t1-output") - left(cx, "mixer-t0-output");
+    assert!((wide - m.strip_w * 1.4).abs() <= 0.5, "{wide}");
+}
