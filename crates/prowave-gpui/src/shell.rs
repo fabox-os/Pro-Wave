@@ -3,8 +3,10 @@
 //! every control reads the project from it and writes back to it.
 
 mod atmos;
+mod automation_editor;
 mod canvas;
 mod choices;
+mod chord_editor;
 mod commands;
 mod control_bar;
 mod controls;
@@ -90,6 +92,7 @@ pub struct Shell {
     scrolls: Scrolls,
     tracks: tracks::State,
     piano: piano::State,
+    editor: automation_editor::State,
     /// The height the editor pane was dragged to.
     editor_h: Option<f32>,
     /// The interface size last given to the window.
@@ -176,6 +179,7 @@ impl Shell {
             scrolls: Scrolls::default(),
             tracks: tracks::State::default(),
             piano: piano::State::default(),
+            editor: automation_editor::State::default(),
             editor_h: None,
             scale: 1.0,
             panels,

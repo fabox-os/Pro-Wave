@@ -15,7 +15,7 @@ pub(crate) mod popup;
 
 use std::rc::Rc;
 
-use gpui::SharedString;
+use gpui::{Rgba, SharedString};
 
 use crate::Icon;
 
@@ -37,6 +37,8 @@ pub struct MenuItem {
     pub title: SharedString,
     /// A picture before the title: its menu then has a column for them.
     pub icon: Option<Icon>,
+    /// A patch of colour where the picture would be. The system menu bar shows none.
+    pub swatch: Option<Rgba>,
     /// The key command as the menu prints it.
     pub shortcut: Option<SharedString>,
     /// The key command the system menu bar shows and runs, in GPUI's spelling ("cmd-z").
@@ -60,6 +62,7 @@ impl MenuEntry {
             id: id.into(),
             title: title.into(),
             icon: None,
+            swatch: None,
             shortcut: None,
             accelerator: None,
             enabled: true,
@@ -104,6 +107,13 @@ impl MenuEntry {
     pub fn icon(mut self, icon: Icon) -> Self {
         if let Self::Item(item) = &mut self {
             item.icon = Some(icon);
+        }
+        self
+    }
+
+    pub fn swatch(mut self, colour: Rgba) -> Self {
+        if let Self::Item(item) = &mut self {
+            item.swatch = Some(colour);
         }
         self
     }

@@ -114,7 +114,7 @@ impl<'a> Canvas<'a> {
         self.origin + point(px(x * self.point), px(y * self.point))
     }
 
-    fn bounds(&self, a: Area) -> Bounds<Pixels> {
+    pub fn bounds(&self, a: Area) -> Bounds<Pixels> {
         Bounds {
             origin: self.at(a.x, a.y),
             size: size(px(a.w * self.point), px(a.h * self.point)),

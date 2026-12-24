@@ -169,7 +169,7 @@ pub(super) fn build(_: &mut Window, cx: &mut App) -> AnyView {
 
 /// What the lanes are measured with: 32 tracks of 12 regions each, half of them recordings, and
 /// one recording of ten minutes, zoomed out so that many show at once.
-fn heavy() -> Session {
+pub(super) fn heavy() -> Session {
     let mut p = Project::empty();
     p.tracks.clear();
     for i in 0..32 {

@@ -282,10 +282,8 @@ pub(crate) fn pane(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 /// Once a frame: the Open Movie dialog and the Video window.
 pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     if std::mem::take(&mut s.movie.pick) {
-        let picked = rfd::FileDialog::new()
-            .add_filter(tr("Movie"), &movie::EXTENSIONS)
-            .pick_file();
-        if let Some(path) = picked {
+        let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
+        if let Some(path) = crate::file_commands::pick(ask, p) {
             prowave_studio::movie_view::picked(p, s, &path);
             // As in Logic, the movie opens in its window.
             if p.movie.is_some() {

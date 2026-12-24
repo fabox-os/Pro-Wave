@@ -103,9 +103,19 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
             v.mixer.wide,
             v.status.clone(),
         );
+        // What the global tracks and the automation lanes show.
+        let lanes = (
+            prowave_studio::global_tracks::shown(v),
+            p.markers.len(),
+            v.auto_lanes.shown,
+            p.tracks
+                .iter()
+                .map(|t| t.auto.volume.len() + t.auto.pan.len())
+                .sum::<usize>(),
+        );
         format!(
             "{transport:?} {clicks:?} {tracks:?} {selection:?} {zoom:?} {panes:?} {looks:?} \
-             {more:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
+             {more:?} {lanes:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
             s.has_unsaved_changes(),
         )
     })

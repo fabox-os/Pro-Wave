@@ -4,7 +4,7 @@
 
 use prowave_document::i18n::{tr, trf};
 use prowave_studio::editor_pane::Pane;
-use prowave_studio::{global_tracks, Bottom, ViewState};
+use prowave_studio::{Bottom, ViewState};
 
 /// A window or view: whether the view state asks for it, and how to take the request back.
 struct Gap {
@@ -45,7 +45,6 @@ macro_rules! gap {
 
 const GAPS: &[Gap] = &[
     option!("Plug-in window", mixer.fx_window),
-    option!("Automation editor", mixer.auto_editor.track),
     flag!("Key Commands", key_commands.open),
     flag!("MIDI FX", show_midi_fx),
     option!("Project Settings", settings_tab),
@@ -116,7 +115,6 @@ const GAPS: &[Gap] = &[
     option!("Stem Splitter", stems.target),
     flag!("Mastering", mastering.open),
     flag!("Video", movie.window),
-    flag!("Video", movie.pick),
     option!("Video", movie.ask),
     option!("Inkwave", inkwave.dialog),
     flag!("Inkwave", inkwave.pick),
@@ -129,8 +127,6 @@ const GAPS: &[Gap] = &[
     flag!("Step Sequencer", editors.steps),
     flag!("Audio Track Editor", editors.audio),
     flag!("Step Lanes", step_lanes.open),
-    option!("Automation lanes", auto_lanes.shown),
-    gap!("Global Tracks", global_tracks::any, global_tracks::toggle),
     option!("Rename", key_commands.memory.naming),
     option!("Project Chooser", chooser),
 ];

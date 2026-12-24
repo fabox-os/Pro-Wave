@@ -22,6 +22,8 @@ prowave-ui-kit = { path = "../prowave-ui-kit" }
 prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+# The pictures of the Movie track: GPUI takes them as this crate's frames.
+image = { version = "0.25.10", default-features = false }
 # Debug builds abort if the audio callback allocates, as the egui app's do.
 assert_no_alloc = "1.1.2"
 

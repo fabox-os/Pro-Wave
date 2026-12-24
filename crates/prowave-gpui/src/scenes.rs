@@ -1,5 +1,6 @@
 //! The views the screenshot tool can photograph, by name.
 
+mod arrange;
 mod console;
 mod controls;
 mod fields;
@@ -62,6 +63,12 @@ pub const SCENES: &[Scene] = &[
     scene("step-input", piano::step_input),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
+    scene("tracks-global", arrange::build_global),
+    scene("chord-editor", arrange::build_chord),
+    scene("signature-editor", arrange::build_signature),
+    scene("tracks-automation", arrange::build_automation),
+    scene("tracks-automation-heavy", arrange::build_automation_heavy),
+    scene("automation-editor", arrange::build_editor),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
     scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
     scene("notes-10k", |_, cx| cx.new(|_| notes::Notes).into()),

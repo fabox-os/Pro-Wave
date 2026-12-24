@@ -65,7 +65,7 @@ pub(super) fn bar(look: &Look) -> Div {
         .child(pair(look.entry(live, "Show Live Loops").on(false), tracks))
         .children(advanced.then(|| {
             pair(
-                missing(look, automation, "Automation"),
+                look.entry(automation, "Show Track Automation"),
                 missing(look, flex, "Flex"),
             )
         }))

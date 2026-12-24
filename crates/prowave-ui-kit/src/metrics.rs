@@ -20,6 +20,12 @@ pub struct Metrics {
     pub marker_h: f32,
     pub header_w: f32,
     pub track_h: f32,
+    /// The global tracks: Arrangement, Marker, Signature and Chord, the Movie track and the
+    /// Tempo track, and the room left of their names.
+    pub global_h: f32,
+    pub global_movie_h: f32,
+    pub global_tempo_h: f32,
+    pub global_inset: f32,
     pub mixer_label_w: f32,
     pub strip_w: f32,
     pub slot_h: f32,
@@ -97,6 +103,15 @@ impl Metrics {
         // Measured: 168 (the picture's headers are narrow, Logic lets the user drag them) and 43.
         header_w: 172.0,
         track_h: 44.0,
+        // Measured on the Global Tracks Configuration picture of Apple's Logic Pro User Guide
+        // (support.apple.com, "Show and hide global tracks in Logic Pro for Mac", fetched
+        // 2026-12-24; not in this repository), at about 1.8 pixels per point: rows 23 to 24,
+        // names 17 from the edge. The picture's Tempo track is 86 high; Logic lets it be
+        // dragged, and it keeps the egui app's 46 here. The movie track is the egui app's.
+        global_h: 24.0,
+        global_movie_h: 44.0,
+        global_tempo_h: 46.0,
+        global_inset: 17.0,
         // Measured: 51, 69, 14, 15, 41, 15 and 30.
         mixer_label_w: 51.0,
         strip_w: 69.0,

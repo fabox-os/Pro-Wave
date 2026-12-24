@@ -78,6 +78,7 @@ impl Shell {
     /// Auto Zoom fits the song and Catch Playhead pages along.
     pub(in crate::shell) fn follow_tracks(&mut self, window: &Window) {
         let (width, height) = self.lanes_size(window);
+        self.follow_lane_tools();
         let (p, v) = (&mut self.session.project, &mut self.session.ui.tracks);
         v.prune(p);
         if width <= 0.0 || height <= 0.0 {

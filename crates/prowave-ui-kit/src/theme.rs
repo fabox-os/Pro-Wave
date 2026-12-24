@@ -77,6 +77,27 @@ theme! {
     ruler_selection: 0xa97e19,
     focus_line: 0x74acf4,
 
+    // Global tracks and automation (from the egui theme, except as said).
+    /// A time signature's block, and its left edge (estimated).
+    signature_block: 0x5a6a8c,
+    signature_edge: 0x9aaacc,
+    /// A chord's block, and a selected one.
+    chord_block: 0x2e7d7a,
+    chord_block_selected: 0x46a8a4,
+    /// The tempo line and its points.
+    tempo_line: 0x5fc86a,
+    /// An automation curve of a track, of a region, and of a lane without points.
+    automation_curve: 0xf0c040,
+    automation_region: 0x60d0f0,
+    automation_idle: 0x909090,
+    /// The curves of the Automation editor: volume, pan, other parameters and the place in
+    /// the room.
+    editor_volume: 0x6cd05a,
+    editor_pan: 0x5aa8f0,
+    editor_param: 0xe69a2e,
+    editor_position: 0x50d2c8,
+    editor_bg: 0x242424,
+
     // Mixer (measured).
     mixer_bg: 0x4d4d4d,
     strip_line: 0x3f3f3f,

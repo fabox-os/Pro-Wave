@@ -1,5 +1,5 @@
 //! The shell's floating windows (the Mixer, the 3D Object Panner, Dolby Atmos, Edit Groups, the
-//! Piano Roll and the Step Input Keyboard):
+//! Piano Roll, the Step Input Keyboard, the chord editor and the Automation editor):
 //! one view that draws its part of the shell's session, with its own menus and keyboard.
 
 use gpui::{
@@ -13,7 +13,9 @@ use prowave_ui_kit::{dp, MenuHost, Metrics, Target, TextField, Theme, FONT_FAMIL
 use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
-use super::{atmos, groups, mixer, piano, Look, PanelWindow, Scrolls, Shell};
+use super::{
+    atmos, automation_editor, chord_editor, groups, mixer, piano, Look, PanelWindow, Scrolls, Shell,
+};
 
 /// Which floating window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,16 +26,20 @@ pub enum PanelKind {
     Groups,
     PianoRoll,
     StepInput,
+    ChordEditor,
+    Automation,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 6] = [
+    pub const ALL: [PanelKind; 8] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
         PanelKind::Groups,
         PanelKind::PianoRoll,
         PanelKind::StepInput,
+        PanelKind::ChordEditor,
+        PanelKind::Automation,
     ];
 
     /// What the panel is known by.
@@ -45,6 +51,8 @@ impl PanelKind {
             PanelKind::Groups => "groups",
             PanelKind::PianoRoll => "piano-window",
             PanelKind::StepInput => "step-input",
+            PanelKind::ChordEditor => "chord-editor",
+            PanelKind::Automation => "automation-editor",
         }
     }
 
@@ -76,6 +84,15 @@ impl PanelKind {
                 .step_input
                 .open
                 .then(|| tr("Step Input Keyboard").to_string()),
+            PanelKind::ChordEditor => s
+                .chords
+                .editing
+                .filter(|&i| i < p.chords.len())
+                .map(|_| tr("Edit Chord").to_string()),
+            PanelKind::Automation => {
+                let t = p.tracks.get(s.mixer.auto_editor.track?)?;
+                Some(trf("Automation: {}", &[&t.name]))
+            }
         }
     }
 
@@ -91,6 +108,8 @@ impl PanelKind {
                 s.editors.piano_focused = false;
             }
             PanelKind::StepInput => s.key_commands.memory.step_input.open = false,
+            PanelKind::ChordEditor => s.chords.editing = None,
+            PanelKind::Automation => s.mixer.auto_editor.close(),
         }
     }
 
@@ -103,6 +122,8 @@ impl PanelKind {
             PanelKind::Groups => ((680.0, 300.0), (660.0, 160.0)),
             PanelKind::PianoRoll => ((960.0, 560.0), (600.0, 320.0)),
             PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
+            PanelKind::ChordEditor => ((250.0, 190.0), (250.0, 190.0)),
+            PanelKind::Automation => ((680.0, 260.0), (600.0, 260.0)),
         }
     }
 }
@@ -116,7 +137,7 @@ pub struct ShellPanel {
     scrolls: Scrolls,
     choice_targets: [Target; Choice::ALL.len()],
     toolbar_targets: [Target; Toolbar::ALL.len()],
-    /// The name fields of Edit Groups.
+    /// The name fields of Edit Groups, or the one of the chord editor.
     pub(super) fields: Vec<(Entity<TextField>, Subscription)>,
 }
 
@@ -173,8 +194,10 @@ impl Render for ShellPanel {
             f32::from(size.width) / point,
             f32::from(size.height) / point,
         );
-        if self.kind == PanelKind::Groups {
-            self.follow_groups(window, cx);
+        match self.kind {
+            PanelKind::Groups => self.follow_groups(window, cx),
+            PanelKind::ChordEditor => self.follow_chord(window, cx),
+            _ => {}
         }
         let shell = self.shell.read(cx);
         let look = Look {
@@ -208,6 +231,8 @@ impl Render for ShellPanel {
                 div().child(piano::editor(&look, piano::Surface::Window, height))
             }
             PanelKind::StepInput => piano::step_content(&look),
+            PanelKind::ChordEditor => chord_editor::content(&look, self),
+            PanelKind::Automation => automation_editor::content(&look),
         };
         let root = div()
             .flex()

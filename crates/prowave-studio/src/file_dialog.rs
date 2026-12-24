@@ -29,6 +29,8 @@ pub enum FileAsk {
     ImportAudio,
     /// File > Import > Other Projects….
     OtherProjects,
+    /// File > Movie > Open Movie…, and a click on the empty Movie track.
+    OpenMovie,
 }
 
 /// The kind of dialog.
@@ -124,6 +126,9 @@ impl FileAsk {
                 of(Picker::OpenFile).filter(tr("Audio File…"), &AUDIO_EXTENSIONS)
             }
             FileAsk::OtherProjects => of(Picker::OpenFolder).title(tr("Other Projects…")),
+            FileAsk::OpenMovie => {
+                of(Picker::OpenFile).filter(tr("Movie"), &prowave_document::movie::EXTENSIONS)
+            }
         }
     }
 }
@@ -184,6 +189,10 @@ impl Session {
                 self.say_imported(path, done, true)
             }
             FileAsk::OtherProjects => self.import_band(path, waker),
+            FileAsk::OpenMovie => {
+                crate::movie_view::picked(&mut self.project, &mut self.ui, path);
+                self.project.movie.is_some()
+            }
         }
     }
 
