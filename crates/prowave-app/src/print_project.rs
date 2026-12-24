@@ -4,98 +4,7 @@ pub(crate) use prowave_studio::print_project::*;
 use crate::egui_edge::ContextWaker;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::waker::Waker;
-use crate::{pdf, print_arrange, print_score, UiState};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-
-/// The PDF of `parts`, or `None` when they hold nothing.
-fn document(p: &Project, parts: Parts) -> Option<Vec<u8>> {
-    let paper = p.page.page();
-    let mut pages = Vec::new();
-    if parts.arrangement {
-        pages.extend(print_arrange::pages(p, paper));
-    }
-    if parts.score {
-        pages.extend(print_score::pages(p, p.selected_track, paper));
-    }
-    (!pages.is_empty()).then(|| pdf::write(&pages, &p.name))
-}
-
-/// The command that hands `file` to the default printer.
-fn print_command(file: &Path) -> Command {
-    if cfg!(windows) {
-        let mut command = Command::new("powershell");
-        // The path goes in a variable, so nothing in it is read as script.
-        command
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg("Start-Process -FilePath $env:PROWAVE_PRINT_FILE -Verb Print")
-            .env("PROWAVE_PRINT_FILE", file);
-        command
-    } else {
-        let mut command = Command::new("lp");
-        command.arg("--").arg(file);
-        command
-    }
-}
-
-/// Runs `command` on a thread; the result is what it said if it failed.
-fn run(mut command: Command) -> Receiver<Result<(), String>> {
-    let (tx, rx) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("prowave-print".into())
-        .spawn({
-            let tx = tx.clone();
-            move || {
-                let done = match command.output() {
-                    Ok(out) if out.status.success() => Ok(()),
-                    Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-                    Err(e) => Err(format!("{}: {e}", command.get_program().to_string_lossy())),
-                };
-                let _ = tx.send(done);
-            }
-        });
-    if let Err(e) = spawned {
-        let _ = tx.send(Err(e.to_string()));
-    }
-    rx
-}
-
-fn save(s: &mut UiState, pdf: &[u8], path: PathBuf) {
-    s.status = Some(match std::fs::write(&path, pdf) {
-        Ok(()) => trf("saved {}", &[&path.display()]),
-        Err(e) => trf("cannot save {}: {}", &[&path.display(), &e]),
-    });
-}
-
-fn send(s: &mut UiState, pdf: &[u8]) {
-    let file =
-        crate::host::temp_dir().join(format!("prowave-print-{}.pdf", crate::host::process_id()));
-    match std::fs::write(&file, pdf) {
-        Ok(()) => s.file_menu.print.sending = Some(run(print_command(&file))),
-        Err(e) => s.status = Some(trf("cannot print: {}", &[&e])),
-    }
-}
-
-fn poll(waker: &Waker, s: &mut UiState) {
-    let Some(sending) = &s.file_menu.print.sending else {
-        return;
-    };
-    let done = match sending.try_recv() {
-        Ok(done) => done,
-        Err(TryRecvError::Empty) => {
-            waker.wake_after(std::time::Duration::from_millis(100));
-            return;
-        }
-        Err(TryRecvError::Disconnected) => Err(String::new()),
-    };
-    s.file_menu.print.sending = None;
-    s.status = Some(match done {
-        Ok(()) => tr("sent to the printer").to_string(),
-        Err(e) => trf("cannot print: {}", &[&e]),
-    });
-}
+use crate::{print_score, UiState};
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     poll(&ctx.waker(), s);
@@ -150,7 +59,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         send(s, &pdf);
     } else if let Some(path) = rfd::FileDialog::new()
         .set_title(tr("Save as PDF"))
-        .set_file_name(format!("{}.pdf", p.name))
+        .set_file_name(file_name(p))
         .add_filter("PDF", &["pdf"])
         .save_file()
     {
@@ -163,6 +72,8 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    use std::process::Command;
 
     #[test]
     fn print_offers_a_document_of_the_arrangement_and_the_score() {
@@ -181,7 +92,7 @@ mod tests {
             },
         )
         .unwrap();
-        let text = crate::pdf::test_support::check(&arrangement);
+        let text = prowave_studio::pdf::test_support::check(&arrangement);
         assert!(text.contains(&format!("({})", p.name)));
         let path = dir.path().join("song.pdf");
         save(&mut s, &arrangement, path.clone());

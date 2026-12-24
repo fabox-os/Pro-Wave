@@ -24,8 +24,8 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    control_bar, inspector, lists, mixer, panes, piano, plugins, prompts, rename, smart,
-    toolbar_row, tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
+    control_bar, inspector, lists, mixer, naming, panes, piano, plugins, print, prompts, rename,
+    score, smart, toolbar_row, tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
 };
 
 /// What every part of the shell draws with: the look, the session and the way back to the shell.
@@ -43,6 +43,7 @@ pub(super) struct Look<'a> {
     pub scrolls: &'a Scrolls,
     pub tracks: &'a tracks::State,
     pub piano: &'a piano::State,
+    pub score: &'a score::State,
     pub rename: Option<&'a rename::Rename>,
     pub plugins: &'a plugins::State,
     /// The height of the editor pane, which can be dragged.
@@ -204,6 +205,7 @@ impl Render for Shell {
         let pane = match ui.bottom {
             Bottom::PianoRoll => Some(Pane::Editor),
             Bottom::Pane(EditorPane::SmartControls) => Some(Pane::SmartControls),
+            Bottom::Pane(EditorPane::Score) => Some(Pane::Score),
             _ => ui.show_mixer.then_some(Pane::Mixer),
         };
         let (least, most) = Layout::editor_range(height, &m);
@@ -230,12 +232,13 @@ impl Render for Shell {
             scrolls: &self.scrolls,
             tracks: &self.tracks,
             piano: &self.piano,
+            score: &self.score,
             rename: self.rename.as_ref(),
             plugins: &self.plugins,
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),
         };
-        let resizes = matches!(pane, Some(Pane::Editor | Pane::SmartControls));
+        let resizes = matches!(pane, Some(Pane::Editor | Pane::SmartControls | Pane::Score));
         let divider = resizes.then(|| {
             let shell = cx.entity();
             Splitter::new("editor-divider", look.editor_h, least, most, Grow::Up)
@@ -254,11 +257,14 @@ impl Render for Shell {
             Pane::Mixer => mixer::pane(&look, cx),
             Pane::Editor => piano::pane(&look),
             Pane::SmartControls => smart::pane(&look, self.mapping_name.as_ref(), cx),
+            Pane::Score => score::pane(&look),
         });
         let chooser = chooser::screen(&look, width, &self.chooser_scroll);
         let chartroom = chartroom::overlay(&look, &self.chartroom);
         let name = self.browse.name.as_ref();
-        let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking, name);
+        let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking, name)
+            .or_else(|| print::overlay(&look))
+            .or_else(|| naming::overlay(&look, self.naming.as_ref()));
         let root = div()
             .size_full()
             .flex()

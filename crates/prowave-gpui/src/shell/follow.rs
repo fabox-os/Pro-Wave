@@ -41,6 +41,9 @@ impl Shell {
         self.follow_plugins(window, cx);
         self.follow_mapping_name(window, cx);
         self.follow_piano(cx);
+        self.follow_score(window, cx);
+        self.follow_naming(window, cx);
+        self.follow_print();
         if std::mem::take(&mut self.session.ui.movie.pick) {
             let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
             self.ask(ask, None, window, cx);
@@ -117,6 +120,14 @@ impl Shell {
             }
         }
         self.panner_shown = self.session.ui.file_menu.atmos.panner;
+        // Window > Score Editor again brings its window to the front.
+        let raise = &mut self.session.ui.editors.raise;
+        if *raise == Some(prowave_studio::editor_pane::Pane::Score) {
+            *raise = None;
+            let id = PanelKind::Score.id();
+            self.panels
+                .update(cx, |panels, cx| panels.front_of(&id, window, cx));
+        }
     }
 
     fn open_panel(

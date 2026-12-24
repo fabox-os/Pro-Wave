@@ -2,33 +2,16 @@
 //! dragged (Logic Pro: Duration Bars), and the Length popup.
 use crate::i18n::tr;
 use crate::model::Note;
+use crate::piano_roll::Area;
+use crate::score::pointer_of::bar_areas;
+pub use crate::score::pointer_of::{length_text, length_to, LENGTHS};
 use egui::{pos2, vec2, Color32, CursorIcon, Id, Painter, Rect, Sense, Ui};
 
 const BAR: Color32 = Color32::from_rgb(0x5c, 0xc8, 0x5c);
 
-/// The note values the Length popup offers, in quarter notes.
-pub const LENGTHS: [(&str, f32); 8] = [
-    ("1/1", 4.0),
-    ("1/2.", 3.0),
-    ("1/2", 2.0),
-    ("1/4.", 1.5),
-    ("1/4", 1.0),
-    ("1/8.", 0.75),
-    ("1/8", 0.5),
-    ("1/16", 0.25),
-];
-
-/// A length dragged to beat `to` for a note starting at `start`: whole sixteenths, at least one.
-pub fn length_to(start: f32, to: f32) -> f32 {
-    ((to - start) * 4.0).round().max(1.0) / 4.0
-}
-
 /// The Length popup of the selected note. Returns true when it changed the length.
 pub fn length_popup(ui: &mut Ui, note: &mut Note) -> bool {
-    let shown = LENGTHS
-        .iter()
-        .find(|(_, v)| (note.len - v).abs() < 1e-3)
-        .map_or_else(|| format!("{:.2}", note.len), |(l, _)| (*l).to_string());
+    let shown = length_text(note.len);
     let mut changed = false;
     ui.label(tr("Length:"));
     egui::ComboBox::from_id_salt("score_length")
@@ -59,9 +42,10 @@ pub fn duration_bar(
     beat_at: impl Fn(f32) -> f32,
     id: Id,
 ) -> bool {
-    let bar = Rect::from_min_max(pos2(x0, y + 6.0), pos2(x1.max(x0 + 4.0), y + 9.0));
+    let rect = |a: Area| Rect::from_min_size(pos2(a.x, a.y), vec2(a.w, a.h));
+    let (bar, handle) = bar_areas(x0, x1, y);
+    let (bar, handle) = (rect(bar), rect(handle));
     g.rect_filled(bar, 1.5, BAR);
-    let handle = Rect::from_center_size(pos2(bar.right(), bar.center().y), vec2(8.0, 10.0));
     let resp = ui.interact(handle, id, Sense::drag());
     g.rect_filled(handle.shrink2(vec2(2.0, 1.0)), 1.0, BAR);
     if resp.hovered() || resp.dragged() {

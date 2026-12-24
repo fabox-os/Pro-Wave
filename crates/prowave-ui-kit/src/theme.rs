@@ -297,6 +297,26 @@ theme! {
     /// The line between two panes.
     split: 0x161616,
 
+    // The Score Editor. *Measured* on the two Score Editor pictures of Apple's Logic Pro User
+    // Guide (support.apple.com, "Logic Pro Score Editor interface" and "Overview of the Score
+    // Editor", version 11, fetched 2026-12-24; not in this repository) unless it says
+    // estimated.
+    /// The paper the region's bars and the pages are on, and the ground round it.
+    score_paper: 0xfffff2,
+    score_ground: 0xbfbfb7,
+    score_ink: 0x000000,
+    score_staff: 0x333333,
+    /// Bar numbers and the hint (estimated).
+    score_dim: 0x55554f,
+    /// The names of the Chord track (estimated).
+    score_chord: 0x14605c,
+    score_playhead: 0x76f68d,
+    /// A selected note head, and its duration bar (estimated).
+    score_selected: 0x1f6fe0,
+    score_duration: 0x2f9e48,
+    /// The ruler of a page in page view (estimated).
+    score_ruler: 0xd9d9d0,
+
     // Menus. *Measured* on Apple's Human Interface Guidelines menu pictures (developer.apple.com,
     // "menus-groups-visual-treatment" and "menus-toggled-item", dark, fetched 2026-12-23; not in
     // this repository). They show a later macOS than Logic Pro 11 runs on.

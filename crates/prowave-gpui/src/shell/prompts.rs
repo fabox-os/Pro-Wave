@@ -79,7 +79,7 @@ fn question(look: &Look) -> Option<([String; 2], Vec<Reply>)> {
 }
 
 /// A sheet over the whole window that takes every press.
-fn cover(dim: f32) -> Div {
+pub(super) fn cover(dim: f32) -> Div {
     div()
         .absolute()
         .top_0()

@@ -187,6 +187,10 @@ impl Shell {
         self.driver.last = now;
         let seconds = self.seconds(cx);
         let again = self.sound_piano(seconds);
+        let again = [again, self.sound_score(seconds)]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min);
         let input = Input {
             dt: if self.driver.was_playing {
                 since.as_secs_f64().min(LONGEST_STEP)

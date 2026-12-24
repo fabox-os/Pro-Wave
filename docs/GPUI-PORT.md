@@ -881,6 +881,76 @@ lanes, a double-click, Chartroom, the Chooser with the "save changes?" question.
 portal ran there, so the system's file dialogs and the floating windows' title bars were not tried, and
 nothing was heard.
 
+## What lot V6 built (the Score Editor)
+
+`shell/score/` (the editor, its painting, the pointer and the bar's menus), `shell/print.rs` (Print and Page
+Setup) and `shell/naming.rs` (the small window of the key commands that ask for a name or a number). The last
+two are not the Score's alone: the renames and searches of other areas use the naming window too.
+
+- **Where it shows.** The Score tab of the editor pane, View > Show Score Editor (N), and Window > Score Editor,
+  which is a window of the desktop. The pane and the window have their own zoom and scroll and share the
+  selected note.
+- **One picture for both interfaces.** `prowave_studio::score::sheet::compose` makes a frame as a list of marks
+  (lines, curves, ovals, texts) and what the pointer can hit; `egui` and GPUI paint that list. The layout, the
+  signs, the pointer's gestures and printing moved into `prowave-studio` (`score::{view, systems, glyphs, signs,
+  sheet, pointer}`, `score_pane::region`, `print_project`). The notation and engraving were there already.
+- **Only what is in view** is laid on the sheet: lanes, systems, notes, stems, beams and chord names. A region's
+  notation is worked out when it changes, not each frame.
+
+| egui control | GPUI |
+|---|---|
+| Score tab, Piano Roll tab | there |
+| View > Show Score Editor (N), the pane and its close button | there; the pane's top edge can be dragged |
+| Window > Score Editor (floating) | there, a desktop window (egui: a window inside the app) |
+| Key pop-up | there |
+| Length pop-up of the selected note | there |
+| Layout: Page View, Page Rulers, Instrument Names, Explode Polyphony, Explode Folders | there |
+| Click to add or select a note (in the key, on the staff clicked), heard for a moment | there; the sound was not listened to |
+| Right-click to delete a note or a sign | there |
+| The selected note's duration bar, dragged | there; one drag is one Undo step |
+| Delete or Backspace over the score | there; deletes the note, not the region |
+| The Score Editor's key commands (arrows, transpose, nudge, lengths, staves, signs, layout, zoom) | there |
+| Go to Page, Insert Score Text | there, in the naming window |
+| Wheel, Command+wheel to zoom | there; Shift+wheel also scrolls sideways |
+| Following the playhead | there |
+| Linear and page view, page rulers, "Page 1 of 1" | there |
+| Clefs, signatures, notes, rests, beams, ties, accidentals, fingering, chord names, signs | there, from the same marks |
+| File > Print…, Save as PDF…, Page Setup… | there; sending to a printer was not tried |
+| File > Export > Score as MusicXML… | was there before this lot |
+
+**New in GPUI, not in egui:** the light paper of Logic, a zoom slider, scrollbars, tilted note heads, a brace
+at each grand staff, the selected note head in blue, and notes that scroll under the key and time signature are
+cut off there (egui draws them over the signatures).
+
+**Neither app has** Logic's Score inspector, Part box, tool menus, symbol palette, multi-note selection,
+dragging a note to another pitch or time, pinch to zoom, or the Score's own Edit, Functions and View menus.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames` (release without LTO, layout and paint on
+the processor, 4 cores, no graphics card), 1470x920, the whole window, 90 frames a case, one run.
+
+| Score Editor with | Window drawn again: median (95th) | Playing, one tick: median (95th) |
+|---|---|---|
+| 5 000 notes over 250 bars | 3.1 ms (4.0) | 3.7 ms (4.7) |
+| the same, page view | 3.9 ms (5.3) | 4.1 ms (5.6) |
+| 5 000 notes over 64 bars | 4.8 ms (5.5) | 5.2 ms (7.4) |
+| 200 notes over 64 bars | 2.4 ms (2.8) | 2.8 ms (3.8) |
+
+**Measured and estimated.** Measured from the pictures of Apple's Logic Pro user guide: the paper (255, 255,
+242), the ground around it (191, 191, 183), the staff lines (51, 51, 51), black ink and the playhead's light
+green. Estimated: the chord names' colour, the selection blue, the duration bar's green, the rulers, the note
+heads' shape and tilt, and the brace. The sizes of the staff and the spacing are the egui app's, not Logic's.
+
+**Judgment calls.**
+
+- The bar is Layout, Key, Length (Logic has its menus at the left); egui has Key, Length, Layout.
+- A press on the duration bar's handle without a drag does nothing.
+- The key commands act on the window's view while the window has the keys (egui: on the pane's).
+
+**Tests.** `tests/score.rs` and `tests/print.rs`. Scenes: `score`, `score-pages`, `score-pane`, `score-window`,
+`score-heavy`, `print` and `page-setup`. The program was tried under Xvfb with openbox, a null audio device and
+a real pointer: a note selected, added and deleted, its length dragged and undone, the Layout menu, the wheel
+and Command+wheel, the floating window with its keys, and playing.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

@@ -241,6 +241,58 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// An ellipse of radii `rx` and `ry` tilted by `tilt` radians: filled, or an outline
+    /// `stroke` points wide.
+    pub fn ellipse(
+        &mut self,
+        (x, y): (f32, f32),
+        (rx, ry): (f32, f32),
+        tilt: f32,
+        stroke: Option<f32>,
+        color: Rgba,
+    ) {
+        // The control points of a quarter circle drawn as one cubic curve.
+        const K: f32 = 0.552_285;
+        let (sin, cos) = tilt.sin_cos();
+        let origin = self.origin;
+        let point_px = self.point;
+        let at = |dx: f32, dy: f32| {
+            let (dx, dy) = (dx * rx, dy * ry);
+            origin
+                + point(
+                    px((x + dx * cos - dy * sin) * point_px),
+                    px((y + dx * sin + dy * cos) * point_px),
+                )
+        };
+        let mut path = match stroke {
+            Some(width) => PathBuilder::stroke(px(width * point_px)),
+            None => PathBuilder::fill(),
+        };
+        path.move_to(at(1.0, 0.0));
+        path.cubic_bezier_to(at(0.0, 1.0), at(1.0, K), at(K, 1.0));
+        path.cubic_bezier_to(at(-1.0, 0.0), at(-K, 1.0), at(-1.0, K));
+        path.cubic_bezier_to(at(0.0, -1.0), at(-1.0, -K), at(-K, -1.0));
+        path.cubic_bezier_to(at(1.0, 0.0), at(K, -1.0), at(1.0, -K));
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
+    /// A cubic curve from the first point to the last, `width` points thick.
+    pub fn cubic(&mut self, p: [(f32, f32); 4], width: f32, color: Rgba) {
+        let mut path = PathBuilder::stroke(px(width * self.point));
+        path.move_to(self.at(p[0].0, p[0].1));
+        path.cubic_bezier_to(
+            self.at(p[3].0, p[3].1),
+            self.at(p[1].0, p[1].1),
+            self.at(p[2].0, p[2].1),
+        );
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
     fn shape(&mut self, text: &str, size: f32, color: Rgba) -> gpui::ShapedLine {
         let text: SharedString = text.replace('\n', " ").into();
         let run = TextRun {

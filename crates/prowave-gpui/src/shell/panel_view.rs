@@ -14,8 +14,8 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, automation_editor, chord_editor, groups, media, mixer, piano, plugins, tool_windows,
-    Look, PanelWindow, Scrolls, Shell,
+    atmos, automation_editor, chord_editor, groups, media, mixer, piano, plugins, score,
+    tool_windows, Look, PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -29,6 +29,7 @@ pub enum PanelKind {
     Atmos,
     Groups,
     PianoRoll,
+    Score,
     StepInput,
     ChordEditor,
     Automation,
@@ -43,12 +44,13 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 16] = [
+    pub const ALL: [PanelKind; 17] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
         PanelKind::Groups,
         PanelKind::PianoRoll,
+        PanelKind::Score,
         PanelKind::StepInput,
         PanelKind::ChordEditor,
         PanelKind::Automation,
@@ -71,6 +73,7 @@ impl PanelKind {
             PanelKind::Atmos => "atmos".into(),
             PanelKind::Groups => "groups".into(),
             PanelKind::PianoRoll => "piano-window".into(),
+            PanelKind::Score => "score-editor-window".into(),
             PanelKind::StepInput => "step-input".into(),
             PanelKind::ChordEditor => "chord-editor".into(),
             PanelKind::Automation => "automation-editor".into(),
@@ -108,6 +111,10 @@ impl PanelKind {
                 .editors
                 .piano
                 .then(|| format!("{} - {}", p.name, tr("Piano Roll"))),
+            PanelKind::Score => s
+                .editors
+                .score
+                .then(|| format!("{} - {}", p.name, tr("Score Editor"))),
             PanelKind::StepInput => s
                 .key_commands
                 .memory
@@ -162,6 +169,7 @@ impl PanelKind {
                 s.editors.piano = false;
                 s.editors.piano_focused = false;
             }
+            PanelKind::Score => s.editors.score = false,
             PanelKind::StepInput => s.key_commands.memory.step_input.open = false,
             PanelKind::ChordEditor => s.chords.editing = None,
             PanelKind::Automation => s.mixer.auto_editor.close(),
@@ -186,6 +194,7 @@ impl PanelKind {
             PanelKind::Atmos => ((440.0, 500.0), (380.0, 300.0)),
             PanelKind::Groups => ((680.0, 300.0), (660.0, 160.0)),
             PanelKind::PianoRoll => ((960.0, 560.0), (600.0, 320.0)),
+            PanelKind::Score => ((920.0, 420.0), (520.0, 260.0)),
             PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
             PanelKind::ChordEditor => ((250.0, 190.0), (250.0, 190.0)),
             PanelKind::Automation => ((680.0, 260.0), (600.0, 260.0)),
@@ -305,6 +314,7 @@ impl Render for ShellPanel {
             scrolls: &self.scrolls,
             tracks: &shell.tracks,
             piano: &shell.piano,
+            score: &shell.score,
             rename: shell.rename.as_ref(),
             plugins: &shell.plugins,
             editor_h: 0.0,
@@ -319,6 +329,11 @@ impl Render for ShellPanel {
             PanelKind::PianoRoll => {
                 div().child(piano::editor(&look, piano::Surface::Window, height))
             }
+            PanelKind::Score => div().flex().flex_col().h(dp(height)).child(score::editor(
+                &look,
+                piano::Surface::Window,
+                None,
+            )),
             PanelKind::StepInput => piano::step_content(&look),
             PanelKind::ChordEditor => chord_editor::content(&look, self),
             PanelKind::Automation => automation_editor::content(&look),

@@ -1,24 +1,16 @@
 //! The interface of [`prowave_studio::score`].
+pub(crate) use prowave_studio::score::pointer as pointer_of;
 pub(crate) use prowave_studio::score::*;
 
 mod draw;
 mod pointer;
-mod signs;
-mod systems;
 mod view;
 use egui::Color32;
 pub(crate) use view::show;
 
-/// Distance between two staff lines, in points.
-const SPACE: f32 = 9.0;
-const HALF: f32 = SPACE / 2.0;
 const INK: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
 const STAFF_INK: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 const PAPER: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
-/// How far before its first beat a bar line is drawn.
-const BAR_GAP: f32 = 13.0;
-/// Width reserved at the left for the clefs.
-const CLEF_W: f32 = 50.0;
 /// The height of the strip with the key picker above the staves.
 const STRIP_H: f32 = 26.0;
 
@@ -32,11 +24,11 @@ mod pointer_tests;
 mod tests {
     use super::view::Staves;
     use super::*;
-    use super::{BAR_GAP, CLEF_W, SPACE, STRIP_H};
+    use super::{BAR_GAP, CLEF_W, HALF, SPACE, STRIP_H};
     use crate::model::{Note, Project};
-    use crate::score_engrave::bottom_step;
     use crate::UiState;
     use egui::{pos2, vec2, Rect};
+    use prowave_studio::score_engrave::bottom_step;
 
     fn n(start: f32, len: f32, pitch: u8) -> Note {
         Note {
