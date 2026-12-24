@@ -330,12 +330,6 @@ impl Shell {
                 }
             }
         });
-        if let Pick::Note(command) = pick {
-            // Copy and Cut put something on the system clipboard, so that a Paste is heard.
-            if matches!(command, NoteCommand::Copy | NoteCommand::Cut) {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Pro Wave".into()));
-            }
-        }
         self.acted(window, cx);
     }
 }

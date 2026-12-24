@@ -220,6 +220,30 @@ impl Shell {
         })
     }
 
+    /// Ends a gesture whose editor went away under it (a key closed it): no release would be
+    /// heard there, and the drag would hold back undo for good.
+    pub(super) fn drop_lost_gesture(&mut self) {
+        let Some(surface) = self.piano.gesture.as_ref().map(|g| g.surface) else {
+            return;
+        };
+        let (p, s) = (&self.session.project, &self.session.ui);
+        let there = super::open(s, surface) && matches!(shown(p, s, surface), Shown::Notes(..));
+        if there {
+            return;
+        }
+        self.piano.gesture = None;
+        self.piano.readout = None;
+        self.driver.dragging = false;
+        on_surface(&mut self.session.ui, surface, |s| {
+            s.piano.drag = prowave_studio::piano_roll::Drag::None;
+            s.piano.lane.vel_drag = None;
+            s.piano.lane.drawing = None;
+            s.piano.handles.drag = None;
+        });
+        self.commit_piano(surface);
+        self.session.end_gesture();
+    }
+
     /// Rebuilds the engine's song after a change that no button holds.
     fn commit_piano(&mut self, surface: Surface) {
         let (p, s) = (&mut self.session.project, &mut self.session.ui);

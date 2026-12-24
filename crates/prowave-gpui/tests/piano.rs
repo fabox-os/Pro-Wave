@@ -388,3 +388,130 @@ fn the_step_input_keyboard_enters_notes_at_the_playhead(cx: &mut TestAppContext)
     assert_eq!(read(&shell, cx, |s| s.project.position_beats), 4.25);
     assert_eq!(undo_steps(&shell, cx), 1);
 }
+
+#[gpui::test]
+fn the_keys_sound_while_held(cx: &mut TestAppContext) {
+    let (shell, cx) = open_piano(cx, project());
+    let l = layout(&shell, cx);
+    let on_key = |pitch| l.window(l.areas.keys.x + 10.0, l.geo.y_of(pitch) + 2.0);
+    cx.simulate_mouse_move(on_key(62), None, Modifiers::none());
+    cx.simulate_mouse_down(on_key(62), MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.held), Some(62));
+    // A drag down the keys is a glissando.
+    cx.simulate_mouse_move(on_key(60), MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.held), Some(60));
+    cx.simulate_mouse_up(on_key(60), MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.held), None);
+    assert_eq!(undo_steps(&shell, cx), 0, "playing a key is not an edit");
+}
+
+#[gpui::test]
+fn the_menus_and_the_inspector_edit_the_notes_in_one_step(cx: &mut TestAppContext) {
+    let mut p = project();
+    p.tracks[0].regions[0].notes[0].start = 0.1;
+    let (shell, cx) = open_piano(cx, p);
+    let start =
+        |s: &prowave_studio::session::Session| s.project.tracks[0].regions[0].notes[0].start;
+    support::click(cx, "q-time");
+    assert_eq!(read(&shell, cx, start), 0.0);
+    assert_eq!(undo_steps(&shell, cx), 1);
+    // The velocity slider of the inspector, dragged.
+    let velocity = notes(&shell, cx)[0].vel;
+    let from = support::center(cx, "velocity");
+    let to = from + gpui::point(px(-40.0), px(0.0));
+    drag(cx, &[from, to], MouseButton::Left);
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.selected.len()), 0);
+    assert_eq!(
+        notes(&shell, cx)[0].vel,
+        velocity,
+        "nothing chosen: for new notes"
+    );
+    assert!(read(&shell, cx, |s| s.ui.piano.new_velocity) < velocity);
+    // Edit > Delete greys until a note is chosen; Functions > Note Repeat too.
+    let on_note = at(&shell, cx, 1.0, 60);
+    cx.simulate_mouse_move(on_note, None, Modifiers::none());
+    cx.simulate_click(on_note, Modifiers::none());
+    support::click(cx, "editor-functions");
+    support::choose(cx, &["Note Repeat", "1/8 Note"]);
+    assert_eq!(notes(&shell, cx).len(), 4);
+    assert_eq!(undo_steps(&shell, cx), 2);
+    support::click(cx, "editor-view");
+    let beat_px = read(&shell, cx, |s| s.ui.piano.beat_px);
+    support::choose(cx, &["Zoom In"]);
+    assert_eq!(read(&shell, cx, |s| s.ui.piano.beat_px), beat_px * 1.25);
+    support::click(cx, "lane-param");
+    support::choose(cx, &["Modulation"]);
+    assert_eq!(
+        read(&shell, cx, |s| s.ui.piano.lane.param),
+        LaneParam::Control(1)
+    );
+    assert_eq!(undo_steps(&shell, cx), 2, "view changes are not edits");
+}
+
+#[gpui::test]
+fn the_time_handles_stretch_the_chosen_notes(cx: &mut TestAppContext) {
+    let mut p = project();
+    p.tracks[0].regions[0]
+        .notes
+        .push(prowave_document::model::Note {
+            start: 2.0,
+            len: 2.0,
+            pitch: 64,
+            vel: 80,
+            ..Default::default()
+        });
+    let (shell, cx) = open_piano(cx, p);
+    change(&shell, cx, |s| {
+        s.ui.tracks.snap = Snap::Beat;
+        s.ui.piano.selected = vec![0, 1];
+    });
+    let l = layout(&shell, cx);
+    let on_strip = |beat: f32| l.window(l.geo.x_of(beat), l.areas.strip.y + l.areas.strip.h / 2.0);
+    // The end handle, from beat 4 to beat 8: twice as long.
+    drag(cx, &[on_strip(4.0), on_strip(8.0)], MouseButton::Left);
+    let now = notes(&shell, cx);
+    assert_eq!((now[1].start, now[1].len), (4.0, 4.0));
+    assert_eq!(undo_steps(&shell, cx), 1);
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_and_zooms_the_roll(cx: &mut TestAppContext) {
+    let (shell, cx) = open_piano(cx, project());
+    let over = at(&shell, cx, 2.0, 60);
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    let view = |s: &prowave_studio::session::Session| (s.ui.piano.scroll_y, s.ui.piano.beat_px);
+    let before = read(&shell, cx, view);
+    let wheel = |cx: &mut gpui::VisualTestContext, modifiers| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: over,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -2.0)),
+            modifiers,
+            ..Default::default()
+        });
+    };
+    wheel(cx, Modifiers::none());
+    assert_eq!(read(&shell, cx, view).0, before.0 + 80.0);
+    let command = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    wheel(cx, command);
+    assert!(read(&shell, cx, view).1 < before.1);
+}
+
+#[gpui::test]
+fn an_editor_closed_during_a_drag_lets_undo_work_again(cx: &mut TestAppContext) {
+    let (shell, cx) = open_piano(cx, project());
+    change(&shell, cx, |s| s.ui.tracks.snap = Snap::Beat);
+    let from = at(&shell, cx, 1.0, 60);
+    let to = at(&shell, cx, 3.0, 60);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    change(&shell, cx, |s| {
+        s.ui.bottom = prowave_studio::Bottom::Mixer;
+    });
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    change(&shell, cx, |_| {});
+    assert_eq!(notes(&shell, cx)[0].start, 2.0);
+    assert_eq!(undo_steps(&shell, cx), 1);
+    key(cx, UNDO);
+    assert_eq!(notes(&shell, cx)[0].start, 0.0);
+}

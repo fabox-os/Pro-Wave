@@ -126,7 +126,9 @@ impl Hand<'_> {
                     self.v.selected = vec![i];
                 }
                 let orig = self.v.selected.iter();
-                let orig = orig.map(|&k| (k, self.notes[k].vel)).collect();
+                let orig = orig
+                    .filter_map(|&k| Some((k, self.notes.get(k)?.vel)))
+                    .collect();
                 self.v.drag = Drag::Velocity { anchor_y: y, orig };
             }
             Some((i, on_edge)) => {
@@ -142,14 +144,19 @@ impl Hand<'_> {
                 self.v.drag = if on_edge {
                     Drag::Resize {
                         anchor_beat: beat,
-                        orig: chosen.map(|&k| (k, self.notes[k].len)).collect(),
+                        orig: chosen
+                            .filter_map(|&k| Some((k, self.notes.get(k)?.len)))
+                            .collect(),
                     }
                 } else {
                     Drag::Move {
                         anchor_beat: beat,
                         anchor_pitch: pitch,
                         orig: chosen
-                            .map(|&k| (k, self.notes[k].start, self.notes[k].pitch))
+                            .filter_map(|&k| {
+                                let n = self.notes.get(k)?;
+                                Some((k, n.start, n.pitch))
+                            })
                             .collect(),
                     }
                 };
@@ -186,15 +193,20 @@ impl Hand<'_> {
             } => {
                 let delta = snapped(*anchor_beat);
                 let by = pitch - anchor_pitch;
+                // A key pressed during the drag may have deleted notes.
                 for &(i, start, pc) in orig {
-                    self.notes[i].start = (start + delta).max(0.0);
-                    self.notes[i].pitch = (pc as i32 + by).clamp(0, 127) as u8;
+                    if let Some(n) = self.notes.get_mut(i) {
+                        n.start = (start + delta).max(0.0);
+                        n.pitch = (pc as i32 + by).clamp(0, 127) as u8;
+                    }
                 }
             }
             Drag::Resize { anchor_beat, orig } => {
                 let delta = snapped(*anchor_beat);
                 for &(i, len) in orig {
-                    self.notes[i].len = (len + delta).max(SHORTEST);
+                    if let Some(n) = self.notes.get_mut(i) {
+                        n.len = (len + delta).max(SHORTEST);
+                    }
                 }
             }
             Drag::Brush { beat: last } => {
@@ -206,9 +218,13 @@ impl Hand<'_> {
             Drag::Velocity { anchor_y, orig } => {
                 let delta = (anchor_y - y).round() as i32;
                 for &(i, vel) in orig {
-                    self.notes[i].vel = (i32::from(vel) + delta).clamp(1, 127) as u8;
+                    if let Some(n) = self.notes.get_mut(i) {
+                        n.vel = (i32::from(vel) + delta).clamp(1, 127) as u8;
+                    }
                 }
-                shown = orig.first().map(|&(i, _)| self.notes[i].vel);
+                shown = orig
+                    .first()
+                    .and_then(|&(i, _)| Some(self.notes.get(i)?.vel));
                 self.v.dirty = true;
             }
             Drag::Marquee { from } => {
@@ -268,6 +284,44 @@ impl Hand<'_> {
                 }
             }
             None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::piano_roll::Area;
+
+    #[test]
+    fn a_note_deleted_during_its_drag_does_not_stop_the_drag() {
+        let mut notes = vec![Note {
+            len: 1.0,
+            pitch: 60,
+            vel: 80,
+            ..Note::default()
+        }];
+        let (mut v, mut out) = (PianoView::default(), Vec::new());
+        let geo = Geo::new(Area::new(0.0, 0.0, 400.0, 2000.0), &v, 1.0);
+        let at = (geo.x_of(0.5), geo.y_of(60) + 1.0);
+        for tool in [Tool::Pointer, Tool::Velocity] {
+            v.tool = tool;
+            let mut hand = Hand {
+                notes: &mut notes,
+                v: &mut v,
+                out: &mut out,
+                track: 0,
+                geo,
+            };
+            hand.drag_start(at, false);
+            hand.notes.clear();
+            assert_eq!(hand.drag_to((at.0 + 50.0, at.1 - 20.0)), None);
+            hand.drag_stop();
+            hand.notes.push(Note {
+                len: 1.0,
+                pitch: 60,
+                ..Note::default()
+            });
         }
     }
 }

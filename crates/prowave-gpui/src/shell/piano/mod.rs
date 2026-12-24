@@ -299,6 +299,7 @@ impl Shell {
     pub(in crate::shell) fn follow_piano(&mut self, timed: bool, cx: &mut Context<Self>) {
         let (p, s) = (&mut self.session.project, &mut self.session.ui);
         prowave_studio::note_select::run_pending(p, s);
+        self.drop_lost_gesture();
         self.sync_piano_focus();
         self.prepare_piano(cx);
         if !timed || self.session.project.recording {
