@@ -21,6 +21,7 @@ pub(super) use bar::FILTERS;
 /// How much wider a wide channel strip is.
 pub(super) const WIDE: f32 = 1.4;
 /// The row labels' width where "Gain Reduction" is one of them.
+const PANE_BORDER: f32 = 1.0;
 const LONG_LABELS_W: f32 = 78.0;
 
 /// The dB figures beside the faders, after Logic.
@@ -82,7 +83,8 @@ pub(super) fn needed_height(session: &Session, m: &Metrics) -> f32 {
         hidden: session.ui.mixer.hidden,
         icon: true,
     };
-    m.toolbar_h + rows.need(m)
+    // The pane's top border is inside its height.
+    PANE_BORDER + m.toolbar_h + rows.need(m)
 }
 
 /// The width of the column of row labels.
@@ -184,7 +186,7 @@ pub(super) fn pane(look: &Look, cx: &App) -> Div {
     } else {
         content(look, cx, look.layout.main_w, look.layout.pane_h)
     };
-    pane.border_t_dp(1.0).border_color(t.split)
+    pane.border_t_dp(PANE_BORDER).border_color(t.split)
 }
 
 fn labels(look: &Look, rows: Rows) -> Div {
