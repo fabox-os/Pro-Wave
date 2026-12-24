@@ -349,7 +349,8 @@ fn options(face: &Face, k: f32) -> Div {
         .h(dp(OPTIONS_H * k))
         .bg(hex(0xd4d4d4))
         .child(label(k, 18.0, 9.0, 11.5, INK, tr("Quality:")))
-        .child(at(k, 72.0, 6.0, quality))
+        // The pop-up is dark, on a panel with dark ink.
+        .child(at(k, 72.0, 6.0, div().text_color(face.theme.text).child(quality)))
         .child(label(k, 176.0, 9.0, 11.5, INK, tr("IR Offset:")))
         .child(at(k, 236.0, 6.0, boxed(k, offset)))
         .child(at(k, 316.0, 6.0, reverse));
