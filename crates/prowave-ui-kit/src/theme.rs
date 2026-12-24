@@ -50,6 +50,23 @@ theme! {
     /// The small captions under the LCD's figures (estimated).
     lcd_label: 0x8a93a6,
     lcd_dim: 0x3a3d46,
+    /// The line between two columns of the LCD (estimated).
+    lcd_line: 0x33353e,
+    /// The LCD while recording, red as in the egui app.
+    lcd_rec_bg: 0x130a0a,
+    lcd_rec_text: 0xf46256,
+    lcd_rec_label: 0xaa3e36,
+    lcd_rec_dim: 0x541e1c,
+    /// A CPU or disk meter at nine tenths and above (the egui app's).
+    load_high: 0xe04030,
+    /// The Record button while recording, and Cycle and Low Latency Mode when on (the egui
+    /// app's colours; none is lit on a public picture).
+    record_on: 0xa51a16,
+    cycle_on: 0xe8a62a,
+    low_latency_on: 0xd88020,
+    /// Count-in and the metronome when on. Measured on the main window picture of Apple's Logic
+    /// Pro User Guide ("Main window interface", fetched 2026-12-24; not in this repository).
+    click_on: 0x7e31a6,
 
     // Tracks area (measured, except the grid lines).
     toolbar: 0x3f3f3f,
@@ -263,6 +280,8 @@ theme! {
     menu_disabled: 0x6b6b6b,
     /// The highlighted entry (estimated: the egui app's).
     menu_hot: 0x2f6fd8,
+    /// The text of the highlighted entry.
+    menu_hot_text: 0xffffff,
     /// The menu bar drawn in the window where there is no system one (estimated).
     menu_bar: 0x282828,
     /// The title under the pointer or whose menu is open (estimated).
@@ -273,6 +292,25 @@ theme! {
     tooltip: 0x3a3a3c,
     /// Estimated.
     tooltip_line: 0x58585a,
+}
+
+impl Theme {
+    /// The same with macOS's light menus and menu bar, which Option-click on Smart Controls
+    /// asks for (the egui app's colours).
+    pub fn with_light_menus(self) -> Theme {
+        Theme {
+            menu: hex(0xececec),
+            menu_line: hex(0xc8c8ca),
+            menu_separator: hex(0xd2d2d4),
+            menu_text: hex(0x1d1d1f),
+            menu_dim: hex(0x8a8a8e),
+            menu_disabled: hex(0xa8a8aa),
+            menu_hot: hex(0x2f7bf6),
+            menu_bar: hex(0xf5f5f5),
+            menu_bar_hot: hex(0xd8d8da),
+            ..self
+        }
+    }
 }
 
 impl Global for Theme {}
