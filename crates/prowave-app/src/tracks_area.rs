@@ -2051,9 +2051,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
     // The tool in hand for the rest of the frame: Command swaps in the Command-click tool.
     let picked_tool = v.tool;
     v.tool = crate::tracks_tools::in_hand(ui, v);
-    if crate::tracks_tools::takes_up_automation(&mut v.tools, v.tool)
-        && s.auto_lanes.shown.is_none()
-    {
+    if v.tools.takes_up_automation(v.tool) && s.auto_lanes.shown.is_none() {
         s.auto_lanes.shown = Some(crate::automation_lanes::LaneKind::Track);
     }
     if v.tool == TrackTool::Zoom {
@@ -2450,14 +2448,15 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &crate::mixer
             .iter()
             .enumerate()
             .filter(|(_, &(_, h))| h > 0.0)
-            .map(|(i, &(top, h))| {
+            .filter_map(|(i, &(top, h))| {
+                let (head, bottom) = crate::automation_lanes::band(p, i, h)?;
                 let y = lanes.top() + top - scroll_y;
-                let bottom = y + h - take_rows_height(&p.tracks[i]) - 1.0;
-                let head = y + 1.0 + 14.0f32.min(h * 0.4);
-                (
-                    i,
-                    Rect::from_min_max(pos2(lanes.left(), head), pos2(lanes.right(), bottom)),
-                )
+                let band = Rect::from_min_max(
+                    pos2(lanes.left(), y + head),
+                    pos2(lanes.right(), y + bottom),
+                );
+                // A lane too little of which shows is left out.
+                (band.intersect(lanes).height() >= 8.0).then_some((i, band))
             })
             .collect();
         s.auto_lanes.tool = match s.tracks.tool {

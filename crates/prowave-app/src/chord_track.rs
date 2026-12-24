@@ -1,7 +1,7 @@
 //! The interface of [`prowave_studio::chord_track`].
 pub(crate) use prowave_studio::chord_track::*;
 
-use crate::chords::{self, note_name, Quality, MIN_LEN};
+use crate::chords::{self, note_name, Quality};
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::widgets::{context_menu, TEXT_DIM};
@@ -10,20 +10,11 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 /// Height of the Chord track, in points.
 pub const HEIGHT: f32 = 24.0;
-/// The width of the handle at a chord's right edge.
-const EDGE: f32 = 6.0;
 
 const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const BLOCK: Color32 = Color32::from_rgb(0x2e, 0x7d, 0x7a);
 const BLOCK_SELECTED: Color32 = Color32::from_rgb(0x46, 0xa8, 0xa4);
-
-enum Action {
-    Edit(usize),
-    Delete(usize),
-    Clear,
-    MakeRegion,
-}
 
 /// Draws the Chord track's `header` and `lane` and handles its editing.
 #[allow(clippy::too_many_arguments)]
@@ -38,9 +29,7 @@ pub fn show(
     snap: &dyn Fn(f64) -> f64,
 ) {
     let st = &mut s.chords;
-    if st.selected.is_some_and(|i| i >= p.chords.len()) {
-        st.selected = None;
-    }
+    st.prune(p);
     let flats = p.spells_flats();
     let mut action = None;
 
@@ -77,10 +66,7 @@ pub fn show(
             Color32::from_gray(0xdc),
         );
         if resp.clicked() {
-            let bar = p.beats_to_bar(p.position_beats).floor();
-            if let Some(i) = p.add_chord(p.bar_to_beats(bar)) {
-                st.edit(p, i);
-            }
+            st.add_at_playhead(p);
         }
         if let Some(i) = p.chord_at(p.position_beats) {
             gh.text(
@@ -104,15 +90,7 @@ pub fn show(
         if let Some(pt) = empty.interact_pointer_pos() {
             // The bar that was double-clicked, or the grid line before it when that is taken.
             let at = beat_of(pt.x);
-            let bar = p.bar_to_beats(p.beats_to_bar(at).floor());
-            let beat = if p.chord_at(bar).is_some() {
-                snap(at)
-            } else {
-                bar
-            };
-            if let Some(i) = p.add_chord(beat) {
-                st.edit(p, i);
-            }
+            st.add_at(p, at, snap(at));
         }
     }
     context_menu(&empty, |ui| {
@@ -150,8 +128,7 @@ pub fn show(
             egui::Id::unique(("chord", i)),
             Sense::click_and_drag(),
         );
-        let on_edge = |x: f32| x >= x1 - EDGE.min((x1 - x0) / 3.0);
-        if resp.hover_pos().is_some_and(|pt| on_edge(pt.x)) {
+        if resp.hover_pos().is_some_and(|pt| on_edge(x0, x1, pt.x)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if resp.clicked() || resp.drag_started() {
@@ -164,17 +141,11 @@ pub fn show(
             action = Some(Action::Edit(i));
         }
         if resp.drag_started() {
-            // Dragging can reorder the chords under an open editor.
-            st.editing = None;
             if let Some(pt) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
             {
-                st.drag = Some(Drag {
-                    chord: i,
-                    resize: on_edge(pt.x),
-                    grab: beat_of(pt.x) - c.beat,
-                });
+                st.drag_begins(p, i, beat_of(pt.x), on_edge(x0, x1, pt.x));
             }
         }
         context_menu(&resp, |ui| {
@@ -218,23 +189,13 @@ pub fn show(
     }
 
     // ---- dragging: a chord follows the pointer, and takes its place when let go
-    if let Some(d) = st.drag {
+    if st.drag.is_some() {
         let down = ui.input(|i| i.pointer.primary_down());
-        let pos = ui.input(|i| i.pointer.interact_pos());
-        if let (Some(pt), Some(&c)) = (pos, p.chords.get(d.chord)) {
-            let c_new = &mut p.chords[d.chord];
-            if d.resize {
-                let end = snap(beat_of(pt.x));
-                c_new.len = (end - c.beat).max(MIN_LEN);
-            } else {
-                c_new.beat = snap((beat_of(pt.x) - d.grab).max(0.0));
-            }
+        if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
+            st.drag_to(p, beat_of(pt.x), snap);
         }
         if !down {
-            st.drag = None;
-            if d.chord < p.chords.len() {
-                st.selected = Some(p.settle_chord(d.chord));
-            }
+            st.drag_ends(p);
         }
     }
 
@@ -253,20 +214,8 @@ pub fn show(
         }
     }
 
-    match action {
-        Some(Action::Edit(i)) => st.edit(p, i),
-        Some(Action::Delete(i)) => st.delete(p, i),
-        Some(Action::Clear) => {
-            p.chords.clear();
-            st.delete(p, 0);
-        }
-        Some(Action::MakeRegion) => {
-            let ti = p.selected_track;
-            if let Some(ri) = chords::write_region(p, ti) {
-                s.tracks.select_only(ti, ri);
-            }
-        }
-        None => {}
+    if let Some(action) = action {
+        st.run(p, &mut s.tracks, action);
     }
 
     let x = x_of(p.position_beats);
@@ -331,12 +280,10 @@ pub(crate) fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                         crate::widgets::select_all_text(ui.ctx(), id, &st.text);
                     }
                     if typed.changed() {
-                        if let Some(read) = chords::Chord::parse(&st.text, c.beat, c.len) {
-                            c = read;
-                        }
+                        st.typed(p);
+                        c = p.chords.get(i).copied().unwrap_or(c);
                     }
                     ui.end_row();
-                    let before = c;
                     ui.label(tr("Root"));
                     egui::ComboBox::from_id_salt("chord-root")
                         .selected_text(note_name(c.root, flats))
@@ -366,9 +313,7 @@ pub(crate) fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                         });
                     ui.end_row();
                     // A choice from a list rewrites the name field.
-                    if (before.root, before.quality, before.bass) != (c.root, c.quality, c.bass) {
-                        st.text = c.name(flats);
-                    }
+                    st.choose(p, c.root, c.quality, c.bass);
                 });
             ui.separator();
             ui.horizontal(|ui| {
@@ -384,19 +329,10 @@ pub(crate) fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 }
             });
         });
-    p.chords[i] = c;
     if delete {
         st.delete(p, i);
     } else if done || !open {
         st.editing = None;
-    }
-}
-
-/// How a quality is listed: by its suffix, "maj" for a major chord.
-fn quality_label(q: Quality) -> &'static str {
-    match q.suffix() {
-        "" => "maj",
-        s => s,
     }
 }
 

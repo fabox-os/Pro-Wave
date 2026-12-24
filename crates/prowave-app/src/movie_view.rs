@@ -2,9 +2,9 @@
 pub(crate) use prowave_studio::movie_view::*;
 
 use crate::egui_edge::ContextWaker;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::model::Project;
-use crate::movie::{self, MovieRef, MAX_START};
+use crate::movie::{self, MAX_START};
 use crate::movie_decode::{self, Decoder, Frame, Info, Tools, THUMB_BOX};
 use crate::picture::Picture;
 use crate::waker::Waker;
@@ -14,9 +14,8 @@ use egui::{
     pos2, vec2, Color32, ColorImage, Context, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui,
 };
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 const THUMBS: usize = 12;
 const PLAYHEAD: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf2);
@@ -54,83 +53,6 @@ fn strip(waker: &Waker, tools: &Tools, path: &std::path::Path, info: Info) -> Th
         textures: Vec::new(),
         stop,
     }
-}
-
-/// Why there is no picture.
-enum Missing {
-    NoMovie,
-    NoFile,
-    NoTools,
-    Reading,
-    Unreadable,
-}
-
-impl Missing {
-    fn text(&self, movie: Option<&MovieRef>) -> String {
-        match self {
-            Missing::NoMovie => tr("The project has no movie.").into(),
-            Missing::NoFile => trf(
-                "The movie file is not there: {}",
-                &[&movie.map_or("", |m| &m.path)],
-            ),
-            Missing::NoTools => tr(
-                "Movies need the ffmpeg and ffprobe programs, which were not found. Install FFmpeg, then try again.",
-            )
-            .into(),
-            Missing::Reading => tr("Reading the movie…").into(),
-            Missing::Unreadable => tr("This movie file cannot be opened").into(),
-        }
-    }
-}
-
-/// Brings what is loaded up to date with the project's movie.
-fn load(waker: &Waker, p: &Project, s: &mut MovieState) -> Result<Info, Missing> {
-    let Some(movie) = &p.movie else {
-        s.loaded = None;
-        return Err(Missing::NoMovie);
-    };
-    let path = PathBuf::from(&movie.path);
-    if s.loaded.as_ref().is_some_and(|l| l.path != path) {
-        s.loaded = None;
-    }
-    let Some(tools) = s.tools.get_or_insert_with(Tools::find).clone() else {
-        return Err(Missing::NoTools);
-    };
-    if !path.is_file() {
-        s.loaded = None;
-        return Err(Missing::NoFile);
-    }
-    let loaded = s.loaded.get_or_insert_with(|| {
-        let info = Arc::new(OnceLock::new());
-        let (theirs, waker) = (info.clone(), waker.clone());
-        let (tools, path_) = (tools.clone(), path.clone());
-        let _ = std::thread::Builder::new()
-            .name("movie-probe".into())
-            .spawn(move || {
-                let _ = theirs.set(movie_decode::probe(&tools, &path_));
-                waker.wake();
-            });
-        Loaded {
-            path: path.clone(),
-            info,
-            decoder: None,
-            picture: None,
-            serial: 0,
-            thumbs: None,
-        }
-    });
-    match loaded.info.get() {
-        None => Err(Missing::Reading),
-        Some(None) => Err(Missing::Unreadable),
-        Some(Some(info)) => Ok(*info),
-    }
-}
-
-/// What another view needs to draw the movie, once it has been read.
-pub(crate) fn ready(waker: &Waker, p: &Project, s: &mut MovieState) -> Option<(Info, Tools)> {
-    let info = load(waker, p, s).ok()?;
-    let tools = s.tools.as_ref()?.clone()?;
-    Some((info, tools))
 }
 
 /// Asks for the picture at movie time `at` and takes the newest one.
@@ -364,12 +286,10 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
             .add_filter(tr("Movie"), &movie::EXTENSIONS)
             .pick_file();
         if let Some(path) = picked {
-            s.status = Some(movie::open(p, &path));
+            prowave_studio::movie_view::picked(p, s, &path);
             // As in Logic, the movie opens in its window.
             if p.movie.is_some() {
                 s.movie.open_window();
-                s.movie.loaded = None;
-                s.movie.tools = None;
             }
         }
     }
@@ -401,6 +321,7 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::movie::MovieRef;
     use std::time::{Duration, Instant};
 
     #[test]

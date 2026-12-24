@@ -12,47 +12,14 @@ use egui::{pos2, Align2, Color32, ColorImage, FontId, Rect, Sense, Stroke, Textu
 use std::path::PathBuf;
 
 pub(crate) const HEIGHT: f32 = 44.0;
-/// Pictures kept; past this only those in view stay.
-const CACHE: usize = 200;
-/// The closest two pictures of the track are, in seconds of the movie.
-const FINEST: f64 = 0.25;
 
 /// Takes the pictures made and asks for those of `visible` still missing.
 fn update(strip: &mut Strip, ctx: &egui::Context, visible: &[i64]) {
-    let done = std::mem::take(&mut lock(&strip.shared.0).done);
-    for (ms, frame) in done {
-        match frame {
-            Some(f) => {
-                let image = ColorImage::from_rgb([f.size.0, f.size.1], &f.rgb);
-                let name = format!("movie-track-{ms}");
-                let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-                strip.pictures.insert(ms, Picture::new(texture));
-            }
-            None => {
-                strip.none.insert(ms);
-            }
-        }
-    }
-    if strip.pictures.len() > CACHE {
-        strip.pictures.retain(|ms, _| visible.contains(ms));
-    }
-    let missing: Vec<i64> = visible
-        .iter()
-        .filter(|ms| !strip.pictures.contains_key(ms) && !strip.none.contains(ms))
-        .copied()
-        .collect();
-    lock(&strip.shared.0).wanted = missing;
-    strip.shared.1.notify_one();
-}
-
-/// The time between two pictures when one picture's width holds `seconds` of the movie: the
-/// pictures touch, each showing at least half of itself.
-fn step(seconds: f64) -> f64 {
-    let mut step = FINEST;
-    while step * 2.0 <= seconds && step < 3600.0 {
-        step *= 2.0;
-    }
-    step
+    strip.update(visible, |ms, f| {
+        let image = ColorImage::from_rgb([f.size.0, f.size.1], &f.rgb);
+        let name = format!("movie-track-{ms}");
+        Picture::new(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
+    });
 }
 
 /// Draws the track's `header` and `lane`.
@@ -119,27 +86,24 @@ pub(crate) fn show(
         .strip
         .get_or_insert_with(|| Strip::new(&ctx.waker(), tools, path, info));
     let tempo = p.tempo_map();
-    let movie_time = |x: f32| tempo.seconds_at(beat_of(x)) - movie.start_secs;
-    let x_at = |seconds: f64| x_of(tempo.beat_at(movie.start_secs + seconds));
     let (w, h) = info.fit(movie_decode::THUMB_BOX);
     let width = (HEIGHT - 2.0) * w as f32 / h as f32;
-    let (from, to) = (movie_time(lane.left()), movie_time(lane.right()));
-    let per_pixel = (to - from) / f64::from(lane.width().max(1.0));
-    let step = step(per_pixel * f64::from(width));
-    let first = (from.max(0.0) / step).floor() as u64;
-    let cells: Vec<f64> = (first..)
-        .map(|k| k as f64 * step)
-        .take_while(|&t| t < to.min(info.seconds))
-        .take(512)
-        .collect();
-    let keys: Vec<i64> = cells.iter().map(|t| (t * 1000.0).round() as i64).collect();
+    let cells = Lane {
+        movie: &movie,
+        tempo: &tempo,
+        left: lane.left(),
+        right: lane.right(),
+        x_of: &x_of,
+        beat_of: &beat_of,
+    }
+    .cells(width, info.seconds);
+    let keys: Vec<i64> = cells.iter().map(|c| c.ms).collect();
     update(strip, &ctx, &keys);
-    for (&t, ms) in cells.iter().zip(&keys) {
-        let left = x_at(t);
-        let right = x_at((t + step).min(info.seconds)).min(left + width);
+    for cell in &cells {
+        let (ms, left, right) = (&cell.ms, cell.left, cell.right);
         let cell = Rect::from_min_max(
             pos2(left, lane.top() + 1.0),
-            pos2(right.max(left), lane.bottom() - 1.0),
+            pos2(right, lane.bottom() - 1.0),
         );
         let made = strip.pictures.get(ms);
         if let Some(picture) = made.and_then(|p| p.get::<TextureHandle>()) {
@@ -214,14 +178,5 @@ mod tests {
             "{}",
             p.position_beats
         );
-    }
-
-    #[test]
-    fn pictures_are_spaced_by_doublings_of_a_quarter_second() {
-        assert_eq!(step(0.0), 0.25);
-        assert_eq!(step(0.3), 0.25);
-        assert_eq!(step(3.0), 2.0);
-        assert_eq!(step(4.0), 4.0);
-        assert!(step(1e12) < 8000.0);
     }
 }

@@ -67,57 +67,9 @@ fn sections_are_added_dragged_resized_and_deleted_with_the_pointer() {
     assert_eq!(names_of(&p), format!("{}@0 ", tr("Intro")));
 }
 
-fn three() -> Project {
-    let mut p = Project::empty();
-    for (i, name) in ["A", "B", "C"].into_iter().enumerate() {
-        p.add_section(Some(i as u32 * 8), name).unwrap();
-    }
-    p
-}
-
 fn names_of(p: &Project) -> String {
     p.arrangement
         .iter()
         .map(|s| format!("{}@{} ", s.name, s.start_bar))
         .collect()
-}
-
-#[test]
-fn dropping_on_the_middle_swaps_on_an_edge_inserts() {
-    let p = three();
-    let at = |bar, copy| drop_at(&p.arrangement, 0, bar, 1.0, copy);
-    assert_eq!(at(3.0, false), None, "onto itself");
-    assert_eq!(at(12.0, false), Some(Drop::Swap(1)));
-    assert_eq!(at(17.0, false), Some(Drop::Move(16)));
-    assert_eq!(at(23.0, false), Some(Drop::Move(24)));
-    assert_eq!(at(17.0, true), Some(Drop::Copy(16)));
-    assert_eq!(at(21.0, true), Some(Drop::Copy(24)));
-    assert_eq!(at(33.0, false), Some(Drop::Move(40)), "lands on bar 32");
-    assert_eq!(at(33.0, true), Some(Drop::Copy(32)));
-}
-
-#[test]
-fn a_dropped_section_stays_selected_where_it_lands() {
-    let mut p = three();
-    assert_eq!(apply_drop(&mut p, 0, Drop::Move(24)), Some(2));
-    assert_eq!(names_of(&p), "B@0 C@8 A@16 ");
-    let mut p = three();
-    assert_eq!(apply_drop(&mut p, 0, Drop::Swap(2)), Some(2));
-    assert_eq!(names_of(&p), "C@0 B@8 A@16 ");
-    let mut p = three();
-    assert_eq!(apply_drop(&mut p, 0, Drop::Move(40)), Some(2));
-    assert_eq!(names_of(&p), "B@0 C@8 A@32 ");
-    let mut p = three();
-    assert_eq!(apply_drop(&mut p, 2, Drop::Copy(0)), Some(0));
-    assert_eq!(names_of(&p), "C@0 A@8 B@16 C@24 ");
-}
-
-#[test]
-fn new_sections_are_named_in_turn() {
-    let mut p = Project::empty();
-    for want in ["Intro", "Verse", "Chorus", "Verse"] {
-        assert_eq!(next_name(&p), tr(want));
-        let name = next_name(&p);
-        p.add_section(None, name).unwrap();
-    }
 }

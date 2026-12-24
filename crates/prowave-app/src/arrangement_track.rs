@@ -1,137 +1,20 @@
 //! The interface of [`prowave_studio::arrangement_track`].
 pub(crate) use prowave_studio::arrangement_track::*;
 
-use crate::arrangement::{self as arr, Section, MAX_BAR};
+use crate::arrangement as arr;
 use crate::chord_track::take_delete;
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::{Project, MARKER_COLORS};
-use crate::rgb::Rgb;
 use crate::widgets::context_menu;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 /// Height of the Arrangement track, in points.
 pub const HEIGHT: f32 = 24.0;
-/// The width of the handle at a section's right edge.
-const EDGE: f32 = 6.0;
 
 const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-
-/// What letting go of a dragged section does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Drop {
-    /// Insert it before what is at this bar now.
-    Move(u32),
-    /// Insert a copy before what is at this bar now.
-    Copy(u32),
-    Swap(usize),
-}
-
-/// What dropping section `i`, grabbed `grab` bars into it, does with the pointer at bar `at`.
-fn drop_at(sections: &[Section], i: usize, at: f64, grab: f64, copy: bool) -> Option<Drop> {
-    let own = sections.get(i)?;
-    let over = sections
-        .iter()
-        .position(|s| f64::from(s.start_bar) <= at && at < f64::from(s.end_bar()));
-    if over == Some(i) {
-        return None;
-    }
-    if let Some(j) = over {
-        let s = &sections[j];
-        let part = (at - f64::from(s.start_bar)) / f64::from(s.len_bars);
-        return Some(match (copy, part) {
-            (true, p) if p < 0.5 => Drop::Copy(s.start_bar),
-            (true, _) => Drop::Copy(s.end_bar()),
-            (false, p) if p < 0.25 => Drop::Move(s.start_bar),
-            (false, p) if p > 0.75 => Drop::Move(s.end_bar()),
-            (false, _) => Drop::Swap(j),
-        });
-    }
-    // In free space: it starts where its outline is.
-    let start = (at - grab).round().clamp(0.0, f64::from(MAX_BAR - 1)) as u32;
-    if start == own.start_bar {
-        return None;
-    }
-    // A start inside a section means before that section.
-    let clear = |bar: u32| {
-        sections
-            .iter()
-            .find(|s| s.start_bar < bar && bar < s.end_bar())
-            .map_or(bar, |s| s.start_bar)
-    };
-    Some(if copy {
-        Drop::Copy(clear(start))
-    } else if start > own.start_bar {
-        // Its own bars go from before it, so it lands on `start`.
-        Drop::Move(start + own.len_bars)
-    } else {
-        Drop::Move(clear(start))
-    })
-}
-
-fn apply_drop(p: &mut Project, i: usize, drop: Drop) -> Option<usize> {
-    let name = p.arrangement.get(i)?.name.clone();
-    let color = p.arrangement[i].color;
-    let to = match drop {
-        Drop::Move(to) => {
-            let s = &p.arrangement[i];
-            let lands = if to > s.start_bar {
-                to.saturating_sub(s.len_bars)
-            } else {
-                to
-            };
-            arr::move_section(p, i, to).then_some(lands)
-        }
-        Drop::Copy(to) => arr::copy_section(p, i, to).then_some(to),
-        Drop::Swap(j) => {
-            let to = p.arrangement.get(j)?.start_bar;
-            let (from, len) = (p.arrangement[i].start_bar, p.arrangement[j].len_bars);
-            // Moving right, the two lengths change which bar it lands on.
-            let lands = if to > from {
-                (to + len).saturating_sub(p.arrangement[i].len_bars)
-            } else {
-                to
-            };
-            arr::swap_sections(p, i, j).then_some(lands)
-        }
-    }?;
-    p.arrangement
-        .iter()
-        .position(|s| s.start_bar == to && s.name == name && s.color == color)
-}
-
-/// The names offered for a section.
-fn names() -> [&'static str; 7] {
-    [
-        tr("Intro"),
-        tr("Verse"),
-        tr("Pre-Chorus"),
-        tr("Chorus"),
-        tr("Bridge"),
-        tr("Solo"),
-        tr("Outro"),
-    ]
-}
-
-/// The name of the next new section: an intro, then verses and choruses in turn.
-fn next_name(p: &Project) -> &'static str {
-    match p.arrangement.last() {
-        None => tr("Intro"),
-        Some(s) if s.name == tr("Verse") => tr("Chorus"),
-        Some(_) => tr("Verse"),
-    }
-}
-
-enum Action {
-    Rename(usize),
-    Name(usize, &'static str),
-    Color(usize, Rgb),
-    Duplicate(usize),
-    Clear(usize),
-    Delete(usize),
-}
 
 /// Draws the Arrangement track's `header` and `lane` and handles its editing. `bar_of` gives
 /// the bar (counted from 0, with its fraction) under a position, `x_of_bar` the reverse.
@@ -145,9 +28,7 @@ pub fn show(
     bar_of: impl Fn(f32) -> f64,
 ) {
     let st = &mut s.arrangement;
-    if st.selected.is_some_and(|i| i >= p.arrangement.len()) {
-        st.selected = None;
-    }
+    st.prune(p);
     let mut action = None;
 
     // ---- header
@@ -187,8 +68,7 @@ pub fn show(
             Color32::from_gray(0xdc),
         );
         if resp.clicked() {
-            let name = next_name(p);
-            st.selected = p.add_section(None, name);
+            st.add(p, None);
         }
     }
 
@@ -205,9 +85,7 @@ pub fn show(
     }
     if empty.double_clicked() {
         if let Some(pt) = empty.interact_pointer_pos() {
-            let name = next_name(p);
-            let bar = bar_of(pt.x).floor().max(0.0) as u32;
-            st.selected = p.add_section(Some(bar), name);
+            st.add(p, Some(bar_of(pt.x).floor().max(0.0) as u32));
         }
     }
 
@@ -227,8 +105,7 @@ pub fn show(
             egui::Id::unique(("section", i)),
             Sense::click_and_drag(),
         );
-        let on_edge = |x: f32| x >= x1 - EDGE.min((x1 - x0) / 3.0);
-        if resp.hover_pos().is_some_and(|pt| on_edge(pt.x)) {
+        if resp.hover_pos().is_some_and(|pt| on_edge(x0, x1, pt.x)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if resp.clicked() || resp.drag_started() {
@@ -238,16 +115,11 @@ pub fn show(
             action = Some(Action::Rename(i));
         }
         if resp.drag_started() {
-            st.renaming = None;
             if let Some(pt) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(resp.interact_pointer_pos())
             {
-                st.drag = Some(Drag {
-                    section: i,
-                    resize: on_edge(pt.x),
-                    grab: bar_of(pt.x) - f64::from(sec.start_bar),
-                });
+                st.drag_begins(p, i, bar_of(pt.x), on_edge(x0, x1, pt.x));
             }
         }
         context_menu(&resp, |ui| {
@@ -324,12 +196,10 @@ pub fn show(
         let down = ui.input(|i| i.pointer.primary_down());
         let pos = ui.input(|i| i.pointer.interact_pos());
         let copy = ui.input(|i| i.modifiers.alt);
-        if let (Some(pt), Some(sec)) = (pos, p.arrangement.get(d.section).cloned()) {
-            if d.resize {
-                let end = bar_of(pt.x).round().max(0.0) as u32;
-                p.resize_section(d.section, end.saturating_sub(sec.start_bar));
-            } else {
-                let drop = drop_at(&p.arrangement, d.section, bar_of(pt.x), d.grab, copy);
+        let mut drop = None;
+        if let Some(pt) = pos.filter(|_| d.section < p.arrangement.len()) {
+            drop = st.drag_to(p, bar_of(pt.x), copy);
+            if !d.resize {
                 match drop {
                     Some(Drop::Swap(j)) => {
                         let t = &p.arrangement[j];
@@ -358,15 +228,10 @@ pub fn show(
                 } else {
                     egui::CursorIcon::Grabbing
                 });
-                if !down {
-                    if let Some(drop) = drop {
-                        st.selected = apply_drop(p, d.section, drop);
-                    }
-                }
             }
         }
         if !down {
-            st.drag = None;
+            st.drag_ends(p, drop);
         }
     }
 
@@ -378,46 +243,11 @@ pub fn show(
     {
         st.selected = None;
     }
-    if let Some(i) = st.selected {
-        if !ui.ctx().egui_wants_keyboard_input() && take_delete(ui) {
-            action = Some(if arr::has_regions(p, i) {
-                Action::Clear(i)
-            } else {
-                Action::Delete(i)
-            });
-        }
+    if let Some(action) = action {
+        st.run(p, &mut s.tracks, action);
     }
-
-    match action {
-        Some(Action::Rename(i)) => {
-            st.selected = Some(i);
-            st.renaming = p.arrangement.get(i).map(|s| (i, s.name.clone()));
-        }
-        Some(Action::Name(i, name)) => {
-            if let Some(s) = p.arrangement.get_mut(i) {
-                s.name = name.to_string();
-            }
-        }
-        Some(Action::Color(i, color)) => {
-            if let Some(s) = p.arrangement.get_mut(i) {
-                s.color = color;
-            }
-        }
-        Some(Action::Duplicate(i)) => {
-            if let Some(end) = p.arrangement.get(i).map(Section::end_bar) {
-                st.selected = apply_drop(p, i, Drop::Copy(end));
-            }
-        }
-        Some(Action::Clear(i)) => {
-            arr::clear_section(p, i);
-            s.tracks.clear_selection();
-        }
-        Some(Action::Delete(i)) => {
-            arr::delete_section(p, i);
-            st.selected = None;
-            s.tracks.clear_selection();
-        }
-        None => {}
+    if st.selected.is_some() && !ui.ctx().egui_wants_keyboard_input() && take_delete(ui) {
+        st.delete_key(p, &mut s.tracks);
     }
 
     let x = x_of_bar(p.beats_to_bar(p.position_beats));
@@ -473,8 +303,9 @@ pub(crate) fn rename_window(ctx: &egui::Context, p: &mut Project, s: &mut UiStat
                 }
             });
         });
-    if done == Some(true) && !text.trim().is_empty() {
-        p.arrangement[i].name = text.trim().to_string();
+    if done == Some(true) {
+        let name = text.clone();
+        st.take_name(p, &name);
     }
     if done.is_some() || !open {
         st.renaming = None;

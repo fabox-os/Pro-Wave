@@ -2,57 +2,13 @@
 pub(crate) use prowave_studio::automation::*;
 
 use crate::i18n::{tr, trf};
-use crate::model::{AutoMode, AutoPoint, AutoTarget, Project};
+use crate::model::{AutoMode, AutoTarget, Project};
 use crate::UiState;
-use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
-use prowave_engine::curve_shape;
+use egui::{pos2, vec2, Align2, Color32, FontId, Sense, Shape, Stroke, StrokeKind, Ui};
+use prowave_studio::automation_editor::{self as editor, Plot};
 
-/// The bend that puts the value at the middle of a stretch at `f` of the way from the first
-/// value to the second (the inverse of what [`curve_shape`] does at 0.5).
-fn curve_from_fraction(f: f32) -> f32 {
-    let f = f.clamp(0.02, 0.98);
-    let ln_half = 0.5f32.ln();
-    if (f - 0.5).abs() < 1e-3 {
-        0.0
-    } else if f < 0.5 {
-        ((f.ln() / ln_half - 1.0) / 4.0).clamp(0.0, 1.0)
-    } else {
-        (-((1.0 - f).ln() / ln_half - 1.0) / 4.0).clamp(-1.0, 0.0)
-    }
-}
-
-/// How far a click can be from a point and still be on it, in pixels.
-const GRAB: f32 = 8.0;
 /// The editor's drawing area height.
 const CANVAS_H: f32 = 190.0;
-
-/// Where a point is on `canvas` for the beats `from..from + span`.
-fn point_pos(
-    canvas: Rect,
-    from: f64,
-    span: f64,
-    target: AutoTarget,
-    beat: f64,
-    value: f32,
-) -> egui::Pos2 {
-    pos2(
-        canvas.left() + ((beat - from) / span) as f32 * canvas.width(),
-        canvas.bottom() - frac_of(target, value) * canvas.height(),
-    )
-}
-
-/// The beat and value under `pos`.
-fn beat_value_at(
-    canvas: Rect,
-    from: f64,
-    span: f64,
-    target: AutoTarget,
-    pos: egui::Pos2,
-) -> (f64, f32) {
-    let beat = from + ((pos.x - canvas.left()) / canvas.width()).clamp(0.0, 1.0) as f64 * span;
-    let f = (canvas.bottom() - pos.y) / canvas.height();
-    (beat, value_of(target, f))
-}
 
 /// The Automation editor: a window with the lanes of one track.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -63,17 +19,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         s.mixer.auto_editor.track = None;
         return;
     }
-    let ed = &mut s.mixer.auto_editor;
-    if ed.span <= 0.0 {
-        let end = p
-            .tracks
-            .iter()
-            .flat_map(|t| &t.regions)
-            .map(|r| p.region_end_beats(r))
-            .fold(16.0f64, f64::max);
-        ed.from = 0.0;
-        ed.span = end.max(8.0);
-    }
+    s.mixer.auto_editor.open_range(p);
     let mut open = true;
     let title = trf("Automation: {}", &[&p.tracks[ti].name]);
     let beat_now = p.position_beats;
@@ -83,11 +29,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .default_size([680.0, 330.0])
         .show(ctx, |ui| {
             let mut mode = p.tracks[ti].auto.mode;
-            let mut target = p.tracks[ti].auto.shown;
-            // A lane of an effect that is not there any more shows the fader's.
-            if lane_label(&p.tracks[ti], target) == "?" {
-                target = AutoTarget::Volume;
-            }
+            let mut target = editor::shown_target(&p.tracks[ti]);
             ui.horizontal(|ui| {
                 ui.label(tr("Mode"));
                 egui::ComboBox::from_id_salt("auto_mode")
@@ -103,59 +45,27 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .selected_text(lane_label(t, target))
                     .width(190.0)
                     .show_ui(ui, |ui| {
-                        let mut choices = of_the_strip(t);
-                        for (slot, ins) in t.inserts.iter().enumerate() {
-                            // A lane names its parameter in one byte: a hosted plug-in's
-                            // first 256 can be automated.
-                            let count = if ins.hosted != 0 {
-                                crate::hosted_plugins::param_count(ins.hosted).min(256)
-                            } else {
-                                ins.kind.params().len()
-                            };
-                            for k in 0..count {
-                                choices.push(AutoTarget::Fx {
-                                    slot: slot as u8,
-                                    param: k as u8,
-                                });
-                            }
-                        }
-                        for (slot, send) in t.sends.iter().enumerate() {
-                            if send.bus.is_some() {
-                                choices.push(AutoTarget::Send { slot: slot as u8 });
-                            }
-                        }
-                        choices.extend(crate::instrument_automation::targets(t));
-                        for c in choices {
-                            let dot = if t.auto.lane(c).is_empty() {
-                                "  "
-                            } else {
-                                "• "
-                            };
-                            ui.selectable_value(
-                                &mut target,
-                                c,
-                                format!("{dot}{}", lane_label(t, c)),
-                            );
+                        for c in editor::targets(t) {
+                            ui.selectable_value(&mut target, c, editor::target_text(t, c));
                         }
                     });
                 ui.separator();
                 let ed = &mut s.mixer.auto_editor;
                 if ui.button("−").on_hover_text(tr("Zoom Out")).clicked() {
-                    ed.span = (ed.span * 2.0).min(4096.0);
+                    ed.zoom_out();
                 }
                 if ui.button("+").on_hover_text(tr("Zoom In")).clicked() {
-                    ed.span = (ed.span / 2.0).max(1.0);
+                    ed.zoom_in();
                 }
                 if ui.button("◀").clicked() {
-                    ed.from = (ed.from - ed.span / 2.0).max(0.0);
+                    ed.back();
                 }
                 if ui.button("▶").clicked() {
-                    ed.from += ed.span / 2.0;
+                    ed.forward();
                 }
                 ui.separator();
                 if ui.button(tr("Clear Lane")).clicked() {
-                    p.tracks[ti].auto.lane_mut(target).clear();
-                    p.tracks[ti].auto.prune();
+                    editor::clear_lane(&mut p.tracks[ti], target);
                 }
             });
             if mode != p.tracks[ti].auto.mode {
@@ -170,8 +80,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             });
         });
     if !open {
-        s.mixer.auto_editor.track = None;
-        s.mixer.auto_editor.drag = None;
+        s.mixer.auto_editor.close();
     }
 }
 
@@ -182,6 +91,15 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 3.0, Color32::from_gray(0x24));
     let (from, span) = (ed.from, ed.span.max(1.0));
+    let plot = Plot {
+        left: rect.left(),
+        top: rect.top(),
+        width: rect.width(),
+        height: rect.height(),
+        from,
+        span,
+        target,
+    };
     // Bar lines.
     for bar in p.bars_in(from, from + span) {
         let x = rect.left() + ((bar.start - from) / span) as f32 * rect.width();
@@ -203,17 +121,8 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         }
     }
     // Value lines: 0 dB, or the centre.
-    let marks: &[f32] = match target {
-        AutoTarget::Volume => &[6.0, 0.0, -6.0, -20.0, -40.0],
-        AutoTarget::Pan => &[-1.0, 0.0, 1.0],
-        AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
-            &[0.0, 0.25, 0.5, 0.75, 1.0]
-        }
-        AutoTarget::Position { axis: 2 } => &[0.0, 0.5, 1.0],
-        AutoTarget::Position { .. } => &[-1.0, 0.0, 1.0],
-    };
-    for m in marks {
-        let y = rect.bottom() - frac_of(target, *m) * rect.height();
+    for m in editor::marks(target) {
+        let y = plot.pos(from, *m).1;
         g.line_segment(
             [pos2(rect.left(), y), pos2(rect.right(), y)],
             Stroke::new(1.0, Color32::from_gray(if *m == 0.0 { 0x4a } else { 0x30 })),
@@ -234,31 +143,11 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         }
         AutoTarget::Position { .. } => Color32::from_rgb(0x50, 0xd2, 0xc8),
     };
-    let points: Vec<AutoPoint> = p.tracks[ti].auto.lane(target).to_vec();
-    let to_pos = |beat: f64, value: f32| point_pos(rect, from, span, target, beat, value);
-    // Where the handle that bends the stretch after point `i` is.
-    let handle_pos = |i: usize| {
-        let (a, b) = (points[i], points[i + 1]);
-        let v = a.value + (b.value - a.value) * curve_shape(0.5, a.curve);
-        to_pos((a.beat + b.beat) / 2.0, v)
-    };
+    let points = p.tracks[ti].auto.lane(target).to_vec();
+    let place = |(x, y): (f32, f32)| pos2(x, y);
+    let to_pos = |beat: f64, value: f32| place(plot.pos(beat, value));
     if !points.is_empty() {
-        let mut line: Vec<egui::Pos2> = Vec::with_capacity(points.len() * 8 + 2);
-        line.push(pos2(rect.left(), to_pos(points[0].beat, points[0].value).y));
-        for (i, a) in points.iter().enumerate() {
-            line.push(to_pos(a.beat, a.value));
-            if let Some(b) = points.get(i + 1) {
-                if a.curve != 0.0 || a.handles.is_some() {
-                    for k in 1..32 {
-                        let t = k as f32 / 32.0;
-                        let v = a.value + (b.value - a.value) * a.shape(t);
-                        line.push(to_pos(a.beat + (b.beat - a.beat) * t as f64, v));
-                    }
-                }
-            }
-        }
-        let last = points[points.len() - 1];
-        line.push(pos2(rect.right(), to_pos(last.beat, last.value).y));
+        let line = plot.line(&points).into_iter().map(place).collect();
         g.add(Shape::line(line, Stroke::new(1.6, colour)));
         for i in 0..points.len().saturating_sub(1) {
             if points[i].value == points[i + 1].value {
@@ -273,7 +162,9 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
                 crate::automation_bezier::draw(&g, a, b, &to_pos, colour, held);
                 continue;
             }
-            let c = handle_pos(i);
+            let Some(c) = plot.handle(&points, i).map(place) else {
+                continue;
+            };
             if !rect.expand(4.0).contains(c) {
                 continue;
             }
@@ -336,24 +227,7 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     );
 
     // Editing.
-    let near_point = |pos: egui::Pos2| {
-        points
-            .iter()
-            .position(|pt| to_pos(pt.beat, pt.value).distance(pos) <= GRAB)
-    };
-    let near_handle = |pos: egui::Pos2| {
-        (0..points.len().saturating_sub(1)).find(|i| {
-            points[*i].handles.is_none()
-                && points[*i].value != points[*i + 1].value
-                && handle_pos(*i).distance(pos) <= GRAB
-        })
-    };
-    let near_bezier = |pos: egui::Pos2| {
-        (0..points.len().saturating_sub(1)).find_map(|i| {
-            let (a, b) = (&points[i], &points[i + 1]);
-            crate::automation_bezier::near(a, b, &to_pos, pos, GRAB).map(|which| (i, which))
-        })
-    };
+    let at = |pos: egui::Pos2| (pos.x, pos.y);
     let shift = ui.input(|i| i.modifiers.shift);
     if resp.drag_started() {
         // What was grabbed is under where the button went down: by the time a drag starts
@@ -361,105 +235,38 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         let origin = ui.input(|i| i.pointer.press_origin());
         ed.drag = origin
             .or_else(|| resp.interact_pointer_pos())
-            .and_then(|pos| {
-                if let Some(i) = near_point(pos) {
-                    Some(Drag::Point(i))
-                } else if let Some((i, which)) = near_bezier(pos) {
-                    Some(Drag::Bezier(i, which))
-                } else if let Some(i) = near_handle(pos) {
-                    // Shift gives the stretch two handles, starting from its bend.
-                    if shift {
-                        let lane = p.tracks[ti].auto.lane_mut(target);
-                        lane[i].handles = Some(crate::automation_bezier::from_bend(&lane[i]));
-                        lane[i].curve = 0.0;
-                        Some(Drag::Bezier(i, 0))
-                    } else {
-                        Some(Drag::Curve(i))
-                    }
-                } else {
-                    // Dragging from empty space adds a point and moves it.
-                    let (b, v) = beat_value_at(rect, from, span, target, pos);
-                    p.tracks[ti].auto.set_point(target, b, v);
-                    p.tracks[ti]
-                        .auto
-                        .lane(target)
-                        .iter()
-                        .position(|pt| (pt.beat - b).abs() < 1e-9)
-                        .map(Drag::Point)
-                }
-            });
+            .and_then(|pos| plot.press(p, ti, at(pos), shift));
     }
     if let (Some(drag), Some(pos), true) = (ed.drag, resp.interact_pointer_pos(), resp.dragged()) {
-        let (b, v) = beat_value_at(rect, from, span, target, pos);
-        let lane = p.tracks[ti].auto.lane_mut(target);
-        match drag {
-            Drag::Point(i) if i < lane.len() => {
-                // A point stays between its neighbours.
-                let lo = if i == 0 { 0.0 } else { lane[i - 1].beat + 1e-4 };
-                let hi = lane.get(i + 1).map_or(f64::MAX, |n| n.beat - 1e-4);
-                lane[i].beat = b.clamp(lo, hi.max(lo));
-                lane[i].value = v;
-            }
-            Drag::Bezier(i, which) if i + 1 < lane.len() => {
-                let next = lane[i + 1];
-                crate::automation_bezier::move_to(&mut lane[i], &next, which, b, v);
-            }
-            Drag::Curve(i) if i + 1 < lane.len() => {
-                let (a, c) = (lane[i], lane[i + 1]);
-                if c.value != a.value {
-                    lane[i].curve = curve_from_fraction((v - a.value) / (c.value - a.value));
-                }
-            }
-            _ => {}
-        }
+        plot.drag(p, ti, drag, at(pos));
     }
     if resp.drag_stopped() {
         ed.drag = None;
     }
     if resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            if near_point(pos).is_none() && near_handle(pos).is_none() && near_bezier(pos).is_none()
-            {
-                let (b, v) = beat_value_at(rect, from, span, target, pos);
-                p.tracks[ti].auto.set_point(target, b, v);
-            }
+            plot.click(p, ti, at(pos));
         }
     }
     if resp.secondary_clicked() || resp.double_clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            let lane = p.tracks[ti].auto.lane_mut(target);
-            if let Some(i) = near_point(pos) {
-                if i < lane.len() {
-                    lane.remove(i);
-                }
-            } else if let Some((i, _)) = near_bezier(pos) {
-                if i < lane.len() {
-                    lane[i].handles = None;
-                }
-            } else if let Some(i) = near_handle(pos) {
-                // A double click on a handle makes the stretch straight again.
-                if i < lane.len() {
-                    lane[i].curve = 0.0;
-                }
-            }
+            plot.remove(p, ti, at(pos));
         }
     }
     p.tracks[ti].auto.prune();
     // Hover: the value under the pointer.
     if let Some(pos) = resp.hover_pos() {
-        let (b, v) = match near_point(pos) {
-            Some(i) => (points[i].beat, points[i].value),
-            None => beat_value_at(rect, from, span, target, pos),
-        };
-        let bar = p.beats_to_bar(b) + 1.0;
-        let text = format!("{} · {:.2}", value_text(&p.tracks[ti], target, v), bar);
-        resp.on_hover_text(text);
+        if let Some(text) = plot.hint(p, ti, at(pos)) {
+            resp.on_hover_text(text);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::AutoPoint;
+    use egui::Rect;
     use prowave_engine::FxKind;
 
     fn project() -> Project {
@@ -488,7 +295,17 @@ mod tests {
         };
         h.settle(|ui| draw(ui, &mut p, &mut ed));
         let rect = rect.get();
-        let at = point_pos(rect, 0.0, 8.0, AutoTarget::Volume, 4.0, -10.0);
+        let plot = Plot {
+            left: rect.left(),
+            top: rect.top(),
+            width: rect.width(),
+            height: rect.height(),
+            from: 0.0,
+            span: 8.0,
+            target: AutoTarget::Volume,
+        };
+        let (x, y) = plot.pos(4.0, -10.0);
+        let at = pos2(x, y);
         h.modifiers = egui::Modifiers::SHIFT;
         let up = at + vec2(0.0, -30.0);
         h.drag(
@@ -630,19 +447,6 @@ mod tests {
             assert!((value_of(target, frac_of(target, lo)) - lo).abs() < 0.5);
             assert!((value_of(target, frac_of(target, hi)) - hi).abs() < 0.5);
         }
-    }
-
-    #[test]
-    fn the_bend_handle_puts_the_middle_of_a_stretch_where_it_is_dragged() {
-        for f in [0.05f32, 0.2, 0.4, 0.5, 0.6, 0.8, 0.95] {
-            let c = curve_from_fraction(f);
-            assert!((-1.0..=1.0).contains(&c));
-            let back = curve_shape(0.5, c);
-            // Within what the bend can reach (the ends of its range hold the nearest).
-            let expected = f.clamp(curve_shape(0.5, 1.0), curve_shape(0.5, -1.0));
-            assert!((back - expected).abs() < 0.01, "{f}: {back} vs {expected}");
-        }
-        assert_eq!(curve_from_fraction(0.5), 0.0);
     }
 
     #[test]
