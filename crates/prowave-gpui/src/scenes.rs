@@ -27,6 +27,20 @@ pub fn tracks_song() -> prowave_studio::session::Session {
     tracks::session()
 }
 
+/// The heavy Tracks song with `points` of automation on every track, shown, and with
+/// `globals` the global tracks too.
+pub fn automated_song(points: usize, globals: bool) -> prowave_studio::session::Session {
+    match globals {
+        true => arrange::global_heavy(points),
+        false => arrange::automation_heavy(points),
+    }
+}
+
+/// The heavy Tracks song alone.
+pub fn heavy_tracks() -> prowave_studio::session::Session {
+    tracks::heavy()
+}
+
 /// A named view.
 pub struct Scene {
     pub name: &'static str,

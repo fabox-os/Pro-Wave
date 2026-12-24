@@ -109,14 +109,14 @@ pub(super) fn build_automation(_: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Shell::new(automation(), cx)).into()
 }
 
-/// What the lanes are measured with: the heavy Tracks song with 500 points on every track's
-/// volume.
-pub(super) fn automation_heavy() -> Session {
+/// What the lanes are measured with: the heavy Tracks song with `count` points on every
+/// track's volume.
+pub(super) fn automation_heavy(count: usize) -> Session {
     let mut session = super::tracks::heavy();
     let p = &mut session.project;
     let beats = p.bar_to_beats(48.0);
     for (t, track) in p.tracks.iter_mut().enumerate() {
-        track.auto.volume = swings(500, beats, -30.0, 3.0, t);
+        track.auto.volume = swings(count, beats, -30.0, 3.0, t);
         track.auto.mode = AutoMode::Read;
     }
     session.ui.auto_lanes.shown = Some(LaneKind::Track);
@@ -124,7 +124,7 @@ pub(super) fn automation_heavy() -> Session {
 }
 
 pub(super) fn build_automation_heavy(_: &mut Window, cx: &mut App) -> AnyView {
-    cx.new(|cx| Shell::new(automation_heavy(), cx)).into()
+    cx.new(|cx| Shell::new(automation_heavy(500), cx)).into()
 }
 
 pub(super) fn build_editor(_: &mut Window, cx: &mut App) -> AnyView {
@@ -135,4 +135,21 @@ pub(super) fn build_editor(_: &mut Window, cx: &mut App) -> AnyView {
     }
     session.ui.mixer.auto_editor.track = Some(0);
     cx.new(|cx| Shell::new(session, cx)).into()
+}
+
+/// The heavy Tracks song with every global track shown and a change on each of them.
+pub(super) fn global_heavy(count: usize) -> Session {
+    let mut session = automation_heavy(count);
+    let p = &mut session.project;
+    for bar in 0..48 {
+        let beat = p.bar_to_beats(f64::from(bar));
+        p.add_tempo_change(beat, 90.0 + (bar % 5) as f32 * 12.0);
+        p.add_chord(beat);
+        if bar % 4 == 0 {
+            p.add_marker(beat);
+            p.add_section(Some(bar as u32), "Verse");
+        }
+    }
+    global_tracks::set_shown(&mut session.ui, [true; 6]);
+    session
 }

@@ -25,9 +25,11 @@ use crate::shell::{choices, Shell};
 
 /// The least of a lane that has to show for it to be drawn and taken.
 const SHOWS: f32 = 8.0;
-/// Radius of a point's dot, and the closest two dots are drawn.
+/// Radius of a point's dot.
 const DOT: f32 = 3.0;
-const APART: f32 = 2.0;
+/// With fewer points of width than this to each point in view, the dots would only hide the
+/// curve: they are left out until the lane is zoomed in.
+const ROOM: f32 = 4.0;
 
 /// The lane of the automation tool `tool`.
 fn lane_tool(tool: TrackTool) -> LaneTool {
@@ -374,28 +376,6 @@ pub(super) fn choosers(look: &Look) -> Vec<Stateful<Div>> {
         .collect()
 }
 
-/// A line with more than two vertices to a point keeps only the first, the lowest, the highest
-/// and the last of each point's width.
-fn thinned(line: Vec<(f32, f32)>, width: f32) -> Vec<(f32, f32)> {
-    if line.len() as f32 <= 2.0 * width {
-        return line;
-    }
-    let mut out = Vec::with_capacity(4 * width as usize + 4);
-    for column in line.chunk_by(|a, b| a.0.floor() == b.0.floor()) {
-        let low = column.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
-        let high = column.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1));
-        let mut kept: Vec<(f32, f32)> =
-            [column.first().copied(), low, high, column.last().copied()]
-                .into_iter()
-                .flatten()
-                .collect();
-        kept.sort_by(|a, b| a.0.total_cmp(&b.0));
-        kept.dedup();
-        out.extend(kept);
-    }
-    out
-}
-
 /// The curve of `points` (the control's own value `idle` where there are none) from `left` to
 /// `right`, and its points.
 fn curve(
@@ -409,21 +389,47 @@ fn curve(
     if right <= left {
         return;
     }
-    let line = thinned(scale.line(points, idle, (left, right)), right - left);
-    c.line(&line, 1.5, color);
-    let mut last: Option<(f32, f32)> = None;
-    for p in &points[scale.seen(points, (left, right))] {
-        let (x, y) = scale.pos(p.beat, p.value);
-        let crowded = last.is_some_and(|l| (l.0 - x).abs() < APART && (l.1 - y).abs() < APART);
-        if x >= left - 1.0 && x <= right + 1.0 && !crowded {
-            last = Some((x, y));
-            c.round(
-                Area::new(x - DOT, y - DOT, 2.0 * DOT, 2.0 * DOT),
-                DOT,
-                color,
-            );
+    let line = scale.line(points, idle, (left, right));
+    let seen = scale.seen(points, (left, right));
+    if seen.len() as f32 * ROOM <= right - left {
+        c.line(&line, 1.5, color);
+        for p in &points[seen] {
+            let (x, y) = scale.pos(p.beat, p.value);
+            if x >= left - 1.0 && x <= right + 1.0 {
+                c.round(
+                    Area::new(x - DOT, y - DOT, 2.0 * DOT, 2.0 * DOT),
+                    DOT,
+                    color,
+                );
+            }
         }
+        return;
     }
+    // Too many to tell apart: the span of each column, as a waveform is drawn.
+    for (x, width, low, high) in columns(&line) {
+        c.rect(Area::new(x, low - 0.75, width, high - low + 1.5), color);
+    }
+}
+
+/// Width of a column of a crowded lane.
+const COLUMN: f32 = 1.5;
+
+/// Where a crowded line runs in each column it crosses: left edge, width up to the next, and
+/// highest and lowest, up to where the next begins, so that the columns join.
+fn columns(line: &[(f32, f32)]) -> impl Iterator<Item = (f32, f32, f32, f32)> + '_ {
+    let column = |x: f32| (x / COLUMN).floor();
+    let mut runs = line
+        .chunk_by(move |a, b| column(a.0) == column(b.0))
+        .peekable();
+    std::iter::from_fn(move || {
+        let run = runs.next()?;
+        let x = column(run[0].0) * COLUMN;
+        let next = runs.peek().map(|next| next[0]);
+        let width = next.map_or(COLUMN, |n| column(n.0) * COLUMN - x);
+        let ys = run.iter().chain(next.as_ref()).map(|p| p.1);
+        let low = ys.clone().fold(f32::MAX, f32::min);
+        Some((x, width, low, ys.fold(f32::MIN, f32::max)))
+    })
 }
 
 /// The lanes over the rows in view.
@@ -490,22 +496,28 @@ pub(super) fn paint(c: &mut Canvas, scene: &Scene, seen: Area) {
 
 #[cfg(test)]
 mod tests {
-    use super::thinned;
+    use super::{columns, COLUMN};
 
     #[test]
-    fn a_crowded_line_keeps_the_extremes_of_every_column() {
-        let line: Vec<(f32, f32)> = (0..400)
+    fn a_crowded_line_keeps_the_extremes_of_every_column_and_leaves_no_gap() {
+        let line: Vec<(f32, f32)> = (0..600)
             .map(|i| (i as f32 / 100.0, (i % 7) as f32))
             .collect();
-        let kept = thinned(line.clone(), 4.0);
-        assert!(kept.len() <= 16, "{}", kept.len());
-        for column in 0..4 {
-            let of = |v: &[(f32, f32)]| {
-                let ys = v.iter().filter(|p| p.0 as i32 == column).map(|p| p.1);
-                (ys.clone().fold(9.0, f32::min), ys.fold(-1.0, f32::max))
-            };
-            assert_eq!(of(&kept), of(&line));
+        let spans: Vec<_> = columns(&line).collect();
+        assert_eq!(spans.len(), 4);
+        for (i, &(x, width, low, high)) in spans.iter().enumerate() {
+            assert_eq!((x, width), (i as f32 * COLUMN, COLUMN));
+            assert_eq!((low, high), (0.0, 6.0));
         }
-        assert_eq!(thinned(line.clone(), 400.0), line);
+        // Vertices three points apart: each column reaches the next one.
+        let spans: Vec<_> = columns(&[(0.0, 1.0), (3.0, 5.0), (6.0, 2.0)]).collect();
+        assert_eq!(
+            spans,
+            [
+                (0.0, 3.0, 1.0, 5.0),
+                (3.0, 3.0, 2.0, 5.0),
+                (6.0, COLUMN, 2.0, 2.0)
+            ]
+        );
     }
 }
