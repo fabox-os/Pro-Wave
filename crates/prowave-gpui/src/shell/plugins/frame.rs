@@ -314,7 +314,7 @@ impl Head<'_, '_> {
         )
     }
 
-    fn foot(&self) -> gpui::Div {
+    fn foot(&self) -> gpui::Stateful<gpui::Div> {
         let insert = &self.insert;
         let about = hosted_plugins::info(insert.hosted)
             .map(|i| format!("{} · {}", i.vendor, i.format.name()));
@@ -327,7 +327,10 @@ impl Head<'_, '_> {
             .get(&insert.hosted)
             .filter(|r| r.naming.is_none())
             .and_then(|r| r.error.clone());
+        let name = self.id("foot");
         div()
+            .id(name.clone())
+            .debug_selector(move || name.to_string())
             .flex()
             .flex_shrink_0()
             .items_center()
