@@ -21,7 +21,7 @@ use crate::shell::Shell;
 fn image_of(frame: &Frame) -> Option<Arc<RenderImage>> {
     let (w, h) = frame.size;
     let mut bgra = Vec::with_capacity(w * h * 4);
-    for rgb in frame.rgb.chunks_exact(3) {
+    for rgb in frame.rgb.as_chunks::<3>().0 {
         bgra.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
     }
     let buffer = image::RgbaImage::from_raw(u32::try_from(w).ok()?, u32::try_from(h).ok()?, bgra)?;
