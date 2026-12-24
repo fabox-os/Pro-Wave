@@ -2,9 +2,10 @@
 //! footer with the preview's level.
 
 use gpui::{
-    div, App, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, Styled,
+    div, App, Div, ElementId, Entity, InteractiveElement, ParentElement, SharedString, Stateful,
+    Styled,
 };
-use prowave_ui_kit::{dp, icon, Button, DpStyled, Edit, Icon, Slider, Taper, Theme};
+use prowave_ui_kit::{dp, icon, Button, DpStyled, Edit, Icon, Slider, Taper, TextField, Theme};
 
 use crate::shell::choices::say;
 use crate::shell::Look;
@@ -145,4 +146,22 @@ pub(super) fn tool(id: &'static str, name: Icon, tip: &str) -> Button {
         .icon(name, 13.0)
         .label(say(tip))
         .tooltip(say(tip))
+}
+
+/// The search field with its magnifying glass, in a rounded box.
+pub(super) fn search(field: &Entity<TextField>, theme: &Theme, height: f32) -> Div {
+    let holder = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(dp(4.0))
+        .h(dp(height))
+        .pl(dp(7.0))
+        .rounded(dp(5.0))
+        .bg(theme.browser_search)
+        .border_dp(1.0)
+        .border_color(theme.button_line);
+    holder
+        .child(icon(Icon::Search, 11.0, theme.text_dim))
+        .child(div().flex_1().min_w_0().child(field.clone()))
 }

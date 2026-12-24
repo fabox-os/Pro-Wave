@@ -353,7 +353,7 @@ pub(in crate::shell) fn files(look: &Look, state: &super::State) -> Div {
                 .flex_shrink_0()
                 .px(dp(8.0))
                 .pb(dp(6.0))
-                .child(f.field.clone())
+                .child(rows::search(&f.field, &look.theme, look.m.search_h))
         }))
         .child(headings(look))
         .child(div().flex_1().min_h_0().bg(t.browser_list).child(body))

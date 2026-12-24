@@ -95,6 +95,7 @@ impl Shell {
         let text = self.search_text(search).to_string();
         let field = cx.new(|cx| {
             let mut field = TextField::new(name, window, cx)
+                .bare()
                 .placeholder(prowave_document::i18n::tr(hint))
                 .limit(200)
                 .home(home);

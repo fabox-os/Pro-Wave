@@ -296,9 +296,9 @@ pub(in crate::shell) fn library(look: &Look, state: &super::State) -> Div {
         .children(state.library_search.as_ref().map(|f| {
             div()
                 .flex_shrink_0()
-                .px(dp(8.0))
+                .px(dp(6.0))
                 .pb(dp(8.0))
-                .child(f.field.clone())
+                .child(rows::search(&f.field, &look.theme, look.m.search_h))
         }))
         .child(columns(look, &state.library))
         .child(footer(look, &state.library))

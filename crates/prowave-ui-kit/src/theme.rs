@@ -245,6 +245,7 @@ theme! {
     browser_tab: 0x276eb8,
     /// A keyword button of the Loop Browser.
     browser_keyword: 0x4e4e4e,
+    browser_search: 0x3b3b3b,
     /// The squares of software instrument loops and of audio loops.
     loop_green: 0x43954f,
     loop_blue: 0x3a6698,

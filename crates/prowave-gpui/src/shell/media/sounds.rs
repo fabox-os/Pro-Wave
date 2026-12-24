@@ -124,11 +124,13 @@ fn line(shell: &Entity<Shell>, i: usize, line: &Line, cx: &App) -> AnyElement {
             let (show, ask) = (shell.clone(), shell.clone());
             let reveal = Button::new(SharedString::from(format!("sounds-show:{i}")))
                 .text(tr("Show in File Manager"))
+                .min_width(130.0)
                 .on_click(move |_, cx| {
                     show.update(cx, |shell, cx| shell.reveal_item(group, item, cx));
                 });
             let delete = Button::new(SharedString::from(format!("sounds-delete:{i}")))
                 .text(tr("Delete…"))
+                .min_width(70.0)
                 .on_click(move |_, cx| {
                     ask.update(cx, |shell, cx| {
                         if let Some(w) = shell.session.ui.file_menu.library.window.as_mut() {
@@ -210,9 +212,11 @@ pub(in crate::shell) fn content(look: &Look, panel: &ShellPanel) -> Div {
     );
     let install = Button::new("sounds-install")
         .text(tr("Install Drum Kit…"))
+        .min_width(120.0)
         .on_click(look.on_shell(|shell, window, cx| shell.install_kit(window, cx)));
     let rescan = Button::new("sounds-rescan")
         .text(tr("Rescan"))
+        .min_width(70.0)
         .on_click(look.act(|s| {
             s.ui.file_menu.library.window = Some(sound_library::read(&s.ui));
         }));

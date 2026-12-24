@@ -2,6 +2,7 @@
 
 mod arrange;
 mod bar;
+mod browsers;
 mod console;
 mod controls;
 mod fields;
@@ -56,6 +57,11 @@ pub type FaceSong = (&'static str, fn() -> prowave_studio::session::Session);
 /// of the faces measured by the `frames` example.
 pub fn face_songs() -> [FaceSong; 4] {
     plugins::face_songs()
+}
+
+/// The Loop Browser over a made-up folder of `count` loops, measured by the `frames` example.
+pub fn loop_song(count: usize) -> prowave_studio::session::Session {
+    browsers::loop_browser(count)
 }
 
 /// The heavy Tracks song alone.
@@ -135,6 +141,15 @@ pub const SCENES: &[Scene] = &[
     scene("shell-lists", panes::lists),
     scene("shell-editor-split", panes::editor),
     scene("plugin-manager", panes::plugin_manager),
+    scene("shell-library", browsers::library_view),
+    scene("shell-loops", browsers::loops_view),
+    scene("shell-files", browsers::files_view),
+    scene("project-audio", browsers::project_audio),
+    scene("chartroom", browsers::chartroom),
+    scene("project-chooser", browsers::chooser),
+    scene("drum-vault", browsers::drum_vault),
+    scene("skimmer", browsers::skimmer),
+    scene("sound-library", browsers::sound_library),
     scene("control-bar-lit", bar::lit),
     scene("control-bar-beats", bar::beats),
     scene("goto-position", bar::goto),

@@ -310,6 +310,7 @@ fn footer(look: &Look, c: &Chooser) -> Div {
     let can = choice(c, look.view().recent.paths()).is_some();
     let open = Button::new("chooser-open")
         .text(tr("Open an existing project…"))
+        .min_width(180.0)
         .height(24.0)
         .on_click(look.act(|s| s.ui.file_cmd = Some(FileCmd::Open)));
     let cancel = Button::new("chooser-cancel")
