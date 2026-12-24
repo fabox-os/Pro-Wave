@@ -6,6 +6,7 @@
 
 pub mod banks;
 pub mod browsers;
+pub mod editors;
 pub mod lanes;
 pub mod piano;
 

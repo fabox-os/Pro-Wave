@@ -317,6 +317,57 @@ theme! {
     /// The ruler of a page in page view (estimated).
     score_ruler: 0xd9d9d0,
 
+    // The Step Sequencer and Drummer Editor. *Measured* on the Step Sequencer pictures of
+    // Apple's Logic Pro User Guide ("Step Sequencer in Logic Pro for Mac" and the edit mode and
+    // subrow pages, version 11, fetched 2026-12-24; not in this repository) unless it says
+    // estimated.
+    step_bg: 0x262626,
+    /// The name of the row the step cursor is on.
+    step_selected: 0x404040,
+    /// The name of another row (estimated).
+    step_name: 0x333333,
+    /// A step that is on and one that is off, for the kick, the snare, the hi-hats and the toms.
+    step_kick: 0xdb00a9,
+    step_kick_off: 0x34102b,
+    step_snare: 0xd67700,
+    step_snare_off: 0x32240f,
+    step_hat: 0x00cdcb,
+    step_hat_off: 0x023130,
+    step_tom: 0x00cd00,
+    step_tom_off: 0x023114,
+    /// The rows of an instrument that is no drum kit (estimated).
+    step_note: 0x0a8ee0,
+    step_note_off: 0x0a2236,
+    /// A figure of a step that is not its velocity, such as its gate (the egui app's).
+    step_value: 0x3ca8d8,
+
+    // The Audio Track Editor. *Measured* on the Audio Track Editor and Flex Pitch pictures of
+    // Apple's Logic Pro User Guide (version 11, fetched 2026-12-24; not in this repository).
+    audio_bg: 0x274160,
+    audio_wave: 0xcce5fe,
+    audio_grid: 0x26405e,
+    audio_ruler: 0x303030,
+    /// The rows of the pitch grid, for the white and the black keys.
+    pitch_row: 0x212429,
+    pitch_row_black: 0x0f1215,
+    pitch_note: 0x304d6c,
+    pitch_note_selected: 0x5eacff,
+
+    // The Smart Tempo Editor. *Measured* on the Smart Tempo editor picture of Apple's Logic
+    // Pro User Guide (version 11, fetched 2026-12-24; not in this repository).
+    tempo_ground: 0x162330,
+    tempo_wave: 0x3d6794,
+    tempo_ruler: 0x141414,
+    tempo_downbeat: 0xf09330,
+    /// The tempo curve (the egui app's).
+    tempo_curve: 0x6cd87a,
+
+    // The Step Editor. *Measured* on the Step Editor picture of Apple's Logic Pro User Guide
+    // (version 11, fetched 2026-12-24; not in this repository).
+    lanes_bg: 0x1d1d1d,
+    lanes_bar: 0x1a9a2d,
+    lanes_name_selected: 0x1e812a,
+
     // Menus. *Measured* on Apple's Human Interface Guidelines menu pictures (developer.apple.com,
     // "menus-groups-visual-treatment" and "menus-toggled-item", dark, fetched 2026-12-23; not in
     // this repository). They show a later macOS than Logic Pro 11 runs on.

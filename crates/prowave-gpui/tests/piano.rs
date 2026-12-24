@@ -351,20 +351,14 @@ fn the_roll_keeps_to_the_metrics(cx: &mut TestAppContext) {
     assert_eq!(roll.bottom(), editor.bottom());
 }
 
-/// Every editor tab is there; the ones of later lots say so.
+/// Every editor tab is there. The name is from before the other editors were ported: their
+/// tabs now light up for the region they show and do nothing else, as in the egui app.
 #[gpui::test]
 fn the_tabs_of_other_editors_say_they_are_not_here_yet(cx: &mut TestAppContext) {
     let (shell, cx) = open_piano(cx, project());
-    for (tab, name) in [
-        ("steps-tab", "Step Sequencer"),
-        ("drummer-tab", "Drummer Editor"),
-        ("smart-tempo-tab", "Smart Tempo"),
-    ] {
+    for tab in ["steps-tab", "drummer-tab", "smart-tempo-tab"] {
         support::click(cx, tab);
-        assert_eq!(
-            support::status(&shell, cx),
-            format!("{name} is not available in this version yet")
-        );
+        assert_eq!(support::status(&shell, cx), "");
         assert!(support::drawn(cx, "piano-roll"));
     }
     support::click(cx, "score-tab");

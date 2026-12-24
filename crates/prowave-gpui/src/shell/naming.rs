@@ -98,7 +98,7 @@ impl Shell {
         self.naming = None;
         window.focus(&self.focus, cx);
         if ok {
-            self.with_score_keys(|session| {
+            self.with_window_keys(|session| {
                 naming::apply(&mut session.project, &mut session.ui, &naming);
             });
         }

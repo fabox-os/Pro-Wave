@@ -7,6 +7,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use prowave_document::i18n::{tr, trf};
+use prowave_studio::editor_pane::Pane;
 use prowave_studio::ViewState;
 use prowave_ui_kit::{dp, MenuHost, Metrics, Target, TextField, Theme, FONT_FAMILY};
 
@@ -14,8 +15,8 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, automation_editor, chord_editor, groups, media, mixer, piano, plugins, score,
-    tool_windows, Look, PanelWindow, Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, editors, groups, media, mixer, piano, plugins,
+    score, step_lanes, steps, tempo, tool_windows, Look, PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -30,6 +31,11 @@ pub enum PanelKind {
     Groups,
     PianoRoll,
     Score,
+    StepSequencer,
+    AudioEditor,
+    SmartTempo,
+    FlexEditor,
+    StepEditor,
     StepInput,
     ChordEditor,
     Automation,
@@ -44,13 +50,18 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 17] = [
+    pub const ALL: [PanelKind; 22] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
         PanelKind::Groups,
         PanelKind::PianoRoll,
         PanelKind::Score,
+        PanelKind::StepSequencer,
+        PanelKind::AudioEditor,
+        PanelKind::SmartTempo,
+        PanelKind::FlexEditor,
+        PanelKind::StepEditor,
         PanelKind::StepInput,
         PanelKind::ChordEditor,
         PanelKind::Automation,
@@ -74,6 +85,11 @@ impl PanelKind {
             PanelKind::Groups => "groups".into(),
             PanelKind::PianoRoll => "piano-window".into(),
             PanelKind::Score => "score-editor-window".into(),
+            PanelKind::StepSequencer => "step-sequencer-window".into(),
+            PanelKind::AudioEditor => "audio-editor-window".into(),
+            PanelKind::SmartTempo => "smart-tempo-window".into(),
+            PanelKind::FlexEditor => "flex-editor".into(),
+            PanelKind::StepEditor => "step-editor-window".into(),
             PanelKind::StepInput => "step-input".into(),
             PanelKind::ChordEditor => "chord-editor".into(),
             PanelKind::Automation => "automation-editor".into(),
@@ -115,6 +131,17 @@ impl PanelKind {
                 .editors
                 .score
                 .then(|| format!("{} - {}", p.name, tr("Score Editor"))),
+            PanelKind::StepSequencer => s.editors.steps.then(|| Pane::Steps.title().to_string()),
+            PanelKind::AudioEditor => s
+                .editors
+                .audio
+                .then(|| Pane::AudioEditor.title().to_string()),
+            PanelKind::SmartTempo => {
+                let e = &s.tracks.tempo_editor;
+                (e.window && e.target.is_some()).then(|| Pane::SmartTempo.title().to_string())
+            }
+            PanelKind::FlexEditor => s.crest.open.then(|| "Crest".to_string()),
+            PanelKind::StepEditor => s.step_lanes.open.then(|| tr("Step Editor").to_string()),
             PanelKind::StepInput => s
                 .key_commands
                 .memory
@@ -170,6 +197,14 @@ impl PanelKind {
                 s.editors.piano_focused = false;
             }
             PanelKind::Score => s.editors.score = false,
+            PanelKind::StepSequencer => s.editors.steps = false,
+            PanelKind::AudioEditor => s.editors.audio = false,
+            PanelKind::SmartTempo => prowave_studio::smart_tempo_editor::actions::close_window(s),
+            PanelKind::FlexEditor => {
+                s.crest.open = false;
+                s.crest.put_drag(None);
+            }
+            PanelKind::StepEditor => s.step_lanes.open = false,
             PanelKind::StepInput => s.key_commands.memory.step_input.open = false,
             PanelKind::ChordEditor => s.chords.editing = None,
             PanelKind::Automation => s.mixer.auto_editor.close(),
@@ -195,6 +230,11 @@ impl PanelKind {
             PanelKind::Groups => ((680.0, 300.0), (660.0, 160.0)),
             PanelKind::PianoRoll => ((960.0, 560.0), (600.0, 320.0)),
             PanelKind::Score => ((920.0, 420.0), (520.0, 260.0)),
+            PanelKind::StepSequencer => ((920.0, 340.0), (640.0, 240.0)),
+            PanelKind::AudioEditor => ((920.0, 340.0), (520.0, 260.0)),
+            PanelKind::SmartTempo => ((680.0, 340.0), (520.0, 300.0)),
+            PanelKind::FlexEditor => ((760.0, 420.0), (480.0, 260.0)),
+            PanelKind::StepEditor => ((640.0, 460.0), (460.0, 240.0)),
             PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
             PanelKind::ChordEditor => ((250.0, 190.0), (250.0, 190.0)),
             PanelKind::Automation => ((680.0, 260.0), (600.0, 260.0)),
@@ -315,6 +355,7 @@ impl Render for ShellPanel {
             tracks: &shell.tracks,
             piano: &shell.piano,
             score: &shell.score,
+            editors: &shell.editors,
             rename: shell.rename.as_ref(),
             plugins: &shell.plugins,
             editor_h: 0.0,
@@ -334,6 +375,31 @@ impl Render for ShellPanel {
                 piano::Surface::Window,
                 None,
             )),
+            PanelKind::StepSequencer => div()
+                .flex()
+                .flex_col()
+                .h(dp(height))
+                .child(steps::editor(&look, editors::Surface::Window)),
+            PanelKind::AudioEditor => div()
+                .flex()
+                .flex_col()
+                .h(dp(height))
+                .child(audio::editor(&look, editors::Surface::Window)),
+            PanelKind::SmartTempo => div()
+                .flex()
+                .flex_col()
+                .h(dp(height))
+                .child(tempo::window(&look)),
+            PanelKind::FlexEditor => div()
+                .flex()
+                .flex_col()
+                .h(dp(height))
+                .child(audio::flex(&look)),
+            PanelKind::StepEditor => div()
+                .flex()
+                .flex_col()
+                .h(dp(height))
+                .child(step_lanes::content(&look)),
             PanelKind::StepInput => piano::step_content(&look),
             PanelKind::ChordEditor => chord_editor::content(&look, self),
             PanelKind::Automation => automation_editor::content(&look),

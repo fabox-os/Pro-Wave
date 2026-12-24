@@ -3,6 +3,7 @@
 //! every control reads the project from it and writes back to it.
 
 mod atmos;
+mod audio;
 mod automation_editor;
 mod browse;
 mod canvas;
@@ -14,6 +15,7 @@ mod commands;
 mod control_bar;
 mod controls;
 mod drive;
+mod editors;
 mod files;
 mod follow;
 mod groups;
@@ -39,8 +41,11 @@ mod rename;
 mod render;
 mod score;
 mod smart;
+mod step_lanes;
+mod steps;
 mod strip;
 mod strip_menus;
+mod tempo;
 mod texts;
 mod tool_windows;
 mod toolbar_row;
@@ -67,6 +72,7 @@ use prowave_ui_kit::{
 pub use browse::Keywords;
 pub use choices::Choice;
 pub use controls::Param;
+pub use editors::{EditorCanvas, Part as EditorPart, Surface as EditorSurface};
 pub use files::PickFile;
 pub use layout::Layout;
 pub use mixer::mixer_pane_height;
@@ -87,6 +93,10 @@ pub enum Pane {
     Editor,
     SmartControls,
     Score,
+    Steps,
+    Session,
+    SmartTempo,
+    AudioEditor,
 }
 
 /// The main window's view.
@@ -108,6 +118,8 @@ pub struct Shell {
     tracks: tracks::State,
     piano: piano::State,
     score: score::State,
+    /// The Step Sequencer, Audio Track Editor, Smart Tempo and Step Editor.
+    editors: editors::State,
     /// The field of the window that asks for a name or a number.
     naming: Option<naming::Field>,
     browse: browse::State,
@@ -206,6 +218,7 @@ impl Shell {
             tracks: tracks::State::default(),
             piano: piano::State::default(),
             score: score::State::default(),
+            editors: Default::default(),
             naming: None,
             browse: browse::State::default(),
             media: media::State::default(),
@@ -319,6 +332,10 @@ impl Shell {
             Bottom::PianoRoll => Pane::Editor,
             Bottom::Pane(prowave_studio::editor_pane::Pane::SmartControls) => Pane::SmartControls,
             Bottom::Pane(prowave_studio::editor_pane::Pane::Score) => Pane::Score,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::Steps) => Pane::Steps,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::Session) => Pane::Session,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::SmartTempo) => Pane::SmartTempo,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::AudioEditor) => Pane::AudioEditor,
             _ => Pane::Mixer,
         }
     }

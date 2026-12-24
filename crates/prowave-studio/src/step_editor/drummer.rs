@@ -124,7 +124,7 @@ pub fn lanes(p: &Project, (ti, ri): (usize, usize), area: Area, name_w: f32) -> 
         })
         .collect();
     let now = p.position_beats - origin;
-    let playhead = (now >= 0.0 && now < len_beats).then(|| grid_left + now as f32 * beat_px);
+    let playhead = (now >= 0.0 && now < len_beats).then_some(grid_left + now as f32 * beat_px);
     Lanes {
         lanes,
         bars,

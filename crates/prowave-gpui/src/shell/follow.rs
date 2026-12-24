@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use gpui::{div, AppContext, Context, InteractiveElement, ParentElement, Styled, Window};
+use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
 use prowave_studio::track_dialogs::TrackDialog;
@@ -42,6 +43,7 @@ impl Shell {
         self.follow_mapping_name(window, cx);
         self.follow_piano(cx);
         self.follow_score(window, cx);
+        self.follow_editors(window, cx);
         self.follow_naming(window, cx);
         self.follow_print();
         if std::mem::take(&mut self.session.ui.movie.pick) {
@@ -120,11 +122,15 @@ impl Shell {
             }
         }
         self.panner_shown = self.session.ui.file_menu.atmos.panner;
-        // Window > Score Editor again brings its window to the front.
-        let raise = &mut self.session.ui.editors.raise;
-        if *raise == Some(prowave_studio::editor_pane::Pane::Score) {
-            *raise = None;
-            let id = PanelKind::Score.id();
+        // Window > Score Editor (and the other editors) again brings its window to the front.
+        let front = match self.session.ui.editors.raise.take() {
+            Some(Pane::Score) => Some(PanelKind::Score),
+            Some(Pane::Steps) => Some(PanelKind::StepSequencer),
+            Some(Pane::AudioEditor) => Some(PanelKind::AudioEditor),
+            _ => None,
+        };
+        if let Some(kind) = front {
+            let id = kind.id();
             self.panels
                 .update(cx, |panels, cx| panels.front_of(&id, window, cx));
         }

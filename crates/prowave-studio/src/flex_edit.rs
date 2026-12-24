@@ -158,7 +158,9 @@ fn poll_tasks(p: &mut Project, s: &mut ViewState) {
             continue;
         }
         if command == Command::FindNotes {
-            if s.tracks.selected == Some((t, r)) {
+            // With nothing selected an editor shows the first region of the track, and would
+            // ask again for ever if its notes were dropped.
+            if s.tracks.selected.is_none_or(|at| at == (t, r)) {
                 match result {
                     Ok(Outcome::Heard(notes)) => s.crest.set_notes(t, r, path, Ok(notes)),
                     Err(e) => s.crest.set_notes(t, r, path, Err(e)),

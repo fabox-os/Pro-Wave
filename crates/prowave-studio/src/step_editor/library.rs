@@ -76,6 +76,11 @@ impl Library {
         }
     }
 
+    /// The saved patterns read so far; [`Library::entries`] reads them.
+    pub fn loaded(&self) -> &[Entry] {
+        self.entries.as_deref().unwrap_or_default()
+    }
+
     pub fn entries(&mut self) -> &[Entry] {
         self.load()
     }
