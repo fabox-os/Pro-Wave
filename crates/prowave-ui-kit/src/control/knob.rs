@@ -46,6 +46,7 @@ pub struct Knob {
     disabled: bool,
     preview: Preview,
     label: SharedString,
+    tooltip: Option<SharedString>,
     format: Option<Format>,
     on_edit: Option<OnEdit>,
     on_reset: Option<OnReset>,
@@ -69,6 +70,7 @@ impl Knob {
             disabled: false,
             preview: Preview::Live,
             label: SharedString::default(),
+            tooltip: None,
             format: None,
             on_edit: None,
             on_reset: None,
@@ -156,6 +158,12 @@ impl Knob {
     /// Its name for screen readers.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = label.into();
+        self
+    }
+
+    /// What the knob says while the pointer rests on it.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -282,6 +290,9 @@ impl RenderOnce for Knob {
             .child(picture)
             .children(focused.then(|| focus_ring(theme.focus_line, self.size / 2.0)))
             .children((grabbed && self.format.is_some()).then(|| readout(text, &theme)));
+        if let Some(text) = self.tooltip {
+            control = control.tooltip(crate::tooltip(text));
+        }
         if self.disabled {
             control = control.opacity(0.4);
         }

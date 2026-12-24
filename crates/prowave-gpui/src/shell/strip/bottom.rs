@@ -1,7 +1,11 @@
 //! The foot of a strip: pan, the level and peak figures, the fader and its meter, and the
 //! buttons above the name.
 
-use gpui::{div, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled};
+use gpui::{
+    div, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled,
+};
+use prowave_document::i18n::trf;
 use prowave_document::model::TrackKind;
 use prowave_studio::atmos::panner::strip_puck;
 use prowave_studio::mixer::edit;
@@ -18,13 +22,15 @@ const FADER_MARKS: &[f32] = &[6.0, 3.0, 0.0, -3.0, -6.0, -10.0, -15.0, -20.0, -3
 /// The puck of a track placed in the Dolby Atmos room; a click opens the 3D Object Panner.
 fn puck(look: &Look, ids: Ids, track: usize, at: [f32; 3]) -> impl IntoElement {
     let theme = look.theme;
+    // The higher the object, the larger its dot.
+    let size = 5.0 + 4.0 * at[2].clamp(0.0, 1.0);
     let dot = div()
         .absolute()
-        .size(dp(8.0))
+        .size(dp(size))
         .rounded_full()
         .bg(theme.atmos_puck)
-        .left(dp(14.0 + at[0].clamp(-1.0, 1.0) * 10.0 - 4.0))
-        .top(dp(14.0 - at[1].clamp(-1.0, 1.0) * 10.0 - 4.0));
+        .left(dp(14.0 + at[0].clamp(-1.0, 1.0) * 10.0 - size / 2.0))
+        .top(dp(14.0 - at[1].clamp(-1.0, 1.0) * 10.0 - size / 2.0));
     let open = look.on_shell(move |shell, window, cx| shell.open_panner(track, window, cx));
     div()
         .id(ids.id("puck"))
@@ -37,6 +43,7 @@ fn puck(look: &Look, ids: Ids, track: usize, at: [f32; 3]) -> impl IntoElement {
         .rounded(dp(14.0))
         .bg(theme.field)
         .child(dot)
+        .tooltip(prowave_ui_kit::tooltip(choices::say("3D Object Panner")))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             open(window, cx);
@@ -85,6 +92,10 @@ pub(super) fn pan(look: &Look, ids: Ids) -> Div {
                 .child(
                     Knob::width_ring(ids.id("width"), width, shown)
                         .format(prowave_studio::pan_puck::width_text)
+                        .tooltip(trf(
+                            "Stereo width {}",
+                            &[&prowave_studio::pan_puck::width_text(width)],
+                        ))
                         .on_edit(look.edit(Param::Width(i))),
                 )
                 .child(
@@ -92,6 +103,9 @@ pub(super) fn pan(look: &Look, ids: Ids) -> Div {
                         .absolute()
                         .left(dp(7.0))
                         .top(dp(7.0))
+                        // The ring under the knob neither takes its presses nor shows its
+                        // tooltip there.
+                        .occlude()
                         .child(knob.size(24.0)),
                 ),
         ),
