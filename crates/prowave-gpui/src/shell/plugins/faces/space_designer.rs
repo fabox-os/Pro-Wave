@@ -50,7 +50,7 @@ pub(super) fn factor(face: &Face) -> f32 {
 
 pub(crate) fn draw(face: &Face) -> AnyElement {
     let k = factor(face);
-    div()
+    let window = div()
         .flex()
         .flex_col()
         .w(dp(WIDTH * k))
@@ -62,7 +62,12 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
         .child(display::readouts(face, k))
         .child(options(face, k))
         .child(panel::panel(face, k))
-        .child(footer(face, k))
+        .child(footer(face, k));
+    // At a small size the header is the wider of the two.
+    div()
+        .flex()
+        .justify_center()
+        .child(window)
         .into_any_element()
 }
 
@@ -302,7 +307,8 @@ fn options(face: &Face, k: f32) -> Div {
             face.id("quality"),
             if high { tr("High") } else { tr("Low") },
         )
-        .width(64.0 * k)
+        // Narrower than this, the word would be cut.
+        .width((64.0 * k).max(60.0))
         .label(tr("Quality:"))
         .disabled(!face.values.free(sd::QUALITY))
         .on_open(move |target, window, cx| {
@@ -348,27 +354,23 @@ fn options(face: &Face, k: f32) -> Div {
         .child(at(k, 236.0, 6.0, boxed(k, offset)))
         .child(at(k, 316.0, 6.0, reverse));
     if ir_kind(&params) == 1 {
-        for (n, (param, text)) in [
+        let mut synth = div().flex().items_center().gap(dp(10.0 * k));
+        for (param, text) in [
             (sd::DENSITY, "Density"),
             (sd::DIFFUSE, "Diffuse"),
             (sd::EARLY, "Early Reflections"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = 404.0 + n as f32 * 112.0;
-            let name = tr(text);
-            let box_x = x + name.len() as f32 * 4.6 + 4.0;
+        ] {
             let value = figure(face, k, param, (0.0, 1.0), 0.004, 44.0, hex(ORANGE), |v| {
                 format!("{:.0} %", v * 100.0)
             });
-            row = row.child(label(k, x, 9.0, 10.5, INK, name)).child(at(
-                k,
-                box_x,
-                6.0,
-                boxed(k, value),
-            ));
+            let name = div()
+                .text_size(dp(10.5 * k))
+                .whitespace_nowrap()
+                .child(tr(text));
+            let pair = div().flex().items_center().gap(dp(4.0 * k));
+            synth = synth.child(pair.child(name).child(boxed(k, value)));
         }
+        row = row.child(at(k, 402.0, 6.0, synth));
     }
     row
 }

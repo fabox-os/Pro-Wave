@@ -30,7 +30,9 @@ const DISPLAY_H: f32 = 240.0;
 const BAR_H: f32 = 52.0;
 const LEFT_W: f32 = 134.0;
 const RIGHT_W: f32 = 184.0;
-const DISPLAY_W: f32 = WIDTH - 2.0 * PAD - LEFT_W - RIGHT_W - 2.0 * GAP;
+/// What the window's frame takes from the face.
+const FRAME: f32 = 4.0;
+const DISPLAY_W: f32 = WIDTH - 2.0 * PAD - LEFT_W - RIGHT_W - 2.0 * GAP - FRAME;
 /// From the display's edge to the area the taps are in, in points.
 const MARGIN: f32 = 10.0;
 
@@ -57,6 +59,7 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
     let column = |params: &[usize], width: f32| {
         div()
             .flex()
+            .flex_none()
             .flex_wrap()
             .content_start()
             .justify_center()

@@ -135,6 +135,23 @@ impl Shell {
         self.tick(window, cx);
     }
 
+    /// Shows the Filter Envelope of the window in use at `zoom` percent, for a scene.
+    pub(crate) fn show_filter_view(
+        &mut self,
+        zoom: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.session.ui.mixer.plugin_windows.current() else {
+            return;
+        };
+        let change = |m: &mut Memory| {
+            m.filter_view = true;
+            m.zoom = zoom;
+        };
+        self.remember(key, change, window, cx);
+    }
+
     /// Before the window `shown` draws its face.
     pub(super) fn prepare_face(
         &mut self,
