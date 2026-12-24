@@ -224,8 +224,6 @@ mod window_commands;
 
 use egui_edge::ContextWaker;
 use model::Project;
-#[cfg(any(test, target_arch = "wasm32"))]
-use prowave_document::host;
 #[cfg(test)]
 use prowave_document::score_export;
 use prowave_document::{
@@ -249,8 +247,6 @@ use prowave_studio::{
     plugin_history, plugin_ui_prefs, print_score, region_edit, ruler_marks, shelf_kit, shelf_sort,
     smart_tempo_beats, spotlight, to_sampler, tooltips, vamp,
 };
-#[cfg(test)]
-use prowave_studio::{pdf, score_engrave};
 
 struct App {
     /// The open project, the devices and everything that runs without the window.

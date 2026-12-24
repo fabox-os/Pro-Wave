@@ -2,7 +2,6 @@
 pub(crate) use prowave_studio::score_pane::*;
 
 use crate::editor_pane::{self, Pane};
-use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
 use egui::Ui;
@@ -19,7 +18,7 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let (t, r) = match region(p, s) {
         Ok(at) => at,
         Err(why) => {
-            editor_pane::empty(ui, tr(why), None);
+            editor_pane::empty(ui, why, None);
             return;
         }
     };

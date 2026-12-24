@@ -92,7 +92,7 @@ mod tests {
             },
         )
         .unwrap();
-        let text = crate::pdf::test_support::check(&arrangement);
+        let text = prowave_studio::pdf::test_support::check(&arrangement);
         assert!(text.contains(&format!("({})", p.name)));
         let path = dir.path().join("song.pdf");
         save(&mut s, &arrangement, path.clone());

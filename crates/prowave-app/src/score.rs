@@ -26,9 +26,9 @@ mod tests {
     use super::*;
     use super::{BAR_GAP, CLEF_W, HALF, SPACE, STRIP_H};
     use crate::model::{Note, Project};
-    use crate::score_engrave::bottom_step;
     use crate::UiState;
     use egui::{pos2, vec2, Rect};
+    use prowave_studio::score_engrave::bottom_step;
 
     fn n(start: f32, len: f32, pitch: u8) -> Note {
         Note {

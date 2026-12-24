@@ -1,8 +1,8 @@
 //! Projects without a file system: a `.prowave` archive made from, and read into, media held
 //! in memory. The bytes are the desktop's file format.
-pub(crate) use crate::host::fresh_folder;
 use crate::model::Project;
 use crate::waker::Waker;
+pub(crate) use prowave_document::host::fresh_folder;
 use prowave_engine::memfs;
 use std::path::Path;
 
