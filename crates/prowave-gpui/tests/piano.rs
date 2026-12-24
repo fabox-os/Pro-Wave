@@ -368,8 +368,9 @@ fn the_tabs_of_other_editors_say_they_are_not_here_yet(cx: &mut TestAppContext) 
         assert!(support::drawn(cx, "piano-roll"));
     }
     support::click(cx, "score-tab");
+    // The Score Editor is here.
     assert!(read(&shell, cx, |s| s.ui.score_tab));
-    assert!(support::drawn(cx, "piano-message"));
+    assert!(support::drawn(cx, "score-sheet"));
     support::click(cx, "piano-roll-tab");
     assert!(support::drawn(cx, "piano-roll"));
 }

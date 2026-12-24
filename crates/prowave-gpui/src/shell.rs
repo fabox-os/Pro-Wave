@@ -25,6 +25,7 @@ mod media;
 mod menubar;
 mod meters;
 mod mixer;
+mod naming;
 mod open;
 mod panel_view;
 mod panes;
@@ -32,9 +33,11 @@ mod parts;
 mod piano;
 mod plugin_manager;
 mod plugins;
+mod print;
 mod prompts;
 mod rename;
 mod render;
+mod score;
 mod smart;
 mod strip;
 mod strip_menus;
@@ -73,6 +76,7 @@ pub use plugin_manager::{PluginManager, PluginSource};
 pub use plugins::Act as PluginAct;
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
+pub use score::ScoreLayout;
 pub use strip_menus::SlotKind;
 pub use toolbars::Toolbar;
 
@@ -82,6 +86,7 @@ pub enum Pane {
     Mixer,
     Editor,
     SmartControls,
+    Score,
 }
 
 /// The main window's view.
@@ -102,6 +107,9 @@ pub struct Shell {
     scrolls: Scrolls,
     tracks: tracks::State,
     piano: piano::State,
+    score: score::State,
+    /// The field of the window that asks for a name or a number.
+    naming: Option<naming::Field>,
     browse: browse::State,
     media: media::State,
     chartroom: chartroom::State,
@@ -197,6 +205,8 @@ impl Shell {
             scrolls: Scrolls::default(),
             tracks: tracks::State::default(),
             piano: piano::State::default(),
+            score: score::State::default(),
+            naming: None,
             browse: browse::State::default(),
             media: media::State::default(),
             chartroom: chartroom::State::default(),
@@ -308,6 +318,7 @@ impl Shell {
         match self.session.ui.bottom {
             Bottom::PianoRoll => Pane::Editor,
             Bottom::Pane(prowave_studio::editor_pane::Pane::SmartControls) => Pane::SmartControls,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::Score) => Pane::Score,
             _ => Pane::Mixer,
         }
     }

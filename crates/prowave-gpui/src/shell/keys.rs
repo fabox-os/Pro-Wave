@@ -235,6 +235,12 @@ impl Shell {
             window.prevent_default();
             return true;
         }
+        // A score under the pointer deletes its selected note, not what else Delete does.
+        if !typing && self.score_key(press, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return true;
+        }
         if !typing && self.global_key(&press, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
@@ -245,7 +251,7 @@ impl Shell {
             in_text: typing_in_field(window, cx),
             modal_open: self.prompting(),
         };
-        let done = self.session.dispatch_keys(&presses);
+        let done = self.with_score_keys(|session| session.dispatch_keys(&presses));
         if done.taken.is_empty() {
             let taken = step && !typing && self.piano_key(press, window, cx);
             if taken {

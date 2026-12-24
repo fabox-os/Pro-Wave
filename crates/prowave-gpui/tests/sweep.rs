@@ -112,6 +112,11 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
             v.chartroom.open,
             v.chooser.is_some(),
         );
+        // The sheets of Print and Page Setup.
+        let sheets = (
+            v.file_menu.print.dialog.is_some(),
+            v.file_menu.page.dialog.is_some(),
+        );
         // What the global tracks and the automation lanes show.
         let lanes = (
             prowave_studio::global_tracks::shown(v),
@@ -124,7 +129,8 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
         );
         format!(
             "{transport:?} {clicks:?} {tracks:?} {selection:?} {zoom:?} {panes:?} {looks:?} \
-             {more:?} {lanes:?} {browsers:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
+             {more:?} {lanes:?} {browsers:?} {sheets:?} {} {panel:?} {prompt} {renaming} {menu} \
+             {dialogs}",
             s.has_unsaved_changes(),
         )
     })

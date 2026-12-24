@@ -18,7 +18,7 @@ use prowave_ui_kit::Edit;
 
 use super::piano::{self, Surface};
 use super::plugins;
-use super::{Shell, StripKey};
+use super::{score, Shell, StripKey};
 
 /// The narrowest and widest bar of the Tracks area, in points, as in the egui app.
 const BAR_W: (f32, f32) = (6.0, 600.0);
@@ -72,6 +72,10 @@ pub enum Param {
     BarWidth,
     /// A zoom slider of the Piano Roll: of the keys' height when `true`, else along the song.
     PianoZoom(Surface, bool),
+    /// The beat zoom slider of a score.
+    ScoreZoom(Surface),
+    /// The margins in File > Page Setup….
+    PageMargin,
     /// A slider of the Piano Roll's Time Quantize.
     PianoQuantize(Surface, Slide),
     /// The velocity of the selected notes, or of new ones.
@@ -204,6 +208,14 @@ fn set(session: &mut Session, param: Param, value: f32) {
         }
         Param::BarWidth => {
             s.tracks.bar_w = BAR_W.0 * (BAR_W.1 / BAR_W.0).powf(value.clamp(0.0, 1.0));
+        }
+        Param::ScoreZoom(surface) => score::on_surface(s, surface, |s| {
+            s.score.beat_px = prowave_studio::score::pointer::zoom_to(value);
+        }),
+        Param::PageMargin => {
+            if let Some(setup) = &mut s.file_menu.page.dialog {
+                setup.margin_mm = value;
+            }
         }
         Param::PianoZoom(surface, vertical) => piano::on_surface(s, surface, |s| {
             if vertical {

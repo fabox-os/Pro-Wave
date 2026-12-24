@@ -204,12 +204,19 @@ impl Shell {
         ui.ask_save.is_some()
             || ui.ask_revert
             || ui.library.dialog.is_some()
+            || ui.file_menu.print.dialog.is_some()
+            || ui.file_menu.page.dialog.is_some()
+            || ui.key_commands.memory.naming.is_some()
             || !self.session.tidemark.offers.is_empty()
     }
 
     /// Escape on a question: the same as Cancel, where there is one.
     pub(super) fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.answer(Answer::Cancel, window, cx);
+        if self.session.ui.key_commands.memory.naming.is_some() {
+            self.answer_naming(false, window, cx);
+        } else if !self.cancel_print(window, cx) {
+            self.answer(Answer::Cancel, window, cx);
+        }
     }
 
     pub(super) fn answer(&mut self, answer: Answer, window: &mut Window, cx: &mut Context<Self>) {
