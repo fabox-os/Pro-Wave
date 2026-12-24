@@ -3,12 +3,13 @@
 
 mod support;
 
-use gpui::{px, size, TestAppContext, VisualTestContext};
+use gpui::{px, size, Entity, TestAppContext, VisualTestContext};
 use prowave_document::i18n::tr;
+use prowave_gpui::shell::Shell;
 use prowave_studio::session::Session;
 use support::*;
 
-fn pick(shell: &gpui::Entity<prowave_gpui::shell::Shell>, cx: &mut VisualTestContext, name: &str) {
+fn pick(shell: &Entity<Shell>, cx: &mut VisualTestContext, name: &str) {
     shell.update_in(cx, |shell, window, cx| shell.pick(name, window, cx));
     cx.run_until_parked();
 }
@@ -159,4 +160,63 @@ fn quick_help_is_a_window_the_bar_button_opens_and_its_box_closes(cx: &mut TestA
     click(cx, "panel:quick-help:close");
     assert!(!drawn(cx, "panel:quick-help"));
     assert!(!read(&shell, cx, |s| s.ui.show_quick_help));
+}
+
+/// The shell with its small windows as windows of the desktop, as the app has them.
+fn open_native(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    cx.update(prowave_ui_kit::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let session = prowave_gpui::scenes::session();
+        let shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        shell.focus(window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    (shell, cx)
+}
+
+/// The window of the desktop called `id`, active.
+fn window_of(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    id: &'static str,
+) -> Option<VisualTestContext> {
+    let panels = shell.read_with(cx, |shell, _| shell.panels().clone());
+    let handle = panels.read_with(cx, |panels, _| panels.window(id))?;
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    Some(window)
+}
+
+#[gpui::test]
+fn go_to_position_in_a_window_of_its_own_takes_the_typing(cx: &mut TestAppContext) {
+    let (shell, cx) = open_native(cx);
+    key(cx, "/");
+    cx.run_until_parked();
+    let mut window = window_of(&shell, cx, "goto-position").expect("its window");
+    window.simulate_input("3");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(read(&shell, cx, position), 8.0);
+    assert!(window_of(&shell, cx, "goto-position").is_none());
+
+    pick(&shell, cx, "Go to Position…");
+    let mut window = window_of(&shell, cx, "goto-position").expect("its window");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(window_of(&shell, cx, "goto-position").is_none());
+    assert_eq!(read(&shell, cx, position), 8.0);
+}
+
+#[gpui::test]
+fn escape_closes_customize_toolbar_in_a_window_of_its_own(cx: &mut TestAppContext) {
+    let (shell, cx) = open_native(cx);
+    pick(&shell, cx, "Customize Toolbar…");
+    let mut window = window_of(&shell, cx, "customize-toolbar").expect("its window");
+    click(&mut window, "toolbar-choice:Cut");
+    assert!(drawn(cx, "toolbar:Cut"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(window_of(&shell, cx, "customize-toolbar").is_none());
 }

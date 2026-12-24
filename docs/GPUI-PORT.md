@@ -758,6 +758,66 @@ of both sounds while playing, Space Designer's handles, faders and input meter. 
 the same project. Loading an impulse response was not tried there (tests answer the file dialog). Sizes and
 colours were estimated from the figures of Apple's guide, not measured in Logic.
 
+## What lot V1 built (the control bar and the Toolbar)
+
+`shell/control_bar.rs` and `shell/control_bar/` (buttons, LCD, menus, reflow), `shell/toolbar_row.rs` and
+`shell/tool_windows.rs`.
+
+| In the egui app | In the GPUI shell |
+|---|---|
+| Library, Inspector, Quick Help, Toolbar buttons | there. The Library pane is not ported: the button says so |
+| Smart Controls (Option-click: light or dark menus), Mixer, Editors | there |
+| Rewind, Forward, Go to Beginning, Play, Record, Capture Recording, Cycle | there, and Stop (Logic's default bar has it) |
+| Low Latency Mode, Tuner (dim), Count-in, Metronome | there, and Solo, which says "not available" as before |
+| Master volume with the output meter | there; gone under about 1100 points, the Mixer's Stereo Out has it |
+| List Editors, Note Pad, Loop and File Browser | there. The two browsers are not ported: their buttons say so |
+| LCD: SMPTE and bar position, locators, tempo, signature, MIDI, CPU and HD, red while recording | there; tempo and the two signature figures drag, loads and signature have their hover texts |
+| Right-click on the time: the synchronization menu | there |
+| The LCD's chevron (does nothing) | opens Logic's display modes |
+| Toolbar (View > Show Toolbar), with Undo and Redo dimmed | there, with icons; right-click: Customize Toolbar… |
+| Customize Toolbar, Go to Position (`/`), Automation Quick Access, Quick Help | there, as floating windows |
+| Tooltips of the buttons | there |
+
+**Display modes** (the egui app has only the first): Custom, Beats & Project, Beats & Time, Beats, Time. The
+choice is saved in `lcd.txt`.
+
+**Reflow** (`control_bar/fit.rs`). The LCD drops MIDI, loads, locators and signature; then the gaps close;
+then buttons move to a `>>` menu in a fixed order. At 1024 points the menu holds Go to Beginning, Capture
+Recording, Tuner and Solo. The order is our choice: how Logic reflows its bar was not verified.
+
+**Moved into `prowave-studio`**, which the egui app now calls: `control_bar` (pane buttons, Low Latency,
+display modes), `sync_menu`, `quick_help`, Go to Position's jump, Quick Access's texts and actions, and the
+Toolbar's saved choice.
+
+**Measured and estimated.** Read from Apple's pictures (about one pixel a point): the bar's height of 59, the
+capsules of 29, the transport buttons of 32, the LCD of 604 by 42 and its columns, the meter of 118 by 19,
+the lit count-in purple. No public picture of Logic's Toolbar was found: its height of 44 and the icon over
+a caption are estimates, as are the icons, the other lit colours and the large display modes.
+
+**Judgment calls.**
+
+- The Toolbar spans the window, as in Logic (egui: right of the inspector).
+- Rewind and Forward use the shared key commands' code.
+- Not there: the control bar's own customization dialog, Command-click Rewind and Forward for markers,
+  Option-click Solo (Solo Lock), and the Giant displays. The egui app has none of them.
+- On Linux, a window manager may take Alt-click, which is Option-click here.
+
+New texts without a translation yet (they show in English): "Beats & Project", "Beats & Time", "Beats",
+"Custom", "Inspector", "Toolbar", "Editors", "Note Pad", "Browsers" (names in the `>>` menu), "Master
+volume", "Beats per bar", "Note value", "Display mode", "More controls" (screen reader names), and the
+captions under the large figures.
+
+**Frame cost.** A temporary example timed 300 playing ticks (release without LTO, layout and paint on the
+processor, 4 cores, no graphics card), four alternating runs before and after. One track, no Mixer and no
+inspector: 1.0 to 1.6 ms before, 1.2 to 1.3 ms after (the median of the medians rose by about 0.2 ms). Demo
+song: 8.0 to 9.2 ms before, 8.4 to 8.9 ms after (about 0.4 ms more, within twice the spread of the runs).
+
+**Tests.** `tests/control_bar.rs`, `tests/tool_windows.rs` and the tests in `control_bar/fit.rs`. Scenes:
+`control-bar-lit`, `control-bar-beats`, `goto-position` and `customize-toolbar`. The real program was tried
+under Xvfb with a null audio device and a real pointer: tooltips, play, a tempo drag, the synchronization and
+display menus, the `>>` menu, Customize Toolbar and Go to Position in their own windows, recording. No window
+manager ran, so the floating windows' title bars were not seen there.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and
