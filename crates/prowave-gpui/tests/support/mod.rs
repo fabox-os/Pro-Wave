@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod lanes;
+pub mod piano;
 
 use std::time::Duration;
 
@@ -92,6 +93,12 @@ pub fn center(cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
     cx.debug_bounds(name)
         .unwrap_or_else(|| panic!("nothing drawn called {name}"))
         .center()
+}
+
+pub fn bounds(cx: &mut VisualTestContext, name: &str) -> gpui::Bounds<Pixels> {
+    let name: &'static str = Box::leak(name.to_string().into_boxed_str());
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("nothing drawn called {name}"))
 }
 
 pub fn drawn(cx: &mut VisualTestContext, name: &str) -> bool {

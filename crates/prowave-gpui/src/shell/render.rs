@@ -9,6 +9,7 @@ use gpui::{
 };
 use prowave_document::model::Project;
 use prowave_studio::editor_pane::Pane as EditorPane;
+use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
 use prowave_studio::session::Session;
 use prowave_studio::track_dialogs::TrackDialog;
@@ -25,7 +26,7 @@ use super::meters::Meters;
 use super::plugin_manager::Dismissed;
 use super::toolbars::Toolbar;
 use super::{
-    control_bar, editor, inspector, lists, menubar, mixer, panes, plugin_manager, prompts, rename,
+    control_bar, inspector, lists, menubar, mixer, panes, piano, plugin_manager, prompts, rename,
     smart, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell, ShellPanel, SlotKind,
     StripKey,
 };
@@ -47,6 +48,7 @@ pub(super) struct Look<'a> {
     pub point: f32,
     pub scrolls: &'a Scrolls,
     pub tracks: &'a tracks::State,
+    pub piano: &'a piano::State,
     pub rename: Option<&'a rename::Rename>,
     /// The height of the editor pane, which can be dragged.
     pub editor_h: f32,
@@ -177,6 +179,13 @@ impl Shell {
         self.follow_plugin_manager(window, cx);
         self.follow_panels(window, cx);
         self.follow_mapping_name(window, cx);
+        let timed = self.take_timed();
+        for surface in [piano::Surface::Dock, piano::Surface::Window] {
+            if piano::open(&self.session.ui, surface) {
+                self.make_piano(surface, cx);
+            }
+        }
+        self.follow_piano(timed, cx);
         unported::report(&mut self.session.ui);
         // Smart Controls' Learn takes the first control moved.
         prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
@@ -235,6 +244,12 @@ impl Shell {
                 panels.update(cx, |panels, cx| panels.close(kind.id(), window, cx));
             }
             if let Some(title) = wanted.filter(|_| !open || stale) {
+                if kind == PanelKind::PianoRoll {
+                    // Its view starts from the docked one's.
+                    let ui = &mut self.session.ui;
+                    ui.editors.piano_view = PianoView::for_window(&ui.piano);
+                    self.make_piano(piano::Surface::Window, cx);
+                }
                 self.open_panel(kind, title, window, cx);
             }
         }
@@ -377,6 +392,13 @@ impl Render for Shell {
         if shows_notes {
             self.make_notes(window, cx);
         }
+        for surface in [piano::Surface::Dock, piano::Surface::Window] {
+            if piano::open(&self.session.ui, surface) {
+                self.make_piano(surface, cx);
+            }
+        }
+        self.sync_piano_focus();
+        self.prepare_piano(cx);
         let bar_h = if self.bar.is_some() {
             m.menu_bar_h
         } else {
@@ -422,6 +444,7 @@ impl Render for Shell {
             point,
             scrolls: &self.scrolls,
             tracks: &self.tracks,
+            piano: &self.piano,
             rename: self.rename.as_ref(),
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),
@@ -443,7 +466,7 @@ impl Render for Shell {
         });
         let pane = pane.map(|pane| match pane {
             Pane::Mixer => mixer::pane(&look, cx),
-            Pane::Editor => editor::editor(&look),
+            Pane::Editor => piano::pane(&look),
             Pane::SmartControls => smart::pane(&look, self.mapping_name.as_ref(), cx),
         });
         let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking);

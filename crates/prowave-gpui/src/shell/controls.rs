@@ -5,13 +5,18 @@ use gpui::{Context, Window};
 use prowave_document::model::{Project, SigPart};
 use prowave_studio::atmos::panner as atmos;
 use prowave_studio::inspector::number::{RegionNum, SoundNum, TrackNum};
+use prowave_studio::keys::cmds::step_input;
 use prowave_studio::mixer::edit;
+use prowave_studio::piano_quantize::Slide;
+use prowave_studio::piano_roll::content::Shown;
+use prowave_studio::piano_roll::edit as piano_edit;
 use prowave_studio::send_menu;
 use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{MAX_ROW_H, MIN_ROW_H};
 use prowave_studio::{smart_controls, smart_mapping};
 use prowave_ui_kit::Edit;
 
+use super::piano::{self, Surface};
 use super::{Shell, StripKey};
 
 /// The narrowest and widest bar of the Tracks area, in points, as in the egui app.
@@ -62,8 +67,15 @@ pub enum Param {
     RowHeight,
     /// The horizontal zoom.
     BarWidth,
-    /// The velocity of new notes.
-    Velocity,
+    /// A zoom slider of the Piano Roll: of the keys' height when `true`, else along the song.
+    PianoZoom(Surface, bool),
+    /// A slider of the Piano Roll's Time Quantize.
+    PianoQuantize(Surface, Slide),
+    /// The velocity of the selected notes, or of new ones.
+    PianoVelocity(Surface),
+    /// The velocity and the octave of the Step Input Keyboard.
+    StepVelocity,
+    StepOctave,
 }
 
 /// Where a zoom slider stands, from 0 to 1.
@@ -175,7 +187,36 @@ fn set(session: &mut Session, param: Param, value: f32) {
         Param::BarWidth => {
             s.tracks.bar_w = BAR_W.0 * (BAR_W.1 / BAR_W.0).powf(value.clamp(0.0, 1.0));
         }
-        Param::Velocity => s.piano.new_velocity = (value * 126.0).round() as u8 + 1,
+        Param::PianoZoom(surface, vertical) => piano::on_surface(s, surface, |s| {
+            if vertical {
+                s.piano.set_vertical_zoom(value.clamp(0.0, 1.0));
+            } else {
+                s.piano.set_horizontal_zoom(value.clamp(0.0, 1.0));
+            }
+        }),
+        Param::PianoQuantize(surface, slide) => piano::on_surface(s, surface, |s| {
+            let v = &mut s.piano;
+            slide.set(
+                &mut v.quantize,
+                &mut v.extras.flam_ticks,
+                value.clamp(0.0, 1.0),
+            );
+        }),
+        Param::PianoVelocity(surface) => {
+            if let Shown::Notes(t, r) = piano::shown(p, s, surface) {
+                let new = (value * 127.0).round().clamp(1.0, 127.0) as u8;
+                piano::on_surface(s, surface, |s| {
+                    let notes = &mut p.tracks[t].regions[r].notes;
+                    piano_edit::set_velocity(&mut s.piano, notes, new);
+                });
+            }
+        }
+        Param::StepVelocity => {
+            step_input::settings_of(s).velocity = value.round().clamp(1.0, 127.0) as u8;
+        }
+        Param::StepOctave => {
+            step_input::settings_of(s).octave = value.round() as i8;
+        }
     }
 }
 
@@ -195,6 +236,9 @@ fn release(session: &mut Session, param: Param) {
         Param::Position(track, _) => atmos::release(p, track),
         // The engine's song is built with these: once, when the field is let go.
         Param::Region(..) | Param::TrackPlay(..) => p.song_rev += 1,
+        Param::PianoVelocity(surface) => {
+            piano::on_surface(s, surface, |s| piano_edit::commit(p, &mut s.piano, false));
+        }
         _ => {}
     }
 }

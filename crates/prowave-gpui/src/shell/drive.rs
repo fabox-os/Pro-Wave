@@ -39,6 +39,8 @@ pub(super) struct Driver {
     pub dragging: bool,
     /// Escape went down since the last tick.
     pub escape: bool,
+    /// The tick is one the clock asked for, not an action.
+    timed: bool,
     /// Files dropped on the window since the last tick.
     pub dropped: Vec<std::path::PathBuf>,
 }
@@ -62,6 +64,7 @@ impl Driver {
             ticking: false,
             dragging: false,
             escape: false,
+            timed: false,
             dropped: Vec::new(),
         }
     }
@@ -128,6 +131,7 @@ impl Shell {
                 if let Some((_, this)) = shell.driver.next.take() {
                     this.detach();
                 }
+                shell.driver.timed = true;
                 shell.tick(window, cx);
             });
         });
@@ -178,15 +182,15 @@ impl Shell {
         let now = cx.background_executor().now();
         let since = now.saturating_duration_since(self.driver.last);
         self.driver.last = now;
+        let seconds = self.seconds(cx);
+        let again = self.sound_piano(seconds);
         let input = Input {
             dt: if self.driver.was_playing {
                 since.as_secs_f64().min(LONGEST_STEP)
             } else {
                 0.0
             },
-            time: now
-                .saturating_duration_since(self.driver.origin)
-                .as_secs_f64(),
+            time: seconds,
             pointer_down: self.driver.dragging,
             escape: std::mem::take(&mut self.driver.escape),
             dropped: std::mem::take(&mut self.driver.dropped),
@@ -202,7 +206,23 @@ impl Shell {
         if self.moving() {
             self.schedule(moving_interval(), window, cx);
         }
+        if let Some(again) = again {
+            self.schedule(Duration::from_secs_f64(again), window, cx);
+        }
         cx.notify();
+    }
+
+    /// The time since the window opened, in seconds.
+    pub(super) fn seconds(&self, cx: &App) -> f64 {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(self.driver.origin)
+            .as_secs_f64()
+    }
+
+    /// Whether this tick is one the clock asked for, asked once per tick.
+    pub(super) fn take_timed(&mut self) -> bool {
+        std::mem::take(&mut self.driver.timed)
     }
 
     /// Whether something on screen changes by itself, or a device has to be read.

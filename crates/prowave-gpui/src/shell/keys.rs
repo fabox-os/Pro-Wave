@@ -211,6 +211,15 @@ impl Shell {
         let Some(press) = press_of(&event.keystroke, event.is_held, mac) else {
             return false;
         };
+        // The editor with the keyboard takes its own keys before the key commands, except
+        // while the Step Input Keyboard is open, whose letters come first.
+        let step = self.session.ui.key_commands.memory.step_input.open;
+        let typing = self.prompting() || typing_in_field(window, cx);
+        if !step && !typing && self.piano_key(press, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return true;
+        }
         let presses = Presses {
             pressed: vec![press],
             in_text: typing_in_field(window, cx),
@@ -218,7 +227,12 @@ impl Shell {
         };
         let done = self.session.dispatch_keys(&presses);
         if done.taken.is_empty() {
-            return false;
+            let taken = step && !typing && self.piano_key(press, window, cx);
+            if taken {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            return taken;
         }
         cx.stop_propagation();
         window.prevent_default();

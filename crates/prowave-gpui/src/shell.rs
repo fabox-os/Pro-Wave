@@ -3,12 +3,12 @@
 //! every control reads the project from it and writes back to it.
 
 mod atmos;
+mod canvas;
 mod choices;
 mod commands;
 mod control_bar;
 mod controls;
 mod drive;
-mod editor;
 mod files;
 mod groups;
 mod inspector;
@@ -22,6 +22,7 @@ mod open;
 mod panel_view;
 mod panes;
 mod parts;
+mod piano;
 mod plugin_manager;
 mod prompts;
 mod rename;
@@ -56,6 +57,7 @@ pub use files::PickFile;
 pub use layout::Layout;
 pub use mixer::mixer_pane_height;
 pub use panel_view::{PanelKind, ShellPanel};
+pub use piano::{PianoLayout, Surface as PianoSurface};
 pub use plugin_manager::{PluginManager, PluginSource};
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
@@ -87,6 +89,7 @@ pub struct Shell {
     toolbar_targets: [Target; Toolbar::ALL.len()],
     scrolls: Scrolls,
     tracks: tracks::State,
+    piano: piano::State,
     /// The height the editor pane was dragged to.
     editor_h: Option<f32>,
     /// The interface size last given to the window.
@@ -154,6 +157,8 @@ impl Shell {
 
     /// The shell with or without the menu bar drawn in the window.
     pub fn with_menu_bar(mut session: Session, drawn: bool, cx: &mut Context<Self>) -> Self {
+        // The Piano Roll can also be opened in a window of its own.
+        session.ui.piano_windows = true;
         // Windows the shell cannot show yet and that a new session has open.
         unported::close_at_start(&mut session.ui);
         let panels = cx.new(|cx| Panels::new(PanelMode::Overlay, cx));
@@ -170,6 +175,7 @@ impl Shell {
             toolbar_targets: Default::default(),
             scrolls: Scrolls::default(),
             tracks: tracks::State::default(),
+            piano: piano::State::default(),
             editor_h: None,
             scale: 1.0,
             panels,

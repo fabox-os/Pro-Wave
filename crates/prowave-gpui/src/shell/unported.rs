@@ -131,9 +131,7 @@ const GAPS: &[Gap] = &[
     flag!("Step Lanes", step_lanes.open),
     option!("Automation lanes", auto_lanes.shown),
     gap!("Global Tracks", global_tracks::any, global_tracks::toggle),
-    flag!("Step Input Keyboard", key_commands.memory.step_input.open),
     option!("Rename", key_commands.memory.naming),
-    option!("Piano Roll editing", piano.command),
     option!("Project Chooser", chooser),
 ];
 

@@ -1,6 +1,6 @@
 use gpui::SharedString;
 use prowave_document::i18n::{tr, trf};
-use prowave_document::note_edit::{GRIDS, MODES, ROOTS};
+use prowave_document::note_edit::{MODES, ROOTS};
 use prowave_studio::keys;
 use prowave_studio::mooring::{division_label, DIVISIONS};
 use prowave_studio::native_popup::Item;
@@ -79,7 +79,6 @@ pub enum Choice {
     Drag,
     SendsOnFaders,
     EditorSnap,
-    Quantize,
     /// The root of the scale the Piano Roll holds notes to.
     Scale,
     Mode,
@@ -89,12 +88,11 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Choice; 9] = [
+    pub const ALL: [Choice; 8] = [
         Choice::Snap,
         Choice::Drag,
         Choice::SendsOnFaders,
         Choice::EditorSnap,
-        Choice::Quantize,
         Choice::Scale,
         Choice::Mode,
         Choice::Tool,
@@ -115,7 +113,6 @@ impl Choice {
             Choice::SendsOnFaders => off()
                 .chain((1..=8u16).map(|b| trf("Bus {}", &[&b])))
                 .collect(),
-            Choice::Quantize => GRIDS.iter().map(|(name, _)| tr(name).to_string()).collect(),
             Choice::Tool | Choice::CommandTool => TrackTool::MENU
                 .iter()
                 .map(|t| tr(t.name()).to_string())
@@ -134,7 +131,6 @@ impl Choice {
             Choice::Snap | Choice::EditorSnap => Snap::ALL.iter().position(|&m| m == s.tracks.snap),
             Choice::Drag => DragMode::ALL.iter().position(|&m| m == s.tracks.drag_mode),
             Choice::SendsOnFaders => Some(usize::from(s.mixer.sends_on_faders.unwrap_or(0))),
-            Choice::Quantize => Some(s.piano.quantize.grid),
             Choice::Scale => Some(s.piano.scale_root.map_or(0, |r| usize::from(r) + 1)),
             Choice::Mode => Some(s.piano.scale_mode),
             Choice::Tool => place(s.tracks.tool),
@@ -196,10 +192,6 @@ pub(super) fn set(choice: Choice, session: &mut Session, set: Set) {
         }
         Choice::SendsOnFaders => {
             s.mixer.sends_on_faders = u16::try_from(index).ok().filter(|&bus| bus > 0);
-        }
-        Choice::Quantize => {
-            s.piano.quantize.grid = index.min(GRIDS.len() - 1);
-            s.piano.quantize.groove = None;
         }
         Choice::Scale => {
             s.piano.scale_root = index.checked_sub(1).and_then(|r| u8::try_from(r).ok());

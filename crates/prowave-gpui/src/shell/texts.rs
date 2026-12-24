@@ -36,9 +36,9 @@ pub(super) fn percent(value: f32) -> String {
     format!("{:.0}%", value * 100.0)
 }
 
-/// The velocity slider, from 0 to 1, as the note velocity it gives.
+/// The velocity slider of the Piano Roll, from 0 to 1, as the note velocity it gives.
 pub(super) fn velocity(value: f32) -> String {
-    format!("{}", (value * 126.0).round() as u8 + 1)
+    format!("{}", (value * 127.0).round().clamp(1.0, 127.0) as u8)
 }
 
 /// A send knob as the gain it sends.

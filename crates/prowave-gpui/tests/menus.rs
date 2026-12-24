@@ -342,7 +342,7 @@ fn the_toolbar_pop_ups_and_menus_change_the_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_editor_has_its_own_pop_ups(cx: &mut TestAppContext) {
-    let (shell, cx) = open(cx);
+    let (shell, cx) = support::lanes::open_project(cx, support::lanes::project(&[&[(0.0, 2.0)]]));
     click(cx, "pane-editors");
     let grid = read(&shell, cx, |s| s.ui.piano.quantize.grid);
     click(cx, "quantize");

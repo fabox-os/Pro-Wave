@@ -6,7 +6,7 @@ use prowave_document::track_icons::IconKind;
 use prowave_studio::track_art::{self, Ink};
 use prowave_ui_kit::dp;
 
-use super::canvas::{colour, Area, Canvas};
+use crate::shell::canvas::{colour, Area, Canvas};
 
 struct Brush<'a, 'b>(&'a mut Canvas<'b>);
 

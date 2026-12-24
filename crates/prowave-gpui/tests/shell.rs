@@ -178,7 +178,7 @@ fn a_click_on_the_ruler_moves_the_playhead(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_control_bar_switches_panes_and_hides_the_inspector(cx: &mut TestAppContext) {
-    let (shell, cx) = open(cx);
+    let (shell, cx) = support::lanes::open_project(cx, support::lanes::project(&[&[(0.0, 2.0)]]));
     click(cx, "pane-editors");
     assert_eq!(shell.read_with(cx, |s, _| s.pane()), Pane::Editor);
     assert!(cx.debug_bounds("velocity").is_some());

@@ -9,7 +9,7 @@ use prowave_studio::tracks_area::{
 };
 
 use super::beat_width;
-use super::canvas::Area;
+use crate::shell::canvas::Area;
 
 /// How far above and below the lower edge of a track its height can be dragged.
 pub(super) const EDGE_GRIP: f32 = 3.0;
