@@ -14,10 +14,7 @@ use prowave_studio::session::Session;
 use support::browsers::{dialogs, double_click, session, wait, write_wav};
 use support::*;
 
-fn open_in<'a>(
-    cx: &'a mut TestAppContext,
-    session: Session,
-) -> (Entity<Shell>, &'a mut VisualTestContext) {
+fn open_in(cx: &mut TestAppContext, session: Session) -> (Entity<Shell>, &mut VisualTestContext) {
     open_session(cx, session, true)
 }
 

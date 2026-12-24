@@ -105,7 +105,7 @@ fn search_in_library_shows_it_and_takes_the_typing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_patch_is_saved_under_a_name_and_deleted_after_asking(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("a folder");
-    let (shell, cx) = open_in(cx, dir.path());
+    let (_, cx) = open_in(cx, dir.path());
     click(cx, "view-library");
     click(cx, "library-save");
     assert!(drawn(cx, "prompt"), "the name is asked for");
