@@ -67,7 +67,7 @@ fn one(insert: Insert, window: &mut Window, cx: &mut App) -> AnyView {
 
 /// The demo song with the window of each face that keeps settings in a bank or draws a
 /// response, one at a time, by name; see [`super::face_songs`].
-pub(super) fn face_songs() -> [(&'static str, fn() -> Session); 4] {
+pub(super) fn face_songs() -> [super::FaceSong; 4] {
     [
         ("Delay Designer", || session(vec![delay_designer_insert()])),
         ("Pedalboard", || session(vec![pedalboard_insert()])),
