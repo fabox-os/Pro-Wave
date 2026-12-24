@@ -33,6 +33,9 @@ pub struct PanelSpec {
     pub size: (f32, f32),
     pub min_size: (f32, f32),
     pub resizable: bool,
+    /// How many steps below and to the right of its place it opens, so that several do not
+    /// cover one another.
+    pub cascade: u8,
 }
 
 impl PanelSpec {
@@ -47,7 +50,13 @@ impl PanelSpec {
             size,
             min_size: (200.0, 100.0),
             resizable: true,
+            cascade: 0,
         }
+    }
+
+    pub fn cascade(mut self, steps: u8) -> Self {
+        self.cascade = steps;
+        self
     }
 
     pub fn min_size(mut self, width: f32, height: f32) -> Self {
@@ -224,6 +233,54 @@ impl Panels {
         }
         self.open.push(panel);
         cx.notify();
+    }
+
+    /// Gives an open panel another title and content size, as when it comes to show something
+    /// else.
+    pub fn update(
+        &mut self,
+        id: &str,
+        title: impl Into<SharedString>,
+        size: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.into();
+        let Some(at) = self.find(id) else { return };
+        let panel = &mut self.open[at];
+        if panel.spec.title == title && panel.spec.size == size {
+            return;
+        }
+        let resized = panel.spec.size != size;
+        panel.spec.title = title.clone();
+        panel.spec.size = size;
+        match &mut panel.shown {
+            Shown::Box(boxed) => {
+                if resized {
+                    boxed.size = size;
+                }
+            }
+            Shown::Window(Some(handle)) => {
+                let point = f32::from(window.rem_size()) / 16.0;
+                let size = resized.then_some((size.0 * point, size.1 * point));
+                window::retitle(*handle, title, size, cx);
+            }
+            // Its window opens with the new ones.
+            Shown::Window(None) => {}
+        }
+        cx.notify();
+    }
+
+    /// Brings an open panel to the front.
+    pub fn front_of(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(at) = self.find(id) {
+            self.raise(at, window, cx);
+        }
+    }
+
+    /// The title of an open panel.
+    pub fn title(&self, id: &str) -> Option<SharedString> {
+        Some(self.open[self.find(id)?].spec.title.clone())
     }
 
     /// Closes a panel, with no event: the owner asked for it.

@@ -23,6 +23,9 @@ pub struct DragValue {
     per_point: f32,
     step: Option<f32>,
     default: Option<f32>,
+    /// A law of its own and the points of drag that cross it, instead of an even one.
+    taper: Option<(Taper, f32)>,
+    wheel: bool,
     bare: bool,
     width: f32,
     height: Option<f32>,
@@ -47,6 +50,8 @@ impl DragValue {
             per_point,
             step: None,
             default: None,
+            taper: None,
+            wheel: false,
             bare: false,
             width: 48.0,
             height: None,
@@ -63,6 +68,18 @@ impl DragValue {
     /// Changes are whole multiples of `step`.
     pub fn step(mut self, step: f32) -> Self {
         self.step = Some(step);
+        self
+    }
+
+    /// Lays the value along `taper`, `travel` points of drag crossing all of it.
+    pub fn taper(mut self, taper: Taper, travel: f32) -> Self {
+        self.taper = Some((taper, travel));
+        self
+    }
+
+    /// Lets the wheel change it. Leave it off where the field sits in something that scrolls.
+    pub fn wheel(mut self) -> Self {
+        self.wheel = true;
         self
     }
 
@@ -185,15 +202,17 @@ impl RenderOnce for DragValue {
         } else {
             control = control.hover(move |style| style.bg(over));
         }
+        let (taper, points) = self.taper.unwrap_or_else(|| {
+            let points = (self.max - self.min) / self.per_point;
+            (Taper::linear(self.min, self.max), points)
+        });
         let drive = Drive {
             value: self.value,
-            taper: Taper::linear(self.min, self.max),
-            motion: Motion::Vertical {
-                points: (self.max - self.min) / self.per_point,
-            },
+            taper,
+            motion: Motion::Vertical { points },
             default: self.default,
             step: self.step,
-            wheel: false,
+            wheel: self.wheel,
             disabled: self.disabled,
             on_edit: self.on_edit,
             reset: None,

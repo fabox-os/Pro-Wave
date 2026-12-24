@@ -82,6 +82,15 @@ pub struct Metrics {
     pub piano_lane_share: f32,
     pub piano_lane_min_h: f32,
     pub piano_lane_max_h: f32,
+    /// A plug-in window's header: the height of each of its two rows, of the buttons in them,
+    /// the widths of the View pop-up and the Link button, the room between buttons, and the
+    /// foot with the plug-in's name.
+    pub plugin_row_h: f32,
+    pub plugin_button_h: f32,
+    pub plugin_view_w: f32,
+    pub plugin_link_w: f32,
+    pub plugin_gap: f32,
+    pub plugin_foot_h: f32,
 }
 
 impl Metrics {
@@ -167,6 +176,16 @@ impl Metrics {
         piano_lane_share: 0.28,
         piano_lane_min_h: 72.0,
         piano_lane_max_h: 150.0,
+        // Measured on the View pop-up and Link pictures of Apple's Logic Pro User Guide ("Work
+        // in the plug-in window in Logic Pro for Mac", fetched 2026-12-24; not in this
+        // repository), taken at about 1.7 pixels per point (from the text's size): the pop-up 77
+        // by 22, the Link button 29 wide, 9 apart. The rows and the foot are estimated.
+        plugin_row_h: 32.0,
+        plugin_button_h: 22.0,
+        plugin_view_w: 78.0,
+        plugin_link_w: 29.0,
+        plugin_gap: 9.0,
+        plugin_foot_h: 24.0,
     };
 }
 

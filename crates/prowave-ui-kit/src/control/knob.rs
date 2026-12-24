@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, div, App, ElementId, HitboxBehavior, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::gesture::{self, Drive, Motion, OnReset};
@@ -28,6 +28,8 @@ enum Face {
     /// The ring of Stereo Pan under a pan knob: the arc from the left side of the image to the
     /// right one, around `pan`.
     Width { pan: f32 },
+    /// A plug-in window's knob: a cap inside an arc of `accent` that lights up to the value.
+    Arc { accent: Rgba, pointer: Option<Rgba> },
 }
 
 /// A rotary knob, turned by dragging up and down.
@@ -108,6 +110,24 @@ impl Knob {
         knob.face = Face::Width { pan };
         knob.size = 38.0;
         knob
+    }
+
+    /// The knob of a plug-in window, lit in `accent`.
+    pub fn arc(mut self, accent: Rgba) -> Self {
+        self.face = Face::Arc {
+            accent,
+            pointer: None,
+        };
+        self.size = 40.0;
+        self
+    }
+
+    /// The colour of the pointer of an [`arc`](Knob::arc) knob.
+    pub fn pointer(mut self, color: Rgba) -> Self {
+        if let Face::Arc { pointer, .. } = &mut self.face {
+            *pointer = Some(color);
+        }
+        self
     }
 
     /// Its diameter in points.
@@ -235,6 +255,25 @@ fn paint(p: &mut Painter, theme: &Theme, art: Art, lit: bool) {
                 let (sin, cos) = end.to_radians().sin_cos();
                 p.disc(c + sin * radius, c - cos * radius, 2.0, color);
             }
+        }
+        Face::Arc { accent, pointer } => {
+            let width = (art.size * 0.07).max(2.0);
+            let radius = c - width;
+            p.arc((c, c), radius, (-SWING, SWING), width, theme.knob_ring);
+            let (lo, hi) = (art.from.min(art.angle), art.from.max(art.angle));
+            p.arc((c, c), radius, (lo, hi), width, accent);
+            let cap = radius - width - 1.0;
+            p.disc(c, c, cap + 1.0, theme.knob_mark);
+            p.shaded(
+                c - cap,
+                c - cap,
+                2.0 * cap,
+                2.0 * cap,
+                cap,
+                (shade(theme.knob_light), body),
+            );
+            let mark = pointer.unwrap_or(theme.knob_mark);
+            p.line(at(cap * 0.2), at(cap * 0.92), width * 0.9, mark);
         }
         Face::Small => {
             p.disc(c, c, c, theme.knob_ring);
