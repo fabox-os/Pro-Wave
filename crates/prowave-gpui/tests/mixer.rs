@@ -532,3 +532,26 @@ fn the_components_menu_hides_rows(cx: &mut TestAppContext) {
         "the Inspector keeps its rows"
     );
 }
+
+#[gpui::test]
+fn the_slot_menu_adds_bypasses_and_removes(cx: &mut TestAppContext) {
+    let (shell, cx) = mixer_project(cx);
+    let chain = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        project(shell, cx, |p| {
+            p.tracks[0]
+                .midi_fx
+                .iter()
+                .map(|slot| slot.on)
+                .collect::<Vec<_>>()
+        })
+    };
+    click(cx, "mixer-t0-midi-fx");
+    choose(cx, &["Arpeggiator"]);
+    assert_eq!(chain(&shell, cx), [true]);
+    right_click(cx, "mixer-t0-midi-fx");
+    choose(cx, &["Arpeggiator", "Bypass"]);
+    assert_eq!(chain(&shell, cx), [false]);
+    right_click(cx, "mixer-t0-midi-fx");
+    choose(cx, &["Arpeggiator", "Remove"]);
+    assert!(chain(&shell, cx).is_empty());
+}
