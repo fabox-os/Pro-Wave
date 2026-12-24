@@ -6,7 +6,7 @@ use super::layout::{Item, EPS};
 use super::marks::{Align, Ink, Mark, Marks};
 use super::pointer::{Head, Row, Targets};
 use super::signs::{self, Measure};
-use super::systems::{lead, page_size, page_systems, Frame, System};
+use super::systems::{lead, page_size, page_systems, signature_w, Frame, System};
 use super::view::{
     bar_lines, written, Project, ScoreView, Staves, Written, HEAD, LANE_H, PAGE_GAP,
 };
@@ -22,6 +22,9 @@ pub struct Sheet {
     pub targets: Targets,
     /// The part right of the clefs, where the clipped marks show.
     pub score: Area,
+    /// Where the key and time signature end. They do not scroll, so what is left of this has
+    /// scrolled under them. In page view it is the left of `score`.
+    pub clear: f32,
     /// In page view the pages in view; otherwise the stretch of each system the region covers.
     pub papers: Vec<Area>,
 }
@@ -85,11 +88,6 @@ pub fn extent(p: &Project, v: &ScoreView, at: (usize, usize), body: Area) -> Ext
 }
 
 /// Keeps the scroll within reach, and the playhead in view while the transport runs.
-pub fn settle(p: &Project, v: &mut ScoreView, at: (usize, usize), body: Area) {
-    let at = placed(p, v, at, body);
-    keep(p, v, &at);
-}
-
 fn keep(p: &Project, v: &mut ScoreView, at: &Placed) {
     let e = extent_of(p, at);
     let playhead = (p.position_beats - at.frame.origin) as f32;
@@ -230,10 +228,15 @@ pub fn compose(
         tr("Click to add or select a note, right-click a note to delete it").to_string(),
         Ink::Dim,
     );
+    let clear = match systems.first() {
+        Some(sys) if sys.scroll => sys.left + signature_w(frame.fifths),
+        _ => score.x,
+    };
     Sheet {
         marks: m.list,
         targets,
         score,
+        clear,
         papers,
     }
 }

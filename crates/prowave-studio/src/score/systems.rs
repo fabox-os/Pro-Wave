@@ -31,6 +31,11 @@ pub fn lead(fifths: i8) -> f32 {
     14.0 + fifths.unsigned_abs() as f32 * 9.0 + 30.0 + BAR_GAP
 }
 
+/// The room from a system's left to the end of its key and time signature.
+pub fn signature_w(fifths: i8) -> f32 {
+    28.0 + fifths.unsigned_abs() as f32 * 9.0
+}
+
 /// The height of a page holding `lanes` grand staves a system, and the systems that fit it.
 pub fn page_size(lanes: usize) -> (f32, usize) {
     let height = lanes.max(1) as f32 * LANE_H;
