@@ -72,6 +72,8 @@ pub mod fx_curves;
 pub mod fx_tap;
 pub mod fx_ui;
 pub mod fxp_delay_designer;
+pub mod fxp_match_eq;
+pub mod fxp_pedalboard;
 pub mod global_tracks;
 pub mod goto_position;
 pub mod groove;

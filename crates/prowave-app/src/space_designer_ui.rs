@@ -30,12 +30,9 @@ const CURVE: Color32 = Color32::from_rgb(0x7a, 0xc0, 0xe0);
 const INK: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
 const TEXT_DIM: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
 
-/// The drawn response: what it was made for, its min/max bins and its length in seconds.
 /// Moves a setting by hand: the insert, the moves so far, which setting, its value, and whether
 /// the gesture ended.
 type SetFn<'a> = dyn FnMut(&mut Insert, &mut Vec<Edit>, usize, f32, bool) + 'a;
-
-type Preview = (Vec<u32>, Vec<(f32, f32)>, f32);
 
 /// What the window remembers between frames.
 #[derive(Clone, Default)]
@@ -47,7 +44,7 @@ struct Memory {
     link: bool,
     /// The display edits the Filter Envelope, not the Volume Envelope.
     filter_view: bool,
-    /// The drawn response and what it was made for.
+    /// The drawn response.
     preview: Option<Preview>,
 }
 
@@ -529,11 +526,7 @@ fn body(
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(name_rect), |ui| {
         let kind = ir_kind(&edited.params);
-        let text = match (kind, edited.ir_file) {
-            (1, _) => tr("Synthesized IR").to_string(),
-            (2, Some(file)) => crate::ir_files::label(file),
-            _ => IR_NAMES[index].replace(' ', "_"),
-        };
+        let text = response_name(edited);
         egui::ComboBox::from_id_salt("sd_ir_name")
             .selected_text(egui::RichText::new(text).size(12.0 * k))
             .width(250.0 * k)
@@ -555,10 +548,7 @@ fn body(
                 ui.separator();
                 if ui.button(tr("Load Impulse Response File…")).clicked() {
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Audio",
-                            &["wav", "aif", "aiff", "flac", "ogg", "mp3", "caf", "m4a"],
-                        )
+                        .add_filter("Audio", &IR_EXTENSIONS)
                         .pick_file()
                     {
                         choose_ir_file(edited, edits, &path);
@@ -1072,24 +1062,6 @@ fn body(
     );
 }
 
-/// The text under a control, in its units.
-fn readout_text(param: usize, v: f32) -> String {
-    match param {
-        sd::PREDELAY => format!("{v:.0} ms"),
-        sd::LENGTH => format!("{v:.2} s"),
-        sd::SIZE | sd::LO_SPREAD | sd::HI_SPREAD => format!("{v:.0} %"),
-        sd::XOVER => format!("{v:.0} Hz"),
-        sd::DRY | sd::WET | sd::INPUT => {
-            if v <= -95.9 {
-                "-∞ dB".to_string()
-            } else {
-                format!("{v:.1} dB")
-            }
-        }
-        _ => format!("{v:.1}"),
-    }
-}
-
 /// A knob: drag up or down to turn it, double-click for its starting value. Returns the new
 /// value while it moves.
 #[allow(clippy::too_many_arguments)]
@@ -1214,26 +1186,6 @@ fn fader(
         });
     }
     None
-}
-
-/// Where a dB value sits on a fader (0..1): the top quarter is -12 dB to the maximum, and the
-/// bottom reaches minus infinity.
-fn db_to_pos(db: f32, info: &prowave_engine::ParamInfo) -> f32 {
-    let db = db.clamp(info.min, info.max);
-    if db <= -95.9 {
-        return 0.0;
-    }
-    // -60 dB at the bottom (just above off), the maximum at the top, a gentle curve between.
-    let t = ((db + 60.0) / (info.max + 60.0)).clamp(0.0, 1.0);
-    0.04 + 0.96 * t.sqrt()
-}
-
-fn pos_to_db(pos: f32, info: &prowave_engine::ParamInfo) -> f32 {
-    if pos <= 0.02 {
-        return info.min;
-    }
-    let t = ((pos - 0.04) / 0.96).clamp(0.0, 1.0);
-    (t * t * (info.max + 60.0) - 60.0).clamp(-60.0, info.max)
 }
 
 /// A small box showing a value that is dragged up and down.
@@ -1388,53 +1340,6 @@ fn g_readout(
     }
 }
 
-/// Which kind of response the settings choose: 0 a built-in one, 1 a synthesized one, 2 an
-/// impulse-response file.
-fn ir_kind(params: &[f32; MAX_FX_PARAMS]) -> i32 {
-    (params[sd::IR_TYPE].round() as i32).clamp(0, 2)
-}
-
-/// The Space Designer plays the file at `path`: the file is read now (the menu was just used,
-/// and it also tells how long the response is), the response is switched to it, and Length is
-/// set to its length (up to the 10 seconds Length allows).
-fn choose_ir_file(edited: &mut Insert, edits: &mut Vec<Edit>, path: &std::path::Path) {
-    let id = crate::ir_files::intern(path);
-    // Read it again even if it was read before: the user may have replaced it.
-    crate::ir_files::forget(id);
-    match crate::ir_files::load(id) {
-        Ok(file) => {
-            edited.ir_file = Some(id);
-            edited.params[sd::IR_TYPE] = 2.0;
-            edited.params[sd::LENGTH] = file.seconds().clamp(0.1, 10.0);
-            for p in [sd::IR_TYPE, sd::LENGTH] {
-                edits.push(Edit {
-                    param: p,
-                    value: edited.params[p],
-                    ended: true,
-                });
-            }
-            crate::ir_files::set_last_error(None);
-        }
-        Err(e) => {
-            tracing::warn!("impulse response: {e}");
-            crate::ir_files::set_last_error(Some(e));
-        }
-    }
-}
-
-/// Why the last impulse-response file could not be used, or that the current one is missing.
-fn ir_file_error(file: Option<crate::ir_files::IrFileId>) -> Option<String> {
-    if let Some(e) = crate::ir_files::last_error() {
-        return Some(crate::i18n::trf("Cannot use that file: {}", &[&e]));
-    }
-    match file.and_then(crate::ir_files::peek) {
-        Some(Err(_)) => Some(
-            tr("The impulse response file cannot be read; a built-in response plays.").to_string(),
-        ),
-        _ => None,
-    }
-}
-
 /// The dark display: the response drawn, the Volume Envelope over it and its three handles.
 #[allow(clippy::too_many_arguments)]
 fn draw_display(
@@ -1467,49 +1372,14 @@ fn draw_display(
         pos2(rect.right() - 30.0 * k, rect.bottom() - 28.0 * k),
     );
     // The response, made again when a setting that shapes it changes.
-    let mut key: Vec<u32> = prowave_engine::IR_PARAMS
-        .iter()
-        .map(|&i| edited.params[i].to_bits())
-        .collect();
-    key.push(
-        edited
-            .ir_file
-            .map_or(u32::MAX, crate::ir_files::IrFileId::number),
-    );
-    let bins = plot.width().max(8.0) as usize;
-    if mem
-        .preview
-        .as_ref()
-        .is_none_or(|(kk, b, _)| *kk != key || b.len() != bins)
-    {
-        // A response from a file is drawn once its resampled copy exists (it is made in the
-        // background, so the first frames show the built-in response it falls back to).
-        let file = edited
-            .ir_file
-            .filter(|_| ir_kind(&edited.params) == 2)
-            .and_then(|id| crate::ir_files::resampled_in_background(id, 48_000));
-        let (peaks, secs) = prowave_engine::ir_preview_with(
-            &edited.params,
-            48_000.0,
-            bins,
-            file.as_ref().map(|f| f.as_slice()),
-        );
-        // Not ready yet: draw again soon instead of keeping the stand-in.
-        let waiting = ir_kind(&edited.params) == 2
-            && edited.ir_file.is_some()
-            && file.is_none()
-            && !matches!(edited.ir_file.and_then(crate::ir_files::peek), Some(Err(_)));
-        if waiting {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(60));
-        } else {
-            mem.preview = Some((key, peaks, secs));
-        }
+    if Preview::follow(&mut mem.preview, edited, plot.width().max(8.0) as usize) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(60));
     }
-    let Some((_, peaks, secs)) = mem.preview.clone() else {
+    let Some(preview) = mem.preview.clone() else {
         return;
     };
-    let secs = secs.max(0.05);
+    let (peaks, secs) = (preview.peaks, preview.seconds);
     let mid = plot.center().y;
     let half = plot.height() * 0.5;
     // The filled waveform.
@@ -1572,15 +1442,7 @@ fn draw_display(
                 Stroke::new(1.0, Color32::from_white_alpha(14)),
             );
         }
-        t += if secs > 6.0 {
-            2.0
-        } else if secs > 2.5 {
-            1.0
-        } else if secs > 1.0 {
-            0.5
-        } else {
-            0.1
-        };
+        t += mark_step(secs);
     }
 
     if mem.filter_view {
@@ -1592,17 +1454,9 @@ fn draw_display(
     }
     // The three handles: Init Level (left), Attack (on the baseline), End Level (where the
     // decay ends).
-    let attack = edited.params[sd::ATTACK] / 1000.0;
-    let decay = edited.params[sd::DECAY];
-    let end_t = (attack + decay).min(secs);
-    let init = edited.params[sd::INIT_LEVEL] / 100.0;
-    let end = edited.params[sd::END_LEVEL] / 100.0;
-    let dots = [
-        (0, pos2(x_of(0.0), y_of(init))),
-        (1, pos2(x_of(attack), y_of(0.0))),
-        (2, pos2(x_of(end_t), y_of(end))),
-    ];
-    for (which, c) in dots {
+    for (which, handle) in Handle::VOLUME.into_iter().enumerate() {
+        let (fx, fy) = handle.place(&edited.params, secs);
+        let c = plot.lerp_inside(vec2(fx, fy));
         let hit = Rect::from_center_size(c, vec2(18.0 * k, 18.0 * k));
         let resp = ui.interact(hit, ui.scope_id().with(("sd_dot", which)), Sense::drag());
         g.circle_filled(c, 5.5 * k, CURVE);
@@ -1616,11 +1470,7 @@ fn draw_display(
         }
         if !resp.dragged() {
             if resp.drag_stopped() {
-                let p = match which {
-                    0 => sd::INIT_LEVEL,
-                    1 => sd::ATTACK,
-                    _ => sd::END_LEVEL,
-                };
+                let p = handle.params()[0];
                 set(edited, edits, p, edited.params[p], true);
             }
             continue;
@@ -1628,28 +1478,14 @@ fn draw_display(
         let Some(pt) = resp.interact_pointer_pos() else {
             continue;
         };
-        let time = ((pt.x - plot.left()) / plot.width()).clamp(0.0, 1.0) * secs;
-        let level = ((plot.bottom() - pt.y) / plot.height()).clamp(0.0, 1.0);
-        match which {
-            0 if editable(sd::INIT_LEVEL) => {
-                set(edited, edits, sd::INIT_LEVEL, level * 100.0, false)
+        let at = (
+            (pt.x - plot.left()) / plot.width(),
+            (pt.y - plot.top()) / plot.height(),
+        );
+        for (p, value) in handle.drag(&edited.params, secs, at) {
+            if editable(p) {
+                set(edited, edits, p, value, false);
             }
-            1 if editable(sd::ATTACK) => set(
-                edited,
-                edits,
-                sd::ATTACK,
-                (time * 1000.0).min(secs * 1000.0 * 0.9),
-                false,
-            ),
-            2 => {
-                if editable(sd::END_LEVEL) {
-                    set(edited, edits, sd::END_LEVEL, level * 100.0, false);
-                }
-                if editable(sd::DECAY) {
-                    set(edited, edits, sd::DECAY, (time - attack).max(0.01), false);
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -1669,10 +1505,8 @@ fn filter_overlay(
 ) {
     let g = ui.painter_at(plot.expand(30.0 * k));
     let on = edited.params[sd::FILTER_ENV] >= 0.5;
-    let hz_to_y =
-        |hz: f32| plot.bottom() - ((hz / 100.0).ln() / 200f32.ln()).clamp(0.0, 1.0) * plot.height();
-    let y_to_hz =
-        |y: f32| 100.0 * 200f32.powf(((plot.bottom() - y) / plot.height()).clamp(0.0, 1.0));
+    let hz_to_y = |hz: f32| plot.bottom() - cutoff_height(hz) * plot.height();
+    let y_to_hz = |y: f32| cutoff_at((plot.bottom() - y) / plot.height());
     for (hz, label) in [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
         let y = hz_to_y(hz);
         g.line_segment(
