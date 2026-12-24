@@ -44,7 +44,6 @@ mod chartroom;
 mod chord_track;
 mod chorus_ui;
 mod clean_up;
-use prowave_studio::clock_in;
 mod close_window;
 mod compressor_ui;
 mod consolidate;
@@ -231,8 +230,8 @@ use prowave_document::{
     alternatives, apple_loops, aria_voice, arrangement, audio_takes, chords, drummers, event_edit,
     fx_banks, host, hosted_plugins, hydrogen_archive, import, ir_files, midi_file, midi_fx, model,
     note_edit, pattern, piano_ops, plugins, project_assets, project_io, recent_files,
-    region_automation, rgb, sampler_load, scales, score_import, scripter, settings_store,
-    smart_layout, synth_use, transform, transform_presets, undo, waker,
+    region_automation, rgb, sampler_load, scales, score_import, scripter, smart_layout, synth_use,
+    transform, transform_presets, undo, waker,
 };
 use prowave_studio::file_dialog::FileAsk;
 use prowave_studio::launch::Launch;
@@ -952,7 +951,6 @@ fn main() -> eframe::Result {
             }
             if !measuring {
                 app.session.load_user_state();
-                app.session.ui.toolbar = customize_toolbar::load();
             }
             // `prowave song.prowave` opens a project; `prowave song.wav drums.aiff` imports each
             // file as an audio track (into the opened project, if any).

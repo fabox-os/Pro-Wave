@@ -203,14 +203,14 @@ impl PopupMenu {
             MenuEntry::Submenu(menu) => (&menu.title, menu.enabled, None, None, true),
         };
         let hot = enabled && level.highlighted == Some(index);
-        let ink = if enabled {
-            t.menu_text
-        } else {
-            t.menu_disabled
+        let ink = match (enabled, hot) {
+            (false, _) => t.menu_disabled,
+            (true, true) => t.menu_hot_text,
+            (true, false) => t.menu_text,
         };
         let dim = match (enabled, hot) {
             (false, _) => t.menu_disabled,
-            (true, true) => t.menu_text,
+            (true, true) => t.menu_hot_text,
             (true, false) => t.menu_dim,
         };
         let selector = format!("menu:{depth}:{title}");

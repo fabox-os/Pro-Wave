@@ -1,10 +1,10 @@
 //! What the windows of the program keep between frames, without a user interface.
 use crate::{
     aria_track, arrangement_track, audio_editor, audio_engine, audio_prefs, audio_rec,
-    automation_lanes, capstone_ui, chartroom, chord_track, crest, customize_toolbar, editor_pane,
-    engine_sync, event_list, file_browser, file_commands, file_menu, flex_edit, fx_tap,
-    goto_position, groove, groups, inkwave, inspector, instruments, keys, lantern, library, live,
-    logicx, lookout_ui, low_latency, mastering_assistant, midi_file, mixer, mixer_window,
+    automation_lanes, capstone_ui, chartroom, chord_track, control_bar, crest, customize_toolbar,
+    editor_pane, engine_sync, event_list, file_browser, file_commands, file_menu, flex_edit,
+    fx_tap, goto_position, groove, groups, inkwave, inspector, instruments, keys, lantern, library,
+    live, logicx, lookout_ui, low_latency, mastering_assistant, midi_file, mixer, mixer_window,
     movie_view, musical_typing, new_track_dialog, piano_roll, project_settings, quick_access,
     recent_files, recorder, recording_delay, region_edit, ripplegrid, score, score_import,
     semaphore, shelf_ui, skimmer_ui, smart_controls, stack_dialog, start_screen, stem_splitter,
@@ -170,6 +170,8 @@ pub struct ViewState {
     pub hd_load: f32,
     /// Light (white) menu bar and menus: Option-click the Smart Controls button.
     pub light_menus: bool,
+    /// What the LCD shows, where the interface has its display modes.
+    pub lcd_mode: control_bar::LcdMode,
     /// The Project Chooser, while it covers the window (File > New from Template…).
     pub chooser: Option<start_screen::Chooser>,
     /// The user's interface size (1.0 = 100 %), on top of fitting small windows (`ui_scale`).
@@ -330,6 +332,7 @@ impl ViewState {
             cpu_load: 0.0,
             hd_load: 0.0,
             light_menus: false,
+            lcd_mode: Default::default(),
             chooser: None,
             remote: web_remote::Remote::default(),
             ui_scale: 1.0,

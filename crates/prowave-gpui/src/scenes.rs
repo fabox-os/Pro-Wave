@@ -1,6 +1,7 @@
 //! The views the screenshot tool can photograph, by name.
 
 mod arrange;
+mod bar;
 mod console;
 mod controls;
 mod fields;
@@ -134,6 +135,10 @@ pub const SCENES: &[Scene] = &[
     scene("shell-lists", panes::lists),
     scene("shell-editor-split", panes::editor),
     scene("plugin-manager", panes::plugin_manager),
+    scene("control-bar-lit", bar::lit),
+    scene("control-bar-beats", bar::beats),
+    scene("goto-position", bar::goto),
+    scene("customize-toolbar", bar::customize),
     Scene {
         name: "tooltip",
         build: |_, cx| cx.new(|cx| Shell::new(session(), cx)).into(),

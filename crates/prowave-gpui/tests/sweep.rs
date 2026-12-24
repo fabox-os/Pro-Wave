@@ -90,6 +90,8 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
             v.bottom,
             v.show_lists,
             v.show_notes,
+            v.show_toolbar,
+            v.show_quick_help,
         );
         let looks = (
             v.view.ruler,

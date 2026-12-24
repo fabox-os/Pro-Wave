@@ -57,6 +57,8 @@ pub struct Button {
     width: Option<f32>,
     height: Option<f32>,
     grow: bool,
+    stacked: bool,
+    min_width: Option<f32>,
     on: Option<bool>,
     lit: Option<Rgba>,
     ink: Option<Rgba>,
@@ -79,6 +81,8 @@ impl Button {
             width: None,
             height: None,
             grow: false,
+            stacked: false,
+            min_width: None,
             on: None,
             lit: None,
             ink: None,
@@ -117,6 +121,18 @@ impl Button {
     /// Its height in points, instead of the look's.
     pub fn height(mut self, points: f32) -> Self {
         self.height = Some(points);
+        self
+    }
+
+    /// Puts the icon over the text, which is small: a button of the Toolbar.
+    pub fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
+    }
+
+    /// As wide as its text needs, and at least `points` wide.
+    pub fn min_width(mut self, points: f32) -> Self {
+        self.min_width = Some(points);
         self
     }
 
@@ -312,8 +328,13 @@ impl RenderOnce for Button {
             .children(self.icon.map(|(name, size)| icon(name, size, ink)))
             .children(self.text)
             .children(focused.then(|| focus_ring(theme.focus_line, look.radius)));
+        if self.stacked {
+            button = button.flex_col().gap(dp(1.0)).text_size(dp(9.5));
+        }
         if self.grow {
             button = button.flex_1().min_w_0();
+        } else if let Some(least) = self.min_width {
+            button = button.min_w(dp(least)).px(dp(5.0));
         } else if let Some(width) = self.width.or(look.width) {
             button = button.w(dp(width));
         } else {

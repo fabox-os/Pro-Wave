@@ -4,28 +4,6 @@ pub(crate) use prowave_studio::customize_toolbar::*;
 use crate::i18n::tr;
 use crate::UiState;
 
-fn file() -> Option<std::path::PathBuf> {
-    crate::settings_store::file("toolbar.txt")
-}
-
-/// The Toolbar as it was left.
-pub(crate) fn load() -> Toolbar {
-    file()
-        .and_then(|f| crate::settings_store::read(&f, 64 << 10).ok())
-        .map_or_else(Toolbar::default, |t| Toolbar::from_text(&t))
-}
-
-fn save(bar: &Toolbar) {
-    // Tests run menu entries; they must not change the user's settings.
-    if cfg!(test) {
-        return;
-    }
-    let Some(f) = file() else { return };
-    if let Err(e) = crate::settings_store::write(&f, &bar.to_text()) {
-        tracing::warn!("cannot save the toolbar to {}: {e}", f.display());
-    }
-}
-
 pub(crate) fn window(ctx: &egui::Context, s: &mut UiState) {
     let bar = &mut s.toolbar;
     if !bar.customizing {
@@ -61,7 +39,7 @@ pub(crate) fn window(ctx: &egui::Context, s: &mut UiState) {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(tr("Restore Defaults")).clicked() {
-                    bar.items = DEFAULT.to_vec();
+                    bar.restore_defaults();
                     changed = true;
                 }
                 if ui.button(tr("Done")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -71,7 +49,7 @@ pub(crate) fn window(ctx: &egui::Context, s: &mut UiState) {
             });
         });
     if changed {
-        save(bar);
+        bar.save();
     }
     if done || !open {
         bar.customizing = false;

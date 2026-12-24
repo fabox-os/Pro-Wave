@@ -11,10 +11,10 @@ pub struct Metrics {
     pub control_group_h: f32,
     pub control_button_w: f32,
     pub lcd_h: f32,
-    pub lcd_max_w: f32,
-    pub lcd_min_w: f32,
-    pub master_meter_w: f32,
+    pub master_meter_h: f32,
     pub toolbar_h: f32,
+    /// The Toolbar under the control bar (View > Show Toolbar).
+    pub app_toolbar_h: f32,
     pub popup_h: f32,
     pub ruler_h: f32,
     pub marker_h: f32,
@@ -95,17 +95,17 @@ pub struct Metrics {
 
 impl Metrics {
     pub const LOGIC: Metrics = Metrics {
-        // Measured: 61, 25, 29 and 42.
+        // Measured: 59, 26 to 28, 29, 42 and 19. The widths of the control bar's groups and of
+        // the LCD's columns are in the shell's `control_bar::fit`.
         control_bar_h: 60.0,
         control_group_h: 26.0,
         control_button_w: 30.0,
         lcd_h: 42.0,
-        // Estimated: Logic's custom LCD on the picture is 600 wide, with more figures than ours.
-        lcd_max_w: 440.0,
-        lcd_min_w: 250.0,
-        // Measured: 124, 31 to 33, 19, 17 and 16.
-        master_meter_w: 124.0,
+        master_meter_h: 19.0,
+        // Measured: 31 to 33, 19, 17 and 16.
         toolbar_h: 32.0,
+        // Estimated: no public picture of Logic's Toolbar was read.
+        app_toolbar_h: 44.0,
         popup_h: 20.0,
         ruler_h: 18.0,
         marker_h: 16.0,

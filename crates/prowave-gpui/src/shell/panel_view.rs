@@ -14,8 +14,8 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, automation_editor, chord_editor, groups, mixer, piano, plugins, Look, PanelWindow,
-    Scrolls, Shell,
+    atmos, automation_editor, chord_editor, groups, mixer, piano, plugins, tool_windows, Look,
+    PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -32,10 +32,14 @@ pub enum PanelKind {
     StepInput,
     ChordEditor,
     Automation,
+    GoToPosition,
+    QuickAccess,
+    CustomizeToolbar,
+    QuickHelp,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 8] = [
+    pub const ALL: [PanelKind; 12] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -44,6 +48,10 @@ impl PanelKind {
         PanelKind::StepInput,
         PanelKind::ChordEditor,
         PanelKind::Automation,
+        PanelKind::GoToPosition,
+        PanelKind::QuickAccess,
+        PanelKind::CustomizeToolbar,
+        PanelKind::QuickHelp,
     ];
 
     /// What the panel is known by.
@@ -58,6 +66,10 @@ impl PanelKind {
             PanelKind::StepInput => "step-input".into(),
             PanelKind::ChordEditor => "chord-editor".into(),
             PanelKind::Automation => "automation-editor".into(),
+            PanelKind::GoToPosition => "goto-position".into(),
+            PanelKind::QuickAccess => "quick-access".into(),
+            PanelKind::CustomizeToolbar => "customize-toolbar".into(),
+            PanelKind::QuickHelp => "quick-help".into(),
         }
     }
 
@@ -99,6 +111,16 @@ impl PanelKind {
                 let t = p.tracks.get(s.mixer.auto_editor.track?)?;
                 Some(trf("Automation: {}", &[&t.name]))
             }
+            PanelKind::GoToPosition => s.goto.as_ref().map(|_| tr("Go to Position").to_string()),
+            PanelKind::QuickAccess => s
+                .quick_access
+                .open
+                .then(|| tr("Automation Quick Access").to_string()),
+            PanelKind::CustomizeToolbar => s
+                .toolbar
+                .customizing
+                .then(|| tr("Customize Toolbar").to_string()),
+            PanelKind::QuickHelp => s.show_quick_help.then(|| tr("Quick Help").to_string()),
         }
     }
 
@@ -119,6 +141,10 @@ impl PanelKind {
             PanelKind::StepInput => s.key_commands.memory.step_input.open = false,
             PanelKind::ChordEditor => s.chords.editing = None,
             PanelKind::Automation => s.mixer.auto_editor.close(),
+            PanelKind::GoToPosition => s.goto = None,
+            PanelKind::QuickAccess => s.quick_access.close(),
+            PanelKind::CustomizeToolbar => s.toolbar.customizing = false,
+            PanelKind::QuickHelp => s.show_quick_help = false,
         }
     }
 
@@ -135,6 +161,10 @@ impl PanelKind {
             PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
             PanelKind::ChordEditor => ((250.0, 190.0), (250.0, 190.0)),
             PanelKind::Automation => ((680.0, 260.0), (600.0, 260.0)),
+            PanelKind::GoToPosition => ((264.0, 112.0), (264.0, 112.0)),
+            PanelKind::QuickAccess => ((320.0, 136.0), (320.0, 136.0)),
+            PanelKind::CustomizeToolbar => ((260.0, 440.0), (240.0, 200.0)),
+            PanelKind::QuickHelp => ((340.0, 250.0), (300.0, 200.0)),
         }
     }
 }
@@ -221,6 +251,7 @@ impl Render for ShellPanel {
             }
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
+            PanelKind::GoToPosition => self.follow_goto(window, cx),
             _ => {}
         }
         let shell = self.shell.read(cx);
@@ -259,6 +290,10 @@ impl Render for ShellPanel {
             PanelKind::StepInput => piano::step_content(&look),
             PanelKind::ChordEditor => chord_editor::content(&look, self),
             PanelKind::Automation => automation_editor::content(&look),
+            PanelKind::GoToPosition => tool_windows::goto(&look, self),
+            PanelKind::QuickAccess => tool_windows::quick_access(&look),
+            PanelKind::CustomizeToolbar => tool_windows::customize(&look, cx),
+            PanelKind::QuickHelp => tool_windows::quick_help(),
         };
         let root = div()
             .flex()

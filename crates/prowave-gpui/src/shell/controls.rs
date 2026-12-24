@@ -2,7 +2,7 @@
 //! control is held, and letting it go records what it did.
 
 use gpui::{Context, Window};
-use prowave_document::model::{Project, SigPart};
+use prowave_document::model::{Project, SigPart, SIGNATURE_DENOMINATORS};
 use prowave_studio::atmos::panner as atmos;
 use prowave_studio::inspector::number::{RegionNum, SoundNum, TrackNum};
 use prowave_studio::keys::cmds::step_input;
@@ -64,6 +64,8 @@ pub enum Param {
     Tempo,
     /// Beats per bar, at the playhead.
     Beats,
+    /// The note value of a beat, as its place in the values a signature takes.
+    Unit,
     /// The vertical zoom of the Tracks area.
     RowHeight,
     /// The horizontal zoom.
@@ -185,6 +187,16 @@ fn set(session: &mut Session, param: Param, value: f32) {
             let steps = value.round() as i32 - i32::from(beats(p));
             if steps != 0 {
                 p.step_signature_at(bar, SigPart::Numerator, steps);
+            }
+        }
+        Param::Unit => {
+            let bar = p.beats_to_bar(p.position_beats) as u32;
+            let unit = p.signature_of_bar(bar).1;
+            if let Some(now) = SIGNATURE_DENOMINATORS.iter().position(|&d| d == unit) {
+                let steps = value.round() as i32 - now as i32;
+                if steps != 0 {
+                    p.step_signature_at(bar, SigPart::Denominator, steps);
+                }
             }
         }
         Param::RowHeight => {

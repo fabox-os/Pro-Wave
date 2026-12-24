@@ -7,7 +7,8 @@ use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::tidemark::Tidemark;
 use crate::waker::Waker;
-use crate::{keys, low_latency, midi_in, mtc_in, quick_access, recent_files, recording_delay};
+use crate::{control_bar, customize_toolbar, keys, low_latency, midi_in, mtc_in};
+use crate::{quick_access, recent_files, recording_delay};
 
 impl Session {
     /// Opens the audio output the user chose, with the MIDI output that goes with it if
@@ -54,6 +55,8 @@ impl Session {
     pub fn load_user_state(&mut self) {
         self.ui.recent = recent_files::Recent::load();
         self.ui.ui_scale = crate::ui_scale::load();
+        self.ui.toolbar = customize_toolbar::load();
+        self.ui.lcd_mode = control_bar::LcdMode::load();
         keys::load_saved();
     }
 }

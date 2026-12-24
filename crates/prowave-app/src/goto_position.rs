@@ -5,6 +5,7 @@ pub(crate) use prowave_studio::goto_position::*;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
+use prowave_studio::goto_position::go;
 
 pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(d) = s.goto.as_mut() else {
@@ -73,14 +74,7 @@ pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             });
         });
     if let Some(Some(beat)) = done {
-        p.position_beats = beat;
-        // Bring the playhead into view in the Tracks area.
-        let v = &mut s.tracks;
-        let beat_px = v.bar_w / p.bar_len(0) as f32;
-        let x = beat as f32 * beat_px - v.scroll_x;
-        if x < 0.0 || x > v.lanes_w - 30.0 {
-            v.scroll_x = (beat as f32 * beat_px - v.lanes_w * 0.1).max(0.0);
-        }
+        go(p, &mut s.tracks, beat);
     }
     if done.is_some() || !open {
         s.goto = None;

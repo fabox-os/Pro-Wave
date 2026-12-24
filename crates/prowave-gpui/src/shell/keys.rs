@@ -136,6 +136,10 @@ impl Shell {
                 return;
             }
         } else if key.key == "escape" {
+            if !typing_in_field(window, cx) && self.escape_tool_window(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             self.driver.escape = true;
         }
         if !self.focused_elsewhere(window, cx) || !for_a_control(key) {

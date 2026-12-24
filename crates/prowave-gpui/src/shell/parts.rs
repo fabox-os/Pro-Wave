@@ -1,7 +1,7 @@
 //! The pieces the shell's areas share: the kit's buttons in their places.
 
 use gpui::{div, Div, ParentElement, Styled};
-use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon};
+use prowave_ui_kit::{dp, Button, DpStyled, Icon};
 
 use super::Look;
 
@@ -14,14 +14,6 @@ pub(super) fn capsule(look: &Look) -> Div {
         .h(dp(look.m.control_group_h))
         .rounded(dp(look.m.radius + 2.0))
         .bg(look.theme.control_group)
-}
-
-/// A button of the control bar.
-pub(super) fn bar_button(id: &'static str, name: Icon, label: &'static str) -> Button {
-    Button::new(id)
-        .look(ButtonLook::Bar)
-        .icon(name, 16.0)
-        .label(label)
 }
 
 /// A small square button with an icon, for the toolbars.
