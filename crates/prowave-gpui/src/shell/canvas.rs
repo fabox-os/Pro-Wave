@@ -76,6 +76,11 @@ impl Area {
     pub fn empty(&self) -> bool {
         self.w <= 0.0 || self.h <= 0.0
     }
+
+    /// Drawn in by `x` points at each side and `y` above and below.
+    pub fn shrunk(&self, x: f32, y: f32) -> Area {
+        Area::new(self.x + x, self.y + y, self.w - 2.0 * x, self.h - 2.0 * y)
+    }
 }
 
 /// A canvas being painted.

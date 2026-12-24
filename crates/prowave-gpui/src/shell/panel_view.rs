@@ -4,7 +4,7 @@
 
 use gpui::{
     div, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window,
+    Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use prowave_document::i18n::{tr, trf};
 use prowave_studio::ViewState;
@@ -14,12 +14,16 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, automation_editor, chord_editor, groups, mixer, piano, Look, PanelWindow, Scrolls, Shell,
+    atmos, automation_editor, chord_editor, groups, mixer, piano, plugins, Look, PanelWindow,
+    Scrolls, Shell,
 };
 
 /// Which floating window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelKind {
+    /// A plug-in window, by its key in `MixerView::plugin_windows`. Opened and closed by
+    /// `shell::plugins`, not by the other windows' rules, so it is not in [`PanelKind::ALL`].
+    Plugin(u32),
     Mixer,
     Panner,
     Atmos,
@@ -43,16 +47,17 @@ impl PanelKind {
     ];
 
     /// What the panel is known by.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> SharedString {
         match self {
-            PanelKind::Mixer => "mixer",
-            PanelKind::Panner => "panner",
-            PanelKind::Atmos => "atmos",
-            PanelKind::Groups => "groups",
-            PanelKind::PianoRoll => "piano-window",
-            PanelKind::StepInput => "step-input",
-            PanelKind::ChordEditor => "chord-editor",
-            PanelKind::Automation => "automation-editor",
+            PanelKind::Plugin(key) => plugins::panel_id(key).into(),
+            PanelKind::Mixer => "mixer".into(),
+            PanelKind::Panner => "panner".into(),
+            PanelKind::Atmos => "atmos".into(),
+            PanelKind::Groups => "groups".into(),
+            PanelKind::PianoRoll => "piano-window".into(),
+            PanelKind::StepInput => "step-input".into(),
+            PanelKind::ChordEditor => "chord-editor".into(),
+            PanelKind::Automation => "automation-editor".into(),
         }
     }
 
@@ -63,6 +68,7 @@ impl PanelKind {
         s: &ViewState,
     ) -> Option<String> {
         match self {
+            PanelKind::Plugin(_) => None,
             PanelKind::Mixer => s.mixer_window.open.then(|| trf("{} - Mixer", &[&p.name])),
             PanelKind::Panner => {
                 let t = p.tracks.get(s.file_menu.atmos.panner?)?;
@@ -99,6 +105,9 @@ impl PanelKind {
     /// The window was closed: the view state no longer asks for it.
     pub(super) fn closed(self, s: &mut ViewState) {
         match self {
+            PanelKind::Plugin(key) => {
+                s.mixer.plugin_windows.close(key, &mut s.mixer.fx_window);
+            }
             PanelKind::Mixer => s.mixer_window.open = false,
             PanelKind::Panner => s.file_menu.atmos.panner = None,
             PanelKind::Atmos => s.file_menu.atmos.settings = false,
@@ -116,6 +125,8 @@ impl PanelKind {
     /// The content size in points, and the least.
     pub(super) fn size(self, mixer_h: f32) -> ((f32, f32), (f32, f32)) {
         match self {
+            // Never asked: a plug-in window has the size of what it shows.
+            PanelKind::Plugin(_) => ((600.0, 420.0), (320.0, 200.0)),
             PanelKind::Mixer => ((760.0, mixer_h.max(560.0)), (420.0, mixer_h.min(560.0))),
             PanelKind::Panner => ((300.0, 620.0), (280.0, 300.0)),
             PanelKind::Atmos => ((440.0, 500.0), (380.0, 300.0)),
@@ -139,6 +150,10 @@ pub struct ShellPanel {
     toolbar_targets: [Target; Toolbar::ALL.len()],
     /// The name fields of Edit Groups, or the one of the chord editor.
     pub(super) fields: Vec<(Entity<TextField>, Subscription)>,
+    /// Whether a plug-in window's name field was showing, so that it takes the focus once.
+    pub(super) naming: bool,
+    /// Where the parameter rows of a hosted plug-in's Controls are scrolled.
+    pub(super) rows: UniformListScrollHandle,
 }
 
 impl ShellPanel {
@@ -153,6 +168,8 @@ impl ShellPanel {
             choice_targets: Default::default(),
             toolbar_targets: Default::default(),
             fields: Vec::new(),
+            naming: false,
+            rows: UniformListScrollHandle::new(),
         }
     }
 
@@ -195,6 +212,7 @@ impl Render for ShellPanel {
             f32::from(size.height) / point,
         );
         match self.kind {
+            PanelKind::Plugin(key) => self.follow_plugin_fields(key, window, cx),
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
             _ => {}
@@ -223,6 +241,7 @@ impl Render for ShellPanel {
             targets: (&self.choice_targets, &self.toolbar_targets),
         };
         let content = match self.kind {
+            PanelKind::Plugin(key) => plugins::content(&look, key, self, (width, height)),
             PanelKind::Mixer => mixer::content(&look, cx, width, height),
             PanelKind::Panner => atmos::panner(&look),
             PanelKind::Atmos => atmos::settings(&look, cx),

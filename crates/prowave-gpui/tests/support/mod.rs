@@ -78,6 +78,12 @@ pub fn change(
     cx.run_until_parked();
 }
 
+/// Closes the plug-in window in use, which as a box over the main window hides what is
+/// under it.
+pub fn close_plugin(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    change(shell, cx, |s| s.ui.mixer.fx_window = None);
+}
+
 /// How many steps Undo can take back.
 pub fn undo_steps(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> usize {
     read(shell, cx, |s| s.history.depths().0)

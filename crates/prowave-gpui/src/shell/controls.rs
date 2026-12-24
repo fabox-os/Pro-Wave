@@ -17,6 +17,7 @@ use prowave_studio::{smart_controls, smart_mapping};
 use prowave_ui_kit::Edit;
 
 use super::piano::{self, Surface};
+use super::plugins;
 use super::{Shell, StripKey};
 
 /// The narrowest and widest bar of the Tracks area, in points, as in the egui app.
@@ -76,6 +77,8 @@ pub enum Param {
     /// The velocity and the octave of the Step Input Keyboard.
     StepVelocity,
     StepOctave,
+    /// A parameter of the effect in a plug-in window: the window and the parameter.
+    Effect(u32, usize),
 }
 
 /// Where a zoom slider stands, from 0 to 1.
@@ -96,6 +99,9 @@ pub(super) fn beats(p: &Project) -> u8 {
 }
 
 fn set(session: &mut Session, param: Param, value: f32) {
+    if let Param::Effect(key, param) = param {
+        return plugins::set_param(session, key, param, value);
+    }
     let (p, s) = (&mut session.project, &mut session.ui);
     match param {
         Param::Volume(key) => edit::move_fader(p, &s.mixer, key, value),
@@ -217,11 +223,15 @@ fn set(session: &mut Session, param: Param, value: f32) {
         Param::StepOctave => {
             step_input::settings_of(s).octave = value.round() as i8;
         }
+        Param::Effect(..) => {}
     }
 }
 
 /// The control was let go: automation stops writing.
 fn release(session: &mut Session, param: Param) {
+    if let Param::Effect(key, param) = param {
+        return plugins::release_param(session, key, param);
+    }
     let (p, s) = (&mut session.project, &mut session.ui);
     match param {
         Param::Volume(key) => edit::release_fader(p, &s.mixer, key),
@@ -253,7 +263,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match gesture {
-            Edit::Begin => self.driver.dragging = true,
+            Edit::Begin => {
+                self.driver.dragging = true;
+                if let Param::Effect(key, _) = param {
+                    self.plugin_grabbed(key);
+                }
+            }
             Edit::Change(value) => {
                 set(&mut self.session, param, value);
                 self.tick(window, cx);
@@ -261,6 +276,9 @@ impl Shell {
             Edit::End => {
                 release(&mut self.session, param);
                 self.driver.dragging = false;
+                if matches!(param, Param::Effect(..)) {
+                    self.plugin_released();
+                }
                 self.acted(window, cx);
             }
         }

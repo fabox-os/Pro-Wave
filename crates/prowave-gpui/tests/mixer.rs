@@ -186,9 +186,14 @@ fn a_fader_moves_its_whole_group_by_the_same_amount(cx: &mut TestAppContext) {
 fn the_slot_menus_add_replace_move_bypass_and_remove_effects(cx: &mut TestAppContext) {
     let (shell, cx) = mixer_project(cx);
     let before = undo_steps(&shell, cx);
-    pick_plugin(cx, "mixer-t0-fx0", &["EQ", "Channel EQ", "Stereo"]);
-    pick_plugin(cx, "mixer-t0-fx1", &["Dynamics", "Compressor", "Stereo"]);
-    pick_plugin(cx, "mixer-t0-fx2", &["Reverb", "ChromaVerb", "Stereo"]);
+    for (slot, path) in [
+        ("mixer-t0-fx0", &["EQ", "Channel EQ", "Stereo"]),
+        ("mixer-t0-fx1", &["Dynamics", "Compressor", "Stereo"]),
+        ("mixer-t0-fx2", &["Reverb", "ChromaVerb", "Stereo"]),
+    ] {
+        pick_plugin(cx, slot, path);
+        close_plugin(&shell, cx);
+    }
     use FxKind::{ChannelEq, ChromaVerb, Compressor, Delay};
     assert_eq!(kinds(&shell, cx), [ChannelEq, Compressor, ChromaVerb]);
     assert_eq!(undo_steps(&shell, cx), before + 3, "one step each");
@@ -202,16 +207,15 @@ fn the_slot_menus_add_replace_move_bypass_and_remove_effects(cx: &mut TestAppCon
     assert!(project(&shell, cx, |p| p.tracks[0].inserts[1].bypass));
     // The right edge replaces it.
     pick_plugin(cx, "mixer-t0-fx1-menu", &["Delay", "Tape Delay", "Stereo"]);
+    close_plugin(&shell, cx);
     assert_eq!(kinds(&shell, cx), [ChannelEq, Delay, Compressor]);
     right_click(cx, "mixer-t0-fx0");
     choose(cx, &["Remove"]);
     assert_eq!(kinds(&shell, cx), [Delay, Compressor]);
-    // The middle opens the plug-in's window, which is not there yet.
+    // The middle opens the plug-in's window.
     click(cx, "mixer-t0-fx0-open");
-    assert_eq!(
-        status(&shell, cx),
-        "Plug-in window is not available in this version yet"
-    );
+    assert_eq!(project(&shell, cx, |p| p.tracks[0].inserts[0].kind), Delay);
+    assert_eq!(read(&shell, cx, |s| s.ui.mixer.fx_window), Some((0, 0)));
 }
 
 #[gpui::test]
@@ -234,7 +238,9 @@ fn no_plug_in_removes_a_filled_slots_effect(cx: &mut TestAppContext) {
 fn the_stereo_out_strip_takes_the_audio_fx_menu_like_a_track(cx: &mut TestAppContext) {
     let (shell, cx) = mixer_project(cx);
     pick_plugin(cx, "mixer-out-fx0", &["Reverb", "ChromaVerb", "Stereo"]);
+    close_plugin(&shell, cx);
     pick_plugin(cx, "mixer-out-fx1", &["Dynamics", "Compressor", "Stereo"]);
+    close_plugin(&shell, cx);
     let master = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
         project(shell, cx, |p| {
             p.master_inserts

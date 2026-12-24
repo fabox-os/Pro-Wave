@@ -26,6 +26,7 @@ mod panes;
 mod parts;
 mod piano;
 mod plugin_manager;
+mod plugins;
 mod prompts;
 mod rename;
 mod render;
@@ -61,6 +62,7 @@ pub use mixer::mixer_pane_height;
 pub use panel_view::{PanelKind, ShellPanel};
 pub use piano::{PianoLayout, Surface as PianoSurface};
 pub use plugin_manager::{PluginManager, PluginSource};
+pub use plugins::Act as PluginAct;
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
 pub use strip_menus::SlotKind;
@@ -98,6 +100,8 @@ pub struct Shell {
     /// The interface size last given to the window.
     scale: f32,
     panels: Entity<Panels>,
+    /// What the plug-in windows need that is no view state.
+    plugins: plugins::State,
     /// The view of the Plugin Manager panel, while it has been open.
     plugin_manager: Option<Entity<PluginManager>>,
     plugin_source: PluginSource,
@@ -183,6 +187,7 @@ impl Shell {
             editor_h: None,
             scale: 1.0,
             panels,
+            plugins: Default::default(),
             plugin_manager: None,
             plugin_source: Rc::new(plugin_list::installed),
             scanning: false,
@@ -241,8 +246,12 @@ impl Shell {
             self.session.ui.show_plugin_manager = false;
             cx.notify();
         }
+        if let Some(key) = plugins::key_of(id) {
+            self.plugin_closed(key);
+            cx.notify();
+        }
         for kind in PanelKind::ALL {
-            if id.as_ref() == kind.id() {
+            if *id == kind.id() {
                 kind.closed(&mut self.session.ui);
                 cx.notify();
             }
@@ -342,7 +351,7 @@ impl Shell {
     /// The size of the box a floating window has where it is drawn over the main window.
     fn panel_box(&self, kind: PanelKind, cx: &App) -> gpui::Size<gpui::Pixels> {
         let fallback = kind.size(560.0).0;
-        let size = self.panels.read(cx).box_size(kind.id());
+        let size = self.panels.read(cx).box_size(&kind.id());
         let (w, h) = size.unwrap_or(fallback);
         gpui::size(gpui::px(w), gpui::px(h))
     }

@@ -6021,6 +6021,7 @@ dependencies = [
  "image",
  "prowave-document",
  "prowave-engine",
+ "prowave-fx",
  "prowave-plugin-host",
  "prowave-studio",
  "prowave-ui-kit",

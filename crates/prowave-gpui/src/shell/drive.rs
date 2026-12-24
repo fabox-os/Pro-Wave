@@ -200,6 +200,7 @@ impl Shell {
             ..Input::default()
         };
         let waker = self.waker();
+        self.listen_analyzer();
         let tick = self.session.tick(&waker, input);
         self.driver.was_playing = self.session.project.playing;
         self.meters.update(&tick.levels, since.as_secs_f32());
@@ -230,6 +231,7 @@ impl Shell {
             || p.recording
             || s.bouncing
             || self.meters.moving()
+            || self.analyzing()
             // The keyboard and the clock are read on each tick and wake no one.
             || self.session.midi.as_ref().is_some_and(|m| m.port_name().is_some())
             || p.midi_clock_in.is_some()

@@ -179,6 +179,7 @@ impl Shell {
         self.follow_plugin_manager(window, cx);
         self.follow_automation_editor(window, cx);
         self.follow_panels(window, cx);
+        self.follow_plugins(window, cx);
         self.follow_mapping_name(window, cx);
         self.follow_piano(cx);
         if std::mem::take(&mut self.session.ui.movie.pick) {
@@ -236,12 +237,12 @@ impl Shell {
         for kind in PanelKind::ALL {
             let wanted = kind.wanted(&self.session.project, &self.session.ui);
             let panels = self.panels.clone();
-            let open = panels.read(cx).is_open(kind.id());
+            let open = panels.read(cx).is_open(&kind.id());
             // The panner of another track has another title.
             let stale = kind == PanelKind::Panner
                 && self.panner_shown != self.session.ui.file_menu.atmos.panner;
             if open && (wanted.is_none() || stale) {
-                panels.update(cx, |panels, cx| panels.close(kind.id(), window, cx));
+                panels.update(cx, |panels, cx| panels.close(&kind.id(), window, cx));
             }
             if let Some(title) = wanted.filter(|_| !open || stale) {
                 if kind == PanelKind::PianoRoll {
