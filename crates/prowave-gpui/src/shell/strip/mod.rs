@@ -281,6 +281,7 @@ pub(super) fn strip(
                         .justify_center()
                         .text_center()
                         .whitespace_normal()
+                        .text_ellipsis()
                         .line_clamp(2)
                         .line_height(dp(13.0)),
                 ),
