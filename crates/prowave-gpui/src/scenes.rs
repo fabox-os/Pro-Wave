@@ -37,6 +37,17 @@ pub fn automated_song(points: usize, globals: bool) -> prowave_studio::session::
     }
 }
 
+/// The demo song with a Channel EQ, a Compressor and ChromaVerb on its first track, and the
+/// windows of the first `windows` of them open with Link off; the EQ's analyzer is on.
+pub fn plugin_song(windows: usize) -> prowave_studio::session::Session {
+    plugins::several(windows)
+}
+
+/// Opens the window of slot `slot` of the first track, as [`plugin_song`] counts them.
+pub fn open_plugin(session: &mut prowave_studio::session::Session, slot: usize) {
+    session.ui.mixer.fx_window = Some((0, slot));
+}
+
 /// The heavy Tracks song alone.
 pub fn heavy_tracks() -> prowave_studio::session::Session {
     tracks::heavy()

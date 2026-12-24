@@ -66,12 +66,15 @@ pub(super) fn curve(a: Area, steps: usize, height: impl Fn(f32) -> f32) -> Vec<(
         .collect()
 }
 
-/// Fills between `points` and the level `base`, convex or not: one strip per step.
+/// Fills between `points` and the level `base`, on either side of it: one shape, which costs a
+/// small part of a strip for each step.
 pub(super) fn area_under(c: &mut Canvas, points: &[(f32, f32)], base: f32, color: Rgba) {
-    for pair in points.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        c.polygon(&[from, to, (to.0, base), (from.0, base)], color);
-    }
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return;
+    };
+    let mut shape = points.to_vec();
+    shape.extend([(last.0, base), (first.0, base)]);
+    c.polygon(&shape, color);
 }
 
 /// A meter of the gain reduction, `range` dB of it, falling from the top of `a`.

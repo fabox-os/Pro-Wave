@@ -300,8 +300,9 @@ fn display(face: &Face, shown: Vec<f32>) -> impl IntoElement {
             })
         };
         let zero = y_of(0.0);
-        // Each band's own shape, faint in its colour.
-        for band in (0..BANDS).filter(|&b| shown[index(b, ON)] >= 0.5) {
+        // Each band's own shape, faint in its colour; a band that changes nothing has none.
+        let shaped = |b: usize| !band_has_gain(b) || shown[index(b, GAIN)].abs() > 0.05;
+        for band in (0..BANDS).filter(|&b| shown[index(b, ON)] >= 0.5 && shaped(b)) {
             let mut alone = shown.clone();
             for other in (0..BANDS).filter(|&b| b != band) {
                 alone[index(other, ON)] = 0.0;

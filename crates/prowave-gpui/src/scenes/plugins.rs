@@ -65,6 +65,22 @@ fn one(insert: Insert, window: &mut Window, cx: &mut App) -> AnyView {
     view(session(vec![insert]), Vec::new(), window, cx)
 }
 
+/// See [`super::plugin_song`].
+pub(super) fn several(windows: usize) -> Session {
+    let mut session = session(vec![
+        equalized(),
+        Insert::new(FxKind::Compressor),
+        Insert::new(FxKind::ChromaVerb),
+    ]);
+    session.ui.mixer.plugin_windows.link = LinkMode::Off;
+    let analyzer = prowave_studio::fx_curves::Analyzer::Post;
+    session.ui.mixer.eq_analyzers.insert((0, 0), analyzer);
+    if windows == 0 {
+        session.ui.mixer.fx_window = None;
+    }
+    session
+}
+
 pub(super) fn channel_eq(window: &mut Window, cx: &mut App) -> AnyView {
     one(equalized(), window, cx)
 }

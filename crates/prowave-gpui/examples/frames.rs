@@ -13,7 +13,9 @@ mod tool {
 
     use anyhow::{Context as _, Result};
     use gpui::{px, size, AppContext, Entity};
-    use prowave_gpui::scenes::{automated_song, heavy_song, heavy_tracks, song_of, Root};
+    use prowave_gpui::scenes::{
+        automated_song, heavy_song, heavy_tracks, open_plugin, plugin_song, song_of, Root,
+    };
     use prowave_gpui::shell::Shell;
     use prowave_studio::session::Session;
     use prowave_ui_kit::headless::Harness;
@@ -47,10 +49,27 @@ mod tool {
         })?;
         measure("the same with the global tracks", || {
             automated_song(5_000, true)
-        })
+        })?;
+        measure("the demo song with three effects, no window", || {
+            plugin_song(0)
+        })?;
+        for windows in [1, 3] {
+            let name = format!("the same with {windows} plug-in windows, the analyzer on");
+            measure_with(&name, move || plugin_song(windows), windows)?;
+        }
+        Ok(())
     }
 
     fn measure(name: &str, song: impl Fn() -> Session + 'static) -> Result<()> {
+        measure_with(name, song, 0)
+    }
+
+    /// The same with the windows of the first `windows` effects of the first track open.
+    fn measure_with(
+        name: &str,
+        song: impl Fn() -> Session + 'static,
+        windows: usize,
+    ) -> Result<()> {
         println!("{name}");
         let mut harness = Harness::new()?;
         let cx = harness.context();
@@ -70,6 +89,21 @@ mod tool {
         let window = window.into();
         cx.simulate_window_scale_factor_change(window, 1.0);
         cx.run_until_parked();
+        for slot in 1..windows {
+            cx.update_window(window, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.change(|s| open_plugin(s, slot), window, cx);
+                });
+            })?;
+            cx.run_until_parked();
+        }
+        if windows > 0 {
+            let open = cx.update(|cx| {
+                let session = shell.read(cx).session();
+                session.ui.mixer.plugin_windows.windows().len()
+            });
+            anyhow::ensure!(open == windows, "{open} windows open, not {windows}");
+        }
 
         let mut whole = Vec::new();
         for _ in 0..FRAMES {
