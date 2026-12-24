@@ -63,6 +63,11 @@ impl Harness {
         Ok(Self { cx })
     }
 
+    /// The application the views run in, for measurements that drive a window themselves.
+    pub fn context(&mut self) -> &mut HeadlessAppContext {
+        &mut self.cx
+    }
+
     /// Renders the view `build` returns in a window of `width` by `height` pixels, with the
     /// interface at `scale` (1.0 is 100 %).
     ///

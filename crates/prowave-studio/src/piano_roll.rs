@@ -7,6 +7,17 @@
 //! and Velocity tools, Time Quantize with Strength, Swing and Q-Flam, Scale Quantize, zoom and
 //! scrolling. Edits go to the project and reach the engine when the mouse is released. The lane
 //! under the notes is in `piano_lane`, the Time Handles in `piano_handles`.
+//!
+//! Both interfaces draw it and hand their pointer and keys to this module: [`layout`] places the
+//! parts and the beats, [`gesture`] is the pointer, [`edit`] the menus and inspector, [`keys`]
+//! the editor's keys, [`view`] the scrolling and zoom, [`content`] what is shown.
+pub mod content;
+pub mod edit;
+pub mod gesture;
+pub mod keys;
+pub mod layout;
+mod view;
+
 use crate::model::Note;
 pub use crate::model::Project;
 pub use crate::model::TrackKind;
@@ -18,6 +29,7 @@ use crate::piano_quantize;
 use crate::tracks_area::snap_step;
 use crate::tracks_area::Snap;
 use crate::ViewState;
+pub use layout::{Area, Areas, Geo, Sizes};
 
 /// Live notes the Piano Roll wants to play; `main` forwards them to the engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +50,10 @@ pub enum Audition {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The tools' names, in the toolbar's order.
+pub const TOOL_NAMES: [&str; 4] = ["Pointer", "Pencil", "Brush", "Velocity"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Pointer,
     Pencil,
@@ -92,6 +107,8 @@ pub struct PianoView {
     pub scroll_x: f32,
     pub scroll_y: f32,
     pub selected: Vec<usize>,
+    /// The region `selected` indexes into, which the two views of the editor share.
+    pub selected_for: Option<(usize, usize)>,
     /// The Piano Roll was clicked last (Logic's key focus), so it takes the editing keys.
     pub key_focus: bool,
     /// An Edit menu command to run on the notes in the next frame.
@@ -106,6 +123,11 @@ pub struct PianoView {
     pub centered_for: Option<(usize, usize)>,
     /// Edits waiting for the mouse to be released before the engine song is rebuilt.
     pub dirty: bool,
+}
+
+impl Tool {
+    /// The tools in the toolbar's order.
+    pub const ALL: [Tool; 4] = [Tool::Pointer, Tool::Pencil, Tool::Brush, Tool::Velocity];
 }
 
 impl Default for PianoView {
@@ -123,6 +145,7 @@ impl Default for PianoView {
             scroll_x: 0.0,
             scroll_y: 0.0,
             selected: Vec::new(),
+            selected_for: None,
             key_focus: false,
             command: None,
             clipboard: Vec::new(),
@@ -151,6 +174,76 @@ impl PianoView {
     /// Fits the region to the width of the editor on the next frame.
     pub fn fit_next(&mut self) {
         self.fit = true;
+    }
+}
+
+/// Starts, switches or stops the audition note; `pitch = None` releases.
+pub fn audition(
+    out: &mut Vec<Audition>,
+    held: &mut Option<u8>,
+    pitch: Option<u8>,
+    vel: u8,
+    track: u16,
+) {
+    if *held == pitch {
+        return;
+    }
+    if let Some(old) = *held {
+        out.push(Audition::Off { pitch: old });
+    }
+    if let Some(pitch) = pitch {
+        out.push(Audition::On { pitch, vel, track });
+    }
+    *held = pitch;
+}
+
+/// Once the button is up, lets go of the note the pointer sounds, a click's after a moment.
+/// Returns whether it still sounds and this has to be asked again.
+pub fn release_audition(out: &mut Vec<Audition>, v: &mut PianoView, down: bool, now: f64) -> bool {
+    if v.held.is_none() || down {
+        return false;
+    }
+    match v.release_at {
+        Some(t) if now < t => true,
+        _ => {
+            audition(out, &mut v.held, None, 0, 0);
+            v.release_at = None;
+            false
+        }
+    }
+}
+
+/// Swaps the docked view with the floating window's, keeping in place what the two share: the
+/// selection, the clipboard, key focus and a waiting command. Called before and after what the
+/// window does, so that the same code serves both.
+pub fn swap_views(s: &mut ViewState) {
+    let (dock, window) = (&mut s.piano, &mut s.editors.piano_view);
+    std::mem::swap(dock, window);
+    std::mem::swap(&mut dock.selected, &mut window.selected);
+    std::mem::swap(&mut dock.selected_for, &mut window.selected_for);
+    std::mem::swap(&mut dock.clipboard, &mut window.clipboard);
+    std::mem::swap(&mut dock.key_focus, &mut window.key_focus);
+    std::mem::swap(&mut dock.command, &mut window.command);
+}
+
+impl PianoView {
+    /// The floating window's view as it opens: the docked view's tool, settings and row
+    /// height, on no region yet, so that it centres and fits on its own size.
+    pub fn for_window(dock: &PianoView) -> Self {
+        Self {
+            tool: dock.tool,
+            lane: piano_lane::LaneState {
+                param: dock.lane.param,
+                ..Default::default()
+            },
+            extras: dock.extras.choices(),
+            key_h: dock.key_h,
+            quantize: dock.quantize,
+            scale_root: dock.scale_root,
+            scale_mode: dock.scale_mode,
+            new_velocity: dock.new_velocity,
+            ..Default::default()
+        }
     }
 }
 

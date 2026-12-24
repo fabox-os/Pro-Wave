@@ -4,7 +4,7 @@
 580 crates/prowave-app/src/inspector.rs
 1005 crates/prowave-app/src/main.rs
 1941 crates/prowave-app/src/mixer.rs
-1579 crates/prowave-app/src/piano_roll.rs
+1134 crates/prowave-app/src/piano_roll.rs
 1251 crates/prowave-app/src/plumbline_ui.rs
 611 crates/prowave-app/src/shelf_ui.rs
 1841 crates/prowave-app/src/space_designer_ui.rs

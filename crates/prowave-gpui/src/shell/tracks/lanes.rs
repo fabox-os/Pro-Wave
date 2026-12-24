@@ -9,10 +9,10 @@ use gpui::{
 use prowave_studio::tracks_area::TrackTool;
 use prowave_ui_kit::{dp, Theme};
 
-use super::canvas::Canvas;
 use super::geometry::{Geo, Hit, Part};
 use super::pointer::{points, Drag, Kind};
 use super::{paint, song_beats, Look};
+use crate::shell::canvas::Canvas;
 use crate::shell::Shell;
 
 pub(super) fn lanes(look: &Look) -> Stateful<Div> {

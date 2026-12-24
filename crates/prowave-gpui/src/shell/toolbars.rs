@@ -29,13 +29,10 @@ pub enum Toolbar {
     MixerView,
     /// The strip filters, where there is no room for their buttons.
     MixerShow,
-    EditorEdit,
-    EditorFunctions,
-    EditorView,
 }
 
 impl Toolbar {
-    pub const ALL: [Toolbar; 10] = [
+    pub const ALL: [Toolbar; 7] = [
         Toolbar::TracksEdit,
         Toolbar::TracksFunctions,
         Toolbar::TracksView,
@@ -43,9 +40,6 @@ impl Toolbar {
         Toolbar::MixerOptions,
         Toolbar::MixerView,
         Toolbar::MixerShow,
-        Toolbar::EditorEdit,
-        Toolbar::EditorFunctions,
-        Toolbar::EditorView,
     ];
 }
 
@@ -137,15 +131,6 @@ pub(super) fn menu(menu: Toolbar, session: &Session) -> Vec<MenuEntry> {
             .zip(s.mixer.filters)
             .map(|(name, on)| check(name, on))
             .collect(),
-        // The notes are not shown yet, so nothing can be done to them from here.
-        Toolbar::EditorEdit => undo(session).into_iter().collect(),
-        Toolbar::EditorFunctions => vec![line("MIDI Transform…", true)],
-        Toolbar::EditorView => vec![
-            line("Zoom In", true),
-            line("Zoom Out", true),
-            sep(),
-            line("Zoom to Fit", true),
-        ],
     }
 }
 
@@ -182,11 +167,10 @@ pub(super) fn run(menu: Toolbar, label: &str, session: &mut Session) {
         (_, "Zoom Out") => zoom(&mut s.tracks, 0.8),
         (_, "Catch Playhead") => s.tracks.catch = !s.tracks.catch,
         (_, "Show Global Tracks") => global_tracks::toggle(s),
-        // These two open windows of their own, which the shell reports.
+        // This opens a window of its own.
         (_, "Configure Track Header…") => {
             s.track_dialog = Some(prowave_studio::track_dialogs::TrackDialog::Header);
         }
-        (_, "MIDI Transform…") => s.transform.open = true,
         (_, "Copy Channel Strip") => {
             slot_menus::apply_setting(p, &mut s.mixer, track, SettingPick::Copy);
         }

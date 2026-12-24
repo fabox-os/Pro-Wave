@@ -68,6 +68,11 @@ pub struct Windows {
     pub audio: bool,
     pub score_view: crate::score::ScoreView,
     pub step_view: crate::step_editor::StepView,
+    /// The floating Piano Roll (Logic: Open Piano Roll) and its view, where an interface has one.
+    pub piano: bool,
+    pub piano_view: crate::piano_roll::PianoView,
+    /// The floating Piano Roll has the keyboard, not the docked one.
+    pub piano_focused: bool,
     pub raise: Option<Pane>,
 }
 

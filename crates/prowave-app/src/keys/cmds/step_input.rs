@@ -57,20 +57,11 @@ fn window(ui: &mut egui::Ui, p: &mut Project, s: &mut UiState) {
 /// Plays the note just written for a moment.
 fn sound(ctx: &egui::Context, p: &Project, s: &mut UiState) {
     let now = ctx.input(|i| i.time);
-    if let Some((pitch, until)) = s.key_commands.memory.sounding {
-        if now >= until || s.key_commands.memory.step_input.sound.is_some() {
-            s.audition.push(crate::piano_roll::Audition::Off { pitch });
-            s.key_commands.memory.sounding = None;
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    match prowave_studio::keys::cmds::step_input::sound(p, s, now) {
+        Some(wait) if wait > 0.0 => {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
-    }
-    if let Some(pitch) = s.key_commands.memory.step_input.sound.take() {
-        let vel = s.key_commands.memory.step_input.velocity;
-        let track = p.selected_track.min(usize::from(u16::MAX)) as u16;
-        s.audition
-            .push(crate::piano_roll::Audition::On { pitch, vel, track });
-        s.key_commands.memory.sounding = Some((pitch, now + SOUND_SECONDS));
-        ctx.request_repaint();
+        Some(_) => ctx.request_repaint(),
+        None => {}
     }
 }

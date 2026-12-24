@@ -67,6 +67,9 @@ pub struct ViewState {
     pub inspector: inspector::InspectorView,
     pub library: library::LibraryView,
     pub piano: piano_roll::PianoView,
+    /// The interface gives the Piano Roll a window of its own: Window > Piano Roll opens it
+    /// instead of docking the editor.
+    pub piano_windows: bool,
     /// The MIDI FX window of the selected track is open.
     pub show_midi_fx: bool,
     /// The Project Settings window, with the tab it shows.
@@ -274,6 +277,7 @@ impl ViewState {
             inspector: inspector::InspectorView::default(),
             library: Default::default(),
             piano: piano_roll::PianoView::default(),
+            piano_windows: false,
             steps: step_editor::StepView::default(),
             editors: editor_pane::Windows::default(),
             smart: smart_controls::SmartState::default(),

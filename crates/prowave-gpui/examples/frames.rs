@@ -1,0 +1,100 @@
+//! What a frame of the Piano Roll costs with a region of 5 000 notes: a redraw of the whole
+//! window, and the ticks of a playing transport.
+//!
+//! `cargo run --release -p prowave-gpui --example frames` (layout and paint on the processor,
+//! no display server).
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod tool {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use anyhow::{Context as _, Result};
+    use gpui::{px, size, AppContext, Entity};
+    use prowave_gpui::scenes::{heavy_song, song_of, Root};
+    use prowave_gpui::shell::Shell;
+    use prowave_studio::session::Session;
+    use prowave_ui_kit::headless::Harness;
+
+    const NOTES: usize = 5_000;
+    const FRAMES: usize = 90;
+
+    fn report(name: &str, mut times: Vec<Duration>) {
+        times.sort_unstable();
+        let at = |q: usize| times[(times.len() - 1) * q / 100].as_secs_f64() * 1000.0;
+        println!(
+            "{name}: median {:.1} ms, 95th {:.1} ms, most {:.1} ms",
+            at(50),
+            at(95),
+            at(100)
+        );
+    }
+
+    pub fn run() -> Result<()> {
+        // The notes spread over a long region, part of them in view, and all of them in view.
+        measure("5 000 notes over 64 bars", || heavy_song(NOTES))?;
+        measure("5 000 notes over 16 bars, all in view", || {
+            song_of(NOTES, 16.0, 24)
+        })
+    }
+
+    fn measure(name: &str, song: impl Fn() -> Session + 'static) -> Result<()> {
+        println!("{name}");
+        let mut harness = Harness::new()?;
+        let cx = harness.context();
+        let made: Rc<RefCell<Option<Entity<Shell>>>> = Rc::default();
+        let slot = made.clone();
+        let window = cx.open_window(size(px(1470.0), px(920.0)), move |window, cx| {
+            let shell = cx.new(|cx| Shell::new(song(), cx));
+            shell.update(cx, |shell, cx| {
+                shell.focus(window, cx);
+                shell.set_editor_height(440.0, cx);
+                shell.change(|_| {}, window, cx);
+            });
+            *slot.borrow_mut() = Some(shell.clone());
+            cx.new(|_| Root(shell.into()))
+        })?;
+        let shell = made.borrow().clone().context("no shell")?;
+        let window = window.into();
+        cx.simulate_window_scale_factor_change(window, 1.0);
+        cx.run_until_parked();
+
+        let mut whole = Vec::new();
+        for _ in 0..FRAMES {
+            let start = Instant::now();
+            cx.update_window(window, |_, window, _| window.refresh())?;
+            cx.run_until_parked();
+            whole.push(start.elapsed());
+        }
+        report("idle, the whole window drawn again", whole);
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.change(|s| s.project.playing = true, window, cx);
+            });
+        })?;
+        cx.run_until_parked();
+        let mut ticks = Vec::new();
+        for _ in 0..FRAMES {
+            let start = Instant::now();
+            cx.advance_clock(Duration::from_millis(34));
+            cx.run_until_parked();
+            ticks.push(start.elapsed());
+        }
+        report("playing, one tick", ticks);
+        let at = cx.update(|cx| shell.read(cx).session().project.position_beats);
+        println!("the playhead reached beat {at:.1}");
+        Ok(())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn main() -> anyhow::Result<()> {
+    tool::run()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn main() {
+    eprintln!("the headless harness renders on Linux only");
+}

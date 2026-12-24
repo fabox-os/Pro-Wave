@@ -3,10 +3,10 @@ pub(crate) use prowave_studio::piano_handles::*;
 
 use crate::model::Note;
 use crate::piano_lane::Axis;
-use egui::{pos2, vec2, Color32, CursorIcon, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{pos2, Color32, CursorIcon, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
+use prowave_studio::piano_roll::Area;
 
 const COLOR: Color32 = Color32::from_rgb(0xf0, 0x96, 0x20);
-const HANDLE_W: f32 = 9.0;
 
 /// Draws the handles in `strip` (above the grid) and drags them. Returns true when the notes
 /// changed.
@@ -27,16 +27,10 @@ pub fn show(
         return false;
     };
     let (x0, x1) = (axis.x(t0), axis.x(t1));
+    let area = Area::new(strip.left(), strip.top(), strip.width(), strip.height());
     let part_rect = |part| {
-        let (left, width) = match part {
-            Part::Start => (x0 - HANDLE_W / 2.0, HANDLE_W),
-            Part::End => (x1 - HANDLE_W / 2.0, HANDLE_W),
-            Part::Body => (x0 + HANDLE_W / 2.0, (x1 - x0 - HANDLE_W).max(0.0)),
-        };
-        Rect::from_min_size(
-            pos2(left, strip.top() + 2.0),
-            vec2(width, strip.height() - 4.0),
-        )
+        let a = part_area(area, (x0, x1), part);
+        Rect::from_min_max(pos2(a.x, a.y), pos2(a.right(), a.bottom()))
     };
     let mut changed = false;
     for part in [Part::Body, Part::Start, Part::End] {
@@ -54,19 +48,14 @@ pub fn show(
         }
         if resp.drag_started() {
             if let Some(pt) = ui.input(|i| i.pointer.press_origin()) {
-                let orig = sel
-                    .iter()
-                    .filter_map(|&i| notes.get(i).map(|n| (i, n.start, n.len)))
-                    .collect();
-                state.drag = Some((part, orig, axis.beat(pt.x)));
+                state.begin(notes, sel, part, axis.beat(pt.x));
             }
         }
     }
     let (down, hover) = ui.input(|i| (i.pointer.primary_down(), i.pointer.hover_pos()));
-    if let Some((part, orig, grabbed)) = &state.drag {
+    if state.drag.is_some() {
         if let Some(pt) = hover {
-            apply(notes, *part, orig, *grabbed, axis.beat(pt.x), step);
-            changed = true;
+            changed = state.drag_to(notes, axis.beat(pt.x), step);
         }
         if !down {
             state.drag = None;

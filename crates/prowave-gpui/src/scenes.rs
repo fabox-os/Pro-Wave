@@ -7,6 +7,7 @@ mod gallery;
 mod menus;
 mod notes;
 mod panes;
+mod piano;
 mod session;
 mod tracks;
 
@@ -17,6 +18,7 @@ use gpui::{
 
 use crate::shell::Shell;
 
+pub use piano::{heavy_song, song_of};
 pub use session::{plugins, session};
 
 /// The song the Tracks area's pictures and tests use.
@@ -53,6 +55,11 @@ pub const SCENES: &[Scene] = &[
     scene("shell-editor", |_, cx| {
         cx.new(|cx| Shell::new(session::editor(), cx)).into()
     }),
+    scene("piano-roll", piano::docked),
+    scene("piano-controllers", piano::controllers),
+    scene("piano-heavy", piano::heavy),
+    scene("piano-window", piano::floating),
+    scene("step-input", piano::step_input),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),

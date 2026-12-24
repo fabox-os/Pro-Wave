@@ -11,9 +11,9 @@ use prowave_studio::ruler_marks::{ruler_marks, MarkLevel, BAR_FONT, BEAT_FONT, D
 use prowave_studio::whirlpool::{self, Grab};
 use prowave_ui_kit::{Theme, FONT_FAMILY};
 
-use super::canvas::{alpha, colour, Area, Canvas, WHITE};
 use super::geometry::Geo;
 use super::pointer::DRAG_FROM;
+use crate::shell::canvas::{alpha, colour, Area, Canvas, WHITE};
 use crate::shell::Shell;
 
 /// Half the width of the playhead head's grab zone.

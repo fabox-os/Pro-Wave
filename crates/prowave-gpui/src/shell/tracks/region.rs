@@ -10,8 +10,8 @@ use prowave_studio::tracks_area::{
     RegionColors, RegionState,
 };
 
-use super::canvas::{alpha, colour, Area, Canvas, BLACK, WHITE};
 use super::geometry::Geo;
+use crate::shell::canvas::{alpha, colour, Area, Canvas, BLACK, WHITE};
 
 /// The corners of a region.
 const ROUND: f32 = 3.0;

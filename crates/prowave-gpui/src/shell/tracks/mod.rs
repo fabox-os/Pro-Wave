@@ -3,7 +3,6 @@
 //! places them.
 
 mod bar;
-mod canvas;
 mod drop;
 mod field;
 mod geometry;
@@ -26,10 +25,10 @@ use prowave_studio::session::Session;
 use prowave_studio::{global_tracks, track_dialogs};
 use prowave_ui_kit::{dp, DpStyled, Icon, Slider, Splitter, Taper};
 
-use self::canvas::Area;
 use super::controls::Param;
 use super::parts::{spacer, tool};
 use super::{choices, texts, Look};
+use crate::shell::canvas::Area;
 
 /// The narrowest, usual and widest header column.
 const HEADER_W: (f32, f32, f32) = (172.0, 240.0, 420.0);
@@ -95,6 +94,7 @@ pub(super) fn song_beats(session: &Session) -> f64 {
 
 pub(super) fn tracks(look: &Look) -> Div {
     let t = look.theme;
+    let shell = look.shell.clone();
     div()
         .relative()
         .flex()
@@ -102,6 +102,10 @@ pub(super) fn tracks(look: &Look) -> Div {
         .flex_1()
         .min_h_0()
         .bg(t.grid)
+        // A press here takes the keys back from the Piano Roll.
+        .capture_any_mouse_down(move |_, _, cx| {
+            shell.update(cx, |shell, _| shell.leave_piano());
+        })
         .child(bar::bar(look))
         .children(look.view().view.ruler.then(|| top(look)))
         .child(body(look))

@@ -14,8 +14,8 @@ use super::Overlay;
 use crate::shell::Shell;
 
 /// The box between two corners.
-fn corners((ax, ay): (f32, f32), (bx, by): (f32, f32)) -> super::canvas::Area {
-    super::canvas::Area::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs())
+fn corners((ax, ay): (f32, f32), (bx, by): (f32, f32)) -> crate::shell::canvas::Area {
+    crate::shell::canvas::Area::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs())
 }
 
 impl Shell {

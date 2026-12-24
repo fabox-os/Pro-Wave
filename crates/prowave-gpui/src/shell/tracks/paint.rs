@@ -7,9 +7,9 @@ use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{offset_fits, stack_band, track_below, RegionState, WAVE_ZOOM};
 use prowave_ui_kit::Theme;
 
-use super::canvas::{alpha, Area, Canvas, WHITE};
 use super::geometry::Geo;
 use super::{region, take, Overlay};
+use crate::shell::canvas::{alpha, Area, Canvas, WHITE};
 
 /// What the lanes are drawn with.
 pub(super) struct Scene<'a> {

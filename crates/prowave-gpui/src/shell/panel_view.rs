@@ -1,4 +1,5 @@
-//! The shell's floating windows (the Mixer, the 3D Object Panner, Dolby Atmos, Edit Groups):
+//! The shell's floating windows (the Mixer, the 3D Object Panner, Dolby Atmos, Edit Groups, the
+//! Piano Roll and the Step Input Keyboard):
 //! one view that draws its part of the shell's session, with its own menus and keyboard.
 
 use gpui::{
@@ -12,7 +13,7 @@ use prowave_ui_kit::{dp, MenuHost, Metrics, Target, TextField, Theme, FONT_FAMIL
 use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
-use super::{atmos, groups, mixer, Look, PanelWindow, Scrolls, Shell};
+use super::{atmos, groups, mixer, piano, Look, PanelWindow, Scrolls, Shell};
 
 /// Which floating window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,14 +22,18 @@ pub enum PanelKind {
     Panner,
     Atmos,
     Groups,
+    PianoRoll,
+    StepInput,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 4] = [
+    pub const ALL: [PanelKind; 6] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
         PanelKind::Groups,
+        PanelKind::PianoRoll,
+        PanelKind::StepInput,
     ];
 
     /// What the panel is known by.
@@ -38,6 +43,8 @@ impl PanelKind {
             PanelKind::Panner => "panner",
             PanelKind::Atmos => "atmos",
             PanelKind::Groups => "groups",
+            PanelKind::PianoRoll => "piano-window",
+            PanelKind::StepInput => "step-input",
         }
     }
 
@@ -59,6 +66,16 @@ impl PanelKind {
                 .settings
                 .then(|| tr("Dolby Atmos").to_string()),
             PanelKind::Groups => s.show_groups.then(|| tr("Edit Groups…").to_string()),
+            PanelKind::PianoRoll => s
+                .editors
+                .piano
+                .then(|| format!("{} - {}", p.name, tr("Piano Roll"))),
+            PanelKind::StepInput => s
+                .key_commands
+                .memory
+                .step_input
+                .open
+                .then(|| tr("Step Input Keyboard").to_string()),
         }
     }
 
@@ -69,6 +86,11 @@ impl PanelKind {
             PanelKind::Panner => s.file_menu.atmos.panner = None,
             PanelKind::Atmos => s.file_menu.atmos.settings = false,
             PanelKind::Groups => s.show_groups = false,
+            PanelKind::PianoRoll => {
+                s.editors.piano = false;
+                s.editors.piano_focused = false;
+            }
+            PanelKind::StepInput => s.key_commands.memory.step_input.open = false,
         }
     }
 
@@ -79,6 +101,8 @@ impl PanelKind {
             PanelKind::Panner => ((300.0, 620.0), (280.0, 300.0)),
             PanelKind::Atmos => ((440.0, 500.0), (380.0, 300.0)),
             PanelKind::Groups => ((680.0, 300.0), (660.0, 160.0)),
+            PanelKind::PianoRoll => ((960.0, 560.0), (600.0, 320.0)),
+            PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
         }
     }
 }
@@ -170,6 +194,7 @@ impl Render for ShellPanel {
             point,
             scrolls: &self.scrolls,
             tracks: &shell.tracks,
+            piano: &shell.piano,
             rename: shell.rename.as_ref(),
             editor_h: 0.0,
             targets: (&self.choice_targets, &self.toolbar_targets),
@@ -179,6 +204,10 @@ impl Render for ShellPanel {
             PanelKind::Panner => atmos::panner(&look),
             PanelKind::Atmos => atmos::settings(&look, cx),
             PanelKind::Groups => groups::content(&look, &self.fields, cx),
+            PanelKind::PianoRoll => {
+                div().child(piano::editor(&look, piano::Surface::Window, height))
+            }
+            PanelKind::StepInput => piano::step_content(&look),
         };
         let root = div()
             .flex()

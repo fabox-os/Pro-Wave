@@ -92,6 +92,8 @@ icons! {
     Stereo => "stereo",
     StripsNarrow => "strips-narrow",
     StripsWide => "strips-wide",
+    Brush => "brush",
+    Velocity => "velocity",
 }
 
 pub(crate) fn svg_bytes(path: &str) -> Option<&'static [u8]> {

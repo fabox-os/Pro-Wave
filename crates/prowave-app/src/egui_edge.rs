@@ -14,11 +14,6 @@ impl ToColor32 for Rgb {
     }
 }
 
-/// An opaque egui colour in the data's own colour type.
-pub fn rgb(color: Color32) -> Rgb {
-    Rgb(color.r(), color.g(), color.b())
-}
-
 pub trait ContextWaker {
     fn waker(&self) -> Waker;
 }

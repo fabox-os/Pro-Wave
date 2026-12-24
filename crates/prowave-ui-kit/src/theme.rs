@@ -161,11 +161,33 @@ theme! {
     /// The inspector (estimated; Logic draws it like the track headers).
     inspector: 0x4a4a4a,
     inspector_head: 0x575757,
-    /// Piano Roll rows (estimated, from the current app and the spike).
-    roll_white: 0x2b2d30,
-    roll_black: 0x222426,
-    key_white: 0xd8d8d8,
-    key_black: 0x242424,
+    // The Piano Roll. *Measured* on the pictures of Apple's Logic Pro User Guide
+    // (support.apple.com, "Automation/MIDI area in the Piano Roll Editor", fetched 2026-12-24;
+    // not in this repository) unless it says estimated.
+    /// The row of a white key, and of a black one.
+    roll_white: 0x232323,
+    roll_black: 0x0f0f0f,
+    /// The line under each B, between the octaves (estimated).
+    roll_octave: 0x3a3a3a,
+    /// The grid lines between the beats' divisions, on the beats and on the bars (the last
+    /// two estimated).
+    roll_sub: 0x1b1b1b,
+    roll_beat: 0x2a2a2a,
+    roll_bar: 0x4a4a4a,
+    roll_ruler: 0x303030,
+    key_white: 0xd9d9db,
+    key_black: 0x232323,
+    /// The line between two white keys (estimated).
+    key_line: 0x8a8a8c,
+    /// A key that sounds.
+    key_held: 0x6496d2,
+    /// A selected note.
+    note_selected: 0xfeffc3,
+    /// The Time Handles (estimated: the egui app's).
+    note_handle: 0xf09620,
+    /// The lane's line and dots (estimated: the egui app's).
+    lane_line: 0x73c571,
+    lane_dot: 0x60e751,
     /// The line between two panes.
     split: 0x161616,
 

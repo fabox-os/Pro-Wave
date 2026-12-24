@@ -106,6 +106,8 @@ pub fn apply(label: &str, p: &mut Project, s: &mut crate::ViewState) {
                 p.position_beats = b;
             }
         }
+        // Logic's Window > Open Piano Roll, where the interface has floating windows.
+        "Piano Roll" if s.piano_windows => s.editors.piano = !s.editors.piano,
         "Show Piano Roll" | "Piano Roll" => {
             s.bottom = if s.bottom == Bottom::PianoRoll {
                 Bottom::Mixer

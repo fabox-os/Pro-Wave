@@ -7,9 +7,9 @@ use prowave_studio::tracks_area::{
     base_color, note_step, pitch_range, region_colors, RegionState, FOLDER_HEAD_H, FOLDER_YELLOW,
 };
 
-use super::canvas::{alpha, colour, Area, Canvas, BLACK, WHITE};
 use super::geometry::Geo;
 use super::region::peak_columns;
+use crate::shell::canvas::{alpha, colour, Area, Canvas, BLACK, WHITE};
 
 const ROUND: f32 = 4.0;
 /// The outline of a selected folder.

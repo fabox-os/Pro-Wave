@@ -16,10 +16,10 @@ use prowave_studio::mixer::edit;
 use prowave_studio::tracks_area::{self as area, db_to_slider, slider_to_db};
 use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Knob, Slider, Taper};
 
-use super::canvas::{colour, Area, Canvas};
 use super::geometry::{Geo, EDGE_GRIP};
 use super::pointer::DRAG_FROM;
 use super::{icons, Look};
+use crate::shell::canvas::{colour, Area, Canvas};
 use crate::shell::controls::Param;
 use crate::shell::{choices, rename, texts, Shell, StripKey};
 
