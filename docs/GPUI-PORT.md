@@ -407,6 +407,88 @@ Option to copy it; a strip's name takes two lines; the row labels' column widens
 
 The egui app's colours that no Logic picture gave are in the theme marked "estimated".
 
+## What lot V5 built (the Piano Roll)
+
+With it went the Piano Roll's part of N5.
+
+- **The editor** (`shell/piano/`) is the bottom pane or a floating window. It has the row of editor tabs, the
+  bar, the inspector, and the roll: ruler, region strip with the Time Handles, keyboard, grid, velocity or
+  controller lane, scrollbars and playhead. The Step Input Keyboard is a floating window too.
+- **The floating window is new.** The egui app has none. View > Show Piano Roll (P) docks the editor, and
+  Window > Piano Roll (Command+4) opens or closes the window, as Logic's Open Piano Roll does. The window has
+  its own zoom, scroll, tool and lane (`piano_roll::swap_views` puts its view where the gestures look), and
+  shares the selection and the clipboard with the pane.
+- **Moved into `prowave-studio`**, which the egui views now call: `piano_roll::{layout, view, gesture, edit,
+  keys, content}` and what was in the egui `piano_lane`, `piano_handles`, `piano_quantize`, `note_select`,
+  `piano_extras` and the Step Input Keyboard's sounding. A gesture no longer indexes a note that a key has
+  deleted under it; the egui code could stop the program there.
+- **Gestures.** A press to its release is one undo step. A drag begins 3 points from the press. A key that
+  closes the editor during a drag ends the drag.
+- **Keys.** The editor with the keyboard (the pointer over it, or pressed last) takes its own keys before the
+  key commands. While the Step Input Keyboard is open, the key commands come first.
+- **The roll is a cached view.** A tick of the playing transport draws it again only when what it shows
+  changed; the playhead and the scrollbars are drawn over it.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames`: release without LTO, layout and paint on
+the processor (4 cores, no graphics card; not the time of a real window). One region of 5 000 notes, 1470x920,
+90 frames a run, six runs alternating the two builds. Medians of a run, lowest to highest over the runs:
+
+| Case | Roll cached | Roll drawn each tick |
+|---|---|---|
+| 5 000 notes over 64 bars, playing, one tick | 3.7 to 5.8 ms | 4.1 to 6.1 ms |
+| the same, the whole window drawn again | 4.0 to 6.0 ms | 3.9 to 6.0 ms |
+| 5 000 notes over 16 bars, all in view, playing | 8.9 to 13.5 ms | 10.2 to 17.5 ms |
+| the same, the whole window drawn again | 10.5 to 16.5 ms | 9.6 to 17.5 ms |
+
+The same project with the editor closed costs about 2.5 ms, so the roll in view is most of a dense frame. The
+slowest single ticks were about 35 ms, over the 33 ms of a tick.
+
+**Caching gains next to nothing.** It works (the roll is rendered twice in 90 playing ticks), but GPUI 0.3.0
+inserts every primitive of a cached view into the next frame's scene again (`Scene::replay`), and that is the
+cost here, not the layout. The differences above are within the noise. To make thousands of notes cheap, the
+roll would have to be one picture, drawn again on a change, a scroll or a zoom (as `picture::Picture` is for the
+egui app's textures), or GPUI would have to keep a cached view's primitives. Neither was done. What did help:
+a note's body and edge are one quad, and only notes in view are painted.
+
+**Tests.** `tests/piano.rs` has the egui `piano_roll_tests` under their names, and tests of each gesture as one
+undo step, the keys, the menus, the inspector, the Time Handles, the wheel, the metrics, the tabs, the floating
+window and the Step Input Keyboard. Scenes: `shell-editor` (no region), `piano-roll`, `piano-controllers`,
+`piano-heavy`, `piano-window` and `step-input`. The real program was tried under Xvfb with a null audio device:
+a note drawn and undone, moved and resized, a rubber band, velocities in the lane and with the Velocity tool,
+the Q button, the floating window, and playing.
+
+**Controls of the egui areas.**
+
+| egui control | GPUI |
+|---|---|
+| Tab Piano Roll | there |
+| Tab Score | switches as in egui; the pane says the Score Editor is not available yet (V6) |
+| Tabs Step Sequencer, Drummer Editor, Smart Tempo | dimmed; they say they are not available yet (V7). A pattern or Drummer region's pane says the same |
+| Back chevron | greyed (it does nothing in egui either) |
+| Edit menu: Undo, Redo, Cut, Copy, Paste, Delete, Select All, the Select submenu, Quantize | there |
+| Functions menu: Scale Quantize, Note Repeat, Articulation | there |
+| Functions menu: MIDI Transform…, Transpose…, Legato, Humanize…, Fixed Velocity…, Velocity Limiter… | there; the window says it is not available yet (V8) |
+| View menu: Zoom In, Zoom Out, Zoom to Fit, Note Colors, Time Handles, Show MIDI FX Changes | there |
+| Pointer, Pencil, Brush and Velocity tools | there |
+| Snap, vertical and horizontal zoom sliders | there |
+| Inspector: region and track name | there |
+| Inspector: the small square button by the name, the grey button by Region | **not there**: both do nothing in egui |
+| Time Quantize grid with the groove templates, Make Groove Template, Q, Strength, Swing, Q-Flam, Q-Range, groove Velocity and Length | there; a slider is one line |
+| Scale Quantize: root, mode, Q | there |
+| Velocity slider (the selection, or new notes) | there |
+| Automation/MIDI: power and Region (no effect in egui), the lane's parameter with All Controllers | there |
+| Ruler with bar numbers, region strip, dimming outside the region, playhead | there; the ruler is Logic's grey, not gold over the region |
+| Keys: press to play, glissando, C labels, the sounding key lit | there |
+| Grid: click to add, select, Shift, rubber band, move, resize, right-click delete, Pencil, Brush, Velocity with its value | there |
+| Note audition, with the note's articulation | there (the events are sent; not listened to) |
+| Velocity lane; controller lane drawing and right-button erase; the lane's menu from its name | there |
+| Wheel, Shift+wheel, Command+wheel, pinch, scrollbars, following the playhead | there; the pinch was not tried |
+| Keys: delete, select all, quantize, tools, transpose, octave, nudge, copy, cut, paste | there |
+| Step Input Keyboard window | there |
+
+Neither app has a scale highlight or a fold mode, only Scale Quantize, and neither moves the playhead from the
+Piano Roll's ruler.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and
