@@ -11,6 +11,9 @@ pub fn scope(p: &Project, s: &ViewState) -> Option<Scope> {
         return Some(Scope::StepInput);
     }
     if s.piano_focus {
+        if s.editors.piano_focused {
+            return Some(Scope::PianoRoll);
+        }
         return match s.bottom {
             Bottom::Pane(Pane::Score) => Some(Scope::Score),
             Bottom::Pane(Pane::Steps) => Some(Scope::Steps),

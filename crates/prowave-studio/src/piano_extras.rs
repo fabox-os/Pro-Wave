@@ -50,6 +50,17 @@ impl Default for PianoExtras {
 }
 
 impl PianoExtras {
+    /// The same choices, with nothing previewed yet.
+    pub fn choices(&self) -> Self {
+        Self {
+            color: self.color,
+            show_fx: self.show_fx,
+            show_handles: self.show_handles,
+            flam_ticks: self.flam_ticks,
+            fx: None,
+        }
+    }
+
     pub fn flam_beats(&self) -> f32 {
         self.flam_ticks / 960.0
     }

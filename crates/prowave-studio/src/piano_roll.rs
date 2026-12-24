@@ -213,6 +213,40 @@ pub fn release_audition(out: &mut Vec<Audition>, v: &mut PianoView, down: bool, 
     }
 }
 
+/// Swaps the docked view with the floating window's, keeping in place what the two share: the
+/// selection, the clipboard, key focus and a waiting command. Called before and after what the
+/// window does, so that the same code serves both.
+pub fn swap_views(s: &mut ViewState) {
+    let (dock, window) = (&mut s.piano, &mut s.editors.piano_view);
+    std::mem::swap(dock, window);
+    std::mem::swap(&mut dock.selected, &mut window.selected);
+    std::mem::swap(&mut dock.selected_for, &mut window.selected_for);
+    std::mem::swap(&mut dock.clipboard, &mut window.clipboard);
+    std::mem::swap(&mut dock.key_focus, &mut window.key_focus);
+    std::mem::swap(&mut dock.command, &mut window.command);
+}
+
+impl PianoView {
+    /// The floating window's view as it opens: the docked view's tool, settings and row
+    /// height, on no region yet, so that it centres and fits on its own size.
+    pub fn for_window(dock: &PianoView) -> Self {
+        Self {
+            tool: dock.tool,
+            lane: piano_lane::LaneState {
+                param: dock.lane.param,
+                ..Default::default()
+            },
+            extras: dock.extras.choices(),
+            key_h: dock.key_h,
+            quantize: dock.quantize,
+            scale_root: dock.scale_root,
+            scale_mode: dock.scale_mode,
+            new_velocity: dock.new_velocity,
+            ..Default::default()
+        }
+    }
+}
+
 /// The region the editor shows: the selected MIDI region, else the first one of the track.
 pub fn target_region(p: &Project, s: &ViewState) -> Option<(usize, usize)> {
     if let Some((t, r)) = s.tracks.selected {

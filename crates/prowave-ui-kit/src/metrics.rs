@@ -65,6 +65,17 @@ pub struct Metrics {
     /// Height of a table's rows and of its header.
     pub row_h: f32,
     pub table_head_h: f32,
+    /// The Piano Roll: its row of tabs, the inspector at its left, the keys, the ruler, the
+    /// strip with the region's name, and the lane under the notes (a share of the editor's
+    /// height, within its limits).
+    pub piano_tab_h: f32,
+    pub piano_inspector_w: f32,
+    pub piano_keys_w: f32,
+    pub piano_ruler_h: f32,
+    pub piano_strip_h: f32,
+    pub piano_lane_share: f32,
+    pub piano_lane_min_h: f32,
+    pub piano_lane_max_h: f32,
 }
 
 impl Metrics {
@@ -128,6 +139,19 @@ impl Metrics {
         thumb_min: 24.0,
         row_h: 18.0,
         table_head_h: 20.0,
+        // Measured on the Piano Roll pictures of Apple's Logic Pro User Guide
+        // (support.apple.com, "Automation/MIDI area in the Piano Roll Editor", fetched
+        // 2026-12-24; not in this repository), taken at about one pixel per point: tabs 30,
+        // inspector 224, keys 33, ruler 20, region strip 19.
+        piano_tab_h: 28.0,
+        piano_inspector_w: 224.0,
+        piano_keys_w: 34.0,
+        piano_ruler_h: 20.0,
+        piano_strip_h: 19.0,
+        // Estimated: Logic lets the lane be dragged.
+        piano_lane_share: 0.28,
+        piano_lane_min_h: 72.0,
+        piano_lane_max_h: 150.0,
     };
 }
 
