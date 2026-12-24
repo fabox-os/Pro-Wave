@@ -34,6 +34,8 @@ mod smart;
 mod strip;
 mod strip_menus;
 mod texts;
+mod tool_windows;
+mod toolbar_row;
 mod toolbars;
 mod tracks;
 mod unported;
@@ -99,6 +101,8 @@ pub struct Shell {
     editor_h: Option<f32>,
     /// The interface size last given to the window.
     scale: f32,
+    /// The menus are the light ones now.
+    light_menus: bool,
     panels: Entity<Panels>,
     /// What the plug-in windows need that is no view state.
     plugins: plugins::State,
@@ -146,6 +150,8 @@ struct Scrolls {
     inspector: ScrollHandle,
     /// The Smart Controls mappings, or the list of a floating window.
     mappings: ScrollHandle,
+    /// The Toolbar under the control bar, sideways.
+    toolbar: ScrollHandle,
 }
 
 /// Puts the menus in the macOS menu bar, before the first window. The shell keeps them up to
@@ -186,6 +192,7 @@ impl Shell {
             editor: automation_editor::State::default(),
             editor_h: None,
             scale: 1.0,
+            light_menus: false,
             panels,
             plugins: Default::default(),
             plugin_manager: None,

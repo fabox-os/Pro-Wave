@@ -27,8 +27,8 @@ use super::plugin_manager::Dismissed;
 use super::toolbars::Toolbar;
 use super::{
     control_bar, inspector, lists, menubar, mixer, panes, piano, plugin_manager, plugins, prompts,
-    rename, smart, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell, ShellPanel,
-    SlotKind, StripKey,
+    rename, smart, toolbar_row, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell,
+    ShellPanel, SlotKind, StripKey,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -194,6 +194,7 @@ impl Shell {
         self.follow_notes(cx);
         self.follow_menus(cx);
         self.follow_scale(window);
+        self.follow_menu_look(cx);
         self.follow_tracks(window, cx);
         self.follow_global(window, cx);
     }
@@ -400,7 +401,13 @@ impl Render for Shell {
         } else {
             0.0
         };
-        let height = f32::from(viewport.height) / point - bar_h;
+        // The Toolbar takes its row from what is under the control bar.
+        let toolbar_h = if self.session.ui.show_toolbar {
+            m.app_toolbar_h
+        } else {
+            0.0
+        };
+        let height = f32::from(viewport.height) / point - bar_h - toolbar_h;
         let layout = Layout::new(f32::from(viewport.width) / point, height, &m);
         let ui = &self.session.ui;
         let inspector = layout.inspector && ui.show_inspector;
@@ -491,6 +498,7 @@ impl Render for Shell {
             .text_color(theme.text)
             .children(self.bar.clone())
             .child(control_bar::control_bar(&look))
+            .children(ui.show_toolbar.then(|| toolbar_row::toolbar_row(&look, cx)))
             .child(
                 div()
                     .flex()
