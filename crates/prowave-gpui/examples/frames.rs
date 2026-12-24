@@ -14,8 +14,8 @@ mod tool {
     use anyhow::{Context as _, Result};
     use gpui::{px, size, AppContext, Entity};
     use prowave_gpui::scenes::{
-        automated_song, face_songs, heavy_song, heavy_tracks, open_plugin, plugin_song, song_of,
-        Root,
+        automated_song, face_songs, heavy_song, heavy_tracks, loop_song, open_plugin, plugin_song,
+        song_of, Root,
     };
     use prowave_gpui::shell::Shell;
     use prowave_studio::session::Session;
@@ -61,6 +61,45 @@ mod tool {
         for (face, song) in face_songs() {
             measure_with(&format!("the demo song with {face}'s window"), song, 1)?;
         }
+        for loops in [100, 20_000] {
+            let name = format!("the Loop Browser with {loops} loops");
+            measure(&name, move || loop_song(loops))?;
+            measure_typing(&name, loop_song(loops))?;
+        }
+        Ok(())
+    }
+
+    /// What a letter typed in the Loop Browser's search costs: the list worked out again and
+    /// the window drawn.
+    fn measure_typing(name: &str, song: Session) -> Result<()> {
+        let mut harness = Harness::new()?;
+        let cx = harness.context();
+        let made: Rc<RefCell<Option<Entity<Shell>>>> = Rc::default();
+        let slot = made.clone();
+        let song = RefCell::new(Some(song));
+        let window = cx.open_window(size(px(1470.0), px(920.0)), move |window, cx| {
+            let session = song.borrow_mut().take().unwrap_or_else(|| loop_song(0));
+            let shell = cx.new(|cx| Shell::new(session, cx));
+            shell.update(cx, |shell, cx| shell.focus(window, cx));
+            *slot.borrow_mut() = Some(shell.clone());
+            cx.new(|_| Root(shell.into()))
+        })?;
+        let shell = made.borrow().clone().context("no shell")?;
+        let window = window.into();
+        cx.run_until_parked();
+        let mut typed = Vec::new();
+        for i in 0..FRAMES {
+            let search = ["be", "bea", "ke", "swell", ""][i % 5];
+            let start = Instant::now();
+            cx.update_window(window, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.change(|s| s.ui.browser.loops.search = search.into(), window, cx);
+                });
+            })?;
+            cx.run_until_parked();
+            typed.push(start.elapsed());
+        }
+        report(&format!("{name}: a letter typed in the search"), typed);
         Ok(())
     }
 
