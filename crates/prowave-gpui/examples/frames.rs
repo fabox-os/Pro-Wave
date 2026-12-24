@@ -1,6 +1,6 @@
-//! What a frame costs, of the Piano Roll with a region of 5 000 notes and of the Tracks area
-//! with many tracks of automation: a redraw of the whole window, and the ticks of a playing
-//! transport.
+//! What a frame costs, of the Piano Roll and the Score Editor with a region of 5 000 notes and
+//! of the Tracks area with many tracks of automation: a redraw of the whole window, and the
+//! ticks of a playing transport.
 //!
 //! `cargo run --release -p prowave-gpui --example frames` (layout and paint on the processor,
 //! no display server).
@@ -14,8 +14,8 @@ mod tool {
     use anyhow::{Context as _, Result};
     use gpui::{px, size, AppContext, Entity};
     use prowave_gpui::scenes::{
-        automated_song, face_songs, heavy_song, heavy_tracks, loop_song, open_plugin, plugin_song,
-        song_of, Root,
+        automated_song, face_songs, heavy_song, heavy_tracks, long_score, loop_song, open_plugin,
+        plugin_song, song_of, Root,
     };
     use prowave_gpui::shell::Shell;
     use prowave_studio::session::Session;
@@ -40,6 +40,19 @@ mod tool {
         measure("5 000 notes over 64 bars", || heavy_song(NOTES))?;
         measure("5 000 notes over 16 bars, all in view", || {
             song_of(NOTES, 16.0, 24)
+        })?;
+        // The Score Editor: a long region, mostly out of view, a dense one, and page view.
+        measure("Score: 5 000 notes over 250 bars", || {
+            long_score(NOTES, 250.0, false)
+        })?;
+        measure("Score: 5 000 notes over 250 bars, page view", || {
+            long_score(NOTES, 250.0, true)
+        })?;
+        measure("Score: 5 000 notes over 64 bars", || {
+            long_score(NOTES, 64.0, false)
+        })?;
+        measure("Score: 200 notes over 64 bars", || {
+            long_score(200, 64.0, false)
         })?;
         measure("33 tracks, no automation shown", heavy_tracks)?;
         measure("33 tracks, 500 points on each lane", || {

@@ -12,6 +12,7 @@ mod notes;
 mod panes;
 mod piano;
 mod plugins;
+mod score;
 mod session;
 mod tracks;
 
@@ -23,6 +24,7 @@ use gpui::{
 use crate::shell::Shell;
 
 pub use piano::{heavy_song, song_of};
+pub use score::{long_score, showcase, showcase_session};
 pub use session::{plugins, session};
 
 /// The song the Tracks area's pictures and tests use.
@@ -115,6 +117,13 @@ pub const SCENES: &[Scene] = &[
     scene("piano-heavy", piano::heavy),
     scene("piano-window", piano::floating),
     scene("step-input", piano::step_input),
+    scene("score", score::docked),
+    scene("score-pages", score::pages),
+    scene("score-pane", score::pane),
+    scene("score-window", score::floating),
+    scene("score-heavy", score::heavy),
+    scene("print", score::print),
+    scene("page-setup", score::page_setup),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
     scene("tracks-global", arrange::build_global),
