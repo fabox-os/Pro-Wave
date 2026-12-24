@@ -365,10 +365,15 @@ impl ShellPanel {
             return;
         };
         if opened {
-            field.update(cx, |field, cx| {
-                field.set_text(naming.as_deref().unwrap_or_default(), cx);
-                field.select_all(cx);
-                field.focus(window, cx);
+            let field = field.clone();
+            // Not before the field has been drawn once: until then the window's own focus
+            // does not count it as inside, and takes the keys back.
+            cx.defer_in(window, move |_, window, cx| {
+                field.update(cx, |field, cx| {
+                    field.set_text(naming.as_deref().unwrap_or_default(), cx);
+                    field.select_all(cx);
+                    field.focus(window, cx);
+                });
             });
         }
     }

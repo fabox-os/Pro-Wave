@@ -222,3 +222,50 @@ fn a_played_lane_locks_a_hosted_slider_in_read_mode(cx: &mut TestAppContext) {
         1
     );
 }
+
+/// On the desktop the window is one of its own, which takes its keys itself: the name typed
+/// after Save As goes into the name field, not to the key commands.
+#[gpui::test]
+fn the_name_field_of_a_native_window_takes_the_typing(cx: &mut TestAppContext) {
+    let Some(info) = effect() else {
+        return;
+    };
+    let plugin = hosted::add(&info, None);
+    let mut playing = hosted::fx(plugin, false, 48_000.0);
+    cx.update(prowave_ui_kit::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let session = prowave_gpui::scenes::session();
+        let shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        shell.focus(window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    let config = tempfile::tempdir().expect("a folder");
+    let folder = config.path().to_path_buf();
+    shell.update(cx, |shell, _| shell.set_plugin_config(folder));
+    let insert = Insert {
+        hosted: plugin,
+        ..Insert::new(FxKind::Plugin)
+    };
+    change(&shell, cx, |s| s.project.tracks[0].inserts = vec![insert]);
+    let key = show(&shell, cx, 0, 0);
+    let panels = shell.read_with(cx, |shell, _| shell.panels().clone());
+    let handle = panels
+        .read_with(cx, |panels, _| panels.window(&format!("plugin-{key}")))
+        .expect("a window of its own");
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    for _ in 0..512 {
+        playing.process(0.0, 0.0);
+    }
+    click(&mut window, &format!("fx{key}-save-as"));
+    window.run_until_parked();
+    window.simulate_input("Warm");
+    window.run_until_parked();
+    let automating = read(&shell, &mut window, |s| s.ui.mixer.auto_editor.track);
+    assert_eq!(automating, None, "no key command ran");
+    click(&mut window, &format!("fx{key}-save"));
+    let folder = settings::folder(config.path(), &info);
+    assert_eq!(settings::list(&folder), ["Warm"]);
+}
