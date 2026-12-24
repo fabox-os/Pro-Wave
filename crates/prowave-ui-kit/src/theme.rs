@@ -227,6 +227,39 @@ theme! {
     knob_pointer: 0x3a9cff,
     compressor_gold: 0xf0b84a,
 
+    // The Library and the browsers. *Measured* on the pictures of the Library, the Loop
+    // Browser, the File Browser and the Project Audio Browser of Apple's Logic Pro User Guide
+    // for version 11 (support.apple.com, fetched 2026-12-24; not in this repository), unless it
+    // says estimated.
+    /// The Library's header, and its lists.
+    browser_head: 0x313131,
+    browser_list: 0x3d3d3d,
+    /// A chosen row of the Library.
+    browser_picked: 0x535353,
+    /// A row under the pointer (estimated).
+    browser_hover: 0x474747,
+    /// The header of a list's columns, and the browsers' footer.
+    browser_bar: 0x474747,
+    /// The chosen row of the Loop Browser, and its lit tab.
+    browser_selected: 0x2d6199,
+    browser_tab: 0x276eb8,
+    /// A keyword button of the Loop Browser.
+    browser_keyword: 0x4e4e4e,
+    /// The squares of software instrument loops and of audio loops.
+    loop_green: 0x43954f,
+    loop_blue: 0x3a6698,
+    // The Drum Vault, from the egui app's window (not Logic's).
+    vault_bg: 0x0c121b,
+    vault_chip: 0x101823,
+    vault_line: 0x243344,
+    vault_accent: 0x2cc4e0,
+    vault_faint: 0x5d6a78,
+    /// The Project Chooser, in the egui app's colors.
+    chooser_bg: 0x262628,
+    chooser_side: 0x2f2f32,
+    chooser_tile: 0x3a3a3d,
+    chooser_accent: 0x2f6fd8,
+
     // Shared.
     text: 0xf0f0f0,
     text_dim: 0x9a9a9a,

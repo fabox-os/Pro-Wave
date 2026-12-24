@@ -12,6 +12,7 @@ use prowave_ui_kit::{dp, Theme};
 use super::geometry::{Geo, Hit, Part};
 use super::pointer::{points, Drag, Kind};
 use super::{paint, song_beats, Look};
+use crate::shell::browse::BrowserDrag;
 use crate::shell::canvas::Canvas;
 use crate::shell::Shell;
 
@@ -32,6 +33,8 @@ pub(super) fn lanes(look: &Look) -> Stateful<Div> {
     let shell = look.shell.clone();
     let moved = look.shell.clone();
     let dropped = look.shell.clone();
+    let browsed = look.shell.clone();
+    let taken = look.shell.clone();
     let view = look.tracks.view.clone();
     let picture = canvas(
         move |bounds, window, _| {
@@ -80,6 +83,21 @@ pub(super) fn lanes(look: &Look) -> Stateful<Div> {
             let at = window.mouse_position();
             cx.stop_propagation();
             dropped.update(cx, |shell, cx| shell.file_dropped_at(paths, at, window, cx));
+        })
+        .on_drag_move(move |event: &DragMoveEvent<BrowserDrag>, window, cx| {
+            let at = event.event.position;
+            let inside = event.bounds.contains(&at);
+            let instrument = event.drag(cx).instrument;
+            browsed.update(cx, |shell, cx| {
+                shell.drag_over(inside.then_some(at), instrument, window, cx);
+            });
+        })
+        .on_drop(move |dragged: &BrowserDrag, window, cx| {
+            let at = window.mouse_position();
+            cx.stop_propagation();
+            taken.update(cx, |shell, cx| {
+                shell.browsed_dropped_at(dragged, at, window, cx)
+            });
         })
         .child(extent)
         .child(picture)
@@ -203,7 +221,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let landing = at.map(|at| self.landing(at, window));
+        self.drag_over(at, false, window, cx);
+    }
+
+    /// Outlines where what is dragged over the lanes would land.
+    pub(super) fn drag_over(
+        &mut self,
+        at: Option<Point<Pixels>>,
+        instrument: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = at.map(|at| self.landing(at, instrument, window));
         if self.tracks.overlay.drop != landing {
             self.tracks.overlay.drop = landing;
             cx.notify();
@@ -211,7 +240,13 @@ impl Shell {
     }
 
     /// Where a file at window position `at` would land: the beat and the track that takes it.
-    pub(super) fn landing(&self, at: Point<Pixels>, window: &Window) -> (f64, Option<usize>) {
+    /// A software-instrument loop (`instrument`) goes on instrument tracks too.
+    pub(super) fn landing(
+        &self,
+        at: Point<Pixels>,
+        instrument: bool,
+        window: &Window,
+    ) -> (f64, Option<usize>) {
         let point = f32::from(window.rem_size()) / 16.0;
         let view: Bounds<Pixels> = self.tracks.view.get();
         let v = &self.session.ui.tracks;
@@ -219,7 +254,7 @@ impl Shell {
         let geo = Geo::new(&self.session);
         let beat = geo.beat_of(x + v.scroll_x);
         let row = geo.row_at(y + v.scroll_y);
-        let track = prowave_studio::loops::place::takes(&self.session.project, row, false);
+        let track = prowave_studio::loops::place::takes(&self.session.project, row, instrument);
         (beat, track)
     }
 }

@@ -411,12 +411,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                         .show_rows(ui, 38.0, shown.len(), |ui, range| {
                             for &i in &shown[range] {
                                 let sm = shelf.listing.samples[i].clone();
-                                let seconds =
-                                    *shelf.lengths.entry(sm.path.clone()).or_insert_with(|| {
-                                        prowave_engine::AudioFile::open(&sm.path)
-                                            .ok()
-                                            .map(|f| f.duration_secs())
-                                    });
+                                let seconds = *shelf
+                                    .lengths
+                                    .entry(sm.path.clone())
+                                    .or_insert_with(|| length_of(&sm.path));
                                 let (rect, _) = ui.allocate_exact_size(
                                     egui::vec2(ui.available_width(), 34.0),
                                     egui::Sense::hover(),
@@ -475,16 +473,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
     if load {
-        if let Some(ti) = target(p) {
-            let (put, failed) = load_kit(p, ti, &s.shelf.listing);
-            let mut text = trf(
-                "Put {} samples on the pads of {}",
-                &[&put, &p.tracks[ti].name],
-            );
-            if failed > 0 {
-                text = format!("{text}. {}", trf("{} could not be read", &[&failed]));
-            }
-            s.shelf.note = Some(text);
+        if let Some(ti) = load_selected(p, &mut s.shelf) {
             s.show_drum_machine = Some(ti);
         }
     }

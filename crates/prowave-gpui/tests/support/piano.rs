@@ -27,6 +27,8 @@ pub fn project() -> Project {
 pub fn open_piano(cx: &mut TestAppContext, p: Project) -> (Entity<Shell>, &mut VisualTestContext) {
     let mut session = Session::new(p, "test");
     session.ui.control_on = false;
+    // The tests of the other areas are without the Library a new session opens.
+    session.ui.show_library = false;
     session.ui.tracks.selected = Some((0, 0));
     session.ui.bottom = Bottom::PianoRoll;
     let (shell, cx) = open_session(cx, session, true);

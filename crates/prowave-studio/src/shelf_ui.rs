@@ -5,12 +5,13 @@
 //! The folder is read on a background thread (`shelf_kit.rs`). The window shows how many samples
 //! of each kind there are (a click on a kind lists only those), every sample with its kind, and
 //! the sixteen pads as the kit would fill them, before anything is changed.
+use crate::i18n::trf;
 use crate::model::{Project, TrackKind};
 use crate::shelf_kit::pads;
 use crate::shelf_kit::read_folder;
 use crate::shelf_kit::Listing;
 use crate::shelf_sort::SoundKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
@@ -191,4 +192,48 @@ pub fn crop(text: &str, n: usize) -> String {
     } else {
         format!("{}…", text.chars().take(n - 1).collect::<String>())
     }
+}
+
+/// Puts the kit of the folder on the Drum Machine of the selected track and says so in the
+/// window's note. Returns that track; `None` when no track there takes a kit.
+pub fn load_selected(p: &mut Project, shelf: &mut Shelf) -> Option<usize> {
+    let ti = target(p)?;
+    let (put, failed) = load_kit(p, ti, &shelf.listing);
+    let mut text = trf(
+        "Put {} samples on the pads of {}",
+        &[&put, &p.tracks[ti].name],
+    );
+    if failed > 0 {
+        text = format!("{text}. {}", trf("{} could not be read", &[&failed]));
+    }
+    shelf.note = Some(text);
+    Some(ti)
+}
+
+/// How long the sound at `path` lasts, in seconds; `None` when it cannot be read.
+pub fn length_of(path: &Path) -> Option<f64> {
+    prowave_engine::AudioFile::open(path)
+        .ok()
+        .map(|f| f.duration_secs())
+}
+
+/// Reads how long each sample lasts on a thread, one after another, for an interface that
+/// must not wait. The reading stops when the receiver is dropped.
+pub fn measure(listing: &Listing) -> Receiver<(PathBuf, Option<f64>)> {
+    let paths: Vec<PathBuf> = listing.samples.iter().map(|s| s.path.clone()).collect();
+    let (tx, rx) = channel();
+    let spawned = std::thread::Builder::new()
+        .name("prowave-shelf-lengths".into())
+        .spawn(move || {
+            for path in paths {
+                let length = length_of(&path);
+                if tx.send((path, length)).is_err() {
+                    break;
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("cannot read the lengths of the samples: {e}");
+    }
+    rx
 }

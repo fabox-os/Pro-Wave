@@ -53,6 +53,8 @@ pub(super) enum Answer {
     Recover,
     Discard,
     Cancel,
+    /// The confirming button of the Library's dialogs.
+    Confirm,
 }
 
 impl Shell {
@@ -199,7 +201,10 @@ impl Shell {
     /// Whether a question is on screen.
     pub(super) fn prompting(&self) -> bool {
         let ui = &self.session.ui;
-        ui.ask_save.is_some() || ui.ask_revert || !self.session.tidemark.offers.is_empty()
+        ui.ask_save.is_some()
+            || ui.ask_revert
+            || ui.library.dialog.is_some()
+            || !self.session.tidemark.offers.is_empty()
     }
 
     /// Escape on a question: the same as Cancel, where there is one.
@@ -232,8 +237,13 @@ impl Shell {
                 self.session.recover_offer(&waker);
             }
             Answer::Discard => self.session.discard_offer(),
+            Answer::Confirm => {
+                let session = &mut self.session;
+                prowave_studio::library::actions::confirm(&session.project, &mut session.ui);
+            }
             // The recovery question has no Cancel.
             Answer::Cancel => {
+                self.session.ui.library.dialog = None;
                 if self.session.ui.ask_save.take().is_some() {
                     self.session.ui.recent_pick = None;
                 }

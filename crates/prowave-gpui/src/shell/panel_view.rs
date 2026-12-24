@@ -14,8 +14,8 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, automation_editor, chord_editor, groups, mixer, piano, plugins, tool_windows, Look,
-    PanelWindow, Scrolls, Shell,
+    atmos, automation_editor, chord_editor, groups, media, mixer, piano, plugins, tool_windows,
+    Look, PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -36,10 +36,14 @@ pub enum PanelKind {
     QuickAccess,
     CustomizeToolbar,
     QuickHelp,
+    ProjectAudio,
+    Skimmer,
+    DrumVault,
+    SoundLibrary,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 12] = [
+    pub const ALL: [PanelKind; 16] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -52,6 +56,10 @@ impl PanelKind {
         PanelKind::QuickAccess,
         PanelKind::CustomizeToolbar,
         PanelKind::QuickHelp,
+        PanelKind::ProjectAudio,
+        PanelKind::Skimmer,
+        PanelKind::DrumVault,
+        PanelKind::SoundLibrary,
     ];
 
     /// What the panel is known by.
@@ -70,6 +78,10 @@ impl PanelKind {
             PanelKind::QuickAccess => "quick-access".into(),
             PanelKind::CustomizeToolbar => "customize-toolbar".into(),
             PanelKind::QuickHelp => "quick-help".into(),
+            PanelKind::ProjectAudio => "project-audio".into(),
+            PanelKind::Skimmer => "skimmer".into(),
+            PanelKind::DrumVault => "drum-vault".into(),
+            PanelKind::SoundLibrary => "sound-library".into(),
         }
     }
 
@@ -121,6 +133,18 @@ impl PanelKind {
                 .customizing
                 .then(|| tr("Customize Toolbar").to_string()),
             PanelKind::QuickHelp => s.show_quick_help.then(|| tr("Quick Help").to_string()),
+            PanelKind::ProjectAudio => s
+                .browser
+                .project_audio
+                .open
+                .then(|| tr("Project Audio").to_string()),
+            PanelKind::Skimmer => s.skimmer.open.then(|| tr("Skimmer").to_string()),
+            PanelKind::DrumVault => s.shelf.open.then(|| tr("Onyx Drum Vault").to_string()),
+            PanelKind::SoundLibrary => s
+                .file_menu
+                .library
+                .is_open()
+                .then(|| tr("Sound Library Manager").to_string()),
         }
     }
 
@@ -145,6 +169,10 @@ impl PanelKind {
             PanelKind::QuickAccess => s.quick_access.close(),
             PanelKind::CustomizeToolbar => s.toolbar.customizing = false,
             PanelKind::QuickHelp => s.show_quick_help = false,
+            PanelKind::ProjectAudio => s.browser.project_audio.open = false,
+            PanelKind::Skimmer => s.skimmer.open = false,
+            PanelKind::DrumVault => s.shelf.open = false,
+            PanelKind::SoundLibrary => s.file_menu.library.close(),
         }
     }
 
@@ -165,6 +193,10 @@ impl PanelKind {
             PanelKind::QuickAccess => ((320.0, 136.0), (320.0, 136.0)),
             PanelKind::CustomizeToolbar => ((260.0, 440.0), (240.0, 200.0)),
             PanelKind::QuickHelp => ((340.0, 250.0), (300.0, 200.0)),
+            PanelKind::ProjectAudio => ((460.0, 440.0), (360.0, 240.0)),
+            PanelKind::Skimmer => ((360.0, 260.0), (340.0, 250.0)),
+            PanelKind::DrumVault => ((760.0, 640.0), (560.0, 420.0)),
+            PanelKind::SoundLibrary => ((520.0, 400.0), (420.0, 240.0)),
         }
     }
 }
@@ -294,6 +326,10 @@ impl Render for ShellPanel {
             PanelKind::QuickAccess => tool_windows::quick_access(&look),
             PanelKind::CustomizeToolbar => tool_windows::customize(&look, cx),
             PanelKind::QuickHelp => tool_windows::quick_help(),
+            PanelKind::ProjectAudio => media::pool(&look, self),
+            PanelKind::Skimmer => media::skimmer(&look),
+            PanelKind::DrumVault => media::vault(&look, self),
+            PanelKind::SoundLibrary => media::sounds(&look, self),
         };
         let root = div()
             .flex()

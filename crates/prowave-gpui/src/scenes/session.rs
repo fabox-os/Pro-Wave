@@ -16,6 +16,8 @@ pub(super) fn over(project: Project) -> Session {
     let mut session = Session::new(project, env!("CARGO_PKG_VERSION"));
     // No server for other programs, and no remembered settings.
     session.ui.control_on = false;
+    // The Library is open in a new session; the pictures of the other areas are without it.
+    session.ui.show_library = false;
     session.ui.mixer = MixerView::with_plugin_ui(PluginUiMode::Sliders);
     session
 }

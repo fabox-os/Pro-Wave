@@ -31,6 +31,8 @@ pub fn open_project(
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     let mut session = Session::new(p, "test");
     session.ui.control_on = false;
+    // The tests of the other areas are without the Library a new session opens.
+    session.ui.show_library = false;
     open_session(cx, session, true)
 }
 

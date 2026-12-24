@@ -8,6 +8,7 @@ use prowave_document::i18n::tr;
 use prowave_document::model::TrackKind;
 use prowave_engine::SmpteRate;
 use prowave_studio::control_bar::{editors_on, mixer_on, smart_controls_on, LcdMode};
+use prowave_studio::file_browser::Tab;
 use prowave_studio::session::Session;
 use prowave_studio::sync_menu;
 use prowave_ui_kit::Theme;
@@ -135,20 +136,13 @@ fn the_view_and_pane_buttons_open_and_close_their_panes(cx: &mut TestAppContext)
     toggles(&shell, cx, "pane-editors", |s| editors_on(&s.ui));
     toggles(&shell, cx, "lists", |s| s.ui.show_lists);
     toggles(&shell, cx, "note-pad", |s| s.ui.show_notes);
-    // The panes of these are not ported yet: the button is wired and the shell says so.
-    for (button, pane) in [
-        ("view-library", "Library"),
-        ("loops", "Browsers"),
-        ("browsers", "Browsers"),
-    ] {
-        change(&shell, cx, |s| s.ui.status = None);
-        click(cx, button);
-        assert!(status(&shell, cx).contains(tr(pane)), "{button}");
-        let open = read(&shell, cx, |s| {
-            s.ui.show_library || s.ui.browser.open.is_some()
-        });
-        assert!(!open, "{button}");
-    }
+    toggles(&shell, cx, "view-library", |s| s.ui.show_library);
+    toggles(&shell, cx, "loops", |s| {
+        s.ui.browser.open == Some(Tab::Loops)
+    });
+    toggles(&shell, cx, "browsers", |s| {
+        s.ui.browser.open == Some(Tab::Files)
+    });
 }
 
 #[gpui::test]
