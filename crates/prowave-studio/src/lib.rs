@@ -144,6 +144,7 @@ pub mod print_project;
 pub mod print_score;
 pub mod project_audio;
 pub mod project_settings;
+pub mod prompts;
 pub mod punch;
 pub mod quick_access;
 pub mod quick_help;

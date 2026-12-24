@@ -3,50 +3,10 @@ pub(crate) use prowave_studio::start_screen::*;
 
 use crate::file_commands::FileCmd;
 use crate::i18n::tr;
-#[cfg(test)]
-use crate::model::TrackKind;
 use crate::track_icons::{draw_icon, IconKind};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind};
 use std::path::PathBuf;
-
-/// What the highlighted item does when chosen.
-fn choice(c: &Chooser, recent: &[PathBuf]) -> Option<Choice> {
-    match c.section {
-        Section::NewProject => Some(Choice::Template(Template::Empty)),
-        Section::Templates => match Template::ALL.get(c.selected) {
-            Some(&t) => Some(Choice::Template(t)),
-            None => c
-                .user
-                .get(c.selected - Template::ALL.len())
-                .cloned()
-                .map(Choice::UserTemplate),
-        },
-        Section::Recent => recent.get(c.selected).cloned().map(Choice::Recent),
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Choice {
-    Template(Template),
-    Recent(PathBuf),
-    UserTemplate(PathBuf),
-}
-
-/// Queues the File command for `choice`.
-fn choose(choice: Choice, s: &mut UiState) {
-    match choice {
-        Choice::Template(t) => s.file_cmd = Some(FileCmd::NewFrom(t)),
-        Choice::Recent(path) => {
-            s.recent_pick = Some(path);
-            s.file_cmd = Some(FileCmd::OpenRecent);
-        }
-        Choice::UserTemplate(path) => {
-            s.recent_pick = Some(path);
-            s.file_cmd = Some(FileCmd::NewFromSaved);
-        }
-    }
-}
 
 const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x28);
 const SIDEBAR: Color32 = Color32::from_rgb(0x2f, 0x2f, 0x32);
@@ -301,64 +261,5 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
     s.chooser = Some(c);
     if let Some(choice) = chosen {
         choose(choice, s);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn templates_start_untitled_projects_with_their_tracks() {
-        for t in Template::ALL {
-            let p = t.project();
-            assert_eq!(p.name, "Untitled", "{t:?}");
-            assert!(!p.tracks.is_empty(), "{t:?}");
-            assert_eq!(p.selected_track, 0);
-        }
-        assert_eq!(Template::Empty.project().tracks.len(), 1);
-        let kinds: Vec<_> = Template::Electronic
-            .project()
-            .tracks
-            .iter()
-            .map(|t| t.kind)
-            .collect();
-        assert!(kinds.contains(&TrackKind::Aux) && kinds.contains(&TrackKind::Drummer));
-    }
-
-    #[test]
-    fn saved_templates_follow_the_built_in_ones() {
-        let mut c = Chooser::templates();
-        c.user = vec![PathBuf::from("/settings/templates/Band.prowave")];
-        c.selected = Template::ALL.len();
-        let mut s = UiState::new();
-        choose(choice(&c, &[]).unwrap(), &mut s);
-        assert_eq!(s.file_cmd, Some(FileCmd::NewFromSaved));
-        assert_eq!(s.recent_pick, Some(c.user[0].clone()));
-        c.selected += 1;
-        assert_eq!(choice(&c, &[]), None);
-    }
-
-    #[test]
-    fn choosing_queues_the_matching_file_command() {
-        let recent = vec![PathBuf::from("/music/Night Drive.prowave")];
-        let mut c = Chooser::templates();
-        c.selected = 1;
-        assert_eq!(
-            choice(&c, &recent),
-            Some(Choice::Template(Template::Songwriter))
-        );
-        c.section = Section::Recent;
-        c.selected = 0;
-        let mut s = UiState::new();
-        choose(choice(&c, &recent).unwrap(), &mut s);
-        assert_eq!(s.file_cmd, Some(FileCmd::OpenRecent));
-        assert_eq!(s.recent_pick, Some(recent[0].clone()));
-
-        c.selected = 3;
-        assert_eq!(choice(&c, &recent), None, "nothing to choose past the list");
-        c.section = Section::NewProject;
-        choose(choice(&c, &[]).unwrap(), &mut s);
-        assert_eq!(s.file_cmd, Some(FileCmd::NewFrom(Template::Empty)));
     }
 }

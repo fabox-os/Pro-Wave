@@ -81,7 +81,8 @@ fn walk(dir: &Path, cancel: &AtomicBool, mut found: impl FnMut(LoopEntry) -> boo
                 }
                 continue;
             }
-            if !crate::import::is_audio_path(&path) {
+            // Not a FIFO or a device named as a sound: reading one could never end.
+            if !crate::import::is_audio_path(&path) || !path.is_file() {
                 continue;
             }
             let tags = apple_loops::read_file(&path);
@@ -157,7 +158,9 @@ pub fn list(dir: &Path, wanted: impl Fn(&Path) -> bool) -> Vec<Entry> {
             let path = e.path();
             let meta = std::fs::metadata(&path).ok()?;
             let folder = meta.is_dir();
-            (!name.starts_with('.') && (folder || wanted(&path))).then(|| Entry {
+            // Not a FIFO or a device named as a sound: reading one could never end.
+            let listed = folder || meta.is_file() && wanted(&path);
+            (!name.starts_with('.') && listed).then(|| Entry {
                 path,
                 name,
                 folder,

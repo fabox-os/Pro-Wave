@@ -2,79 +2,12 @@
 pub(crate) use prowave_studio::file_browser::loops_pane::*;
 
 use super::row::{Row, TALL};
-#[cfg(test)]
-use super::scan::LoopEntry;
-use super::scan::Scan;
-use crate::apple_loops::LoopTags;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use egui::Color32;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::TryRecvError;
 
 const AUDIO_COLOR: Color32 = Color32::from_rgb(0x3f, 0x5f, 0xc0);
 const INSTRUMENT_COLOR: Color32 = Color32::from_rgb(0x4e, 0xb0, 0x4a);
-
-/// Takes what the walk of the folder has found so far.
-fn collect(pane: &mut LoopsPane, ui: &egui::Ui) {
-    let dir = pane.dir.get_or_insert_with(start_dir).clone();
-    if pane.scanned.as_ref() != Some(&dir) {
-        pane.found.clear();
-        pane.scan = Scan::start(dir.clone());
-        pane.scanned = Some(dir);
-    }
-    let Some(scan) = &pane.scan else { return };
-    // A part each frame, so that a large library does not stall one.
-    for _ in 0..2_000 {
-        match scan.results.try_recv() {
-            Ok(entry) => pane.found.push(entry),
-            Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Disconnected) => {
-                pane.scan = None;
-                return;
-            }
-        }
-    }
-    ui.ctx().request_repaint();
-}
-
-/// The second line of a loop: tempo, key, category and beat count.
-fn line(tags: &LoopTags) -> String {
-    let mut text = tags.summary();
-    if let Some(beats) = tags.beats {
-        if !text.is_empty() {
-            text.push_str(" · ");
-        }
-        text.push_str(&trf("{} beats", &[&beats]));
-    }
-    text
-}
-
-fn folder_file() -> Option<PathBuf> {
-    crate::recent_files::config_dir().map(|d| d.join("loop-folder"))
-}
-
-/// The remembered folder, else Pro Wave's loops.
-fn start_dir() -> PathBuf {
-    folder_file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .map(|text| PathBuf::from(text.trim()))
-        .filter(|d| d.is_dir())
-        .or_else(crate::loops::factory_folder)
-        .or_else(super::home)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-fn remember(folder: &Path) {
-    let Some(file) = folder_file() else { return };
-    let saved = file
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&file, folder.to_string_lossy().as_bytes()));
-    if let Err(e) = saved {
-        tracing::warn!("could not save the loop folder: {e}");
-    }
-}
 
 /// A menu of `choices` with `all` for none of them.
 fn menu(ui: &mut egui::Ui, id: &str, chosen: &mut String, all: &str, choices: &BTreeSet<String>) {
@@ -103,8 +36,7 @@ fn header(ui: &mut egui::Ui, v: &mut LoopsPane, gain: &mut f32) {
             ui.add_space(8.0);
             if ui.button(tr("Choose Folder…")).clicked() {
                 if let Some(picked) = rfd::FileDialog::new().pick_folder() {
-                    remember(&picked);
-                    v.dir = Some(picked);
+                    v.choose(picked);
                 }
             }
         });
@@ -149,7 +81,9 @@ fn header(ui: &mut egui::Ui, v: &mut LoopsPane, gain: &mut f32) {
 
 pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
     let v = &mut s.browser.loops;
-    collect(v, ui);
+    if v.collect() {
+        ui.ctx().request_repaint();
+    }
     header(ui, v, &mut s.browser.preview.gain);
     ui.separator();
     let shown: Vec<usize> = (0..v.found.len())
@@ -201,58 +135,6 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
 mod tests {
     use super::super::Tab;
     use super::*;
-
-    fn tags(category: &str, genre: &str) -> Option<LoopTags> {
-        Some(LoopTags {
-            category: category.into(),
-            genre: genre.into(),
-            key: "G".into(),
-            beats: Some(8),
-            ..LoopTags::default()
-        })
-    }
-
-    fn entry(name: &str, tags: Option<LoopTags>) -> LoopEntry {
-        LoopEntry {
-            path: PathBuf::from(name),
-            name: name.into(),
-            tags,
-        }
-    }
-
-    #[test]
-    fn a_file_shows_for_a_search_that_matches_its_name_or_its_tags() {
-        let tags = tags("Bass", "Funk");
-        assert!(entry_matches("Funky.caf", tags.as_ref(), "funk"));
-        assert!(entry_matches("Funky.caf", tags.as_ref(), " BASS "));
-        assert!(!entry_matches("Funky.caf", tags.as_ref(), "drums"));
-        assert!(
-            !entry_matches("Funky.caf", None, "bass"),
-            "no tags, no match"
-        );
-        assert!(entry_matches("Funky.caf", None, ""));
-    }
-
-    #[test]
-    fn the_instrument_and_genre_menus_narrow_the_list() {
-        let mut v = LoopsPane {
-            found: vec![
-                entry("a.caf", tags("Bass", "Urban")),
-                entry("b.caf", tags("Drums", "Urban")),
-                entry("c.wav", None),
-            ],
-            ..LoopsPane::default()
-        };
-        let shown = |v: &LoopsPane| v.found.iter().filter(|e| v.shows(e)).count();
-        assert_eq!(shown(&v), 3);
-        assert_eq!(v.choices(|t| &t.category).len(), 2);
-        assert_eq!(v.choices(|t| &t.genre).len(), 1);
-        v.genre = "Urban".into();
-        assert_eq!(shown(&v), 2);
-        v.instrument = "Drums".into();
-        assert_eq!(shown(&v), 1);
-        assert_eq!(line(&tags("Bass", "").unwrap()), "G · Bass · 8 beats");
-    }
 
     #[test]
     fn the_browser_lists_the_factory_loops_and_a_click_previews_one() {

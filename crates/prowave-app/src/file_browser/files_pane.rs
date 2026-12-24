@@ -2,59 +2,9 @@
 pub(crate) use prowave_studio::file_browser::files_pane::*;
 
 use super::row::{Row, PLAIN};
-use super::scan::{self, Entry, Sort};
-use super::{other_kind, Other};
+use super::scan::Sort;
+use super::{computer, home};
 use crate::i18n::tr;
-use std::path::{Path, PathBuf};
-
-/// The top of the disk the home folder is on.
-fn computer() -> PathBuf {
-    super::home()
-        .as_deref()
-        .and_then(|h| h.ancestors().last())
-        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
-}
-
-fn wanted(path: &Path) -> bool {
-    crate::import::is_audio_path(path)
-        || crate::midi_file::is_midi_path(path)
-        || other_kind(path).is_some()
-}
-
-/// What kind of file, as the list says it.
-fn kind(e: &Entry) -> &'static str {
-    if e.folder {
-        tr("Folder")
-    } else if crate::midi_file::is_midi_path(&e.path) {
-        tr("MIDI")
-    } else {
-        match other_kind(&e.path) {
-            Some(Other::Movie) => tr("Movie"),
-            Some(Other::Patch) => tr("Patch"),
-            Some(Other::Project) => tr("Project"),
-            None => tr("Audio"),
-        }
-    }
-}
-
-/// A size as the Finder writes it (1 KB = 1000 bytes).
-fn size_text(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => format!("{} KB", bytes / 1_000),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
-        _ => format!("{:.1} GB", bytes as f64 / 1e9),
-    }
-}
-
-fn sort_name(sort: Sort) -> &'static str {
-    match sort {
-        Sort::Name => tr("Name"),
-        Sort::Date => tr("Date Modified"),
-        Sort::Size => tr("Size"),
-        Sort::Kind => tr("Kind"),
-    }
-}
 
 fn header(ui: &mut egui::Ui, v: &mut FilesPane, gain: &mut f32) {
     let dir = v.dir.clone().unwrap_or_default();
@@ -87,7 +37,7 @@ fn header(ui: &mut egui::Ui, v: &mut FilesPane, gain: &mut f32) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         if ui.button(tr("Home")).clicked() {
-            if let Some(home) = super::home() {
+            if let Some(home) = home() {
                 v.go(home);
             }
         }
@@ -129,33 +79,17 @@ fn header(ui: &mut egui::Ui, v: &mut FilesPane, gain: &mut f32) {
 }
 
 pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
-    let v = &mut s.browser.files;
-    let dir = v
-        .dir
-        .get_or_insert_with(|| super::home().unwrap_or_else(|| PathBuf::from(".")))
-        .clone();
-    if v.listed.as_ref().is_none_or(|(d, _)| *d != dir) {
-        v.entries = scan::list(&dir, wanted);
-        scan::order(&mut v.entries, v.sort);
-        v.listed = Some((dir, v.sort));
-    } else if v.listed.as_ref().is_some_and(|(_, sort)| *sort != v.sort) {
-        scan::order(&mut v.entries, v.sort);
-        v.listed = Some((dir, v.sort));
-    }
-    header(ui, v, &mut s.browser.preview.gain);
+    s.browser.files.refresh();
+    header(ui, &mut s.browser.files, &mut s.browser.preview.gain);
     ui.separator();
-    let needle = v.search.trim().to_lowercase();
-    let shown: Vec<usize> = (0..v.entries.len())
-        .filter(|&i| v.entries[i].name.to_lowercase().contains(&needle))
-        .collect();
-    let preview = &mut s.browser.preview;
-    let (mut enter, mut add, mut add_loop) = (None, None, None);
+    let shown = s.browser.files.shown();
+    let (mut click, mut add) = (None, None);
     ui.spacing_mut().item_spacing.y = 1.0;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_rows(ui, PLAIN, shown.len(), |ui, range| {
             for &i in &shown[range] {
-                let e = &v.entries[i];
+                let e = &s.browser.files.entries[i];
                 let name = if e.folder {
                     format!("▸ {}", e.name)
                 } else {
@@ -166,93 +100,38 @@ pub fn show(ui: &mut egui::Ui, s: &mut crate::UiState) {
                 } else {
                     format!("{} · {}", kind(e), size_text(e.size))
                 };
-                let audio = !e.folder
-                    && crate::import::is_audio_path(&e.path)
-                    && other_kind(&e.path).is_none();
                 let mut row = Row {
                     name: &name,
                     below: "",
                     right: &right,
                     square: None,
-                    selected: preview.is_on(&e.path),
+                    selected: s.browser.preview.is_on(&e.path),
                     height: PLAIN,
                 }
                 .show(ui);
                 if !e.folder {
                     row = crate::loops::drag_source(ui, &row, &e.path, false);
                 }
-                if row.clicked() && audio {
-                    preview.toggle(&e.path);
+                if row.clicked() || e.folder && row.double_clicked() {
+                    click = Some(e.clone());
                 }
-                if e.folder && (row.double_clicked() || row.clicked()) {
-                    enter = Some(e.path.clone());
-                } else if row.double_clicked() {
-                    // An Apple Loop is matched to the project, as from the Loop Browser.
-                    if audio && crate::apple_loops::read_file(&e.path).is_some() {
-                        add_loop = Some(e.path.clone());
-                    } else {
-                        add = Some(e.path.clone());
-                    }
+                if row.double_clicked() && !e.folder {
+                    add = Some(e.clone());
                 }
             }
         });
-    if let Some(to) = enter {
-        v.go(to);
+    if let Some(e) = click {
+        clicked(s, &e);
     }
-    if add.is_some() {
-        preview.stop();
+    if let Some(e) = add {
+        double_clicked(s, &e);
     }
-    s.open_paths.extend(add);
-    s.loop_pick = add_loop.or(s.loop_pick.take());
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn all_files_lists_what_can_be_added_and_says_its_kind() {
-        let dir = tempfile::tempdir().unwrap();
-        for f in ["b.wav", "song.mid", "notes.txt", "clip.mov", ".hidden.wav"] {
-            std::fs::write(dir.path().join(f), b"1234").unwrap();
-        }
-        std::fs::create_dir(dir.path().join("Drums")).unwrap();
-        let mut entries = scan::list(dir.path(), wanted);
-        scan::order(&mut entries, Sort::Name);
-        let kinds: Vec<_> = entries.iter().map(|e| (e.name.as_str(), kind(e))).collect();
-        assert_eq!(
-            kinds,
-            [
-                ("Drums", "Folder"),
-                ("b.wav", "Audio"),
-                ("clip.mov", "Movie"),
-                ("song.mid", "MIDI"),
-            ]
-        );
-        assert_eq!(entries[1].size, 4);
-    }
-
-    #[test]
-    fn back_returns_to_the_folder_before() {
-        let mut v = FilesPane::default();
-        v.go(PathBuf::from("/a"));
-        v.go(PathBuf::from("/a/b"));
-        v.go(PathBuf::from("/c"));
-        v.back();
-        assert_eq!(v.dir.as_deref(), Some(Path::new("/a/b")));
-        v.back();
-        v.back();
-        assert_eq!(v.dir.as_deref(), Some(Path::new("/a")));
-    }
-
-    #[test]
-    fn sizes_read_like_the_finder() {
-        assert_eq!(size_text(999), "999 B");
-        assert_eq!(size_text(12_300), "12 KB");
-        assert_eq!(size_text(4_500_000), "4.5 MB");
-        assert_eq!(size_text(2_000_000_000), "2.0 GB");
-    }
 
     #[test]
     fn the_pane_draws_a_folder_and_a_click_previews_a_sound() {

@@ -227,11 +227,11 @@ use model::Project;
 #[cfg(test)]
 use prowave_document::score_export;
 use prowave_document::{
-    alternatives, apple_loops, aria_voice, arrangement, audio_takes, chords, drummers, event_edit,
-    fx_banks, host, hosted_plugins, hydrogen_archive, import, ir_files, midi_file, midi_fx, model,
-    note_edit, pattern, piano_ops, plugins, project_assets, project_io, recent_files,
-    region_automation, rgb, sampler_load, scales, score_import, scripter, smart_layout, synth_use,
-    transform, transform_presets, undo, waker,
+    alternatives, aria_voice, arrangement, audio_takes, chords, drummers, event_edit, fx_banks,
+    host, hosted_plugins, hydrogen_archive, import, ir_files, midi_file, midi_fx, model, note_edit,
+    pattern, piano_ops, plugins, project_assets, project_io, recent_files, region_automation, rgb,
+    sampler_load, scales, score_import, scripter, smart_layout, synth_use, transform,
+    transform_presets, undo, waker,
 };
 use prowave_studio::file_dialog::FileAsk;
 use prowave_studio::launch::Launch;

@@ -10,7 +10,7 @@ use crate::project_io;
 use crate::{egui_edge::ContextWaker, App};
 pub use prowave_document::project_io::content;
 use prowave_studio::file_dialog::{revert_prompt, save_prompt, FileAsk, Picker};
-pub use reveal::{open_external, reveal};
+pub use reveal::reveal;
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
 

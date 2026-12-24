@@ -2,4 +2,3 @@
 
 pub(crate) mod ops;
 pub(crate) mod window;
-pub(crate) use window::View;
