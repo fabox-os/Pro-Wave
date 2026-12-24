@@ -36,6 +36,17 @@ impl State {
         zoom * 2f32.powi(i32::from(self.wave_level))
     }
 
+    /// Whether `tool` is an automation tool that has just been taken up: the Tracks area then
+    /// shows the lanes it works on.
+    pub fn takes_up_automation(&mut self, tool: TrackTool) -> bool {
+        let new = self.last != Some(tool);
+        self.last = Some(tool);
+        new && matches!(
+            tool,
+            TrackTool::AutomationSelect | TrackTool::AutomationCurve
+        )
+    }
+
     pub fn step_wave(&mut self, up: bool) {
         let by = if up { 1 } else { -1 };
         self.wave_level = (self.wave_level + by).clamp(-3, 4);

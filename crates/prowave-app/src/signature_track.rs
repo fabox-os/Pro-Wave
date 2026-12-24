@@ -12,6 +12,8 @@ use crate::i18n::tr;
 use crate::model::{Project, SIGNATURE_DENOMINATORS};
 use crate::widgets::context_menu;
 use egui::{pos2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
+use prowave_studio::global_tracks::GlobalView;
+use prowave_studio::signature_track::{self as signature, blocks};
 
 /// Height of the Signature track, in points.
 pub const HEIGHT: f32 = 24.0;
@@ -20,28 +22,6 @@ const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 const BLOCK: Color32 = Color32::from_rgb(0x5a, 0x6a, 0x8c);
 const BLOCK_EDGE: Color32 = Color32::from_rgb(0x9a, 0xaa, 0xcc);
-
-/// One block: the 1-based bar it starts at and its signature. Bar 1 is the song's own.
-#[derive(Clone, Copy)]
-struct Block {
-    bar: u32,
-    num: u8,
-    den: u8,
-}
-
-fn blocks(p: &Project) -> Vec<Block> {
-    std::iter::once(Block {
-        bar: 1,
-        num: p.sig.0,
-        den: p.sig.1,
-    })
-    .chain(p.sig_changes.iter().map(|c| Block {
-        bar: c.bar,
-        num: c.num,
-        den: c.den,
-    }))
-    .collect()
-}
 
 /// What a right-click or double-click asked for, run after drawing.
 enum Action {
@@ -54,14 +34,12 @@ enum Action {
 pub fn show(
     ui: &mut Ui,
     p: &mut Project,
+    view: &mut GlobalView,
     header: Rect,
     lane: Rect,
     x_of: impl Fn(f64) -> f32,
     beat_of: impl Fn(f32) -> f64,
 ) {
-    let edit_id = egui::Id::unique("signature_track_edit");
-    let grab_id = egui::Id::unique("signature_track_grab");
-
     // ---- header
     let gh = ui.painter_at(header);
     gh.rect_filled(header, 0.0, HEADER_BG);
@@ -95,12 +73,8 @@ pub fn show(
     );
     if lane_resp.double_clicked() {
         if let Some(pt) = lane_resp.interact_pointer_pos() {
-            let bar = p.sigs().nearest_bar_line(beat_of(pt.x));
-            let bar = p.beats_to_bar(bar).round() as u32 + 1;
-            if bar >= 2 && !p.sig_changes.iter().any(|c| c.bar == bar) {
-                let sig = p.signature_of_bar(bar - 1);
-                p.set_signature_from(bar, sig);
-                ui.ctx().data_mut(|m| m.insert_temp(edit_id, bar));
+            if let Some(bar) = signature::add_at(p, beat_of(pt.x)) {
+                view.signature_edit = Some(bar);
             }
         }
     }
@@ -108,7 +82,6 @@ pub fn show(
     // ---- blocks: each one runs to the next
     let list = blocks(p);
     let mut action = None;
-    let mut moved = false;
     for (i, b) in list.iter().enumerate() {
         let x0 = x_of(p.bar_to_beats((b.bar - 1) as f64));
         let x1 = list.get(i + 1).map_or(lane.right() + 1.0, |n| {
@@ -129,22 +102,12 @@ pub fn show(
         if b.bar > 1 {
             if resp.drag_started() {
                 if let Some(pt) = resp.interact_pointer_pos() {
-                    let grab = beat_of(pt.x) - p.bar_to_beats((b.bar - 1) as f64);
-                    ui.ctx().data_mut(|m| m.insert_temp(grab_id, grab));
+                    view.signature_grab = beat_of(pt.x) - p.bar_to_beats((b.bar - 1) as f64);
                 }
             }
             if resp.dragged() {
                 if let Some(pt) = resp.interact_pointer_pos() {
-                    let grab = ui.ctx().data(|m| m.get_temp::<f64>(grab_id)).unwrap_or(0.0);
-                    let to = p.beats_to_bar(beat_of(pt.x) - grab).round() as u32 + 1;
-                    let taken = p.sig_changes.iter().any(|c| c.bar == to);
-                    if to >= 2 && to != b.bar && !taken {
-                        if let Some(c) = p.sig_changes.iter_mut().find(|c| c.bar == b.bar) {
-                            c.bar = to;
-                        }
-                        p.sig_changes.sort_by_key(|c| c.bar);
-                        moved = true;
-                    }
+                    signature::drag_to(p, b.bar, beat_of(pt.x) - view.signature_grab);
                 }
             }
         }
@@ -179,13 +142,10 @@ pub fn show(
             );
         }
     }
-    if moved {
-        p.song_rev += 1;
-    }
 
     match action {
         Some(Action::Edit(bar)) => {
-            ui.ctx().data_mut(|m| m.insert_temp(edit_id, bar));
+            view.signature_edit = Some(bar);
         }
         Some(Action::Delete(bar)) => {
             p.remove_signature_at(bar);
@@ -194,8 +154,8 @@ pub fn show(
     }
 
     // ---- editing: a small box under the block with the numerator and the denominator
-    if let Some(bar) = ui.ctx().data(|m| m.get_temp::<u32>(edit_id)) {
-        let (num, den) = p.signature_of_bar(bar - 1);
+    if let Some(bar) = view.signature_edit {
+        let (num, den) = signature::at(p, bar);
         let (mut new_num, mut new_den) = (num, den);
         let x0 = x_of(p.bar_to_beats((bar - 1) as f64)).max(lane.left());
         let mut close = false;
@@ -228,11 +188,9 @@ pub fn show(
             && !ui
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|pt| area.response.rect.contains(pt));
-        if (new_num, new_den) != (num, den) {
-            p.set_signature_from(bar, (new_num, new_den));
-        }
+        signature::set(p, bar, (new_num, new_den));
         if close || escape || enter || clicked_away {
-            ui.ctx().data_mut(|m| m.remove::<u32>(edit_id));
+            view.signature_edit = None;
         }
     }
 

@@ -9,7 +9,7 @@
 611 crates/prowave-app/src/shelf_ui.rs
 1841 crates/prowave-app/src/space_designer_ui.rs
 657 crates/prowave-app/src/step_editor.rs
-2810 crates/prowave-app/src/tracks_area.rs
+2809 crates/prowave-app/src/tracks_area.rs
 1117 crates/prowave-app/src/transport.rs
 1233 crates/prowave-app/src/updater.rs
 905 crates/prowave-app/src/vortex_ui.rs

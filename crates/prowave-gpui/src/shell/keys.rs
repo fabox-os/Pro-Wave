@@ -220,6 +220,11 @@ impl Shell {
             window.prevent_default();
             return true;
         }
+        if !typing && self.global_key(&press, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return true;
+        }
         let presses = Presses {
             pressed: vec![press],
             in_text: typing_in_field(window, cx),

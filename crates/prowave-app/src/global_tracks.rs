@@ -59,11 +59,35 @@ pub(crate) fn show(
                     |x| sigs.as_ref().beats_to_bar(beat_of(x)),
                 );
             }
-            1 => crate::marker_track::show(ui, p, header, lane, x_of, beat_of, snap),
+            1 => crate::marker_track::show(
+                ui,
+                p,
+                &mut s.tracks.global,
+                [header, lane],
+                x_of,
+                beat_of,
+                snap,
+            ),
             2 => crate::movie_track::show(ui, p, s, header, lane, x_of, beat_of),
             3 => crate::chord_track::show(ui, p, s, header, lane, x_of, beat_of, snap),
-            4 => crate::signature_track::show(ui, p, header, lane, x_of, beat_of),
-            _ => crate::tempo_track::show(ui, p, header, lane, x_of, beat_of, snap),
+            4 => crate::signature_track::show(
+                ui,
+                p,
+                &mut s.tracks.global,
+                header,
+                lane,
+                x_of,
+                beat_of,
+            ),
+            _ => crate::tempo_track::show(
+                ui,
+                p,
+                &mut s.tracks.global,
+                [header, lane],
+                x_of,
+                beat_of,
+                snap,
+            ),
         }
     }
 }

@@ -1,97 +1,43 @@
 //! The interface of [`prowave_studio::automation_lanes`].
 pub(crate) use prowave_studio::automation_lanes::*;
 
-use crate::automation::{frac_of, lane_label, value_of};
 use crate::automation_select::{self, LaneTool};
-use crate::i18n::{tr, trf};
-use crate::model::{AutoMode, AutoPoint, AutoTarget, Project, Track, TrackKind};
+use crate::model::{AutoPoint, AutoTarget, Project, Track};
 use crate::region_automation::{region_at, static_value};
 #[cfg(test)]
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use prowave_engine::{lane_value, MAX_AUTO_POINTS};
 
-/// How close to a point a click has to be, in pixels.
-const GRAB: f32 = 7.0;
 const LANE_FILL: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 130);
 const CURVE: Color32 = Color32::from_rgb(0xf0, 0xc0, 0x40);
 const REGION_CURVE: Color32 = Color32::from_rgb(0x60, 0xd0, 0xf0);
 /// The curve of a lane without points: the control's own value.
 const IDLE: Color32 = Color32::from_rgb(0x90, 0x90, 0x90);
 
-/// Maps between a lane's beats and values and the screen.
-struct Scale<'a> {
-    band: Rect,
-    target: AutoTarget,
-    /// The beat of the song the lane's beat 0 is at.
-    origin: f64,
-    x_of: &'a dyn Fn(f64) -> f32,
-    beat_of: &'a dyn Fn(f32) -> f64,
-}
-
-impl Scale<'_> {
-    fn y(&self, value: f32) -> f32 {
-        let inner = self.band.shrink2(vec2(0.0, 3.0));
-        inner.bottom() - frac_of(self.target, value) * inner.height()
+/// The curve of `points` (with `idle` where there are none) between two screen positions.
+fn draw(
+    scale: &Scale,
+    g: &egui::Painter,
+    points: &[AutoPoint],
+    idle: f32,
+    x: (f32, f32),
+    color: Color32,
+) {
+    let (left, right) = x;
+    if right <= left {
+        return;
     }
-
-    fn pos(&self, beat: f64, value: f32) -> Pos2 {
-        pos2((self.x_of)(self.origin + beat), self.y(value))
-    }
-
-    /// The lane beat and value under `at`.
-    fn read(&self, at: Pos2) -> (f64, f32) {
-        let inner = self.band.shrink2(vec2(0.0, 3.0));
-        let beat = ((self.beat_of)(at.x) - self.origin).max(0.0);
-        let f = (inner.bottom() - at.y) / inner.height().max(1.0);
-        (beat, value_of(self.target, f))
-    }
-
-    /// The point within reach of `at`.
-    fn near(&self, points: &[AutoPoint], at: Pos2) -> Option<usize> {
-        points
-            .iter()
-            .map(|p| self.pos(p.beat, p.value).distance(at))
-            .enumerate()
-            .filter(|&(_, d)| d <= GRAB)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-
-    /// The curve of `points` (with `idle` where there are none) between two screen positions.
-    fn draw(
-        &self,
-        g: &egui::Painter,
-        points: &[AutoPoint],
-        idle: f32,
-        x: (f32, f32),
-        color: Color32,
-    ) {
-        let (left, right) = x;
-        if right <= left {
-            return;
-        }
-        let value = |x: f32| lane_value(points, (self.beat_of)(x) - self.origin).unwrap_or(idle);
-        let mut xs: Vec<f32> = (0..)
-            .map(|k| left + 3.0 * k as f32)
-            .take_while(|&x| x < right)
-            .collect();
-        xs.push(right);
-        xs.extend(
-            points
-                .iter()
-                .map(|p| (self.x_of)(self.origin + p.beat))
-                .filter(|&x| x > left && x < right),
-        );
-        xs.sort_by(f32::total_cmp);
-        let line: Vec<Pos2> = xs.into_iter().map(|x| pos2(x, self.y(value(x)))).collect();
-        let color = if points.is_empty() { IDLE } else { color };
-        g.add(Shape::line(line, Stroke::new(1.5, color)));
-        for p in points {
-            let at = self.pos(p.beat, p.value);
-            if at.x >= left - 1.0 && at.x <= right + 1.0 {
-                g.circle_filled(at, 3.0, color);
-            }
+    let line: Vec<Pos2> = scale
+        .line(points, idle, x)
+        .into_iter()
+        .map(|(x, y)| pos2(x, y))
+        .collect();
+    let color = if points.is_empty() { IDLE } else { color };
+    g.add(Shape::line(line, Stroke::new(1.5, color)));
+    for p in points {
+        let (x, y) = scale.pos(p.beat, p.value);
+        if x >= left - 1.0 && x <= right + 1.0 {
+            g.circle_filled(pos2(x, y), 3.0, color);
         }
     }
 }
@@ -108,34 +54,16 @@ fn edit(
 ) -> Option<Vec<AutoPoint>> {
     let origin = ui.input(|i| i.pointer.press_origin());
     let at = resp.interact_pointer_pos()?;
+    let at = (at.x, at.y);
     if resp.double_clicked() || resp.secondary_clicked() {
-        let i = scale.near(points, at)?;
-        let mut new = points.to_vec();
-        new.remove(i);
-        return Some(new);
+        return removed(points, scale, at);
     }
-    let add = |new: &mut Vec<AutoPoint>, at: Pos2| -> usize {
-        let (beat, value) = scale.read(at);
-        let i = new.partition_point(|p| p.beat <= beat);
-        new.insert(i, AutoPoint::new(beat, value));
-        i
-    };
     if resp.clicked() {
-        if scale.near(points, at).is_some() || points.len() >= MAX_AUTO_POINTS {
-            return None;
-        }
-        let mut new = points.to_vec();
-        add(&mut new, at);
-        return Some(new);
+        return clicked(points, scale, at);
     }
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        let from = origin.unwrap_or(at);
-        let mut new = points.to_vec();
-        let index = match scale.near(points, from) {
-            Some(i) => i,
-            None if points.len() < MAX_AUTO_POINTS => add(&mut new, from),
-            None => return None,
-        };
+        let from = origin.map_or(at, |o| (o.x, o.y));
+        let (new, index) = grabbed(points, scale, from)?;
         *held = Some(Held {
             track,
             region,
@@ -144,23 +72,16 @@ fn edit(
         return Some(new);
     }
     let h = held.filter(|h| h.track == track && h.region == region)?;
-    if !resp.dragged() || h.index >= points.len() {
+    if !resp.dragged() {
         return None;
     }
-    let (beat, value) = scale.read(at);
-    // A point stays between its neighbours.
-    let lo = h.index.checked_sub(1).map_or(0.0, |i| points[i].beat);
-    let hi = points.get(h.index + 1).map_or(f64::MAX, |p| p.beat);
-    let mut new = points.to_vec();
-    new[h.index].beat = beat.clamp(lo, hi.max(lo));
-    new[h.index].value = value;
-    Some(new)
+    dragged(points, h.index, scale.read(at))
 }
 
 /// The list of what the lane of `t` can show.
 fn choose_target(ui: &mut Ui, t: &mut Track) {
     let mut pick = None;
-    let title = format!("{} ▾", lane_label(t, t.auto.shown));
+    let title = format!("{} ▾", shown_label(t));
     ui.menu_button(egui::RichText::new(title).size(10.5), |ui| {
         let item = |ui: &mut Ui, label: &str, target, pick: &mut Option<AutoTarget>| {
             if ui.button(label).clicked() {
@@ -168,30 +89,15 @@ fn choose_target(ui: &mut Ui, t: &mut Track) {
                 ui.close();
             }
         };
-        item(ui, tr("Volume"), AutoTarget::Volume, &mut pick);
-        item(ui, tr("Pan"), AutoTarget::Pan, &mut pick);
-        for (label, target) in crate::atmos::lane_choices(t) {
-            item(ui, label, target, &mut pick);
+        let choices = choices(t);
+        for (label, target) in &choices.strip {
+            item(ui, label, *target, &mut pick);
         }
-        for (slot, send) in t.sends.iter().enumerate() {
-            if send.bus.is_some() {
-                let label = trf("Send {}", &[&(slot + 1)]);
-                let target = AutoTarget::Send { slot: slot as u8 };
-                item(ui, &label, target, &mut pick);
-            }
-        }
-        crate::instrument_automation::menu(ui, t, &mut pick);
-        for (slot, insert) in t.inserts.iter().enumerate() {
-            if insert.hosted != 0 {
-                continue;
-            }
-            ui.menu_button(insert.name(), |ui| {
-                for (param, info) in insert.kind.params().iter().enumerate() {
-                    let target = AutoTarget::Fx {
-                        slot: slot as u8,
-                        param: param as u8,
-                    };
-                    item(ui, info.name, target, &mut pick);
+        crate::instrument_automation::menu(ui, choices.instrument.as_ref(), &mut pick);
+        for (name, params) in &choices.inserts {
+            ui.menu_button(name, |ui| {
+                for (label, target) in params {
+                    item(ui, label, *target, &mut pick);
                 }
             });
         }
@@ -220,9 +126,6 @@ pub(crate) fn show(
     let g = ui.painter_at(lanes);
     for &(ti, band) in bands {
         let shown = band.intersect(lanes);
-        if shown.height() < 8.0 || p.tracks[ti].kind == TrackKind::Folder {
-            continue;
-        }
         g.rect_filled(shown, 0.0, LANE_FILL);
         let resp = ui.interact(
             shown,
@@ -232,15 +135,17 @@ pub(crate) fn show(
         let target = p.tracks[ti].auto.shown;
         let idle = static_value(&p.tracks[ti], target);
         let base = Scale {
-            band,
+            top: band.top(),
+            height: band.height(),
             target,
             origin: 0.0,
             x_of,
             beat_of,
         };
+        let read = |scale: &Scale, at: Pos2| scale.read((at.x, at.y));
         match kind {
             LaneKind::Track => {
-                let points = p.tracks[ti].auto.lane(target).to_vec();
+                let points = points(p, ti, None, target).to_vec();
                 let new = if view.tool == LaneTool::Pointer {
                     edit(&resp, ui, &base, &points, &mut view.drag, ti, None)
                 } else {
@@ -252,20 +157,21 @@ pub(crate) fn show(
                         (ti, None),
                         target,
                         &points,
-                        &|at| base.read(at),
+                        &|at| read(&base, at),
                     )
                 };
                 if let Some(new) = new {
-                    let auto = &mut p.tracks[ti].auto;
-                    *auto.lane_mut(target) = new;
-                    auto.prune();
-                    // Drawing automation makes the track play it, as in Logic.
-                    if auto.mode == AutoMode::Off {
-                        auto.mode = AutoMode::Read;
-                    }
+                    write(p, ti, None, target, new);
                 }
                 let points = p.tracks[ti].auto.lane(target);
-                base.draw(&g, points, idle, (shown.left(), shown.right()), CURVE);
+                draw(
+                    &base,
+                    &g,
+                    points,
+                    idle,
+                    (shown.left(), shown.right()),
+                    CURVE,
+                );
             }
             LaneKind::Region => {
                 let at = view
@@ -279,9 +185,8 @@ pub(crate) fn show(
                         region_at(p, &p.tracks[ti], beat_of(pos.x))
                     });
                 if let Some(ri) = at.filter(|&ri| ri < p.tracks[ti].regions.len()) {
-                    let region = &p.tracks[ti].regions[ri];
-                    let (start, len) = (p.region_start_beats(region), p.region_len_beats(region));
-                    let points = region.auto.lane(target).to_vec();
+                    let start = p.region_start_beats(&p.tracks[ti].regions[ri]);
+                    let points = points(p, ti, Some(ri), target).to_vec();
                     let scale = Scale {
                         origin: start,
                         ..base
@@ -297,16 +202,11 @@ pub(crate) fn show(
                             (ti, Some(ri)),
                             target,
                             &points,
-                            &|at| scale.read(at),
+                            &|at| read(&scale, at),
                         )
                     };
-                    if let Some(mut new) = new {
-                        for point in &mut new {
-                            point.beat = point.beat.min(len);
-                        }
-                        let auto = &mut p.tracks[ti].regions[ri].auto;
-                        *auto.lane_mut(target) = new;
-                        auto.prune();
+                    if let Some(new) = new {
+                        write(p, ti, Some(ri), target, new);
                     }
                 }
                 let t = &p.tracks[ti];
@@ -314,13 +214,14 @@ pub(crate) fn show(
                     let (start, end) = (p.region_start_beats(r), p.region_end_beats(r));
                     let span = (x_of(start).max(shown.left()), x_of(end).min(shown.right()));
                     let scale = Scale {
-                        band,
+                        top: band.top(),
+                        height: band.height(),
                         target,
                         origin: start,
                         x_of,
                         beat_of,
                     };
-                    scale.draw(&g, r.auto.lane(target), idle, span, REGION_CURVE);
+                    draw(&scale, &g, r.auto.lane(target), idle, span, REGION_CURVE);
                 }
             }
         }
@@ -345,6 +246,7 @@ pub(crate) fn show(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::model::AutoMode;
     use crate::ui_test::Harness;
 
     #[test]

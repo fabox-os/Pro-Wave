@@ -49,6 +49,8 @@ pub struct TracksView {
     pub show_markers: bool,
     /// Global Signature track above the tracks (Track > Show Signature Track).
     pub show_signatures: bool,
+    /// What the global tracks keep between frames.
+    pub global: crate::global_tracks::GlobalView,
     /// The selected region (track, region): the one the Inspector shows, and the one a drag moves
     /// first. Every other selected region is in `extra`.
     pub selected: Option<(usize, usize)>,
@@ -265,6 +267,7 @@ impl Default for TracksView {
             show_tempo: false,
             show_markers: false,
             show_signatures: false,
+            global: Default::default(),
             selected: None,
             extra: Vec::new(),
             track_extra: Vec::new(),

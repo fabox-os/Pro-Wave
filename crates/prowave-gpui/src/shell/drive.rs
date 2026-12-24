@@ -157,6 +157,13 @@ impl Shell {
         self.tick(window, cx);
     }
 
+    /// A drag whose view was taken away is over: recorded as one step as soon as the tick
+    /// that took it is done.
+    pub(super) fn drag_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.driver.dragging = false;
+        cx.defer_in(window, |shell, window, cx| shell.acted(window, cx));
+    }
+
     /// One tick of the session, and what the window does with its outcome.
     pub(super) fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What follows a tick belongs to the main window: asked from another one (the floating

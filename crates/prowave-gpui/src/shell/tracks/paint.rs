@@ -35,6 +35,7 @@ pub(super) fn lanes(c: &mut Canvas, scene: &Scene) {
         take::alternatives(c, p, geo, t);
     }
     regions(c, scene, seen);
+    super::automation::paint(c, scene, seen);
     overlays(c, scene, seen);
     playhead(c, scene, seen);
 }

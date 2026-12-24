@@ -83,6 +83,7 @@ pub(super) fn lanes(look: &Look) -> Stateful<Div> {
         })
         .child(extent)
         .child(picture)
+        .children(super::automation::choosers(look))
         .children(super::field::region_field(look))
 }
 

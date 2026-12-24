@@ -1,5 +1,6 @@
 //! The views the screenshot tool can photograph, by name.
 
+mod arrange;
 mod console;
 mod controls;
 mod fields;
@@ -24,6 +25,20 @@ pub use session::{plugins, session};
 /// The song the Tracks area's pictures and tests use.
 pub fn tracks_song() -> prowave_studio::session::Session {
     tracks::session()
+}
+
+/// The heavy Tracks song with `points` of automation on every track, shown, and with
+/// `globals` the global tracks too.
+pub fn automated_song(points: usize, globals: bool) -> prowave_studio::session::Session {
+    match globals {
+        true => arrange::global_heavy(points),
+        false => arrange::automation_heavy(points),
+    }
+}
+
+/// The heavy Tracks song alone.
+pub fn heavy_tracks() -> prowave_studio::session::Session {
+    tracks::heavy()
 }
 
 /// A named view.
@@ -62,6 +77,12 @@ pub const SCENES: &[Scene] = &[
     scene("step-input", piano::step_input),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
+    scene("tracks-global", arrange::build_global),
+    scene("chord-editor", arrange::build_chord),
+    scene("signature-editor", arrange::build_signature),
+    scene("tracks-automation", arrange::build_automation),
+    scene("tracks-automation-heavy", arrange::build_automation_heavy),
+    scene("automation-editor", arrange::build_editor),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),
     scene("controls", |_, cx| cx.new(|_| controls::Controls).into()),
     scene("notes-10k", |_, cx| cx.new(|_| notes::Notes).into()),

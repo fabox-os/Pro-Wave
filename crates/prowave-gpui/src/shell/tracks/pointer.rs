@@ -64,6 +64,11 @@ pub(in crate::shell) enum Kind {
     Solo,
     Alternative(usize, usize),
     Toggle(usize, usize),
+    /// An automation lane: its track and, for region automation, its region.
+    Automation {
+        track: usize,
+        region: Option<usize>,
+    },
     /// A swipe along a take's row.
     Swipe((usize, usize), usize),
 }
@@ -146,6 +151,7 @@ impl Shell {
         let hit = geo.hit(&self.session.project, x, y);
         let keys = Keys::of(event.modifiers, cx);
         match event.button {
+            MouseButton::Right if self.automation_right(&geo, (x, y), window, cx) => {}
             MouseButton::Right => self.lanes_menu(&geo, hit, (x, y), event.position, window, cx),
             MouseButton::Left => {
                 let tool = self.tool_in_hand(keys.command);
@@ -172,6 +178,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (x, y) = gesture.from;
+        // The lanes lie over the regions.
+        let lane = self
+            .automation_at(geo, (x, y), gesture.tool, window)
+            .filter(|_| !matches!(hit, Hit::Edge(_)));
+        if let Some(lane) = lane {
+            gesture.kind = lane;
+            self.tracks.gesture = Some(gesture);
+            self.driver.dragging = true;
+            self.tick(window, cx);
+            return;
+        }
         let beat = geo.beat_of(x);
         let snapped = self.grid(geo).snap(beat);
         let tool = gesture.tool;

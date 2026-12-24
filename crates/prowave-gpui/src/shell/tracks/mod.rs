@@ -2,11 +2,13 @@
 //! down and, the lanes with the ruler, along the song. The view state's scroll position is what
 //! places them.
 
+mod automation;
 mod bar;
 mod drop;
 mod field;
 mod geometry;
 mod gesture;
+pub(in crate::shell) mod global;
 mod headers;
 pub(in crate::shell) mod icons;
 mod lanes;
@@ -63,6 +65,7 @@ pub(super) struct State {
     pub(in crate::shell) header_w: Option<f32>,
     /// The field renaming a region.
     pub(in crate::shell) field: Option<field::RegionField>,
+    pub(in crate::shell) global: global::State,
 }
 
 impl State {
@@ -87,6 +90,18 @@ pub(super) fn song_beats(session: &Session) -> f64 {
         .flat_map(|t| &t.regions)
         .map(|r| p.region_loop_end_beats(r))
         .chain(p.markers.iter().map(|m| m.beat))
+        .chain(p.tempo_changes.iter().map(|t| t.beat))
+        .chain(p.chords.iter().map(|c| c.end()))
+        .chain(
+            p.arrangement
+                .iter()
+                .map(|s| p.bar_to_beats(f64::from(s.end_bar()))),
+        )
+        .chain(
+            p.sig_changes
+                .iter()
+                .map(|c| p.bar_to_beats(f64::from(c.bar))),
+        )
         .fold(p.position_beats.max(p.cycle_end), f64::max);
     let seen = f64::from((v.scroll_x + v.lanes_w) / beat_width(session));
     p.bar_to_beats((p.beats_to_bar(end.max(seen)).ceil() + 8.0).max(96.0))
@@ -108,6 +123,7 @@ pub(super) fn tracks(look: &Look) -> Div {
         })
         .child(bar::bar(look))
         .children(look.view().view.ruler.then(|| top(look)))
+        .children(global::global_row(look))
         .child(body(look))
         .children(look.project().show_master_track.then(|| master_track(look)))
 }

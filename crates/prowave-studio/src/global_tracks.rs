@@ -5,6 +5,7 @@ use crate::keys::Key;
 use crate::keys::Modifiers;
 use crate::keys::Shortcut;
 use crate::menu_features::Feature;
+use crate::model::Project;
 use crate::ViewState;
 
 /// Which global tracks are shown: Arrangement, Marker, Movie, Chord, Signature, Tempo.
@@ -61,6 +62,55 @@ pub fn toggle(s: &mut ViewState) {
         let back = s.view.hidden_globals.take().unwrap_or(FIRST);
         set_shown(s, back);
     }
+}
+
+/// What the global tracks keep between frames besides their own modules' state.
+#[derive(Default)]
+pub struct GlobalView {
+    /// The marker being renamed and what is typed.
+    pub marker_rename: Option<(usize, String)>,
+    /// Where in the dragged marker it was grabbed, in quarter notes.
+    pub marker_grab: f64,
+    /// The bar of the signature change whose editor is open.
+    pub signature_edit: Option<u32>,
+    /// Where in the dragged signature block it was grabbed, in quarter notes.
+    pub signature_grab: f64,
+    /// The tempo point being dragged.
+    pub tempo_drag: Option<usize>,
+    /// The tempo lane's range at the last frame, which a drag keeps still.
+    pub tempo_range: Option<(f32, f32)>,
+}
+
+impl GlobalView {
+    /// The range the Tempo track shows: it stays as it was while a point is `dragged`, so
+    /// that the point stays under the pointer.
+    pub fn tempo_range(&mut self, p: &Project, dragged: bool) -> (f32, f32) {
+        let range = match self.tempo_range {
+            Some(kept) if dragged => kept,
+            _ => crate::tempo_track::range(p),
+        };
+        self.tempo_range = Some(range);
+        range
+    }
+}
+
+/// The Delete key on the selected section or chord of a shown global track. Returns whether
+/// there was one, so that nothing else is deleted.
+pub fn delete_selected(p: &mut Project, s: &mut ViewState) -> bool {
+    if s.arrangement.shown {
+        s.arrangement.prune(p);
+        if s.arrangement.delete_key(p, &mut s.tracks) {
+            return true;
+        }
+    }
+    if s.chords.shown {
+        s.chords.prune(p);
+        if let Some(i) = s.chords.selected {
+            s.chords.delete(p, i);
+            return true;
+        }
+    }
+    false
 }
 
 /// The entries run here.

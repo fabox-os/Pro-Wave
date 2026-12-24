@@ -8,9 +8,10 @@
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::{Project, MARKER_COLORS};
-use crate::rgb::Rgb;
 use crate::widgets::context_menu;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
+use prowave_studio::global_tracks::GlobalView;
+use prowave_studio::marker_track::{self as markers, Action, MAX_NAME};
 
 /// Height of the Marker track, in points.
 pub const HEIGHT: f32 = 24.0;
@@ -18,26 +19,18 @@ pub const HEIGHT: f32 = 24.0;
 const BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 const HEADER_BG: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 
-/// What a right-click or double-click asked for, run after drawing.
-enum Action {
-    Rename(usize),
-    Color(usize, Rgb),
-    Delete(usize),
-}
-
 /// Draws the Marker track's `header` and `lane` and handles its editing. `x_of` / `beat_of`
 /// convert between beats and screen x as in the Tracks area; `snap` snaps a position.
 pub fn show(
     ui: &mut Ui,
     p: &mut Project,
-    header: Rect,
-    lane: Rect,
+    view: &mut GlobalView,
+    [header, lane]: [Rect; 2],
     x_of: impl Fn(f64) -> f32,
     beat_of: impl Fn(f32) -> f64,
     snap: &dyn Fn(f64) -> f64,
 ) {
     let rename_id = egui::Id::unique("marker_track_rename");
-    let grab_id = egui::Id::unique("marker_track_grab");
 
     // ---- header
     let gh = ui.painter_at(header);
@@ -70,8 +63,7 @@ pub fn show(
     if lane_resp.double_clicked() {
         if let Some(pt) = lane_resp.interact_pointer_pos() {
             let i = p.add_marker(snap(beat_of(pt.x)));
-            ui.ctx()
-                .data_mut(|m| m.insert_temp(rename_id, (i, p.markers[i].name.clone())));
+            view.marker_rename = Some((i, p.markers[i].name.clone()));
         }
     }
 
@@ -102,14 +94,12 @@ pub fn show(
         }
         if resp.drag_started() {
             if let Some(pt) = resp.interact_pointer_pos() {
-                ui.ctx()
-                    .data_mut(|m| m.insert_temp(grab_id, beat_of(pt.x) - start));
+                view.marker_grab = beat_of(pt.x) - start;
             }
         }
         if resp.dragged() {
             if let Some(pt) = resp.interact_pointer_pos() {
-                let grab = ui.ctx().data(|m| m.get_temp::<f64>(grab_id)).unwrap_or(0.0);
-                p.markers[i].beat = snap((beat_of(pt.x) - grab).max(0.0));
+                markers::move_to(p, i, snap((beat_of(pt.x) - view.marker_grab).max(0.0)));
             }
         }
         if resp.drag_stopped() {
@@ -163,21 +153,15 @@ pub fn show(
 
     match action {
         Some(Action::Rename(i)) => {
-            let name = p.markers[i].name.clone();
-            ui.ctx().data_mut(|m| m.insert_temp(rename_id, (i, name)));
+            view.marker_rename = Some((i, p.markers[i].name.clone()));
         }
-        Some(Action::Color(i, c)) => p.markers[i].color = c,
-        Some(Action::Delete(i)) => {
-            p.markers.remove(i);
-        }
+        Some(action) => markers::run(p, action),
         None => {}
     }
 
     // ---- renaming: a text field over the marker; Enter or clicking away keeps it
-    if let Some((i, mut text)) = ui.ctx().data(|m| m.get_temp::<(usize, String)>(rename_id)) {
+    if let Some((i, mut text)) = view.marker_rename.take() {
         let Some(m) = p.markers.get(i) else {
-            ui.ctx()
-                .data_mut(|m| m.remove::<(usize, String)>(rename_id));
             return;
         };
         let x0 = x_of(m.beat).max(lane.left());
@@ -186,7 +170,7 @@ pub fn show(
             r,
             egui::TextEdit::singleline(&mut text)
                 .id(rename_id.with("field"))
-                .char_limit(64)
+                .char_limit(MAX_NAME)
                 .font(FontId::proportional(12.0)),
         );
         if !edit.has_focus() && !edit.lost_focus() {
@@ -198,18 +182,12 @@ pub fn show(
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        if escape {
-            ui.ctx()
-                .data_mut(|m| m.remove::<(usize, String)>(rename_id));
-        } else if enter || edit.lost_focus() {
-            let name = text.trim();
-            if !name.is_empty() {
-                p.markers[i].name = name.to_string();
+        if !escape {
+            if enter || edit.lost_focus() {
+                markers::rename(p, i, &text);
+            } else {
+                view.marker_rename = Some((i, text));
             }
-            ui.ctx()
-                .data_mut(|m| m.remove::<(usize, String)>(rename_id));
-        } else {
-            ui.ctx().data_mut(|m| m.insert_temp(rename_id, (i, text)));
         }
     }
 

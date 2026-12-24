@@ -177,9 +177,14 @@ impl Shell {
         self.follow_region_name(window, cx);
         self.window_command(window);
         self.follow_plugin_manager(window, cx);
+        self.follow_automation_editor(window, cx);
         self.follow_panels(window, cx);
         self.follow_mapping_name(window, cx);
         self.follow_piano(cx);
+        if std::mem::take(&mut self.session.ui.movie.pick) {
+            let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
+            self.ask(ask, None, window, cx);
+        }
         unported::report(&mut self.session.ui);
         // Smart Controls' Learn takes the first control moved.
         prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
@@ -187,7 +192,8 @@ impl Shell {
         self.follow_notes(cx);
         self.follow_menus(cx);
         self.follow_scale(window);
-        self.follow_tracks(window);
+        self.follow_tracks(window, cx);
+        self.follow_global(window, cx);
     }
 
     fn follow_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {

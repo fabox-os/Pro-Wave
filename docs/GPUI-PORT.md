@@ -310,23 +310,23 @@ volume is the track's level and ignores Sends on Faders. A Linux window manager 
 |---|---|
 | Back, Edit, Functions and View menus | there; Bounce in Place… is greyed (no window yet) |
 | Configure Track Header… | says it is not available yet (dialogs lot); hidden parts are honoured |
-| Live Loops, Tracks, Automation, Flex, Catch buttons | there; Live Loops, Automation and Flex are as in the shell before |
+| Live Loops, Tracks, Automation, Flex, Catch buttons | there; Automation shows or hides track automation (lot V2c; it does nothing in egui); Live Loops and Flex are as in the shell before |
 | Tool and Command-click tool menus, with their icons | there |
 | Snap and Drag menus, Waveform Zoom, Horizontal Auto Zoom, both zoom sliders | there; narrow bars drop them in the egui order |
-| Add Track, Duplicate Track, Global Tracks buttons | there (global tracks themselves are lot V2c) |
+| Add Track, Duplicate Track, Global Tracks buttons | there |
 | Ruler: bars, cycle, punch, markers, playhead, red while recording | there |
 | Header: number, icon, name and rename, fold, M S R I, volume with meter, pan, stack marks | there; rows under 46 points drop the buttons, as egui does |
 | Header: click, Shift, Command selection; right-click menu; height by the lower edge, reset by double-click | there |
 | Master Track strip | there |
 | Lanes: click, Shift and Command selection, right-click menus, double-click for a Drummer region or the editor | there |
 | Every tool: Pointer, Pencil, Eraser, Text, Scissors, Glue, Solo, Mute, Zoom, Fade, Marquee, Flex, Gain, Slide, Rotate | there |
-| Automation Select and Automation Curve tools, automation lanes | lot V2c |
+| Automation Select and Automation Curve tools, automation lanes | there (lot V2c) |
 | Take folders: open, swipe comping; track alternatives | there |
 | Show Spectrogram, Smart Tempo Editor… and other entries that open a window | say the window is not available yet |
 | Loops dragged from the Loop Browser | the browser is not ported; files dragged from outside are |
 | Scroll, pinch and wheel zoom, scrollbars, auto-scroll while playing | there |
 
-Left for V2c: the global tracks (tempo, marker, signature, chord, arrangement, movie) and automation.
+The global tracks and automation are lot V2c, below.
 
 Seen in the egui app and left as it is: with the Slide or Rotate tool, each region's frame calls
 `tools::content_to`, which takes the drag under way even when it is another region's, as the code did before the
@@ -334,6 +334,90 @@ move. From reading it, a drag then works only on the first region drawn (not rep
 interface calls it for the dragged region only.
 
 New strings for the i18n lot: "Track header width".
+
+## What lot V2c built (global tracks and automation)
+
+- **Global tracks** (`shell/tracks/global/`): Arrangement, Marker, Movie, Chord, Signature and Tempo, between the
+  ruler and the tracks, in the egui order. One canvas paints the lanes; only what shows is built. The chord editor
+  (`shell/chord_editor.rs`) is a floating panel; the signature editor is a popup under its block; markers and
+  sections are renamed in a field on the block.
+- **Track and region automation** in the lanes (`shell/tracks/automation.rs`) and the Automation editor of
+  Mix > Show Automation (`shell/automation_editor.rs`, a floating panel).
+- **Moved into `prowave-studio`**, which the egui views now call: `tempo_track`, `marker_track`,
+  `signature_track`, `automation_bezier`, `automation_editor`; the editing of `chord_track`, `arrangement_track`,
+  `automation_lanes` and `automation_select`; `global_tracks::{GlobalView, delete_selected}`; the movie track's
+  picture strip and `movie_view::{load, ready, picked}`; `tracks_tools::takes_up_automation`.
+  `file_dialog` has `FileAsk::OpenMovie`, which both apps use.
+- **View state.** What the egui global tracks kept in egui memory is typed, in `GlobalView`.
+- **Sizes.** Arrangement, Marker, Chord and Signature are 24 points high, Movie 44, Tempo 46, with a 17-point
+  header inset (`Metrics::global_*`). Measured, at about 1.8 pixels a point, from the global tracks picture of
+  Apple's Logic Pro User Guide ("Show and hide global tracks", fetched 2026-12-24). The new colours of the theme
+  are marked "estimated".
+- **Crowded lanes.** A lane with more points in view than its width can tell apart is drawn as columns 1.5 points
+  wide, each from the lowest to the highest value in it, without the dots.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames`: release, layout and paint on the
+processor (4 cores, lavapipe; not the graphics card's time, and not a frame of a real window), 1470x920. 33
+tracks, every one showing its volume lane.
+
+| Case | Idle, median (95th, most) | Playing, one tick: median (95th, most) |
+|---|---|---|
+| no automation | 7.8 ms (11.2, 11.9) | 7.5 ms (9.3, 15.4) |
+| 500 points a lane | 10.3 ms (10.7, 14.4) | 10.9 ms (15.2, 21.9) |
+| 5 000 points a lane | 16.4 ms (20.7, 23.6) | 16.5 ms (20.0, 34.1) |
+| 5 000 points and the global tracks | 13.6 ms (21.2, 22.4) | 13.7 ms (15.9, 28.1) |
+
+With the global tracks fewer track lanes are in view, hence the last row. Before crowded lanes were drawn as
+columns, 500 points cost a median of 21 to 29 ms and 5 000 points 113 to 119 ms. The slowest tick of the 5 000
+point case was over the 33 ms of a tick.
+
+**Tests.** `tests/global.rs` and `tests/automation.rs`, with the egui tests' names where the behaviour is the
+same, and a check of the lanes against the metrics. The egui tests of pure editing moved to the studio with the
+code. Scenes: `tracks-global`, `chord-editor`, `signature-editor`, `tracks-automation`,
+`tracks-automation-heavy` and `automation-editor`. The real program was tried under Xvfb with a null audio
+device and the real pointer: global tracks shown, a tempo point added, moved and undone, a marker deleted, added
+and named, automation shown, a point added and moved, a curve bent with the Curve tool, the Automation editor,
+and playing.
+
+**Controls of the egui areas.**
+
+| egui control | GPUI |
+|---|---|
+| View > Show Global Tracks (G), Show Single Global Track, the corner button | there |
+| Arrangement: "+", click, double-click an empty spot, move, resize, Option-drag to copy, Delete | there |
+| Arrangement menu: Rename Section…, names, colours, Duplicate, Clear and Delete Section | there; colours are a Color submenu with names; the name is typed on the block, not in a window |
+| Marker: double-click to add or rename, click to go there, drag, menu (rename, colours, delete) | there; colours are a submenu |
+| Movie: the pictures, click and double-click, "No movie: click to open one", "Reading the movie…" | there; the movie does not open the Video window (V16) |
+| Chord: "+", double-click to add or edit, click, drag, resize, Delete | there |
+| Chord menus: Edit Chord…, Delete Chord, Create MIDI Region from Chords, Delete All Chords | there |
+| Edit Chord window: Name, Root, Quality, Bass, Delete Chord, OK, Enter and Escape | there |
+| Signature: double-click to add or edit, drag, menu, the editor (numerator, denominator, OK, Enter, Escape, click away) | there |
+| Tempo: double-click to add, drag (beat and tempo), double-click to delete, menu (hold or ramp, delete), range and tempo figures | there |
+| Transpose Chords and Create Time Signature Change key commands | there (the shared commands) |
+| Track automation and region automation lanes, shown by View or the toolbar | there |
+| Lane: parameter chooser (Volume, Pan, Send, each plug-in's parameters) | there |
+| Lane: click to add, drag, double-click or right-click to remove, Shift-drag for two handles | there |
+| Automation Select and Automation Curve tools, Delete of the selection | there |
+| Pointer over a region's edge in lane view resizes the region | there |
+| Automation editor: Mode, Parameter, zoom, back, forward, Clear Lane, canvas, point count, hint | there |
+| Mix and View automation entries (Create, Convert, Delete, Hide All) | there (the shared commands) |
+| Automation mode and Trim in the strip's Automation slot | there since V3 |
+| Tempo and Signature lists | **not available yet** (V8); their tabs say so. The Marker list has been there since lot S |
+| Movie window and Video menu window | **not available yet** (V16); asking for it says so |
+
+**New in the GPUI interface** (the egui app does not do it): a "+" on the Signature header; Zoom and Marquee work
+over automation lanes (egui's lanes edit points under them); the toolbar's Automation button works; Delete
+removes the selection of a region lane wherever the pointer is.
+
+**Seen in the egui app and left as it is.** A signature block is followed by its place in the list: from reading
+the code, dragging one past another change goes on with the other change (not tried by hand). The GPUI interface
+follows the bar of the change it took.
+
+Not tried: opening a movie in the real window (a test does it with a generated one), trackpad gestures, macOS and
+Windows.
+
+New strings for the i18n lot: "Add Signature", "Numerator", and the colour names "Blue", "Green", "Yellow",
+"Orange", "Red", "Pink", "Purple" and "Teal".
 
 ## What lots V3 and V4 built (the Mixer and the Inspector)
 

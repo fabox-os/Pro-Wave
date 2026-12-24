@@ -1,22 +1,10 @@
 //! The interface of [`prowave_studio::tracks_tools`].
-pub(crate) use prowave_studio::tracks_tools::*;
 
 use crate::model::Project;
 pub(crate) use crate::tracks_area::tools::{apply, Pending};
 use crate::tracks_area::{tools, Span, TrackTool, TracksView};
 use crate::tracks_content::content;
 use egui::{vec2, Color32, CursorIcon, Key, Pos2, Rect, Stroke, StrokeKind, Ui};
-
-/// Whether `tool` is an automation tool that has just been taken up: the Tracks area then
-/// shows the lanes it works on.
-pub(crate) fn takes_up_automation(state: &mut State, tool: TrackTool) -> bool {
-    let new = state.last != Some(tool);
-    state.last = Some(tool);
-    new && matches!(
-        tool,
-        TrackTool::AutomationSelect | TrackTool::AutomationCurve
-    )
-}
 
 /// The tool to use this frame: the one in hand, or the Command-click tool while Command is held
 /// (decided when the button goes down, so letting go of the key does not change a drag).

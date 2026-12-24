@@ -168,7 +168,7 @@ impl Shell {
     }
 
     /// Puts up the dialog for `ask` and, once it answers, does it, then `then`.
-    fn ask(
+    pub(super) fn ask(
         &mut self,
         ask: FileAsk,
         then: Option<FileCmd>,

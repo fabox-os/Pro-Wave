@@ -1,4 +1,4 @@
-use gpui::SharedString;
+use gpui::{Rgba, SharedString};
 use prowave_document::i18n::{tr, trf};
 use prowave_document::note_edit::{MODES, ROOTS};
 use prowave_studio::keys;
@@ -321,6 +321,28 @@ fn add_keys(entries: &mut [MenuEntry], key: &impl Fn(&str) -> Option<SharedStrin
             MenuEntry::Submenu(menu) => {
                 let mut inner = menu.entries.to_vec();
                 add_keys(&mut inner, key);
+                menu.entries = inner.into();
+            }
+            MenuEntry::Separator | MenuEntry::Label(_) => {}
+        }
+    }
+}
+
+/// Gives the entries of `menu` the patches of colour `colour` names for their actions.
+pub(super) fn swatches<A: Clone>(menu: &mut Menu<A>, colour: impl Fn(&A) -> Option<Rgba>) {
+    let actions = menu.actions.clone();
+    add_swatches(&mut menu.entries, &|id| {
+        colour(actions.get(id.parse::<usize>().ok()?)?)
+    });
+}
+
+fn add_swatches(entries: &mut [MenuEntry], colour: &impl Fn(&str) -> Option<Rgba>) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => item.swatch = colour(&item.id),
+            MenuEntry::Submenu(menu) => {
+                let mut inner = menu.entries.to_vec();
+                add_swatches(&mut inner, colour);
                 menu.entries = inner.into();
             }
             MenuEntry::Separator | MenuEntry::Label(_) => {}

@@ -35,10 +35,14 @@ impl Shell {
         gesture.moved |= first;
         if gesture.moved {
             let geo = Geo::new(&self.session);
-            if first {
-                self.drag_begins(&geo, &mut gesture, cx);
+            if matches!(gesture.kind, Kind::Automation { .. }) {
+                self.automation_drag(&geo, &gesture, (x, y), first);
+            } else {
+                if first {
+                    self.drag_begins(&geo, &mut gesture, cx);
+                }
+                self.drag_to(&geo, &mut gesture, (x, y), Keys::of(modifiers, cx));
             }
-            self.drag_to(&geo, &mut gesture, (x, y), Keys::of(modifiers, cx));
         }
         self.tracks.gesture = Some(gesture);
         self.tick(window, cx);
@@ -202,6 +206,7 @@ impl Shell {
                 area::swipe_to(p, v, *at, *take, snapped_from(snapped, start));
             }
             Kind::Lane(_) | Kind::Solo | Kind::Alternative(..) | Kind::Toggle(..) => {}
+            Kind::Automation { .. } => {}
         }
         let _ = keys;
     }
@@ -220,10 +225,15 @@ impl Shell {
         let keys = Keys::of(modifiers, cx);
         self.tracks.overlay = Overlay::default();
         let geo = Geo::new(&self.session);
-        if gesture.moved {
-            self.dropped(&geo, &gesture, (x, y));
-        } else {
-            self.clicked(&geo, &gesture, (x, y), keys);
+        match (&gesture.kind, gesture.moved) {
+            (Kind::Automation { .. }, moved) => {
+                if !moved {
+                    self.automation_click(&geo, &gesture, (x, y));
+                }
+                self.automation_end();
+            }
+            (_, true) => self.dropped(&geo, &gesture, (x, y)),
+            (_, false) => self.clicked(&geo, &gesture, (x, y), keys),
         }
         let v = &mut self.session.ui.tracks;
         match gesture.kind {
@@ -380,7 +390,7 @@ impl Shell {
                 s.status = prowave_document::audio_takes::apply(p, at.0, at.1);
                 changed = true;
             }
-            Kind::Height(_) | Kind::Marquee | Kind::Solo => {}
+            Kind::Height(_) | Kind::Marquee | Kind::Solo | Kind::Automation { .. } => {}
         }
         if changed {
             p.song_rev += 1;
