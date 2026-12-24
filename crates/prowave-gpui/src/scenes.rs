@@ -9,6 +9,7 @@ mod menus;
 mod notes;
 mod panes;
 mod piano;
+mod plugins;
 mod session;
 mod tracks;
 
@@ -63,6 +64,13 @@ pub const SCENES: &[Scene] = &[
     }),
     scene("shell-console", console::mixer),
     scene("shell-console-64", console::heavy),
+    scene("plugin-channel-eq", plugins::channel_eq),
+    scene("plugin-compressor", plugins::compressor),
+    scene("plugin-amp", plugins::amp),
+    scene("plugin-grouped", plugins::grouped),
+    scene("plugin-rack", plugins::rack),
+    scene("plugin-controls", plugins::controls),
+    scene("plugin-two", plugins::two),
     scene("mixer-window", console::floating),
     scene("shell-smart", console::smart),
     scene("atmos-windows", console::atmos),

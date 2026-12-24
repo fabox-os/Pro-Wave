@@ -42,7 +42,7 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
         div()
             .flex()
             .justify_around()
-            .children(params.iter().map(|&p| face.knob_cell(p)))
+            .children(params.iter().map(|&p| knob(face, p)))
     };
     let lists = div()
         .flex()
@@ -85,6 +85,20 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
                 .child(tr("Drag a knob to adjust · double-click to reset")),
         )
         .into_any_element()
+}
+
+/// A knob with its name and value; the ratio reads "3.0 : 1", as Logic writes it.
+fn knob(face: &Face, param: usize) -> gpui::Div {
+    if param != idx::RATIO {
+        return face.knob_cell(param);
+    }
+    let text = face.text(param, face.values.value(param));
+    face.cell(
+        face.info(param).name.into(),
+        param,
+        face.knob(param).into_any_element(),
+        text.replace(" :1", " : 1"),
+    )
 }
 
 /// One button for each model.

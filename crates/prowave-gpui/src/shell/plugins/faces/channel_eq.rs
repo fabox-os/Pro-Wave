@@ -81,7 +81,14 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
         .flex_col()
         .items_center()
         .w(dp(GAIN_W))
-        .child(div().h(dp(PLOT_H)).w(dp(28.0)).child(fader(face, OUTPUT)))
+        .h(dp(PLOT_H))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w(dp(28.0))
+                .child(fader(face, OUTPUT)),
+        )
         .child(
             div()
                 .text_size(dp(10.0))
