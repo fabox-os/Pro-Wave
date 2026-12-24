@@ -10,25 +10,21 @@ use crate::UiState;
 use egui::Ui;
 
 pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
-    let Some((t, r)) = target(p, s) else {
-        editor_pane::empty(ui, tr("Select an audio region to see its beats."), None);
-        return;
+    let (t, r) = match follow(p, s) {
+        Shown::Region(t, r) => (t, r),
+        Shown::Nothing => {
+            editor_pane::empty(ui, tr("Select an audio region to see its beats."), None);
+            return;
+        }
+        Shown::Part => {
+            editor_pane::empty(
+                ui,
+                tr("This region plays only part of its recording, which this command cannot handle yet"),
+                None,
+            );
+            return;
+        }
     };
-    let Some(audio) = p.tracks[t].regions[r].audio.as_ref() else {
-        return;
-    };
-    // The analysis reads the whole recording, which a piece of a split does not play.
-    if audio.plays_part() {
-        editor_pane::empty(
-            ui,
-            tr("This region plays only part of its recording, which this command cannot handle yet"),
-            None,
-        );
-        return;
-    }
-    if !s.tracks.tempo_editor.shows(t, r, &audio.file.path) {
-        crate::smart_tempo::load(p, s, t, r);
-    }
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {

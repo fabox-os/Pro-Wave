@@ -6,21 +6,23 @@ use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 #[cfg(test)]
 use crate::model::Track;
-use crate::model::{Generator, Project, TrackKind};
-use crate::pattern::{
-    drums, parts, Direction, DrumStyle, DrummerParams, PatternParams, PatternRow, StepRate,
-    MAX_ROWS,
-};
+#[cfg(test)]
+use crate::model::TrackKind;
+use crate::model::{Generator, Project};
+#[cfg(test)]
+use crate::pattern::{drums, PatternParams};
+use crate::pattern::{parts, Direction, DrumStyle, DrummerParams, StepRate, MAX_ROWS};
 use crate::piano_color::velocity_color;
+use crate::piano_roll::Area;
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use crate::UiState;
 pub(crate) mod grid;
 pub(crate) mod library;
-mod pointer;
 use egui::{
     pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, StrokeKind, Ui,
     UiBuilder,
 };
+use prowave_studio::step_editor::{drummer, edit};
 pub(crate) use values::EditMode;
 
 const BG: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
@@ -32,29 +34,6 @@ const LABEL_W: f32 = 124.0;
 const PANEL_W: f32 = 330.0;
 /// Width of the Pattern Browser.
 const BROWSER_W: f32 = 170.0;
-
-fn direction_name(d: Direction) -> &'static str {
-    match d {
-        Direction::Forward => tr("Forward"),
-        Direction::Backward => tr("Backward"),
-        Direction::PingPong => tr("Ping-Pong"),
-        Direction::Random => tr("Random"),
-        Direction::Shuffle => tr("Shuffle"),
-        Direction::Pendulum => tr("Pendulum"),
-        Direction::Wander => tr("Wander"),
-    }
-}
-
-/// The name of a pattern row: a Drum Machine's own pad (a sample pad shows its file), else a
-/// General MIDI drum on a drum track, else the note.
-pub(crate) fn row_label(pitch: u8, drums: bool, kit: Option<&crate::drum_kit::DrumsUse>) -> String {
-    if let Some(pad) = kit.and_then(|_| prowave_engine::drum_machine::pad_of(pitch)) {
-        if let Some(kit) = kit {
-            return kit.pad_label(pad);
-        }
-    }
-    row_name(pitch, drums)
-}
 
 /// Draws the editor for the Pattern or Drummer region `ri` of track `ti` in `body`.
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize, body: Rect) {
@@ -98,115 +77,7 @@ fn row_ui(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
     );
 }
 
-// ------------------------------------------------------------------------- names
-
-pub(crate) const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
-
-/// Logic's name for a pitch: 60 is C3.
-pub fn note_name(pitch: u8) -> String {
-    format!(
-        "{}{}",
-        NOTE_NAMES[pitch as usize % 12],
-        pitch as i32 / 12 - 2
-    )
-}
-
-/// The name of a General MIDI drum pitch the kit plays.
-fn drum_name(pitch: u8) -> Option<String> {
-    use drums::*;
-    let tom = |n: u32| trf("Tom {}", &[&n]);
-    Some(match pitch {
-        KICK => tr("Kick").into(),
-        SNARE => tr("Snare").into(),
-        ELECTRIC_SNARE => tr("Electric Snare").into(),
-        CLAP => tr("Clap").into(),
-        CLOSED_HAT => tr("Closed Hi-Hat").into(),
-        PEDAL_HAT => tr("Pedal Hi-Hat").into(),
-        OPEN_HAT => tr("Open Hi-Hat").into(),
-        CRASH => tr("Crash").into(),
-        RIDE => tr("Ride").into(),
-        TAMBOURINE => tr("Tambourine").into(),
-        COWBELL => tr("Cowbell").into(),
-        TOM_HIGH => tom(1),
-        TOM_MID_HIGH => tom(2),
-        TOM_MID => tom(3),
-        TOM_LOW => tom(4),
-        TOM_FLOOR => tom(5),
-        TOM_FLOOR_LOW => tom(6),
-        _ => return None,
-    })
-}
-
-fn row_name(pitch: u8, drums: bool) -> String {
-    drums
-        .then(|| drum_name(pitch))
-        .flatten()
-        .unwrap_or_else(|| note_name(pitch))
-}
-
-fn part_name(part: u8) -> &'static str {
-    match part {
-        parts::KICK => tr("Kick"),
-        parts::SNARE => tr("Snare"),
-        parts::HIHAT => tr("Hi-Hat"),
-        parts::TOMS => tr("Toms"),
-        parts::CYMBALS => tr("Cymbals"),
-        _ => tr("Percussion"),
-    }
-}
-
-pub(crate) fn style_name(style: DrumStyle) -> &'static str {
-    match style {
-        DrumStyle::Rock => tr("Rock"),
-        DrumStyle::Pop => tr("Pop"),
-        DrumStyle::Funk => tr("Funk"),
-        DrumStyle::Jazz => tr("Jazz"),
-        DrumStyle::HipHop => tr("Hip Hop"),
-        DrumStyle::Electronic => tr("Electronic"),
-    }
-}
-
 // ------------------------------------------------------------------------- pattern
-
-/// The pitch a new row gets: the first drum a drum pattern does not have yet, or two
-/// semitones below the lowest row.
-fn next_row_pitch(pat: &PatternParams, drums: bool) -> u8 {
-    use drums::*;
-    let used = |p: u8| pat.rows.iter().any(|r| r.pitch == p);
-    if drums {
-        let order = [
-            KICK,
-            SNARE,
-            CLAP,
-            CLOSED_HAT,
-            OPEN_HAT,
-            TOM_LOW,
-            CRASH,
-            RIDE,
-            ELECTRIC_SNARE,
-            TOM_FLOOR_LOW,
-            TOM_FLOOR,
-            TOM_MID,
-            TOM_MID_HIGH,
-            TOM_HIGH,
-            TAMBOURINE,
-            COWBELL,
-        ];
-        if let Some(p) = order.into_iter().find(|p| !used(*p)) {
-            return p;
-        }
-    }
-    let lowest = pat.rows.iter().map(|r| r.pitch).min().unwrap_or(62);
-    lowest.saturating_sub(2)
-}
-
-/// The velocity the height of the pointer in a step stands for.
-fn velocity_at(y: f32, cell: Rect) -> u8 {
-    let t = ((cell.bottom() - y) / cell.height()).clamp(0.1, 1.0);
-    (t * 127.0).round().max(16.0) as u8
-}
 
 fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: usize, body: Rect) {
     let Some(Generator::Pattern(mut pat)) = p.tracks[ti].regions[ri]
@@ -299,16 +170,10 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
             }
         }
         if ui.selectable_label(pat.mono, tr("Mono")).clicked() {
-            pat.mono = !pat.mono;
-            pat.make_mono();
+            edit::toggle_mono(&mut pat);
             changed = true;
         }
-        let random = pat.rows.iter().any(|r| r.chance.iter().any(|c| *c < 100))
-            || matches!(
-                pat.direction,
-                Direction::Random | Direction::Shuffle | Direction::Wander
-            );
-        if random && ui.button(tr("New Variation")).clicked() {
+        if edit::can_vary(&pat) && ui.button(tr("New Variation")).clicked() {
             pat.seed = pat.seed.wrapping_add(1);
             changed = true;
         }
@@ -317,9 +182,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
             .add_enabled(room, egui::Button::new(tr("Add Row")))
             .clicked()
         {
-            let pitch = next_row_pitch(&pat, drums);
-            pat.rows.push(PatternRow::new(pitch));
-            changed = true;
+            changed |= edit::add_row(&mut pat, drums);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button(tr("Convert to MIDI Region")).clicked() {
@@ -342,11 +205,7 @@ fn show_pattern(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
     changed |= grid::show(ui, p, s, (ti, ri), area, &mut pat);
 
     if changed {
-        pat.tidy();
-        if let Some(g) = p.tracks[ti].regions[ri].generated.as_mut() {
-            g.source = Generator::Pattern(pat);
-        }
-        p.regenerate(ti, ri);
+        edit::commit(p, (ti, ri), pat);
     }
     if convert {
         p.convert_to_midi_region(ti, ri);
@@ -364,10 +223,6 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         return;
     };
     let _ = s;
-    let (origin, len_beats) = {
-        let r = &p.tracks[ti].regions[ri];
-        (p.region_start_beats(r), p.region_len_beats(r))
-    };
     let mut changed = false;
     let mut convert = false;
     let g = ui.painter_at(body);
@@ -384,13 +239,7 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         vec2(176.0, 128.0),
     );
     changed |= xy_pad(ui, &g, pad, &mut d, (ti, ri));
-    let followable: Vec<String> = p
-        .tracks
-        .iter()
-        .enumerate()
-        .filter(|(i, t)| *i != ti && t.kind.has_regions() && t.kind != TrackKind::Audio)
-        .map(|(_, t)| t.name.clone())
-        .collect();
+    let followable = drummer::followable(p, ti);
 
     // Style and variation beside the pad.
     let side = Rect::from_min_max(
@@ -420,16 +269,14 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
                         .selectable_label(d.style == style, style_name(style))
                         .clicked()
                     {
-                        d.style = style;
-                        // A new style starts with its own swing.
-                        d.swing = style.default_swing();
+                        drummer::set_style(&mut d, style);
                         changed = true;
                     }
                 }
             });
         ui.label(trf("Variation {}", &[&d.seed]));
         if ui.button(tr("New Variation")).clicked() {
-            d.seed = d.seed.wrapping_add(1);
+            drummer::new_variation(&mut d);
             changed = true;
         }
     });
@@ -462,7 +309,7 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
             for part in parts::LIST {
                 let on = d.parts & part != 0;
                 if ui.selectable_label(on, part_name(part)).clicked() {
-                    d.parts ^= part;
+                    drummer::toggle_part(&mut d, part);
                     changed = true;
                 }
             }
@@ -494,17 +341,32 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
         }
     });
 
-    // ---- what it plays, one lane for each piece of the kit
-    let lanes = Rect::from_min_max(pos2(panel.right() + 8.0, body.top() + 8.0), body.max);
-    let lane_h = ((lanes.height() - 12.0) / parts::LIST.len() as f32).clamp(18.0, 40.0);
-    let grid = Rect::from_min_max(pos2(lanes.left() + 92.0, lanes.top()), lanes.max);
-    let beat_px = ((grid.width() - 12.0) / len_beats.max(1.0) as f32).max(1.0);
-    let lg = ui.painter_at(lanes);
-    for (i, part) in parts::LIST.into_iter().enumerate() {
-        let lane = Rect::from_min_size(
-            pos2(lanes.left(), lanes.top() + i as f32 * lane_h),
-            vec2(lanes.width() - 8.0, lane_h - 2.0),
-        );
+    lanes_view(ui, p, (ti, ri), body, panel, &d);
+
+    if changed {
+        drummer::commit(p, (ti, ri), d);
+    }
+    if convert {
+        p.convert_to_midi_region(ti, ri);
+    }
+}
+
+/// What the Drummer plays, one lane for each piece of the kit, right of the controls.
+fn lanes_view(
+    ui: &Ui,
+    p: &Project,
+    (ti, ri): (usize, usize),
+    body: Rect,
+    panel: Rect,
+    d: &DrummerParams,
+) {
+    let area = Rect::from_min_max(pos2(panel.right() + 8.0, body.top() + 8.0), body.max);
+    let at = Area::new(area.left(), area.top(), area.width(), area.height());
+    let shown = drummer::lanes(p, (ti, ri), at, 92.0);
+    let rect = |a: Area| Rect::from_min_max(pos2(a.x, a.y), pos2(a.right(), a.bottom()));
+    let lg = ui.painter_at(area);
+    for &(part, lane) in &shown.lanes {
+        let lane = rect(lane);
         lg.rect_filled(lane, 3.0, Color32::from_gray(0x33));
         let on = d.parts & part != 0;
         lg.text(
@@ -515,54 +377,22 @@ fn show_drummer(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, ri: us
             if on { TEXT } else { TEXT_DIM },
         );
     }
-    let lg = lg.with_clip_rect(grid.intersect(lanes));
-    for bar in p.bars_in(origin, origin + len_beats) {
-        let x = grid.left() + ((bar.start - origin) as f32) * beat_px;
+    let grid = Rect::from_min_max(pos2(area.left() + 92.0, area.top()), area.max);
+    let lg = lg.with_clip_rect(grid.intersect(area));
+    for &x in &shown.bars {
         lg.line_segment(
-            [pos2(x, lanes.top()), pos2(x, lanes.top() + lane_h * 6.0)],
+            [pos2(x, area.top()), pos2(x, shown.bottom)],
             Stroke::new(1.0, Color32::from_gray(0x5a)),
         );
     }
-    for n in &p.tracks[ti].regions[ri].notes {
-        let Some(i) = parts::LIST
-            .into_iter()
-            .position(|part| part == crate::pattern::part_of(n.pitch))
-        else {
-            continue;
-        };
-        let lane_top = lanes.top() + i as f32 * lane_h;
-        let h = ((lane_h - 6.0) * n.vel as f32 / 127.0).max(3.0);
-        let x = grid.left() + n.start * beat_px;
-        if x > lanes.right() || x < grid.left() - 8.0 {
-            continue;
-        }
-        let r = Rect::from_min_max(
-            pos2(x, lane_top + lane_h - 4.0 - h),
-            pos2(
-                x + (n.len * beat_px).clamp(2.0, 6.0),
-                lane_top + lane_h - 4.0,
-            ),
-        );
-        lg.rect_filled(r, 1.0, velocity_color(n.vel).color32());
+    for &(note, vel) in &shown.notes {
+        lg.rect_filled(rect(note), 1.0, velocity_color(vel).color32());
     }
-    let now = p.position_beats - origin;
-    if now >= 0.0 && now < len_beats {
-        let x = grid.left() + now as f32 * beat_px;
+    if let Some(x) = shown.playhead {
         lg.line_segment(
-            [pos2(x, lanes.top()), pos2(x, lanes.top() + lane_h * 6.0)],
+            [pos2(x, area.top()), pos2(x, shown.bottom)],
             Stroke::new(1.0, Color32::WHITE),
         );
-    }
-
-    if changed {
-        d.tidy();
-        if let Some(g) = p.tracks[ti].regions[ri].generated.as_mut() {
-            g.source = Generator::Drummer(d);
-        }
-        p.regenerate(ti, ri);
-    }
-    if convert {
-        p.convert_to_midi_region(ti, ri);
     }
 }
 
@@ -638,13 +468,9 @@ fn xy_pad(
         resp.dragged() || resp.clicked() || resp.is_pointer_button_down_on(),
         resp.interact_pointer_pos(),
     ) {
-        let x = ((pt.x - pad.left()) / pad.width()).clamp(0.0, 1.0);
-        let y = 1.0 - ((pt.y - pad.top()) / pad.height()).clamp(0.0, 1.0);
-        let (c, l) = ((x * 100.0).round() as u8, (y * 100.0).round() as u8);
-        if (c, l) != (d.complexity, d.loudness) {
-            (d.complexity, d.loudness) = (c, l);
-            changed = true;
-        }
+        let x = (pt.x - pad.left()) / pad.width();
+        let y = (pt.y - pad.top()) / pad.height();
+        changed |= drummer::set_pad(d, x, y);
     }
     let dot = pos2(
         pad.left() + pad.width() * d.complexity.min(100) as f32 / 100.0,
@@ -659,6 +485,8 @@ fn xy_pad(
 mod tests {
     use super::*;
     use crate::piano_roll::Audition;
+    use edit::{next_row_pitch, velocity_at};
+    use prowave_studio::step_editor::{drum_name, row_name};
 
     #[test]
     fn rows_are_named_after_drums_or_notes() {
@@ -691,7 +519,7 @@ mod tests {
 
     #[test]
     fn the_height_of_a_click_is_its_velocity() {
-        let cell = Rect::from_min_size(pos2(0.0, 100.0), vec2(30.0, 24.0));
+        let cell = Area::new(0.0, 100.0, 30.0, 24.0);
         assert_eq!(velocity_at(100.0, cell), 127);
         assert_eq!(
             velocity_at(124.0, cell),

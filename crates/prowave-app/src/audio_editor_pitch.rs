@@ -1,48 +1,13 @@
 //! The Audio Track Editor's Flex Pitch view: the notes on a pitch grid, Scale Quantize, and
 //! the settings of the selected note (pitch, fine pitch, drift, vibrato, formant, gain).
-use crate::flex_edit::{self, Command, FlexEdit};
+use crate::flex_edit::{self};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::scales::{Scale, ROOTS};
 use crate::{crest, UiState};
 use egui::Ui;
-use prowave_engine::{DetectedNote, NoteShape};
-
-/// The settings of `note`.
-pub(crate) fn shape_of(edit: Option<&FlexEdit>, note: &DetectedNote) -> NoteShape {
-    edit.and_then(|f| f.shapes.iter().find(|n| n.is_of(note.start, note.end)))
-        .copied()
-        .unwrap_or_else(|| NoteShape::new(note.start, note.end))
-}
-
-/// Gives `note` of region `(t, r)` the settings `shape`. Returns whether anything changed.
-pub(crate) fn set_shape(
-    p: &mut Project,
-    (t, r): (usize, usize),
-    note: &DetectedNote,
-    shape: NoteShape,
-) -> bool {
-    let shape = shape.clamped();
-    let edit = flex_edit::audio_of(p, t, r).and_then(|a| a.flex.as_ref());
-    if shape_of(edit, note) == shape {
-        return false;
-    }
-    let mode = edit.map_or(prowave_engine::FlexMode::Monophonic, |f| f.mode);
-    flex_edit::set_mode(p, t, r, mode);
-    let Some(f) = p.tracks[t].regions[r]
-        .audio
-        .as_mut()
-        .and_then(|a| a.flex.as_mut())
-    else {
-        return false;
-    };
-    f.shapes.retain(|n| !n.is_of(note.start, note.end));
-    if !shape.is_plain() {
-        f.shapes.push(shape);
-        f.shapes.sort_by(|a, b| a.start.total_cmp(&b.start));
-    }
-    true
-}
+use prowave_engine::DetectedNote;
+use prowave_studio::audio_editor::pitch::{self, Figure};
 
 pub(crate) fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
     scale_controls(ui, p, s, t, r);
@@ -129,12 +94,7 @@ fn scale_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: us
                 .suffix(" %"),
         );
         if ui.button(tr("Correct Pitch to Scale")).clicked() {
-            let command = Command::ScalePitch {
-                root: s.audio_editor.root,
-                scale: s.audio_editor.scale,
-                amount: s.audio_editor.amount,
-            };
-            flex_edit::start(p, s, t, r, command);
+            pitch::correct(p, s, (t, r));
         }
         ui.separator();
         let keep = flex_edit::audio_of(p, t, r)
@@ -142,20 +102,11 @@ fn scale_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: us
             .map(|f| f.keep_formants);
         if let Some(mut keep) = keep {
             if ui.checkbox(&mut keep, tr("Keep Formants")).changed() {
-                flex_edit::toggle_keep_formants(p, t, r);
-                p.song_rev += 1;
+                pitch::set_keep_formants(p, (t, r), keep);
             }
         }
         if ui.button(tr("Reset All Notes")).clicked() {
-            if let Some(f) = p.tracks[t].regions[r]
-                .audio
-                .as_mut()
-                .and_then(|a| a.flex.as_mut())
-            {
-                f.pitch.clear();
-                f.shapes.clear();
-                p.song_rev += 1;
-            }
+            pitch::reset_all(p, (t, r));
         }
     });
 }
@@ -168,73 +119,35 @@ fn note_controls(
     at: (usize, usize),
     note: &DetectedNote,
 ) {
-    let edit = flex_edit::audio_of(p, at.0, at.1).and_then(|a| a.flex.as_ref());
-    let shift = edit.map_or(0.0, |f| crest::shift_of(&f.pitch, note));
-    let before = shape_of(edit, note);
-    let mut shape = before;
-    let now = note.pitch + shift;
-    // The semitones of the move, and the cents on top of them.
-    let mut semitones = shift.round();
-    let mut cents = ((shift - semitones) * 100.0).round();
-    let was = (semitones, cents);
+    let was = pitch::figures(p, at, note);
+    let mut now = was;
+    let mut reset = false;
     let mut dragging = false;
-    let mut value = |ui: &mut Ui, label: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
-        ui.label(label);
-        let resp = ui.add(
-            egui::DragValue::new(v)
-                .range(lo..=hi)
-                .speed((hi - lo) / 400.0)
-                .max_decimals(1)
-                .suffix(unit),
-        );
-        dragging |= resp.dragged();
-    };
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(crest::note_name(now.round() as i32)).strong());
-        value(ui, tr("Pitch"), &mut semitones, -24.0, 24.0, " st");
-        value(ui, tr("Fine Pitch"), &mut cents, -50.0, 50.0, " ct");
-        let mut drift = shape.drift * 100.0;
-        value(ui, tr("Pitch Drift"), &mut drift, 0.0, 400.0, " %");
-        value(ui, tr("Drift In"), &mut shape.drift_in, -12.0, 12.0, " st");
-        value(
-            ui,
-            tr("Drift Out"),
-            &mut shape.drift_out,
-            -12.0,
-            12.0,
-            " st",
-        );
-        let mut vibrato = shape.vibrato * 100.0;
-        value(ui, tr("Vibrato"), &mut vibrato, 0.0, 400.0, " %");
-        value(
-            ui,
-            tr("Formant Shift"),
-            &mut shape.formant,
-            -12.0,
-            12.0,
-            " st",
-        );
-        value(ui, tr("Note Gain"), &mut shape.gain_db, -24.0, 12.0, " dB");
-        if drift != before.drift * 100.0 {
-            shape.drift = drift / 100.0;
+        let name = crest::note_name(pitch::pitch_of(p, at, note).round() as i32);
+        ui.label(egui::RichText::new(name).strong());
+        for figure in Figure::ALL {
+            let (lo, hi) = figure.range();
+            let mut v = now.get(figure);
+            ui.label(figure.label());
+            let resp = ui.add(
+                egui::DragValue::new(&mut v)
+                    .range(lo..=hi)
+                    .speed((hi - lo) / 400.0)
+                    .max_decimals(1)
+                    .suffix(figure.unit()),
+            );
+            dragging |= resp.dragged();
+            if v != now.get(figure) {
+                now.put(figure, v);
+            }
         }
-        if vibrato != before.vibrato * 100.0 {
-            shape.vibrato = vibrato / 100.0;
-        }
-        if ui.button(tr("Reset Note")).clicked() {
-            (semitones, cents) = (0.0, 0.0);
-            shape = NoteShape::new(note.start, note.end);
-        }
+        reset = ui.button(tr("Reset Note")).clicked();
     });
-    let mut changed = false;
-    if (semitones, cents) != was {
-        changed |= crest::apply(p, at, note, semitones.round() + cents / 100.0);
-    }
-    if shape != before {
-        changed |= set_shape(p, at, note, shape);
-    }
-    if changed {
-        p.song_rev += 1;
+    if reset {
+        pitch::reset_note(p, at, note);
+    } else {
+        pitch::set_figures(p, at, note, was, now);
     }
     s.flex.editor_dragging |= dragging;
 }

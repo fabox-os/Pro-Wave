@@ -9,6 +9,7 @@ use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 use crate::model::AudioRegion;
 pub use crate::model::Project;
+use crate::model::{MAX_REGION_GAIN, MIN_REGION_GAIN};
 use crate::scales::Scale;
 use crate::waker::Waker;
 use crate::ViewState;
@@ -37,6 +38,8 @@ pub const FEATURE: Feature = Feature {
 };
 
 pub mod file_ops;
+pub mod flex_settings;
+pub mod pitch;
 
 /// What the editor shows.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -178,5 +181,55 @@ pub fn set_sensitivity(p: &mut Project, (t, r): (usize, usize), sensitivity: f32
         f.sensitivity = sensitivity.clamp(0.0, 1.0);
         f.transients = None;
         p.song_rev += 1;
+    }
+}
+
+/// The note values Quantize moves the hits to, in beats.
+pub const QUANTIZE_GRIDS: [(&str, f64); 4] =
+    [("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25), ("1/32", 0.125)];
+
+/// Gives the region the gain and direction, when either is new.
+pub fn set_gain_reverse(p: &mut Project, (t, r): (usize, usize), gain_db: f32, reverse: bool) {
+    let params = &mut p.tracks[t].regions[r].params;
+    if params.gain_db == gain_db && params.reverse == reverse {
+        return;
+    }
+    params.gain_db = gain_db.clamp(MIN_REGION_GAIN, MAX_REGION_GAIN);
+    params.reverse = reverse;
+    p.song_rev += 1;
+}
+
+/// Whether the region plays only part of its recording.
+pub fn trimmed(p: &Project, (t, r): (usize, usize)) -> bool {
+    flex_edit::audio_of(p, t, r).is_some_and(|a| a.plays_part())
+}
+
+/// How many transients the region's edit finds, from 0 to 1.
+pub fn sensitivity(p: &Project, (t, r): (usize, usize)) -> f32 {
+    flex_edit::audio_of(p, t, r)
+        .and_then(|a| a.flex.as_ref())
+        .map_or(0.5, |f| f.sensitivity)
+}
+
+/// Reset Markers: takes every Flex marker of the region away.
+pub fn reset_markers(p: &mut Project, (t, r): (usize, usize)) {
+    let region = &mut p.tracks[t].regions[r];
+    if let Some(f) = region.audio.as_mut().and_then(|a| a.flex.as_mut()) {
+        f.markers.clear();
+        p.song_rev += 1;
+    }
+}
+
+/// Remove Flex Edits: the region plays its recording again, in the Track view.
+pub fn remove_flex(s: &mut ViewState, (t, r): (usize, usize)) {
+    s.flex.remove_later(t, r);
+    s.audio_editor.view = View::Track;
+}
+
+/// Takes the key of the project as the scale to correct to, when the key is another.
+pub fn follow_key(p: &Project, s: &mut ViewState) {
+    if s.audio_editor.key != Some(p.key) {
+        s.audio_editor.key = Some(p.key);
+        (s.audio_editor.root, s.audio_editor.scale) = crate::scales::of_key(p.key);
     }
 }

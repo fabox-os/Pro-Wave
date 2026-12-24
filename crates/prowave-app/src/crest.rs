@@ -1,104 +1,22 @@
 //! The interface of [`prowave_studio::crest`].
 pub(crate) use prowave_studio::crest::*;
 
-use crate::flex_edit::{self, FlexEdit};
+use crate::flex_edit;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
+use crate::piano_roll::Area;
 use crate::UiState;
 use egui::{pos2, vec2, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
-use prowave_engine::{DetectedNote, FlexMode, PitchShift};
+#[cfg(test)]
+use prowave_engine::FlexMode;
+use prowave_engine::{DetectedNote, PitchShift};
 #[cfg(test)]
 use std::path::PathBuf;
 /// The width of the grid, in points.
 const WIDTH: f32 = 720.0;
-/// Two times this close (seconds) are the same moment.
-const SAME: f64 = 1e-6;
 /// Semitones shown above and below the notes.
-const MARGIN: i32 = 3;
-
-/// Maps cached source boundaries into the result time used by Flex Pitch edits.
-pub(crate) fn placed_notes(notes: &[DetectedNote], edit: Option<&FlexEdit>) -> Vec<DetectedNote> {
-    let place = |src| edit.map_or(src, |f| f.place_of(src));
-    notes
-        .iter()
-        .map(|n| DetectedNote {
-            start: place(n.start),
-            end: place(n.end),
-            ..*n
-        })
-        .collect()
-}
-
-/// The semitones the changes in `pitch` move `note` by (none: 0).
-pub(crate) fn shift_of(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
-    pitch
-        .iter()
-        .find(|x| (x.start - note.start).abs() < SAME && (x.end - note.end).abs() < SAME)
-        .map_or(0.0, |x| x.semitones)
-}
-
-/// Sets the change of `note` to `semitones`: a change that is none is taken away.
-fn set_shift(pitch: &mut Vec<PitchShift>, note: &DetectedNote, semitones: f32) {
-    pitch.retain(|x| !((x.start - note.start).abs() < SAME && (x.end - note.end).abs() < SAME));
-    if semitones.abs() > 0.01 {
-        pitch.push(PitchShift {
-            start: note.start,
-            end: note.end,
-            semitones,
-        });
-        pitch.sort_by(|a, b| a.start.total_cmp(&b.start));
-    }
-}
-
-/// The pitch of `note` with the change in `pitch`.
-pub(crate) fn pitch_now(pitch: &[PitchShift], note: &DetectedNote) -> f32 {
-    note.pitch + shift_of(pitch, note)
-}
-
-/// Puts the change of `note` of region `(t, r)` at `semitones`, making the region's Flex edit
-/// first when it has none. Returns whether anything changed.
-pub(crate) fn apply(
-    p: &mut Project,
-    (t, r): (usize, usize),
-    note: &DetectedNote,
-    semitones: f32,
-) -> bool {
-    let mode = p
-        .tracks
-        .get(t)
-        .and_then(|x| x.regions.get(r))
-        .and_then(|x| x.audio.as_ref())
-        .and_then(|a| a.flex.as_ref())
-        .map_or(FlexMode::Monophonic, |f| f.mode);
-    crate::flex_edit::set_mode(p, t, r, mode);
-    let Some(f) = p
-        .tracks
-        .get_mut(t)
-        .and_then(|x| x.regions.get_mut(r))
-        .and_then(|x| x.audio.as_mut())
-        .and_then(|a| a.flex.as_mut())
-    else {
-        return false;
-    };
-    let before = shift_of(&f.pitch, note);
-    if (before - semitones).abs() < 1e-4 {
-        return false;
-    }
-    set_shift(&mut f.pitch, note, semitones);
-    true
-}
-
-/// The name of MIDI note `m` (60 is C3, as in the Piano Roll).
-pub(crate) fn note_name(m: i32) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[m.rem_euclid(12) as usize],
-        m.div_euclid(12) - 2
-    )
-}
+#[cfg(test)]
+const MARGIN: i32 = prowave_studio::crest::MARGIN;
 
 /// Once per frame: draws the window while it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -176,23 +94,15 @@ pub(crate) fn canvas(
         ui.label(tr("no notes with a clear pitch found"));
         return false;
     }
-    let end = notes.iter().map(|n| n.end).fold(0.0, f64::max).max(1.0);
-    let (lo, hi) = notes.iter().fold((f32::MAX, f32::MIN), |(lo, hi), n| {
-        let m = pitch_now(pitch, n).min(n.pitch);
-        let x = pitch_now(pitch, n).max(n.pitch);
-        (lo.min(m), hi.max(x))
-    });
-    let (low, high) = (lo.floor() as i32 - MARGIN, hi.ceil() as i32 + MARGIN);
-    let rows = (high - low + 1) as f32;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, rows * ROW_H), Sense::hover());
+    let layout = Grid::new(notes, pitch, width);
+    let (low, high) = (layout.low, layout.high);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, layout.height()), Sense::hover());
+    let shift = |a: Area| Rect::from_min_size(rect.min + vec2(a.x, a.y), vec2(a.w, a.h));
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 2.0, Color32::from_gray(0x22));
-    let y_of = |m: f32| rect.bottom() - (m - low as f32 + 0.5) * ROW_H;
-    let x_of = |t: f64| rect.left() + (t / end) as f32 * rect.width();
     for m in low..=high {
-        let y = rect.bottom() - (m - low) as f32 * ROW_H;
-        let black = matches!(m.rem_euclid(12), 1 | 3 | 6 | 8 | 10);
-        if black {
+        let y = rect.top() + layout.row_bottom(m);
+        if layout.black(m) {
             g.rect_filled(
                 Rect::from_min_max(pos2(rect.left(), y - ROW_H), pos2(rect.right(), y)),
                 0.0,
@@ -217,21 +127,11 @@ pub(crate) fn canvas(
     let mut changed = false;
     for (i, n) in notes.iter().enumerate() {
         let now = pitch_now(pitch, n);
-        let r = Rect::from_min_max(
-            pos2(x_of(n.start), y_of(now) - ROW_H * 0.4),
-            pos2(
-                x_of(n.end).max(x_of(n.start) + 3.0),
-                y_of(now) + ROW_H * 0.4,
-            ),
-        );
+        let r = shift(layout.note(n, now));
         if (now - n.pitch).abs() > 0.01 {
             // Where it was, as a faint outline.
-            let was = Rect::from_min_max(
-                pos2(r.left(), y_of(n.pitch) - ROW_H * 0.4),
-                pos2(r.right(), y_of(n.pitch) + ROW_H * 0.4),
-            );
             g.rect_stroke(
-                was,
+                shift(layout.note(n, n.pitch)),
                 2.0,
                 Stroke::new(1.0, Color32::from_white_alpha(60)),
                 StrokeKind::Inside,
@@ -288,9 +188,7 @@ pub(crate) fn canvas(
             }
         }
         if resp.double_clicked() {
-            // Snap from the displayed pitch, including any earlier move.
-            let to = crate::flex_edit::nearest_in_key(now, fifths);
-            changed |= apply(p, tgt, n, to - n.pitch);
+            changed |= snap(p, tgt, n, now, fifths);
         }
         if resp.secondary_clicked() {
             changed |= apply(p, tgt, n, 0.0);

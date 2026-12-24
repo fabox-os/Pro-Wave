@@ -13,6 +13,11 @@ use crate::ViewState;
 use prowave_engine::DetectedNote;
 use std::path::PathBuf;
 
+mod grid;
+pub use grid::{
+    apply, note_name, pitch_now, placed_notes, set_shift, shift_of, snap, Grid, MARGIN,
+};
+
 /// The height of one semitone on the grid, in points.
 pub const ROW_H: f32 = 14.0;
 

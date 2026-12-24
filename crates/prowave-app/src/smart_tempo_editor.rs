@@ -1,43 +1,19 @@
 //! The interface of [`prowave_studio::smart_tempo_editor`].
-pub(crate) use prowave_studio::smart_tempo_editor::*;
-
 use crate::egui_edge::ContextWaker;
-use crate::i18n::{tr, trf};
-use crate::model::{Project, TrackKind};
-use crate::smart_tempo::{self, audio_of, fit_tempo};
+use crate::i18n::tr;
+use crate::model::Project;
+use crate::smart_tempo::audio_of;
 use crate::smart_tempo_beats::Beats;
 use crate::smart_tempo_canvas::canvas;
-use crate::waker::Waker;
 use crate::UiState;
 use egui::{vec2, Ui};
-use prowave_engine::STRENGTH_RATE;
-use std::sync::mpsc::TryRecvError;
-
-/// What a button of the editor asks for.
-enum Action {
-    AdaptProject,
-    FollowProject,
-    AnalyseTracks,
-}
+use prowave_studio::smart_tempo_editor::actions::{self, Action, Tool};
 
 /// The Smart Tempo Editor window, when it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    let Some((t, r, path)) = s.tracks.tempo_editor.target.clone() else {
+    let Some((t, r)) = actions::window(p, s) else {
         return;
     };
-    if !s.tracks.tempo_editor.window {
-        return;
-    }
-    // The region went away: the editor closes. It plays another file now (a Flex edit was
-    // made): the editor reads that one.
-    let Some(a) = audio_of(p, t, r) else {
-        s.tracks.tempo_editor = Editor::default();
-        return;
-    };
-    if a.file.path != path {
-        smart_tempo::load(p, s, t, r);
-        return;
-    }
     let mut open = true;
     egui::Window::new(tr("Smart Tempo Editor"))
         .id(egui::Id::unique("smart_tempo_editor"))
@@ -47,11 +23,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .collapsible(false)
         .show(ctx, |ui| contents(ui, p, s, t, r));
     if !open {
-        s.tracks.tempo_editor.window = false;
-        // The docked editor keeps what was read.
-        if !crate::editor_pane::docked(s, crate::editor_pane::Pane::SmartTempo) {
-            s.tracks.tempo_editor = Editor::default();
-        }
+        actions::close_window(s);
     }
 }
 
@@ -82,53 +54,14 @@ pub fn contents(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usiz
     } else {
         region_view(ui, p, s, t, r)
     };
-    match action {
-        Some(Action::AdaptProject) => {
-            let editor = &s.tracks.tempo_editor;
-            let beats: Vec<f64> = if editor.multitrack {
-                editor.multi.beats.edited()
-            } else {
-                let region = &p.tracks[t].regions[r];
-                let s0 = p.tempo_map().seconds_at(p.region_start_beats(region));
-                editor.edited_beats().iter().map(|b| s0 + b).collect()
-            };
-            s.status = Some(match fit_tempo(p, &beats) {
-                Some(bpm) => trf("Smart Tempo: the project tempo is now {} BPM", &[&bpm]),
-                None => tr("Smart Tempo: no steady tempo found").to_string(),
-            });
-            // The region moved in bars; it is the same region.
-            if let Some(a) = audio_of(p, t, r) {
-                s.tracks.tempo_editor.target = Some((t, r, a.file.path.clone()));
-            }
-        }
-        Some(Action::FollowProject) => {
-            let beats = s.tracks.tempo_editor.edited_beats();
-            crate::flex_edit::follow_beats(p, t, r, &beats);
-            s.status = Some(tr("Flex: markers set").into());
-            s.tracks.tempo_editor = Editor::default();
-        }
-        Some(Action::AnalyseTracks) => analyse_tracks(p, s),
-        None => {}
+    if let Some(action) = action {
+        actions::apply(p, s, (t, r), action);
     }
 }
 
 fn summary(ui: &mut Ui, beats: &Beats, confidence: Option<f64>) {
-    let Some(bpm) = beats.tempo() else {
-        ui.label(tr("No beats found"));
-        return;
-    };
-    ui.label(trf("Tempo: {} BPM", &[&format!("{bpm:.2}")]));
-    let curve = beats.curve();
-    let low = curve.iter().map(|x| x.1).fold(f64::MAX, f64::min);
-    let high = curve.iter().map(|x| x.1).fold(0.0, f64::max);
-    if high - low > 2.0 {
-        ui.label(trf(
-            "Varies from {} to {} BPM",
-            &[&format!("{low:.0}"), &format!("{high:.0}")],
-        ));
-    }
-    if let Some(c) = confidence {
-        ui.label(trf("(sure: {}%)", &[&((c * 100.0).round() as i64)]));
+    for words in actions::summary(beats, confidence) {
+        ui.label(words);
     }
 }
 
@@ -140,22 +73,22 @@ fn beat_tools(ui: &mut Ui, beats: &mut Beats, ready: bool) {
                 .on_hover_text(tr("Twice the tempo"))
                 .clicked()
             {
-                beats.double();
+                actions::tool(beats, Tool::Twice);
             }
             if ui
                 .button("÷2")
                 .on_hover_text(tr("Half the tempo"))
                 .clicked()
             {
-                beats.halve();
+                actions::tool(beats, Tool::Half);
             }
             ui.separator();
             ui.label(tr("Downbeat:"));
             if ui.button("◀").clicked() {
-                beats.downbeat = beats.downbeat.saturating_sub(1);
+                actions::tool(beats, Tool::DownbeatBack);
             }
-            if ui.button("▶").clicked() && beats.edited().len() > 2 {
-                beats.downbeat += 1;
+            if ui.button("▶").clicked() {
+                actions::tool(beats, Tool::DownbeatOn);
             }
         });
         ui.separator();
@@ -197,6 +130,7 @@ fn region_view(
     };
     canvas(ui, &mut e.found, &mut e.view, e.zoom, secs, num, &picture);
     ui.add_space(6.0);
+    let mut all = false;
     ui.horizontal_wrapped(|ui| {
         let ready = ready && e.found.edited().len() >= 2;
         ui.add_enabled_ui(ready, |ui| {
@@ -222,68 +156,32 @@ fn region_view(
             .on_hover_text(tr("Multitrack: the tempo of all the audio heard together"))
             .clicked()
         {
-            e.multitrack = true;
-            e.multi.excluded.clear();
-            action = Some(Action::AnalyseTracks);
+            all = true;
         }
     });
+    if all {
+        action = Some(actions::analyse_all(s));
+    }
     action
 }
 
-/// Starts hearing the chosen tracks together.
-pub(crate) fn analyse_tracks(p: &Project, s: &mut UiState) {
-    let multi = &mut s.tracks.tempo_editor.multi;
-    if multi.job.is_some() {
-        return;
-    }
-    let excluded = multi.excluded.clone();
-    match smart_tempo::spawn_together(p, |t| !excluded.contains(&t)) {
-        Some(job) => multi.job = Some(job),
-        None => s.status = Some(tr("Smart Tempo: the project has no audio regions").into()),
-    }
-}
-
-fn poll_tracks(waker: &Waker, s: &mut UiState) {
-    let multi = &mut s.tracks.tempo_editor.multi;
-    let Some(job) = &multi.job else { return };
-    match job.try_recv() {
-        Err(TryRecvError::Empty) => {
-            waker.wake_after(std::time::Duration::from_millis(100));
-        }
-        Err(TryRecvError::Disconnected) => multi.job = None,
-        Ok(found) => {
-            multi.job = None;
-            match found {
-                Ok(found) => {
-                    multi.beats = Beats::new(found.beats);
-                    multi.strength = found.strength;
-                }
-                Err(e) => s.status = Some(trf("Smart Tempo: {}", &[&e])),
-            }
-        }
-    }
-}
-
 fn multitrack_view(ui: &mut Ui, p: &mut Project, s: &mut UiState) -> Option<Action> {
-    poll_tracks(&ui.ctx().waker(), s);
+    actions::poll_tracks(&ui.ctx().waker(), s);
     let num = usize::from(p.sig.0.max(1));
     let mut action = None;
-    let e = &mut s.tracks.tempo_editor;
+    let mut ticked = None;
     ui.horizontal_wrapped(|ui| {
-        for (t, track) in p.tracks.iter().enumerate() {
-            if track.kind != TrackKind::Audio || track.regions.iter().all(|r| r.audio.is_none()) {
-                continue;
-            }
-            let mut on = !e.multi.excluded.contains(&t);
-            if ui.checkbox(&mut on, &track.name).changed() {
-                if on {
-                    e.multi.excluded.retain(|x| *x != t);
-                } else {
-                    e.multi.excluded.push(t);
-                }
+        for (t, name) in actions::audio_tracks(p) {
+            let mut on = !s.tracks.tempo_editor.multi.excluded.contains(&t);
+            if ui.checkbox(&mut on, name).changed() {
+                ticked = Some((t, on));
             }
         }
     });
+    if let Some((t, on)) = ticked {
+        actions::include(s, t, on);
+    }
+    let e = &mut s.tracks.tempo_editor;
     ui.horizontal(|ui| {
         if ui.button(tr("Analyse Selected Tracks")).clicked() {
             action = Some(Action::AnalyseTracks);
@@ -297,18 +195,8 @@ fn multitrack_view(ui: &mut Ui, p: &mut Project, s: &mut UiState) -> Option<Acti
     });
     let ready = e.multi.job.is_none() && e.multi.beats.beats.len() >= 2;
     beat_tools(ui, &mut e.multi.beats, ready);
-    let secs = (e.multi.strength.len() as f64 / STRENGTH_RATE).max(1e-3);
-    let peak = e.multi.strength.iter().copied().fold(1e-9f32, f32::max);
-    let strength = &e.multi.strength;
-    // Each column shows the strongest hit near it, so none is skipped.
-    let span = (strength.len() / 600).max(1);
-    let picture = |x: f32| -> Option<(f32, f32)> {
-        let from = (x * strength.len() as f32) as usize;
-        let near = strength.get(from..(from + span).min(strength.len()))?;
-        let v = near.iter().copied().fold(0.0f32, f32::max);
-        let v = (v / peak).clamp(0.0, 1.0);
-        Some((-v, v))
-    };
+    let secs = actions::strength_secs(&e.multi.strength);
+    let picture = actions::strength_picture(&e.multi.strength);
     canvas(
         ui,
         &mut e.multi.beats,
@@ -334,6 +222,8 @@ fn multitrack_view(ui: &mut Ui, p: &mut Project, s: &mut UiState) -> Option<Acti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waker::Waker;
+    use actions::{analyse_tracks, poll_tracks};
 
     #[test]
     fn the_tracks_chosen_are_heard_together() {
