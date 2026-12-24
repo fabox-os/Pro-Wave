@@ -3,8 +3,8 @@
 //! one view that draws its part of the shell's session, with its own menus and keyboard.
 
 use gpui::{
-    div, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
+    div, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
 };
 use prowave_document::i18n::{tr, trf};
 use prowave_studio::ViewState;
@@ -269,7 +269,11 @@ impl Render for ShellPanel {
         }
         // The window's root takes the focus as it opens: keys are heard here only while this
         // element or one in it has it.
-        if !self.focus.contains_focused(window, cx) {
+        // A name field just put over a track's name has the focus before it is drawn.
+        let naming = self.shell.read(cx).rename.as_ref().is_some_and(|r| {
+            r.window == handle && r.field.read(cx).focus_handle(cx).is_focused(window)
+        });
+        if !naming && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
         let (down, up) = (self.shell.clone(), self.shell.clone());

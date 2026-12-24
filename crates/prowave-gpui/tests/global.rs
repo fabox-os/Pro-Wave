@@ -449,3 +449,73 @@ fn the_global_tracks_measure_as_the_metrics_say(cx: &mut TestAppContext) {
     }
     assert_eq!(top, tracks.top());
 }
+
+/// On the desktop the chord editor is a window of its own, which takes its keys itself: what is
+/// typed goes into the name field, not to the key commands.
+#[gpui::test]
+fn the_chord_editor_of_a_native_window_takes_the_typing(cx: &mut TestAppContext) {
+    cx.update(prowave_ui_kit::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let mut session = Session::new(project(&[&[]]), "test");
+        session.ui.control_on = false;
+        let shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        shell.focus(window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    change(&shell, cx, |s| {
+        global_tracks::set_shown(&mut s.ui, CHORD);
+        s.project.position_beats = 0.0;
+        let (p, ui) = (&mut s.project, &mut s.ui);
+        ui.chords.add_at_playhead(p);
+        ui.chords.edit(p, 0);
+    });
+    let panels = shell.read_with(cx, |shell, _| shell.panels().clone());
+    let handle = panels
+        .read_with(cx, |panels, _| panels.window("chord-editor"))
+        .expect("a window of its own");
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    // Letters that are key commands, too.
+    window.simulate_input("Am7");
+    window.run_until_parked();
+    assert_eq!(
+        read(&shell, &mut window, |s| s.project.chords[0].name(false)),
+        "Am7"
+    );
+    let editor = read(&shell, &mut window, |s| s.ui.mixer.auto_editor.track);
+    assert_eq!(editor, None, "no key command ran");
+}
+
+#[gpui::test]
+fn a_track_renamed_in_a_native_mixer_window_takes_the_typing(cx: &mut TestAppContext) {
+    cx.update(prowave_ui_kit::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let mut session = Session::new(project(&[&[]]), "test");
+        session.ui.control_on = false;
+        let shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        shell.focus(window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    change(&shell, cx, |s| s.ui.mixer_window.open = true);
+    let panels = shell.read_with(cx, |shell, _| shell.panels().clone());
+    let handle = panels
+        .read_with(cx, |panels, _| panels.window("mixer"))
+        .expect("a window of its own");
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    let at = center(&mut window, "name-mixer-0");
+    double_click_at(&mut window, at);
+    window.run_until_parked();
+    window.simulate_input("Am7");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(
+        read(&shell, &mut window, |s| s.project.tracks[0].name.clone()),
+        "Am7"
+    );
+}
