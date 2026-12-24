@@ -21,6 +21,7 @@ use prowave_studio::movie_track::Strip;
 use prowave_studio::movie_view;
 use prowave_studio::session::Session;
 use prowave_studio::tracks_area::Snap;
+use prowave_ui_kit::Metrics;
 use support::lanes::*;
 use support::*;
 
@@ -417,4 +418,34 @@ fn the_track_shows_pictures_of_the_movie_and_moves_the_playhead(cx: &mut TestApp
     click_at(cx, spot);
     let position = read(&shell, cx, |s| s.project.position_beats);
     assert!((position - 2.0).abs() < 0.05, "{position}");
+}
+
+#[gpui::test]
+fn the_global_tracks_measure_as_the_metrics_say(cx: &mut TestAppContext) {
+    let (_, cx) = open_global(cx, project(&[&[(1.0, 2.0)]]), [true; 6]);
+    let m = Metrics::LOGIC;
+    let lanes = [
+        ("arrangement", m.global_h),
+        ("marker", m.global_h),
+        ("movie", m.global_movie_h),
+        ("chord", m.global_h),
+        ("signature", m.global_h),
+        ("tempo", m.global_tempo_h),
+    ];
+    let ruler = bounds(cx, "ruler");
+    let tracks = bounds(cx, "tracks-scroll");
+    let mut top = ruler.bottom();
+    for (name, height) in lanes {
+        let lane = bounds(cx, &format!("global-{name}"));
+        let header = bounds(cx, &format!("global-header-{name}"));
+        assert_eq!(lane.size.height, px(height), "{name}");
+        assert_eq!(header.size.height, px(height), "{name}");
+        assert_eq!((lane.top(), header.top()), (top, top), "{name}");
+        // The lanes lie under the ruler's beats, the headers over the track headers.
+        assert_eq!(lane.left(), ruler.left(), "{name}");
+        assert_eq!(header.left(), tracks.left(), "{name}");
+        assert!(header.right() < lane.left(), "{name}");
+        top = lane.bottom();
+    }
+    assert_eq!(top, tracks.top());
 }

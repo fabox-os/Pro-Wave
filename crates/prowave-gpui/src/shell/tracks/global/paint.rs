@@ -205,13 +205,10 @@ fn tempo(shell: &mut Shell, c: &mut Canvas, theme: Theme, a: Across, area: Area)
                 theme.tempo_line,
             );
             if hot {
-                c.text(
-                    x + 6.0,
-                    y - 11.0,
-                    11.0,
-                    WHITE,
-                    &format!("{:.0}", points[i].bpm),
-                );
+                // Above the point, or below it when that would leave the lane.
+                let above = y - 11.0;
+                let ty = if above - 7.0 < area.y { y + 9.0 } else { above };
+                c.text(x + 6.0, ty, 11.0, WHITE, &format!("{:.0}", points[i].bpm));
             }
         }
     });
