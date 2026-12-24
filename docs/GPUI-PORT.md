@@ -616,7 +616,8 @@ crashed hosted plug-in shows the message and Reload.
 | Ensemble, Flanger, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Exciter, SubBass, Voice Transformer, Echo, ChromaVerb | grouped controls (ChromaVerb with its decay display) |
 | Multi-Band Compressor, Phaser, Overdrive, Filter, Noise Gate, Limiter, Multi-Band EQ, Pult EQ, Kestrel EQ | the egui app's graph over one control per parameter |
 | Mosaic Decimator, Dustbowl Lo-Fi, Tideswing, Riptide, Breakwater, Whitecap, LADSPA | one control per parameter |
-| **Controls only, for V11:** Space D, Tape Delay, Chorus, Hornet Compressor, Vortex Pulse, Plumbline, Delay Designer, Pedalboard, Match EQ | the Controls view. Their factory presets (Space D, Plumbline) are in the header |
+| Delay Designer, Pedalboard, Match EQ, Space Designer (the slot says "Space D") | their own, from V11a (below) |
+| **Controls only, for the rest of V11:** Tape Delay, Chorus, Hornet Compressor, Vortex Pulse, Plumbline | the Controls view. Plumbline's factory presets are in the header |
 
 **How a face plugs in** (for V11 and V12). Add a file under `shell/plugins/faces/` with two functions,
 `size(&Insert) -> (f32, f32)` and `draw(&Face) -> AnyElement`, and name them in `face::face_of`. The frame
@@ -634,9 +635,8 @@ keeps everything else: the header, the window, undo, automation and the engine. 
 - `accent`, `theme`, `reduction` (the strip's gain reduction in dB), `tap` and `analyzer` (the effect's
   sound).
 
-Not there yet, to add when a face needs it: the input level and pitch (`session::Levels` has them;
-`shell/meters.rs` keeps only the reductions), banks (`Insert::bank`, for Delay Designer and Pedalboard), a tap
-for another effect than the Channel EQ (`Shell::analyzed`), and the engine's side-chain tap.
+Not there yet, to add when a face needs it: the pitch (`session::Levels` has it; `shell/meters.rs` keeps the
+reductions and the input levels).
 
 **Moved into `prowave-studio`**, which the egui windows now call: `fx_ui` (apply an edit to an effect or a
 hosted plug-in, follow a hosted window), `fxp_common` (values, groups), `fx_curves` (the graphs' maths,
@@ -694,16 +694,69 @@ and stepped to, its crash and Reload). The egui app was compared on the same pro
 | Plumbline, Tape Delay and Chorus graphs | **not there**: their faces are V11's |
 | "Drag a knob to adjust" hint | on the Compressor and Channel EQ only |
 | Side Chain list | the header |
-| Space Designer: Compare, Copy, Paste, Undo, Redo, View, presets | there, in the header (View chooses Controls or Editor; its Main and Details views are V11's) |
+| Space Designer: Compare, Copy, Paste, Undo, Redo, View, presets | there, in the header (View chooses Controls or Editor, and the size) |
 | Channel EQ: analyzer Off, Pre, Post | an Analyzer button (on, off) and a Pre or Post button |
 | Channel EQ: band switches, value boxes, nodes, wheel, Output Gain, Gain-Q Couple, Processing, hint | there; Output Gain is a fader and a box |
 | Compressor: models, knobs, limiter, auto gain, detector, distortion, curve | there |
 | Amp Designer: faceplate knobs, Amp, Cabinet, Mic, Mic Type, Distance | there; the Mic slider's hover text is **not there** |
-| The other custom faces' own controls (Delay Designer taps, pedals, Match EQ learn, Hornet and Vortex faceplates, …) | **not there** (V11); their parameters are in Controls. What is kept in a bank (taps, pedals, learnt curves) cannot be edited in GPUI yet |
+| Delay Designer's taps, the pedals, Match EQ's learning | there (V11a) |
+| Hornet and Vortex faceplates and the other faces left | **not there** (V11); their parameters are in Controls |
 | Hosted: power, name and maker, Editor and Controls buttons | there (View pop-up; maker at the foot) |
 | Hosted: Previous and Next Setting, Settings list, Reset Parameters, Save As… and name field, Delete, errors | there |
 | Hosted: Side Chain, Search, parameter rows, "No plug-ins match", "Loading…", crash message and Reload | there |
 | Hosted instrument's window, outputs | V13 |
+
+## What lot V11a built (faces for what is kept in a bank, and Space Designer)
+
+Delay Designer, Pedalboard and Match EQ keep their taps, pedals and learnt curves in the insert's bank, so
+Controls could not edit them. They and Space Designer (`FxKind::Reverb`, "Space D" in a slot) now have faces
+under `shell/plugins/faces/`, with every control of the egui windows. There are no "Main" and "Details"
+views in the egui app or in Apple's guide: the face is the whole egui window.
+
+| Face | What it does |
+|---|---|
+| Delay Designer | Logic's layout: the view buttons, Sync, Grid and Ref Tempo, the taps (click to add, drag, right-click to remove), Feedback Tap, Feedback, Dry, Wet, Spread and Transpose, and the selected tap's bar (drag or double-click to type each figure, Mute, Delete) |
+| Pedalboard | Input, Output and Macros A to H, the row of pedals (move, remove, footswitch, knobs, macro targets, change the pedal), Add Pedal |
+| Match EQ | the curves, the Apply fader, Learn Current, Learn Reference, Clear, Smoothing, Output |
+| Space Designer | the Sampled and Synthesized tabs, the envelope buttons, the response list and Load Impulse Response, the envelope handles and figures, Quality, IR Offset, Reverse, the synthesized settings, the input meter, the faders and knobs, Output EQ. View sets 75, 100, 125 or 150 % |
+
+**What the shell gained.** A face writes a bank through `Shell::plugin_bank`: one gesture is one undo step
+and one step of the window's own Undo. What a window keeps of its own (view, selected tap, zoom, response
+picture, a running Learn) is in `plugins/memory.rs`, by insert, so it outlasts the window. The session's
+effect tap feeds a running Learn after each tick. `meters.rs` keeps the input levels. The kit has `Pad`, a
+rectangle that reports presses, drags and releases in its own points, for the displays and the faders.
+
+**Moved into `prowave-studio`**, which the egui windows now call: `fxp_delay_designer` (the plot and the tap
+figures), `fxp_pedalboard`, `fxp_match_eq` (learning and the curves) and `space_designer_ui::editor`.
+
+**Judgment calls.**
+
+- Delay Designer keeps its time scale while a tap is dragged. The egui app rescales under the pointer, so a
+  tap dragged right runs away.
+- Its view buttons are in Logic's order. A tap's figures are typed after a double click (egui: one click).
+- A double click on a Space Designer figure gives the parameter's default (egui gives the minimum).
+- Space Designer's View sizes are entries of the header's View pop-up.
+- Match EQ's side chain is in the header only. A running Learn belongs to the insert (egui: to the slot
+  number, whatever the track). One Match EQ window gets the tap at a time.
+- The routing marks and the note button of Space Designer do nothing, as in egui. Its cog signs are not
+  drawn.
+
+**A related fix.** In a window of the desktop, the chord editor and the floating Mixer's track name lost the
+keyboard before they were drawn, so typing ran key commands. Both keep it now (`tests/global.rs`).
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames` (release without LTO, layout and
+paint on the processor, 4 cores, other builds running, no graphics card). Demo song, 1470x920, playing,
+median of one tick: 8.3 ms with no window; 9.4 ms with Delay Designer's, 11.3 ms with Pedalboard's, 9.1 ms
+with Match EQ's, 10.0 ms with Space Designer's. There is no sound in the harness, so the Learn transform and a
+moving meter are not in these figures.
+
+**Tests.** `tests/delay_designer.rs`, `tests/pedalboard.rs`, `tests/match_eq.rs` and
+`tests/space_designer.rs`. Scenes: `plugin-delay-designer`, `plugin-pedalboard`, `plugin-match-eq`,
+`plugin-space-designer`, `plugin-space-filter`. The real program was tried under Xvfb with a null audio device
+and a real pointer: taps dragged, added, removed and typed, a pedal knob, footswitch and Add Pedal, a Learn
+of both sounds while playing, Space Designer's handles, faders and input meter. The egui app was compared on
+the same project. Loading an impulse response was not tried there (tests answer the file dialog). Sizes and
+colours were estimated from the figures of Apple's guide, not measured in Logic.
 
 ## What N3 did differently from the plan
 
