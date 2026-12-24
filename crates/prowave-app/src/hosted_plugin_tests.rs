@@ -306,7 +306,7 @@ fn a_bus_feeds_a_plug_ins_side_chain_and_is_kept_with_the_song() {
 /// The plug-in's settings row, and where each of its texts is.
 struct SettingsRow {
     ctx: egui::Context,
-    row: crate::plugin_settings::SettingsRow,
+    row: prowave_studio::plugin_settings::SettingsRow,
     plugin: u32,
     info: PluginInfo,
     config: tempfile::TempDir,

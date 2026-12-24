@@ -1,5 +1,5 @@
-695 crates/prowave-app/src/compressor_ui.rs
-1964 crates/prowave-app/src/fx_ui.rs
+690 crates/prowave-app/src/compressor_ui.rs
+1756 crates/prowave-app/src/fx_ui.rs
 831 crates/prowave-app/src/hornet_ui.rs
 580 crates/prowave-app/src/inspector.rs
 1005 crates/prowave-app/src/main.rs
@@ -7,7 +7,7 @@
 1134 crates/prowave-app/src/piano_roll.rs
 1251 crates/prowave-app/src/plumbline_ui.rs
 611 crates/prowave-app/src/shelf_ui.rs
-1841 crates/prowave-app/src/space_designer_ui.rs
+1807 crates/prowave-app/src/space_designer_ui.rs
 657 crates/prowave-app/src/step_editor.rs
 2809 crates/prowave-app/src/tracks_area.rs
 1117 crates/prowave-app/src/transport.rs

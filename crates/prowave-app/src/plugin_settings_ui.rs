@@ -3,8 +3,8 @@
 
 use crate::hosted_plugins::{settings, Instance, PluginInfo};
 use crate::i18n::tr;
-use crate::plugin_settings::{Ask, SettingsRow};
 use egui::Ui;
+use prowave_studio::plugin_settings::{Ask, SettingsRow};
 use std::path::Path;
 
 /// The row of a plug-in's window, with the settings kept under `config`; `row` is what it

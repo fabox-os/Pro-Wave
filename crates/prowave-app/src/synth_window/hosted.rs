@@ -7,8 +7,8 @@ use crate::hosted_plugins as plugins;
 use crate::i18n::tr;
 use crate::instrument_automation::Lanes;
 use crate::model::{AutoTarget, Track};
-use crate::plugin_settings::SettingsRow;
 use egui::{Id, Ui};
+use prowave_studio::plugin_settings::SettingsRow;
 use std::time::Duration;
 
 fn search_id() -> Id {
