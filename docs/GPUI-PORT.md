@@ -421,7 +421,7 @@ With it went the Piano Roll's part of N5.
 - **Moved into `prowave-studio`**, which the egui views now call: `piano_roll::{layout, view, gesture, edit,
   keys, content}` and what was in the egui `piano_lane`, `piano_handles`, `piano_quantize`, `note_select`,
   `piano_extras` and the Step Input Keyboard's sounding. A gesture no longer indexes a note that a key has
-  deleted under it; the egui code could stop the program there.
+  deleted under it. From reading it, the egui code stopped the program there (not tried in the egui app).
 - **Gestures.** A press to its release is one undo step. A drag begins 3 points from the press. A key that
   closes the editor during a drag ends the drag.
 - **Keys.** The editor with the keyboard (the pointer over it, or pressed last) takes its own keys before the
