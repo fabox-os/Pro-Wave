@@ -183,6 +183,7 @@ pub fn inserts_from_fx_docs(fx: &[prowave_project::InsertDoc]) -> Vec<crate::mod
                 hosted: 0,
                 bank: crate::fx_banks::from_doc(kind, &d.bank),
                 side: 0,
+                id: crate::model::InsertId::new(),
             })
         })
         .take(prowave_engine::MAX_INSERTS)

@@ -4,41 +4,22 @@
 use crate::channel_eq_ui::{
     at, button, gradient, span, BAND_COLOURS, CYAN, EDGE, GRID, ICE, SOFT, TEXT, WELL,
 };
+use crate::fx_curves::{
+    band_has_gain, band_node, spectrum, Analyzer, ANALYZER_FLOOR_DB, CHANNEL_EQ_DB,
+};
 use crate::fx_tap::Tap;
 use crate::fxp_common::Ctl;
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
-use prowave_fx::channel_eq::{index, BandKind, BANDS, FREQ, GAIN, KINDS, ON, Q};
-use prowave_fx::dsp::Fft;
+use prowave_fx::channel_eq::{index, BANDS, FREQ, GAIN, ON, Q};
 
 const RATE: f32 = 48_000.0;
 /// The graph's frame in design units.
 const GRAPH: (f32, f32, f32, f32) = (57.0, 262.0, 1943.0, 704.0);
-/// The gain at the top and bottom of the graph, in dB.
-const GRAPH_DB: f32 = 24.0;
-/// The level at the bottom of the analyzer, in dB under full scale.
-const FLOOR_DB: f32 = -90.0;
-
-/// What the analyzer shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum Analyzer {
-    #[default]
-    Off,
-    /// The sound coming into the EQ.
-    Pre,
-    /// The sound leaving it.
-    Post,
-}
-
 /// Analyzer Off, Pre and Post, on the name row.
 pub(crate) fn analyzer_buttons(ui: &mut Ui, o: Pos2, id: egui::Id, analyzer: &mut Analyzer) {
-    let choices = [
-        (Analyzer::Off, crate::i18n::tr("Off")),
-        (Analyzer::Pre, "Pre"),
-        (Analyzer::Post, "Post"),
-    ];
     ui.painter().text(
         at(o, 1140.0, 150.0),
         Align2::RIGHT_CENTER,
@@ -46,7 +27,7 @@ pub(crate) fn analyzer_buttons(ui: &mut Ui, o: Pos2, id: egui::Id, analyzer: &mu
         FontId::proportional(15.0),
         SOFT,
     );
-    for (i, (choice, label)) in choices.iter().enumerate() {
+    for (i, choice) in Analyzer::ALL.iter().enumerate() {
         let x = 1160.0 + i as f32 * 130.0;
         let r = span(o, x, 120.0, x + 120.0, 180.0);
         let response = ui.interact(r, id.with(("analyzer", i)), Sense::click());
@@ -64,7 +45,7 @@ pub(crate) fn analyzer_buttons(ui: &mut Ui, o: Pos2, id: egui::Id, analyzer: &mu
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
-            *label,
+            choice.label(),
             FontId::proportional(14.0),
             TEXT,
         );
@@ -74,54 +55,12 @@ pub(crate) fn analyzer_buttons(ui: &mut Ui, o: Pos2, id: egui::Id, analyzer: &mu
     }
 }
 
-/// The level in dB of the sound at each of `n` points from 20 Hz to 20 kHz (equal steps of
-/// pitch), from the last samples.
-fn spectrum(samples: &[f32], rate: f32, n: usize) -> Vec<f32> {
-    const SIZE: usize = 4_096;
-    if samples.len() < SIZE || rate <= 0.0 {
-        return vec![FLOOR_DB; n];
-    }
-    let fft = Fft::new(SIZE);
-    let mut re: Vec<f32> = samples[samples.len() - SIZE..]
-        .iter()
-        .enumerate()
-        .map(|(i, x)| x * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos()))
-        .collect();
-    let mut im = vec![0.0; SIZE];
-    fft.process(&mut re, &mut im, false);
-    let bin_of = |hz: f32| (hz * SIZE as f32 / rate) as usize;
-    let step = 1000f32.powf(1.0 / (n.max(2) - 1) as f32);
-    (0..n)
-        .map(|k| {
-            let hz = 20.0 * step.powi(k as i32);
-            let lo = bin_of(hz / step.sqrt()).clamp(1, SIZE / 2 - 1);
-            let hi = bin_of(hz * step.sqrt()).clamp(lo, SIZE / 2 - 1);
-            let peak = (lo..=hi)
-                .map(|b| re[b] * re[b] + im[b] * im[b])
-                .fold(0.0, f32::max);
-            // A full-scale sine reads 0 dB through a Hann window.
-            let amplitude = peak.sqrt() * 4.0 / SIZE as f32;
-            (20.0 * amplitude.max(1e-6).log10()).max(FLOOR_DB)
-        })
-        .collect()
-}
-
-/// Where a band's node sits: its frequency, and its gain (the pass filters sit on the zero).
-fn node_of(ctl: &Ctl, band: usize) -> (f32, f32) {
-    let hz = ctl.value(index(band, FREQ));
-    let db = match KINDS[band] {
-        BandKind::HighPass | BandKind::LowPass => 0.0,
-        _ => ctl.value(index(band, GAIN)),
-    };
-    (hz, db)
-}
-
 fn x_of(rect: Rect, hz: f32) -> f32 {
     rect.left() + (hz / 20.0).log10() / 3.0 * rect.width()
 }
 
 fn y_of(rect: Rect, db: f32) -> f32 {
-    rect.center().y - db.clamp(-GRAPH_DB, GRAPH_DB) / GRAPH_DB * rect.height() / 2.0
+    rect.center().y - db.clamp(-CHANNEL_EQ_DB, CHANNEL_EQ_DB) / CHANNEL_EQ_DB * rect.height() / 2.0
 }
 
 /// The analyzer, the response and a node for each band that is on; a node drags along for its
@@ -164,12 +103,7 @@ pub(crate) fn graph(
                 Stroke::new(1.0, GRID),
             );
         }
-        if analyzer != Analyzer::Off {
-            let source = if analyzer == Analyzer::Pre {
-                tap.input()
-            } else {
-                tap.other()
-            };
+        if let Some(source) = analyzer.source(tap) {
             let samples: Vec<f32> = source.iter().copied().collect();
             let levels = spectrum(&samples, tap.rate(), 240);
             let points: Vec<Pos2> = levels
@@ -177,7 +111,8 @@ pub(crate) fn graph(
                 .enumerate()
                 .map(|(i, db)| {
                     let x = rect.left() + rect.width() * i as f32 / 239.0;
-                    let y = rect.bottom() - (db - FLOOR_DB) / -FLOOR_DB * rect.height();
+                    let above = (db - ANALYZER_FLOOR_DB) / -ANALYZER_FLOOR_DB;
+                    let y = rect.bottom() - above * rect.height();
                     pos2(x, y)
                 })
                 .collect();
@@ -217,18 +152,18 @@ pub(crate) fn graph(
         .filter(|b| ctl.value(index(*b, ON)) >= 0.5)
         .collect();
     for band in lit {
-        let (hz, db) = node_of(ctl, band);
+        let (hz, db) = band_node(&ctl.values(), band);
         let c = pos2(x_of(rect, hz), y_of(rect, db));
         let hit = Rect::from_center_size(c, vec2(26.0, 26.0));
         let r = ui.interact(hit, id.with(("node", band)), Sense::drag());
-        let has_gain = !matches!(KINDS[band], BandKind::HighPass | BandKind::LowPass);
+        let has_gain = band_has_gain(band);
         let (fp, gp, qp) = (index(band, FREQ), index(band, GAIN), index(band, Q));
         if ctl.free(fp) {
             if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged()) {
                 let hz = 20.0 * 10f32.powf((p.x - rect.left()) / rect.width() * 3.0);
                 ctl.set(fp, hz, false);
                 if has_gain && ctl.free(gp) {
-                    let db = (rect.center().y - p.y) / (rect.height() / 2.0) * GRAPH_DB;
+                    let db = (rect.center().y - p.y) / (rect.height() / 2.0) * CHANNEL_EQ_DB;
                     ctl.set(gp, db, false);
                 }
             }
@@ -289,24 +224,4 @@ pub(crate) fn graph(
         Stroke::new(1.0, WELL),
         StrokeKind::Inside,
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_analyzer_finds_a_tone() {
-        let samples: Vec<f32> = (0..8_192)
-            .map(|i| (std::f32::consts::TAU * 1_000.0 * i as f32 / 48_000.0).sin())
-            .collect();
-        let levels = spectrum(&samples, 48_000.0, 240);
-        let loudest = (0..240)
-            .max_by(|a, b| levels[*a].total_cmp(&levels[*b]))
-            .unwrap();
-        let hz = 20.0 * 1000f32.powf(loudest as f32 / 239.0);
-        assert!((hz / 1_000.0).log2().abs() < 0.15, "{hz}");
-        assert!(levels[loudest].abs() < 1.5, "{}", levels[loudest]);
-        assert!(spectrum(&[], 48_000.0, 10).iter().all(|v| *v == FLOOR_DB));
-    }
 }

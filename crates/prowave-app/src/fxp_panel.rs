@@ -4,8 +4,7 @@
 
 use crate::fx_tap::Tap;
 use crate::fx_ui::Edit;
-use crate::fxp_common::Ctl;
-use crate::i18n::{tr, trf};
+use crate::fxp_common::{sections, Ctl};
 use crate::model::{Insert, Track};
 use egui::{Color32, CornerRadius, RichText, Stroke, Ui};
 use prowave_engine::FxKind;
@@ -25,77 +24,6 @@ pub(crate) struct Outcome {
     pub(crate) edited: Insert,
     pub(crate) edits: Vec<Edit>,
     pub(crate) open: bool,
-}
-
-/// The named groups of controls of `kind`, as parameter numbers.
-pub(crate) fn sections(kind: FxKind) -> Vec<(String, &'static [usize])> {
-    let t = |s: &'static str| s.to_string();
-    let lfo = |n: u32| trf("LFO {}", &[&n]);
-    match kind {
-        FxKind::Ensemble => vec![
-            (lfo(1), &[0, 1][..]),
-            (lfo(2), &[2, 3]),
-            (lfo(3), &[4, 5]),
-            (t(tr("Voices")), &[6, 7, 8]),
-            (t(tr("Output")), &[9, 10]),
-        ],
-        FxKind::Flanger => vec![
-            (t(tr("Modulation")), &[0, 1, 4][..]),
-            (t(tr("Delay")), &[3, 2]),
-            (t(tr("Output")), &[5, 6]),
-        ],
-        FxKind::Tremolo => vec![
-            (t(tr("Speed")), &[5, 6, 0][..]),
-            (t(tr("Shape")), &[1, 2, 3, 4]),
-            (t(tr("Output")), &[7]),
-        ],
-        FxKind::AutoFilter => vec![
-            (t(tr("Filter")), &[3, 4, 0, 1, 2][..]),
-            (t(tr("Envelope")), &[5, 6, 7, 8]),
-            (t(tr("LFO")), &[11, 9, 10, 12]),
-            (t(tr("Output")), &[13, 14, 15]),
-        ],
-        FxKind::Ringshifter => vec![
-            (t(tr("Oscillator")), &[0, 1, 2][..]),
-            (t(tr("Delay")), &[4, 3]),
-            (t(tr("Envelope")), &[5, 6, 7]),
-            (t(tr("LFO")), &[10, 8, 9]),
-            (t(tr("Output")), &[11, 12]),
-        ],
-        FxKind::Distortion2 => vec![
-            (t(tr("Input")), &[0, 1, 3][..]),
-            (t(tr("Output")), &[2, 4, 5]),
-        ],
-        FxKind::Bitcrusher => vec![
-            (t(tr("Input")), &[0, 1, 2][..]),
-            (t(tr("Shape")), &[3, 4]),
-            (t(tr("Output")), &[5, 6]),
-        ],
-        FxKind::Exciter => vec![(t(tr("Harmonics")), &[0, 1, 2, 3, 4][..])],
-        FxKind::SubBass => vec![
-            (t(tr("High Band")), &[0, 1, 2, 3][..]),
-            (t(tr("Low Band")), &[4, 5, 6, 7]),
-            (t(tr("Output")), &[8, 9]),
-        ],
-        FxKind::VoiceTransformer => vec![
-            (t(tr("Pitch")), &[0, 1][..]),
-            (t(tr("Robot")), &[2, 3]),
-            (t(tr("Output")), &[4, 5]),
-        ],
-        FxKind::Echo => vec![
-            (t(tr("Delay")), &[0, 1, 2, 3][..]),
-            (t(tr("Output")), &[4, 5, 6]),
-        ],
-        FxKind::ChromaVerb => vec![
-            (t(tr("Room")), &[0, 1, 2, 3, 4, 5, 6][..]),
-            (t(tr("Modulation")), &[7, 8]),
-            (t(tr("Damping")), &[9, 10, 11, 12, 13]),
-            (t(tr("Output")), &[14, 15, 16, 17, 18]),
-            (t(tr("EQ")), &[19, 20]),
-        ],
-        // These arrange their own controls.
-        _ => Vec::new(),
-    }
 }
 
 /// The groups of `kind`, each in a titled frame.
@@ -170,25 +98,5 @@ pub(crate) fn window(ctx: &egui::Context, insert: &Insert, face: &Face, tap: &mu
         edited: ctl.insert,
         edits: ctl.edits,
         open,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every parameter of an effect with plain groups is in exactly one of them.
-    #[test]
-    fn the_groups_cover_every_parameter_once() {
-        for kind in FxKind::ALL {
-            let groups = sections(kind);
-            if groups.is_empty() {
-                continue;
-            }
-            let mut seen: Vec<usize> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
-            seen.sort_unstable();
-            let all: Vec<usize> = (0..kind.params().len()).collect();
-            assert_eq!(seen, all, "{}", kind.name());
-        }
     }
 }

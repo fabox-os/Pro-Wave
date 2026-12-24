@@ -244,9 +244,10 @@ use prowave_studio::session::{Levels, Session};
 pub(crate) use prowave_studio::ViewState as UiState;
 use prowave_studio::{
     aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync,
-    fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, pdf, piano_color, picture,
-    plugin_ui_prefs, print_arrange, print_score, region_edit, ruler_marks, score_engrave,
-    shelf_kit, shelf_sort, smart_tempo_beats, spotlight, to_sampler, tooltips, vamp,
+    fx_curves, fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, pdf, piano_color,
+    picture, plugin_history, plugin_settings, plugin_ui_prefs, print_arrange, print_score,
+    region_edit, ruler_marks, score_engrave, shelf_kit, shelf_sort, smart_tempo_beats, spotlight,
+    to_sampler, tooltips, vamp,
 };
 
 struct App {

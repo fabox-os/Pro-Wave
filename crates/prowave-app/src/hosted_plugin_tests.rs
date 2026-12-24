@@ -306,6 +306,7 @@ fn a_bus_feeds_a_plug_ins_side_chain_and_is_kept_with_the_song() {
 /// The plug-in's settings row, and where each of its texts is.
 struct SettingsRow {
     ctx: egui::Context,
+    row: crate::plugin_settings::SettingsRow,
     plugin: u32,
     info: PluginInfo,
     config: tempfile::TempDir,
@@ -336,9 +337,9 @@ impl SettingsRow {
             ..Default::default()
         };
         let instance = plugins::instance(self.plugin).expect("loaded");
-        let (plugin, info, dir) = (self.plugin, &self.info, self.config.path());
+        let (row, info, dir) = (&mut self.row, &self.info, self.config.path());
         let mut out = self.ctx.run_ui(input, |ui| {
-            crate::plugin_settings_ui::row(ui, plugin, &instance, info, Some(dir));
+            crate::plugin_settings_ui::row(ui, row, &instance, info, Some(dir));
         });
         out.textures_delta.clear();
         self.shown.clear();
@@ -373,6 +374,7 @@ fn a_setting_is_saved_stepped_to_and_deleted_from_the_window() {
     let _player = plugins::instrument(plugin, 48_000.0);
     let mut row = SettingsRow {
         ctx: egui::Context::default(),
+        row: Default::default(),
         plugin,
         info: info.clone(),
         config: tempfile::tempdir().expect("a folder"),

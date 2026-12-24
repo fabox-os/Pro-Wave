@@ -9,15 +9,16 @@
 //! turns by dragging up and down (Shift for fine steps) or with the mouse wheel, and goes back to
 //! its default with a double-click.
 
+use crate::fx_curves::compressor_out;
 use crate::fx_ui::Edit;
-use crate::fxp_common::Ctl;
-use crate::model::{AutoTarget, Insert, Track};
+use crate::fxp_common::{Ctl, Values};
+use crate::model::{Insert, Track};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
 use prowave_engine::{FxKind, ParamInfo};
-use prowave_fx::compressor::{auto_gain_db, idx, knee_db, reduction_for, MODELS};
+use prowave_fx::compressor::{idx, MODELS};
 
 /// Points per design unit: the window is about 1000 points wide.
 const S: f32 = 0.77;
@@ -113,14 +114,15 @@ pub(crate) fn window(
             graph(ui, o, &params, reduction);
             for (i, (param, label, x)) in KNOBS.iter().enumerate() {
                 let info = &FxKind::Compressor.params()[*param];
-                let target = AutoTarget::Fx {
-                    slot: slot as u8,
-                    param: *param as u8,
+                let values = Values {
+                    insert: edited,
+                    track,
+                    slot,
+                    beat,
                 };
-                let played = track.auto.played(target, beat);
-                let value = played.map(|n| info.from_norm(n)).unwrap_or(params[*param]);
-                let locked = played.is_some() || !crate::automation::editable(track, target);
-                let automated = !track.auto.lane(target).is_empty();
+                let value = values.value(*param);
+                let locked = !values.free(*param);
+                let automated = values.automated(*param);
                 if let Some((value, ended)) = knob_widget(
                     ui,
                     id.with(("knob", i)),
@@ -207,11 +209,7 @@ fn extra_controls(
     ];
     for (param, label, x) in knobs {
         let info = &FxKind::Compressor.params()[param];
-        let target = AutoTarget::Fx {
-            slot: slot as u8,
-            param: param as u8,
-        };
-        let automated = !track.auto.lane(target).is_empty();
+        let automated = ctl.values().automated(param);
         if let Some((value, ended)) = knob_widget(
             ui,
             id.with(("knob", param)),
@@ -455,9 +453,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     let db_x = |x: f32| plot.left() + ((x.clamp(-SPAN_DB, 0.0) + SPAN_DB) / SPAN_DB) * plot.width();
     let db_y =
         |y: f32| plot.bottom() - ((y.clamp(-SPAN_DB, 0.0) + SPAN_DB) / SPAN_DB) * plot.height();
-    let (threshold, ratio) = (params[idx::THRESHOLD], params[idx::RATIO].max(1.0));
-    let knee = knee_db(params);
-    let makeup = params[idx::MAKE_UP] + auto_gain_db(params);
+    let threshold = params[idx::THRESHOLD];
     // The threshold line, with its value.
     let tx = db_x(threshold);
     g.line_segment(
@@ -474,8 +470,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], reduct
     let curve: Vec<Pos2> = (0..=120)
         .map(|i| {
             let x = -SPAN_DB + SPAN_DB * i as f32 / 120.0;
-            let y = x - reduction_for(x, threshold, ratio, knee);
-            pos2(db_x(x), db_y(y + makeup))
+            pos2(db_x(x), db_y(compressor_out(params, x)))
         })
         .collect();
     for (w, a) in [(8.0, 22), (4.5, 50)] {
