@@ -590,7 +590,7 @@ fn the_mixer_window_takes_the_key_commands(cx: &mut TestAppContext) {
     cx.update(prowave_ui_kit::init);
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let session = prowave_gpui::scenes::session();
-        let mut shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        let shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
         shell.focus(window, cx);
         shell
     });
