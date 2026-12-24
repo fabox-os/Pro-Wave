@@ -181,6 +181,11 @@ fn a_ladspa_effect_window_draws_a_missing_plugin_and_a_real_one(cx: &mut TestApp
     assert_eq!(read(&shell, cx, norm), 0.5, "the default is half way");
     drag_up(cx, &format!("fx{key}-knob0"), 30.0);
     assert!(read(&shell, cx, norm) > 0.5);
+    // Its Controls name its own settings, not the insert's generic ones.
+    click(cx, &format!("fx{key}-view"));
+    choose(cx, &["Controls"]);
+    assert!(drawn(cx, &format!("fx{key}-slider0")));
+    assert!(!drawn(cx, &format!("fx{key}-slider1")), "one control");
     assert_eq!(
         read(&shell, cx, |s| s.project.tracks[0].inserts[0]
             .label()

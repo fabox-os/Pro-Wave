@@ -487,7 +487,7 @@ Option to copy it; a strip's name takes two lines; the row labels' column widens
 | Mapping: name, Learn, Add Mapping, Clear, Automatic Mapping, Min, Max, Invert, remove | there |
 | Dolby Atmos window and 3D Object Panner: every switch, menu, view and slider | there |
 | Edit Groups: name, Volume, Pan, Mute, Solo, delete, New Group | there |
-| Plug-in, instrument and MIDI FX windows | lots V8 and V10 to V13; the slot says so |
+| Plug-in, instrument and MIDI FX windows | effect windows: lot V10; instrument and MIDI FX: V13 and V8, the slot says so |
 
 The egui app's colours that no Logic picture gave are in the theme marked "estimated".
 
@@ -580,6 +580,130 @@ the Q button, the floating window, and playing.
 
 Neither app has a scale highlight or a fold mode, only Scale Quantize, and neither moves the playhead from the
 Piano Roll's ruler.
+
+## What lot V10 built (the plug-in windows)
+
+A slot of an effect opens its window: in the Mixer and the inspector strip (the floating Mixer draws the same
+slots; not tried there), and from the slot menu's Open entry (and Controls, for a hosted plug-in). Instrument and MIDI FX windows are not part of this lot (V13, V8).
+
+**The frame** (`crates/prowave-gpui/src/shell/plugins.rs` and `plugins/`). Each window is a panel of the kit
+(a window of the desktop; a box over the main window in tests and screenshots), titled with the strip's name.
+Its header has power (Bypass), a Setting pop-up (Reset Parameters, then the factory presets of a built-in
+effect, or the saved settings of a hosted plug-in), the arrows, and Compare, Copy, Paste, Undo and Redo for a
+built-in effect, or Save As… and Delete for a hosted one. The second row has Side Chain (only for an effect
+that has one), View (Controls or Editor) and Logic's Link button: a click switches Off and Single, a right
+click offers Off, Single and Multi. The plug-in's name is at the foot, with its maker and format.
+
+**Windows.** Which windows are open is view state (`MixerView::plugin_windows`), followed after every tick. A
+window follows its insert (by an identity of the insert, `model::InsertId`, not saved) when it moves to another
+slot or strip, and closes when the insert goes. With Link Single (the default, as the egui app behaves) there is
+one window that shows what was opened last; with Off each plug-in gets its own; with Multi a window stays on
+its slot's row and shows the selected track's plug-in there. V hides and shows them. A hosted plug-in's own
+window (Editor) runs in the plug-in's process, as in egui; while it is up no window of ours is drawn, and
+closing it or pressing its power button does what it does in egui.
+
+**Controls view.** Every parameter as a row (name, slider, pop-up or switch, value), for any plug-in. A hosted
+plug-in's rows are searched and only those in view are built. A LADSPA plug-in's rows are its own controls. A
+crashed hosted plug-in shows the message and Reload.
+
+**Faces.** A face is what the window shows under the header for one kind of effect (View: Editor).
+
+| Effects | Face |
+|---|---|
+| Channel EQ | its own, laid out as Logic's: a switch over each band, analyzer (Off, Pre, Post), the response with a node per band (drag for frequency and gain, wheel for Q), values under each band, output gain |
+| Compressor | its own: models, transfer curve and gain reduction, the knobs and lists |
+| Amp Designer | its own: faceplate with six knobs, amplifier, cabinet and microphone |
+| Ensemble, Flanger, Tremolo, AutoFilter, Ringshifter, Distortion II, Bitcrusher, Exciter, SubBass, Voice Transformer, Echo, ChromaVerb | grouped controls (ChromaVerb with its decay display) |
+| Multi-Band Compressor, Phaser, Overdrive, Filter, Noise Gate, Limiter, Multi-Band EQ, Pult EQ, Kestrel EQ | the egui app's graph over one control per parameter |
+| Mosaic Decimator, Dustbowl Lo-Fi, Tideswing, Riptide, Breakwater, Whitecap, LADSPA | one control per parameter |
+| **Controls only, for V11:** Space D, Tape Delay, Chorus, Hornet Compressor, Vortex Pulse, Plumbline, Delay Designer, Pedalboard, Match EQ | the Controls view. Their factory presets (Space D, Plumbline) are in the header |
+
+**How a face plugs in** (for V11 and V12). Add a file under `shell/plugins/faces/` with two functions,
+`size(&Insert) -> (f32, f32)` and `draw(&Face) -> AnyElement`, and name them in `face::face_of`. The frame
+keeps everything else: the header, the window, undo, automation and the engine. A face only lays things out.
+`Face` gives it:
+
+- `values`: the settings as automation plays them (`value`, `free`, `automated`), and `id(what)` for names
+  (`fx{key}-…`), which the tests use.
+- Controls that already move their parameter, one undo step per gesture: `knob`, `knob_cell`, `choice`,
+  `switch`, `control` (whichever suits the parameter), `value_box`, or any kit control given `edit(param)`.
+  `act(Act::…)` for what a button does.
+- `graph::graph(name, size, paint, children)`: a canvas in points with `well`, `grid`, `curve`, `area_under`
+  and `reduction_bar`, and the kit's `Node` for a handle dragged in two directions (`plugins::node` moves a
+  Channel EQ band).
+- `accent`, `theme`, `reduction` (the strip's gain reduction in dB), `tap` and `analyzer` (the effect's
+  sound).
+
+Not there yet, to add when a face needs it: the input level and pitch (`session::Levels` has them;
+`shell/meters.rs` keeps only the reductions), banks (`Insert::bank`, for Delay Designer and Pedalboard), a tap
+for another effect than the Channel EQ (`Shell::analyzed`), and the engine's side-chain tap.
+
+**Moved into `prowave-studio`**, which the egui windows now call: `fx_ui` (apply an edit to an effect or a
+hosted plug-in, follow a hosted window), `fxp_common` (values, groups), `fx_curves` (the graphs' maths,
+Channel EQ spectrum and nodes), `plugin_history` (Compare, Copy, Paste, Undo, Redo and factory presets, from
+Space Designer's window), `plugin_settings` (the saved settings row) and `plugin_windows`. The egui app keeps
+its one window and behaves as before.
+
+**Judgment calls.**
+
+- Compare, Copy, Paste, Undo and Redo are on every built-in effect, as in Logic's header; egui has them on
+  Space Designer only. They are the window's own history; Command+Z stays the project's undo.
+- A Controls view for built-in effects is new (egui has none).
+- A list is a pop-up where egui's generic window shows a knob, and Reset is "Reset Parameters" in the Setting
+  pop-up. Bypass is the power button, the side chain is in the header for every effect that has one.
+- Built-in effects cannot save settings of their own (egui cannot either).
+- New texts without a translation yet (they show in English): "Link", "Multi", "Factory Default", "Gain".
+
+**What GPUI cannot do.** A hosted plug-in's own window cannot be put inside a GPUI window: GPUI 0.3.0 has no
+way to embed another process's window. It does not need to: the plug-in's process shows it, as for egui.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames` (release without LTO, layout and paint
+on the processor, 4 cores, no graphics card; not the time of a real window). The demo song at 1470x920 with a
+Channel EQ, a Compressor and ChromaVerb on one track, the transport playing, medians of one tick over six
+runs, lowest to highest (the machine varied from run to run):
+
+| Plug-in windows open (Link Off) | One playing tick |
+|---|---|
+| none | 10.2 to 15.6 ms |
+| the Channel EQ | 11.8 to 19.9 ms |
+| all three | 16.5 to 26.5 ms |
+
+Filling the graphs' areas as one path each, not one quad per step, took most of the Channel EQ's cost away.
+The analyzer's transform is not in these figures (there is no audio, so no sound to measure). As in V5, no
+cached view was added.
+
+**Tests.** `tests/plugins.rs` has the egui `fx_ui` effect window tests under their names and the Channel EQ's
+gestures; `tests/plugin_header.rs` the header, pop-ups, link modes, following and the metrics;
+`tests/plugins_hosted.rs` the hosted window on the host crate's C test effect (skipped without a C compiler),
+including typing a setting's name in a window of the desktop. Scenes: `plugin-channel-eq`,
+`plugin-compressor`, `plugin-amp`, `plugin-grouped`, `plugin-rack`, `plugin-controls`, `plugin-two`. The real
+program was tried under Xvfb with a null audio device and the real pointer: a window opened from a Mixer and an
+inspector slot, a knob and a node dragged and undone, a preset, bypass, Compare, Controls, a side chain, the
+gain reduction and the analyzer while playing, two windows with Link Off, and the test effect (a setting saved
+and stepped to, its crash and Reload). The egui app was compared on the same project.
+
+**Controls of the egui areas.**
+
+| egui control | GPUI |
+|---|---|
+| Effect windows: title, close button | the window's own |
+| Bypass (button or power) | the power button |
+| Reset | Setting pop-up: Reset Parameters |
+| Generic window knobs, double-click default, drag up and down | there (knobs; lists as pop-ups); Shift drags finer |
+| Graphs of the EQs, dynamics, Multi-Band, Phaser, Overdrive, Filter, gain-reduction meter | there |
+| Plumbline, Tape Delay and Chorus graphs | **not there**: their faces are V11's |
+| "Drag a knob to adjust" hint | on the Compressor and Channel EQ only |
+| Side Chain list | the header |
+| Space Designer: Compare, Copy, Paste, Undo, Redo, View, presets | there, in the header (View chooses Controls or Editor; its Main and Details views are V11's) |
+| Channel EQ: analyzer Off, Pre, Post | an Analyzer button (on, off) and a Pre or Post button |
+| Channel EQ: band switches, value boxes, nodes, wheel, Output Gain, Gain-Q Couple, Processing, hint | there; Output Gain is a fader and a box |
+| Compressor: models, knobs, limiter, auto gain, detector, distortion, curve | there |
+| Amp Designer: faceplate knobs, Amp, Cabinet, Mic, Mic Type, Distance | there; the Mic slider's hover text is **not there** |
+| The other custom faces' own controls (Delay Designer taps, pedals, Match EQ learn, Hornet and Vortex faceplates, …) | **not there** (V11); their parameters are in Controls. What is kept in a bank (taps, pedals, learnt curves) cannot be edited in GPUI yet |
+| Hosted: power, name and maker, Editor and Controls buttons | there (View pop-up; maker at the foot) |
+| Hosted: Previous and Next Setting, Settings list, Reset Parameters, Save As… and name field, Delete, errors | there |
+| Hosted: Side Chain, Search, parameter rows, "No plug-ins match", "Loading…", crash message and Reload | there |
+| Hosted instrument's window, outputs | V13 |
 
 ## What N3 did differently from the plan
 

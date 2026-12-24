@@ -57,7 +57,7 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
                     div()
                         .text_size(dp(10.0))
                         .text_color(face.theme.text_dim)
-                        .child(face.info(p).name),
+                        .child(tr(face.info(p).name)),
                 )
                 .child(face.choice(p, 90.0))
         }));

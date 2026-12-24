@@ -10,6 +10,8 @@ use prowave_document::hosted_plugins;
 use prowave_document::i18n::tr;
 use prowave_document::instrument_automation::Lanes;
 use prowave_document::model::Insert;
+use prowave_document::plugins;
+use prowave_engine::FxKind;
 use prowave_studio::automation;
 use prowave_studio::fxp_common::{choices, side_chain_param, Values};
 use prowave_studio::mixer::MASTER_STRIP;
@@ -117,6 +119,9 @@ fn built_in(look: &Look, key: u32, insert: Insert, width: f32) -> gpui::Div {
         analyzer: Default::default(),
     };
     let kind = insert.kind;
+    if kind == FxKind::Plugin {
+        return ladspa(&face, slider_width(width));
+    }
     let side = side_chain_param(kind);
     let wide = slider_width(width);
     let mut column = div().flex().flex_col().py(dp(6.0));
@@ -168,6 +173,39 @@ fn built_in(look: &Look, key: u32, insert: Insert, width: f32) -> gpui::Div {
                 .child(name_cell(info.name.to_string()))
                 .child(control)
                 .child(value_cell(look.theme, format!("fx{key}-value{i}"), text)),
+        );
+    }
+    column
+}
+
+/// The rows of a LADSPA plug-in's controls, whose settings are positions from 0 to 1.
+fn ladspa(face: &Face, wide: f32) -> gpui::Div {
+    let mut column = div().flex().flex_col().py(dp(6.0));
+    let Some(info) = face.values.insert.plugin.and_then(plugins::info) else {
+        return column.child(row().child(tr(
+            "This plug-in is not on this computer; the sound passes through.",
+        )));
+    };
+    if info.controls.is_empty() {
+        return column.child(row().child(tr("This plug-in has no settings.")));
+    }
+    for (i, control) in info.controls.iter().enumerate() {
+        let norm = face.values.value(i);
+        let slider = Slider::new(face.id(format!("slider{i}")), norm, Taper::linear(0.0, 1.0))
+            .width(wide)
+            .default_value(control.to_norm(control.clamp(control.default)))
+            .disabled(!face.values.free(i))
+            .label(control.name.clone())
+            .on_edit(face.edit(i));
+        column = column.child(
+            row()
+                .child(name_cell(control.name.clone()))
+                .child(slider)
+                .child(value_cell(
+                    face.theme,
+                    format!("fx{}-value{i}", face.key),
+                    control.text(control.at_norm(norm)),
+                )),
         );
     }
     column
