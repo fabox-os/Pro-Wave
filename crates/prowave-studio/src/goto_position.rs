@@ -3,6 +3,7 @@
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
+use crate::tracks_area::TracksView;
 
 /// The furthest bar that can be asked for.
 const MAX_BAR: u32 = 100_000;
@@ -49,6 +50,16 @@ impl GotoDialog {
         } else {
             parse_position(p, &self.position)
         }
+    }
+}
+
+/// Puts the playhead on `beat` and brings it into view in the Tracks area.
+pub fn go(p: &mut Project, v: &mut TracksView, beat: f64) {
+    p.position_beats = beat;
+    let beat_px = v.bar_w / p.bar_len(0) as f32;
+    let x = beat as f32 * beat_px - v.scroll_x;
+    if x < 0.0 || x > v.lanes_w - 30.0 {
+        v.scroll_x = (beat as f32 * beat_px - v.lanes_w * 0.1).max(0.0);
     }
 }
 

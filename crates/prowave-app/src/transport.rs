@@ -9,13 +9,15 @@ use crate::i18n::{tr, trf};
 use crate::mixer::lin_to_db;
 use crate::{
     model::{Project, SigPart},
-    Bottom, UiState,
+    UiState,
 };
 use egui::epaint::text::{LayoutJob, TextFormat};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
+use prowave_studio::control_bar as bar_actions;
+use prowave_studio::keys::actions;
 
 const BAR_BG: Color32 = Color32::from_rgb(0x47, 0x47, 0x47);
 const SEG_BG: Color32 = Color32::from_rgb(0x56, 0x56, 0x56);
@@ -892,45 +894,19 @@ pub fn control_bar(
         _ => {}
     }
     // Smart Controls / Mixer / Editors.
-    // For an audio region the editor is the Audio Track Editor, for the others the Piano Roll.
-    let audio_editor = crate::editor_pane::Pane::AudioEditor;
-    let audio = s.tracks.selected.is_some_and(|(t, r)| {
-        p.tracks
-            .get(t)
-            .and_then(|t| t.regions.get(r))
-            .is_some_and(|r| r.audio.is_some())
-    });
-    let editors_on = s.bottom == Bottom::PianoRoll || crate::editor_pane::docked(s, audio_editor);
     let mid = [
         (
             icon_smart_controls as IconFn,
-            crate::editor_pane::docked(s, crate::editor_pane::Pane::SmartControls),
+            bar_actions::smart_controls_on(s),
         ),
-        (icon_mixer, s.show_mixer && s.bottom == Bottom::Mixer),
-        (icon_editors, editors_on),
+        (icon_mixer, bar_actions::mixer_on(s)),
+        (icon_editors, bar_actions::editors_on(s)),
     ];
     match segmented(ui, &g, bar.left() + PANES_LEFT, cy, "panes", &mid) {
         // Smart Controls; Option-click switches the menus between dark and light (white).
-        Some(0) => {
-            if ui.input(|i| i.modifiers.alt) {
-                s.light_menus = !s.light_menus;
-            } else {
-                crate::editor_pane::toggle(s, crate::editor_pane::Pane::SmartControls);
-            }
-        }
-        Some(1) => {
-            s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
-            s.bottom = Bottom::Mixer;
-        }
-        Some(2) => {
-            s.bottom = if editors_on {
-                Bottom::Mixer
-            } else if audio {
-                Bottom::Pane(audio_editor)
-            } else {
-                Bottom::PianoRoll
-            };
-        }
+        Some(0) => bar_actions::smart_controls_click(s, ui.input(|i| i.modifiers.alt)),
+        Some(1) => bar_actions::toggle_mixer(s),
+        Some(2) => bar_actions::toggle_editors(p, s),
         _ => {}
     }
 
@@ -942,16 +918,10 @@ pub fn control_bar(
     let tx = |dx: f32| pos2(lcd_rect.left() + dx, cy);
     if tbutton(ui, &g, tx(-198.0), "rew", icon_rewind, None, ICON) {
         // Back to the start of this bar, or of the one before when already there.
-        let bar = p.beats_to_bar(p.position_beats);
-        let back = if bar.fract() < 1e-6 {
-            bar - 1.0
-        } else {
-            bar.floor()
-        };
-        p.position_beats = p.bar_to_beats(back.max(0.0));
+        actions::rewind_bar(p, s);
     }
     if tbutton(ui, &g, tx(-170.0), "ffw", icon_forward, None, ICON) {
-        p.position_beats = p.next_bar_start(p.position_beats);
+        actions::forward_bar(p, s);
     }
     if tbutton(ui, &g, tx(-142.0), "start", icon_to_start, None, ICON) {
         p.position_beats = 0.0;
@@ -1015,8 +985,7 @@ pub fn control_bar(
         ICON
     };
     if tbutton(ui, &g, rx(24.0), "lowlat", icon_low_latency, low_bg, low_fg) {
-        s.low_latency.on = !s.low_latency.on;
-        s.low_latency.save();
+        bar_actions::toggle_low_latency(s);
     }
     let _tuner = tbutton(ui, &g, rx(54.0), "tuner", icon_tuner, None, ICON_DIM);
     // Count-in "1234": purple when on.

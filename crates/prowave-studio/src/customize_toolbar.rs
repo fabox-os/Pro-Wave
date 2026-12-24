@@ -60,7 +60,33 @@ impl Default for Toolbar {
     }
 }
 
+fn file() -> Option<std::path::PathBuf> {
+    crate::settings_store::file("toolbar.txt")
+}
+
+/// The Toolbar as it was left.
+pub fn load() -> Toolbar {
+    file()
+        .and_then(|f| crate::settings_store::read(&f, 64 << 10).ok())
+        .map_or_else(Toolbar::default, |t| Toolbar::from_text(&t))
+}
+
 impl Toolbar {
+    /// Best effort. Tests run menu entries; they must not change the user's settings.
+    pub fn save(&self) {
+        if cfg!(any(test, feature = "test-support")) {
+            return;
+        }
+        let Some(f) = file() else { return };
+        if let Err(e) = crate::settings_store::write(&f, &self.to_text()) {
+            tracing::warn!("cannot save the toolbar to {}: {e}", f.display());
+        }
+    }
+
+    pub fn restore_defaults(&mut self) {
+        self.items = DEFAULT.to_vec();
+    }
+
     /// The chosen entries, group by group.
     pub fn groups(&self) -> impl Iterator<Item = Vec<&'static str>> + '_ {
         CHOICES

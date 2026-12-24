@@ -2,9 +2,10 @@
 #[cfg(target_arch = "wasm32")]
 pub(crate) use prowave_studio::quick_access::*;
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
+use prowave_studio::quick_access::moves_text;
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let q = &mut s.quick_access;
@@ -17,19 +18,12 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         .open(&mut open)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.label(match q.learned {
-                Some((channel, number)) => trf(
-                    "Controller {} on channel {}",
-                    &[&number, &(u16::from(channel) + 1)],
-                ),
-                None => tr("No controller is assigned.").to_string(),
-            });
+            ui.label(q.controller_text());
             if q.learning {
                 ui.label(tr("Move a knob or fader of your controller now."));
             }
-            if let Some(t) = p.tracks.get(p.selected_track) {
-                let name = crate::automation::lane_label(t, t.auto.shown);
-                ui.weak(trf("It moves: {} – {}", &[&t.name, &name]));
+            if let Some(text) = moves_text(p) {
+                ui.weak(text);
             }
             ui.horizontal(|ui| {
                 let text = if q.learning {
@@ -38,19 +32,17 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     tr("Learn")
                 };
                 if ui.button(text).clicked() {
-                    q.learning = !q.learning;
+                    q.toggle_learn();
                 }
                 if ui
                     .add_enabled(q.learned.is_some(), egui::Button::new(tr("Forget")))
                     .clicked()
                 {
-                    q.learned = None;
-                    q.save();
+                    q.forget();
                 }
             });
         });
     if !open {
-        q.open = false;
-        q.learning = false;
+        q.close();
     }
 }

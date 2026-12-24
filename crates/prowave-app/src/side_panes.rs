@@ -54,14 +54,7 @@ pub fn quick_help(ctx: &egui::Context, s: &mut crate::UiState) {
         .resizable(false)
         .default_width(320.0)
         .show(ctx, |ui| {
-            for line in [
-                tr("Space plays and stops. Drag a file onto the window to add it."),
-                tr("To record audio, pick the input in the track's Input slot, press R, then Record and Play."),
-                tr("To record MIDI, press R on an instrument track, then Record and Play."),
-                tr("The I button lets you hear an audio track's input. Use headphones to avoid feedback."),
-                tr("With Count-in on, recording starts after one bar of clicks."),
-                tr("Capture Recording turns what you just played on a MIDI keyboard into a region."),
-            ] {
+            for line in prowave_studio::quick_help::lines() {
                 ui.label(line);
                 ui.add_space(4.0);
             }

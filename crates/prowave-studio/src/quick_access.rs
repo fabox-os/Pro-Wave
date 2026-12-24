@@ -1,6 +1,7 @@
 //! Mix > Automation Quick Access (Logic): one knob or fader of a MIDI controller, learned once,
 //! moves whatever parameter the selected track's automation shows. In Touch, Latch and Write it
 //! writes that parameter, as if its control on screen were held.
+use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 use crate::model::AutoTarget;
@@ -71,6 +72,33 @@ impl QuickAccess {
         }
     }
 
+    /// What the window says about the learned controller.
+    pub fn controller_text(&self) -> String {
+        match self.learned {
+            Some((channel, number)) => trf(
+                "Controller {} on channel {}",
+                &[&number, &(u16::from(channel) + 1)],
+            ),
+            None => tr("No controller is assigned.").to_string(),
+        }
+    }
+
+    /// The window's Learn button, which reads Cancel while a controller is awaited.
+    pub fn toggle_learn(&mut self) {
+        self.learning = !self.learning;
+    }
+
+    /// The window's Forget button.
+    pub fn forget(&mut self) {
+        self.learned = None;
+        self.save();
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.learning = false;
+    }
+
     /// Whether a parameter is held, so another frame is needed to let go of it.
     pub fn holding(&self) -> bool {
         self.held.is_some()
@@ -124,6 +152,14 @@ impl QuickAccess {
             crate::automation::released(t, target, beat, playing);
         }
     }
+}
+
+/// What the window says the controller moves: the selected track and the parameter its
+/// automation shows.
+pub fn moves_text(p: &Project) -> Option<String> {
+    let t = p.tracks.get(p.selected_track)?;
+    let name = crate::automation::lane_label(t, t.auto.shown);
+    Some(trf("It moves: {} – {}", &[&t.name, &name]))
 }
 
 fn file() -> Option<PathBuf> {
