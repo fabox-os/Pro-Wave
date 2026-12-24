@@ -282,9 +282,11 @@ fn a_filled_effect_slot_moves_and_bypasses_from_its_menu(cx: &mut TestAppContext
     };
     click(cx, "mixer-t0-fx0");
     choose(cx, &["EQ", "Channel EQ", "Stereo"]);
+    close_plugin(&shell, cx);
     click(cx, "mixer-t0-fx1");
     choose(cx, &["Dynamics", "Compressor", "Stereo"]);
     assert_eq!(read(&shell, cx, names), ["Channel EQ", "Compressor"]);
+    close_plugin(&shell, cx);
     right_click(cx, "mixer-t0-fx1-open");
     choose(cx, &["Move Up"]);
     assert_eq!(read(&shell, cx, names), ["Compressor", "Channel EQ"]);

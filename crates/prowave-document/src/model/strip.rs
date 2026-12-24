@@ -36,6 +36,34 @@ pub struct Insert {
     pub bank: Option<crate::fx_banks::BankId>,
     /// The bus a hosted plug-in's side chain listens to, 0 for none.
     pub side: u16,
+    /// Which insert this is, for a plug-in window that follows it.
+    pub id: InsertId,
+}
+
+/// The identity of an insert while the program runs: kept when it is moved, edited or brought
+/// back by Undo, new for a new plug-in and for a project read from disk. It is not saved and is
+/// no part of equality, so that two inserts with the same settings stay equal.
+#[derive(Clone, Copy, Debug)]
+pub struct InsertId(u32);
+
+impl InsertId {
+    /// An identity no other insert has.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether both name the same insert.
+    pub fn same(self, other: Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl PartialEq for InsertId {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Insert {
@@ -50,6 +78,7 @@ impl Insert {
             hosted: 0,
             bank: None,
             side: 0,
+            id: InsertId::new(),
         }
     }
 
@@ -64,6 +93,7 @@ impl Insert {
             hosted: 0,
             bank: None,
             side: 0,
+            id: InsertId::new(),
         }
     }
 

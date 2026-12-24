@@ -37,6 +37,7 @@ fn inserts_mut(p: &mut Project, strip: usize) -> Option<Chain<'_>> {
 /// A copy of `insert` of its own: a hosted plug-in is a second instance with the same settings.
 fn copy_of(insert: Insert) -> Insert {
     let mut copy = insert;
+    copy.id = crate::model::InsertId::new();
     if copy.hosted != 0 {
         if let Some(again) = crate::hosted_plugins::again(copy.hosted) {
             copy.hosted = again;

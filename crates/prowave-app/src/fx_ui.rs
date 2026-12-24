@@ -2,6 +2,8 @@
 pub(crate) use prowave_studio::fx_ui::*;
 
 use crate::automation;
+use crate::fx_curves::{self, CURVE_RATE};
+use crate::fxp_common::Values;
 use crate::i18n::{tr, trf};
 use crate::instrument_automation::Lanes;
 use crate::mixer::Meters;
@@ -13,9 +15,6 @@ use egui::{
     Shape, Stroke, StrokeKind, Ui,
 };
 use prowave_engine::{FxKind, ParamInfo, AMP_CABS, AMP_MODELS};
-
-/// Sample rate the curve of the EQs is drawn for.
-const CURVE_RATE: f32 = 48_000.0;
 
 /// Width and height of the Amp Designer's faceplate.
 const AMP_W: f32 = 470.0;
@@ -38,67 +37,19 @@ const DRIVE_RUST: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x5f);
 const PITCH_GREEN: Color32 = Color32::from_rgb(0x7c, 0xd9, 0x7a);
 const FILTER_TEAL: Color32 = Color32::from_rgb(0x5f, 0xd1, 0xc5);
 
-/// A slider the user moved: parameter number, new value, and whether the gesture ended.
-pub(crate) struct Edit {
-    pub(crate) param: usize,
-    pub(crate) value: f32,
-    pub(crate) ended: bool,
-}
-
-/// The family an effect belongs to; it chooses the accent and the copy in the header.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
-    Eq,
-    Dynamics,
-    Space,
-    Time,
-    Drive,
-    Filter,
-    Pitch,
-}
-
-fn family(kind: FxKind) -> (Family, &'static str, Color32) {
-    match kind {
-        // A plug-in has its own window (a LADSPA one `plugin_rack`, a hosted one `plugin_window`).
-        FxKind::Plugin => (Family::Filter, "Plug-in", FILTER_TEAL),
-        FxKind::ChannelEq
-        | FxKind::MultiEq
-        | FxKind::PultEq
-        | FxKind::KestrelEq
-        | FxKind::MatchEq => (Family::Eq, "EQ", EQ_BLUE),
-        FxKind::Compressor
-        | FxKind::MultiComp
-        | FxKind::Gate
-        | FxKind::Limiter
-        | FxKind::FetComp
-        | FxKind::Transient
-        | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
-        FxKind::Reverb | FxKind::ChromaVerb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay
-        | FxKind::Chorus
-        | FxKind::Phaser
-        | FxKind::AutoPan
-        | FxKind::Ensemble
-        | FxKind::Flanger
-        | FxKind::Tremolo
-        | FxKind::Echo
-        | FxKind::DelayDesigner => (Family::Time, "Time", TIME_BLUE),
-        FxKind::Overdrive
-        | FxKind::Amp
-        | FxKind::Decimator
-        | FxKind::LoFi
-        | FxKind::SoftClip
-        | FxKind::Distortion2
-        | FxKind::Bitcrusher
-        | FxKind::Exciter
-        | FxKind::Pedalboard => (Family::Drive, "Drive", DRIVE_RUST),
-        FxKind::Filter | FxKind::AutoFilter => (Family::Filter, "Filter", FILTER_TEAL),
-        FxKind::Plumbline
-        | FxKind::FreqShift
-        | FxKind::Ringshifter
-        | FxKind::SubBass
-        | FxKind::VoiceTransformer => (Family::Pitch, "Pitch", PITCH_GREEN),
-    }
+/// The accent and the word of the family an effect belongs to.
+fn accented(kind: FxKind) -> (&'static str, Color32) {
+    let (family, name) = family(kind);
+    let accent = match family {
+        Family::Eq => EQ_BLUE,
+        Family::Dynamics => DYN_AMBER,
+        Family::Space => SPACE_VIOLET,
+        Family::Time => TIME_BLUE,
+        Family::Drive => DRIVE_RUST,
+        Family::Filter => FILTER_TEAL,
+        Family::Pitch => PITCH_GREEN,
+    };
+    (name, accent)
 }
 
 fn window_width(kind: FxKind) -> f32 {
@@ -113,7 +64,7 @@ fn window_width(kind: FxKind) -> f32 {
 /// Draws the effect window for the insert the Mixer opened, if any.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let Some((ti, slot)) = s.mixer.fx_window else {
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer.plugin_editor, None);
         return;
     };
     // The Stereo Out strip has effects but no automation lanes: a stand-in track with none.
@@ -129,14 +80,15 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     };
     // One plug-in window at a time, as in Logic with its Link button on: another slot's
     // window takes the place of the one that was open.
-    forget_editor(s, (insert.hosted != 0).then_some(insert.hosted));
+    let keep = (insert.hosted != 0).then_some(insert.hosted);
+    forget_editor(&mut s.mixer.plugin_editor, keep);
     if insert.hosted != 0 {
         plugin_window(ctx, p, s, ti, slot, insert);
         return;
     }
     let stand_in;
     let track: &Track = if master {
-        stand_in = Project::empty().tracks[0].clone();
+        stand_in = stand_in_track();
         &stand_in
     } else {
         &p.tracks[ti]
@@ -156,10 +108,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             ctx,
             &insert,
             track,
-            slot,
-            p.position_beats,
+            (slot, p.position_beats),
             id,
             input_level,
+            &mut s.mixer.plugin_clipboard,
         );
         finish(p, s, ti, slot, insert, edited, edits, open);
         return;
@@ -296,6 +248,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             &title,
             &insert.label(),
             &mut s.fx_tap,
+            s.mixer.eq_analyzers.entry((ti, slot)).or_default(),
         );
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
@@ -307,7 +260,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         } else {
             format!("{} · {}", p.tracks[ti].name, insert.label())
         };
-        let (_, family_name, accent) = family(insert.kind);
+        let (family_name, accent) = accented(insert.kind);
         let face = crate::fxp_panel::Face {
             track,
             ti,
@@ -330,7 +283,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     let beat = p.position_beats;
     let mut edited = insert;
     let mut edits: Vec<Edit> = Vec::new();
-    let (_, family_name, accent) = family(edited.kind);
+    let (family_name, accent) = accented(edited.kind);
     let frame = egui::Frame::NONE
         .fill(WIN_BG)
         .stroke(Stroke::new(1.0, LINE))
@@ -397,46 +350,6 @@ fn power_button(ui: &mut Ui, on: bool) -> bool {
     response.on_hover_text(tr("Bypass")).clicked()
 }
 
-/// How long a plug-in has to put its own window on screen before its Controls are shown
-/// instead.
-const EDITOR_GRACE: f64 = 2.0;
-
-/// Which of Logic's two hosted plug-in views to draw: its own window or the parameter sliders.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum PluginView {
-    Sliders,
-    Editor,
-}
-
-/// The view for one frame: sliders when there is no usable editor, otherwise a one-off choice
-/// from the insert's menu, otherwise the saved preference (sliders by default).
-pub(crate) fn plugin_view(
-    has_editor: bool,
-    crashed: bool,
-    preferred: PluginUiMode,
-    explicit: Option<PluginUiMode>,
-) -> PluginView {
-    if crashed || !has_editor {
-        return PluginView::Sliders;
-    }
-    match explicit.unwrap_or(preferred) {
-        PluginUiMode::Sliders => PluginView::Sliders,
-        PluginUiMode::Editor => PluginView::Editor,
-    }
-}
-
-/// Closes the plug-in window that is not the one the Mixer has open any more.
-fn forget_editor(s: &mut UiState, keep: Option<u32>) {
-    if let Some(editor) = s.mixer.plugin_editor {
-        if keep != Some(editor.plugin) {
-            if let Some(instance) = crate::hosted_plugins::instance(editor.plugin) {
-                instance.close_editor();
-            }
-            s.mixer.plugin_editor = None;
-        }
-    }
-}
-
 /// A hosted plug-in (CLAP, VST3, Audio Unit) the Mixer opened. As in Logic it has two views:
 /// **Editor**, the plug-in's own window (shown by the plug-in's process, see
 /// `prowave-plugin-host`), and **Controls**, drawn here: the header with the power button,
@@ -469,7 +382,7 @@ fn plugin_window(
     );
     if view == PluginView::Sliders {
         // Controls (or a plug-in without a usable view) must not leave its window behind.
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer.plugin_editor, None);
     }
     let mut open = true;
     let mut bypass = insert.bypass;
@@ -479,29 +392,15 @@ fn plugin_window(
     // The Editor view: the plug-in's own window, until it is closed there.
     let wants_editor = view == PluginView::Editor;
     if let (true, Some(instance)) = (wants_editor, &instance) {
-        if instance.take_power_click() {
-            bypass = !bypass;
-            instance.open_editor(&owner, bypass);
-        }
-        let editor = s.mixer.plugin_editor.get_or_insert_with(|| {
-            instance.open_editor(&owner, bypass);
-            EditorWindow {
-                plugin: insert.hosted,
-                asked: now,
-                seen: false,
-            }
-        });
-        if instance.editor_open() {
-            editor.seen = true;
-        } else if editor.seen {
-            // Closed in its own window: the plug-in is no longer open here either.
+        let editor = &mut s.mixer.plugin_editor;
+        let frame = follow_editor(instance, insert.hosted, &owner, editor, &mut bypass, now);
+        if frame.closed {
             open = false;
         }
-        let waiting = !editor.seen && now - editor.asked < EDITOR_GRACE;
-        if editor.seen || waiting {
+        if frame.stands_in {
             // The window is in another process: look again soon for its close or power button.
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            apply_plugin_window(p, s, ti, slot, insert, bypass, open, false);
+            apply_window(p, s, ti, slot, insert, bypass, open, false);
             return;
         }
     }
@@ -572,8 +471,9 @@ fn plugin_window(
                     };
                     if let Some(info) = &info {
                         let config = crate::recent_files::config_dir();
-                        let (number, dir) = (insert.hosted, config.as_deref());
-                        crate::plugin_settings_ui::row(ui, number, instance, info, dir);
+                        let row = s.mixer.plugin_settings.entry(insert.hosted).or_default();
+                        let dir = config.as_deref();
+                        crate::plugin_settings_ui::row(ui, row, instance, info, dir);
                     }
                     if instance.has_side_chain() {
                         crate::plugin_side_chain::row(ui, &mut side);
@@ -599,29 +499,15 @@ fn plugin_window(
         s.mixer.plugin_view_override = Some(PluginUiMode::Editor);
         s.mixer.plugin_editor = None;
     }
-    // A slider move goes through the strip's automation, as a built-in effect's knob does: it
-    // sets the plug-in, and in Touch, Latch and Write it is written to the lane.
-    if !master {
-        let (beat, playing) = (p.position_beats, p.playing);
-        for e in &edits {
-            let target = AutoTarget::Fx {
-                slot: slot as u8,
-                param: e.param as u8,
-            };
-            automation::moved(&mut p.tracks[ti], target, e.value);
-            if e.ended {
-                automation::released(&mut p.tracks[ti], target, beat, playing);
-            }
-        }
-    }
+    // A slider move goes through the strip's automation, as a built-in effect's knob does.
+    apply_hosted_edits(p, ti, slot, &edits);
     let insert = Insert { side, ..insert };
-    apply_plugin_window(p, s, ti, slot, insert, bypass, open, reload);
+    apply_window(p, s, ti, slot, insert, bypass, open, reload);
 }
 
-/// What a frame of a hosted plug-in's window changed in the project: Bypass, the window
-/// closing, and Reload, which puts a fresh copy of a plug-in that stopped working in its slot.
+/// What a frame of a hosted plug-in's window changed in the project, and the window closing.
 #[allow(clippy::too_many_arguments)]
-fn apply_plugin_window(
+fn apply_window(
     p: &mut Project,
     s: &mut UiState,
     ti: usize,
@@ -631,23 +517,10 @@ fn apply_plugin_window(
     open: bool,
     reload: bool,
 ) {
-    let inserts = if ti == crate::mixer::MASTER_STRIP {
-        Some(&mut p.master_inserts)
-    } else {
-        p.tracks.get_mut(ti).map(|t| &mut t.inserts)
-    };
-    if let Some(found) = inserts.and_then(|list| list.get_mut(slot)) {
-        found.bypass = bypass;
-        found.side = insert.side;
-        if reload {
-            if let Some(fresh) = crate::hosted_plugins::again(insert.hosted) {
-                found.hosted = fresh;
-            }
-        }
-    }
+    apply_plugin_window(p, ti, slot, insert, bypass, reload);
     if !open {
         s.mixer.fx_window = None;
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer.plugin_editor, None);
     }
 }
 
@@ -872,16 +745,15 @@ fn knob_rack(
                 edits.append(&mut ctl.edits);
                 continue;
             }
-            let target = AutoTarget::Fx {
-                slot: slot as u8,
-                param: k as u8,
+            let values = Values {
+                insert: *insert,
+                track,
+                slot,
+                beat,
             };
-            let played = track.auto.played(target, beat);
-            let value = played
-                .map(|n| info.from_norm(n))
-                .unwrap_or(insert.params[k]);
-            let locked = played.is_some() || !automation::editable(track, target);
-            let automated = !track.auto.lane(target).is_empty();
+            let value = values.value(k);
+            let locked = !values.free(k);
+            let automated = values.automated(k);
             let change = param_knob(
                 ui,
                 info,
@@ -1096,8 +968,8 @@ fn graph_grid(g: &egui::Painter, rect: Rect, xs: &[f32], ys: &[f32], color: Colo
     }
 }
 
-/// Puts an edited effect and the setting moves of its window into the project (and the
-/// automation), and closes the window when it was closed.
+/// Puts what a window of a built-in effect changed into the project (and the automation), and
+/// closes the window when it was closed.
 #[allow(clippy::too_many_arguments)]
 fn finish(
     p: &mut Project,
@@ -1105,48 +977,11 @@ fn finish(
     ti: usize,
     slot: usize,
     insert: Insert,
-    mut edited: Insert,
+    edited: Insert,
     edits: Vec<Edit>,
     open: bool,
 ) {
-    let beat = p.position_beats;
-    if edited != insert {
-        edited.params = edited.kind.clamp_params(edited.params);
-        if ti == crate::mixer::MASTER_STRIP {
-            if let Some(i) = p.master_inserts.get_mut(slot) {
-                *i = edited;
-            }
-        } else {
-            p.tracks[ti].inserts[slot] = edited;
-        }
-    }
-    if ti == crate::mixer::MASTER_STRIP {
-        // No automation lanes on the Stereo Out strip: a knob moves the setting itself.
-        if let Some(ins) = p.master_inserts.get_mut(slot) {
-            for e in &edits {
-                if let Some(info) = ins.kind.params().get(e.param) {
-                    if e.value.is_finite() {
-                        ins.params[e.param] = e.value.clamp(info.min, info.max);
-                    }
-                }
-            }
-        }
-        if !open {
-            s.mixer.fx_window = None;
-        }
-        return;
-    }
-    let playing = p.playing;
-    for e in edits {
-        let target = AutoTarget::Fx {
-            slot: slot as u8,
-            param: e.param as u8,
-        };
-        automation::moved(&mut p.tracks[ti], target, e.value);
-        if e.ended {
-            automation::released(&mut p.tracks[ti], target, beat, playing);
-        }
-    }
+    apply_effect(p, ti, slot, insert, edited, &edits);
     if !open {
         s.mixer.fx_window = None;
     }
@@ -1155,16 +990,14 @@ fn finish(
 /// What a control of the amplifier shows at `beat`: its lane's value while the strip plays
 /// one, else the setting the user made.
 fn shown(insert: &Insert, track: &Track, slot: usize, param: usize, beat: f64) -> f32 {
-    let info = &insert.kind.params()[param];
-    let target = AutoTarget::Fx {
-        slot: slot as u8,
-        param: param as u8,
-    };
-    track
-        .auto
-        .played(target, beat)
-        .map(|n| info.from_norm(n))
-        .unwrap_or(insert.params[param])
+    let insert = *insert;
+    Values {
+        insert,
+        track,
+        slot,
+        beat,
+    }
+    .value(param)
 }
 
 /// The Amp Designer's window: the faceplate with its six knobs, the amplifier and cabinet
@@ -1449,8 +1282,7 @@ fn eq_curve(
             ));
         }
         g.add(Shape::line(pts, Stroke::new(1.8, accent)));
-        let (low, mid, high) = (params[0], params[6], params[12]);
-        for (hz, db) in [(70.0, low), (1_000.0, mid), (11_000.0, high)] {
+        for (hz, db) in fx_curves::eq_nodes(params) {
             let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
             g.circle_filled(c, 4.5, accent);
             g.circle_stroke(c, 4.5, Stroke::new(1.2, Color32::from_black_alpha(180)));
@@ -1504,37 +1336,13 @@ fn transfer_curve(
             [plot.left_bottom(), plot.right_top()],
             Stroke::new(1.0, Color32::from_gray(0x38)),
         );
-        // A gate's threshold can sit at -80 dB, so it gets the wider scale.
-        let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
+        let span = fx_curves::transfer_span(kind);
         let db_x = |x: f32| plot.left() + ((x.clamp(-span, 0.0) + span) / span) * plot.width();
         let db_y = |y: f32| plot.bottom() - ((y.clamp(-span, 0.0) + span) / span) * plot.height();
         let curve: Vec<Pos2> = (0..=120)
             .map(|i| {
                 let x = -span + span * i as f32 / 120.0;
-                let y = match kind {
-                    FxKind::Compressor => {
-                        let threshold = params[0];
-                        let ratio = params[1].max(1.0);
-                        let makeup = params[4];
-                        let y = if x <= threshold {
-                            x
-                        } else {
-                            threshold + (x - threshold) / ratio
-                        };
-                        y + makeup
-                    }
-                    FxKind::FetComp => prowave_engine::hornet::static_out_db(x, params),
-                    FxKind::Gate => {
-                        let threshold = params[0];
-                        let range = params[1];
-                        if x >= threshold {
-                            x
-                        } else {
-                            x + range
-                        }
-                    }
-                    _ => (x + params[0]).min(params[1]),
-                };
+                let y = fx_curves::transfer_out(kind, params, x);
                 pos2(db_x(x), db_y(y))
             })
             .collect();
@@ -1542,14 +1350,9 @@ fn transfer_curve(
         // The threshold (dynamics) or ceiling (limiter) that shapes the curve.
         match kind {
             FxKind::Compressor | FxKind::Gate | FxKind::FetComp => {
-                // Hornet's threshold is fixed; Input moves the sound towards it.
-                let threshold = if kind == FxKind::FetComp {
-                    prowave_engine::hornet::THRESHOLD_DB
-                        - params[prowave_engine::hornet::idx::INPUT]
-                } else {
-                    params[0]
-                }
-                .clamp(-span, 0.0);
+                let threshold = fx_curves::transfer_threshold(kind, params)
+                    .unwrap_or(0.0)
+                    .clamp(-span, 0.0);
                 let x = db_x(threshold);
                 g.line_segment(
                     [pos2(x, plot.top()), pos2(x, plot.bottom())],
@@ -1627,14 +1430,20 @@ fn multicomp(
 ) {
     inset(ui, 150.0, |g, rect| {
         let plot = rect.shrink2(vec2(12.0, 18.0));
-        let low_mid = params[3].clamp(20.0, 20_000.0);
-        let mid_high = params[7].clamp(low_mid, 20_000.0);
+        let split = fx_curves::multicomp_bands(params);
+        let (low_mid, mid_high) = (split[0].to, split[1].to);
         let x = |hz: f32| plot.left() + (hz / 20.0).log10() / 3.0 * plot.width();
-        let bands = [
-            (plot.left(), x(low_mid), "LOW", params[0], params[1]),
-            (x(low_mid), x(mid_high), "MID", params[4], params[5]),
-            (x(mid_high), plot.right(), "HIGH", params[8], params[9]),
-        ];
+        let edges = [plot.left(), x(low_mid), x(mid_high), plot.right()];
+        let bands = [0, 1, 2].map(|i| {
+            let band = split[i];
+            (
+                edges[i],
+                edges[i + 1],
+                band.name,
+                band.threshold,
+                band.ratio,
+            )
+        });
         for (a, b, name, threshold, ratio) in bands {
             let band = Rect::from_x_y_ranges(a..=b, plot.top()..=plot.bottom());
             g.rect_filled(
@@ -1800,19 +1609,11 @@ fn phaser_panel(
 ) {
     inset(ui, 150.0, |g, rect| {
         let rate = params[0].max(0.01);
-        let depth = params[1].clamp(0.0, 1.0);
-        let phase = ((beat * f64::from(rate)) as f32).fract() * std::f32::consts::TAU;
         let mid = rect.center().y;
         let pts: Vec<Pos2> = (0..=160)
             .map(|i| {
                 let t = i as f32 / 160.0;
-                let hz = 20.0 * 1000f32.powf(t);
-                let mut gain = 0.0f32;
-                for notch in 0..4 {
-                    let center = 180.0 * 2.4f32.powi(notch) * (1.0 + 0.35 * depth * phase.sin());
-                    let d = (hz / center.max(1.0)).ln().abs();
-                    gain -= 14.0 * depth * (-(d * d) / 0.08).exp();
-                }
+                let gain = fx_curves::phaser_db(params, beat, fx_curves::hz_at(t));
                 pos2(
                     rect.left() + 10.0 + t * (rect.width() - 20.0),
                     mid - gain / 28.0 * rect.height(),
@@ -1845,12 +1646,10 @@ fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
             [plot.left_bottom(), plot.right_top()],
             Stroke::new(1.0, Color32::from_gray(0x38)),
         );
-        let drive = 10f32.powf(params[0].clamp(0.0, 40.0) / 20.0);
-        let norm = drive.tanh().max(1e-3);
         let pts: Vec<Pos2> = (0..=140)
             .map(|i| {
                 let x = -1.0 + 2.0 * i as f32 / 140.0;
-                let y = (x * drive).tanh() / norm;
+                let y = fx_curves::drive_out(params, x);
                 pos2(
                     plot.center().x + x * plot.width() / 2.0,
                     plot.center().y - y * plot.height() / 2.0,
@@ -1872,9 +1671,7 @@ fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accen
 fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
     inset(ui, 150.0, |g, rect| {
         let plot = rect.shrink2(vec2(10.0, 12.0));
-        let cutoff = params[0].clamp(20.0, 20_000.0);
-        let resonance = params[1].clamp(0.5, 10.0);
-        let mode = params[2].round().clamp(0.0, 2.0) as usize;
+        let (cutoff, resonance, mode) = fx_curves::filter_settings(params);
         graph_grid(
             g,
             plot,
@@ -1886,13 +1683,7 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
         let pts: Vec<Pos2> = (0..=160)
             .map(|i| {
                 let hz = 20.0 * 1000f32.powf(i as f32 / 160.0);
-                let x = hz / cutoff;
-                let (mut db, peak) = match mode {
-                    0 => (-10.0 * (1.0 + x.powi(4)).log10(), 12.0),
-                    1 => (-10.0 * (1.0 + (1.0 / x).powi(4)).log10(), 12.0),
-                    _ => (-10.0 * (1.0 + ((x - 1.0 / x) * 2.0).powi(2)).log10(), 9.0),
-                };
-                db += peak * (resonance - 0.5) / 9.5 * (-((hz / cutoff).ln() * 4.0).powi(2)).exp();
+                let db = fx_curves::filter_db(params, hz);
                 let y = plot.center().y - db.clamp(-36.0, 18.0) / 36.0 * plot.height() / 2.0;
                 pos2(x_of(hz), y)
             })
@@ -1903,7 +1694,7 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
             [pos2(cx, plot.top()), pos2(cx, plot.bottom())],
             Stroke::new(1.0, accent.gamma_multiply(0.35)),
         );
-        let mode_name = ["Low Pass", "High Pass", "Band Pass"][mode];
+        let mode_name = fx_curves::FILTER_MODES[mode];
         g.text(
             pos2(rect.left() + 12.0, rect.bottom() - 8.0),
             Align2::LEFT_BOTTOM,

@@ -17,6 +17,8 @@ pub(super) struct Meters {
     monitor: MeterBallistics,
     /// The gain reduction of each track, in dB.
     reduction: Vec<f32>,
+    /// That of the Stereo Out strip.
+    master_reduction: f32,
     silent: MeterBallistics,
 }
 
@@ -36,11 +38,16 @@ impl Meters {
         self.master.update(db(levels.meters.master), dt);
         self.monitor.update(db(levels.meters.master), dt);
         self.reduction.clone_from(&levels.meters.reduction);
+        self.master_reduction = levels.meters.master_reduction;
     }
 
     /// How much the compressors of track `track` take off, in dB.
     pub fn reduction(&self, track: usize) -> f32 {
         self.reduction.get(track).copied().unwrap_or(0.0)
+    }
+
+    pub fn master_reduction(&self) -> f32 {
+        self.master_reduction
     }
 
     pub fn strip(&self, key: StripKey) -> &MeterBallistics {

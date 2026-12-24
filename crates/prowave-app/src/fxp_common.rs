@@ -3,9 +3,8 @@
 //! wording.
 pub(crate) use prowave_studio::fxp_common::*;
 
-use crate::automation;
 use crate::fx_ui::Edit;
-use crate::model::{AutoTarget, Insert, Track};
+use crate::model::{Insert, Track};
 use egui::{vec2, Align, Color32, Layout, RichText, Ui};
 use prowave_engine::ParamInfo;
 
@@ -49,31 +48,28 @@ impl<'a> Ctl<'a> {
         }
     }
 
+    /// What the controls read: the insert as it is now, and the strip's automation.
+    pub(crate) fn values(&self) -> Values<'a> {
+        Values {
+            insert: self.insert,
+            track: self.track,
+            slot: self.slot,
+            beat: self.beat,
+        }
+    }
+
     pub(crate) fn info(&self, param: usize) -> &'static ParamInfo {
         &self.insert.kind.params()[param]
     }
 
-    fn target(&self, param: usize) -> AutoTarget {
-        AutoTarget::Fx {
-            slot: self.slot as u8,
-            param: param as u8,
-        }
-    }
-
     /// What the control shows: its lane's value while the strip plays one, else the setting.
     pub(crate) fn value(&self, param: usize) -> f32 {
-        let info = self.info(param);
-        self.track
-            .auto
-            .played(self.target(param), self.beat)
-            .map_or(self.insert.params[param], |n| info.from_norm(n))
+        self.values().value(param)
     }
 
     /// Whether the user may move the control now.
     pub(crate) fn free(&self, param: usize) -> bool {
-        let target = self.target(param);
-        self.track.auto.played(target, self.beat).is_none()
-            && automation::editable(self.track, target)
+        self.values().free(param)
     }
 
     /// Records that the user set `param`; `ended` when the gesture is over.
@@ -90,7 +86,7 @@ impl<'a> Ctl<'a> {
         let info = self.info(param);
         let value = self.value(param);
         let locked = !self.free(param);
-        let automated = !self.track.auto.lane(self.target(param)).is_empty();
+        let automated = self.values().automated(param);
         let change = crate::fx_ui::param_knob(
             ui,
             info,

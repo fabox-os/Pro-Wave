@@ -251,6 +251,10 @@ fn strips(reg: &mut Reg) {
         "mixer.plugin_windows",
         "Show/Hide All Plug-in Windows",
         |p, s| {
+            let m = &mut s.mixer;
+            if m.plugin_windows.toggle_all(&mut m.fx_window) {
+                return;
+            }
             s.mixer.fx_window = match s.mixer.fx_window {
                 Some(_) => None,
                 None => p

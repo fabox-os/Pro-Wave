@@ -25,6 +25,7 @@ pub use control::drag_value::DragValue;
 pub use control::fader::{Fader, Slider, SliderLook};
 pub use control::knob::Knob;
 pub use control::meter::{Meter, MeterBallistics, PeakReadout, HOLD_FALL_DB_PER_S, SILENCE_DB};
+pub use control::node::{Node, NodeEdit};
 pub use control::slot::{Slot, SlotEvent, SlotState, SlotTone};
 pub use control::splitter::Splitter;
 pub use control::{Edit, Grow, Preview, Taper};

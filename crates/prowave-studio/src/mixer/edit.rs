@@ -106,7 +106,9 @@ pub fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act:
                 v.fx_window = Some((i, inserts.len() - 1));
             }
         }
-        InsertAct::Replace(insert) if filled => {
+        InsertAct::Replace(mut insert) if filled => {
+            // The slot's window stays on the slot and shows the new plug-in.
+            insert.id = inserts[k].id;
             inserts[k] = insert;
             if let Some(a) = auto.as_mut() {
                 a.insert_replaced(k);
@@ -127,10 +129,12 @@ pub fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act:
         InsertAct::Open if filled => {
             v.fx_window = Some((i, k));
             v.plugin_view_override = None;
+            v.plugin_windows.ask(None);
         }
         InsertAct::Controls if filled => {
             v.fx_window = Some((i, k));
             v.plugin_view_override = Some(PluginUiMode::Sliders);
+            v.plugin_windows.ask(Some(PluginUiMode::Sliders));
         }
         InsertAct::Move(d) if filled => {
             let to = k as isize + d;

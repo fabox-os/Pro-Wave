@@ -4,6 +4,7 @@ pub(crate) use prowave_studio::space_designer_ui::*;
 use crate::fx_ui::Edit;
 use crate::i18n::tr;
 use crate::model::{AutoTarget, Insert, Track};
+use crate::plugin_history::{Clipboard, Settings, SettingsHistory};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
 pub(crate) use presets::{mastering_preset, preset_params, MASTERING_PRESETS};
 use prowave_engine::{sd, FxKind, IR_NAMES, MAX_FX_PARAMS};
@@ -39,12 +40,8 @@ type Preview = (Vec<u32>, Vec<(f32, f32)>, f32);
 /// What the window remembers between frames.
 #[derive(Clone, Default)]
 struct Memory {
-    /// Settings when the window opened (what Compare goes back to).
-    original: Option<[f32; MAX_FX_PARAMS]>,
-    /// Compare is on: the settings that were being edited wait here.
-    stashed: Option<[f32; MAX_FX_PARAMS]>,
-    undo: Vec<[f32; MAX_FX_PARAMS]>,
-    redo: Vec<[f32; MAX_FX_PARAMS]>,
+    /// Compare, Undo and Redo.
+    history: SettingsHistory,
     /// View: window size in percent (100 when unset).
     view: u32,
     link: bool,
@@ -52,13 +49,6 @@ struct Memory {
     filter_view: bool,
     /// The drawn response and what it was made for.
     preview: Option<Preview>,
-}
-
-/// The Copy and Paste clipboard, for every Space Designer window.
-fn clipboard() -> &'static std::sync::Mutex<Option<[f32; MAX_FX_PARAMS]>> {
-    static CLIP: std::sync::OnceLock<std::sync::Mutex<Option<[f32; MAX_FX_PARAMS]>>> =
-        std::sync::OnceLock::new();
-    CLIP.get_or_init(|| std::sync::Mutex::new(None))
 }
 
 fn value_of(insert: &Insert, track: &Track, slot: usize, param: usize, beat: f64) -> f32 {
@@ -82,10 +72,10 @@ pub(crate) fn window(
     ctx: &egui::Context,
     insert: &Insert,
     track: &Track,
-    slot: usize,
-    beat: f64,
+    (slot, beat): (usize, f64),
     id: egui::Id,
     input_level: f32,
+    clipboard: &mut Clipboard,
 ) -> (Insert, Vec<Edit>, bool) {
     let mut open = true;
     let mut edited = *insert;
@@ -94,9 +84,7 @@ pub(crate) fn window(
     if mem.view == 0 {
         mem.view = 100;
     }
-    if mem.original.is_none() {
-        mem.original = Some(insert.params);
-    }
+    mem.history.opened(Settings::of(insert));
     let k = mem.view as f32 / 100.0;
     let frame = egui::Frame::window(&ctx.global_style()).fill(PANEL);
     egui::Window::new("Space D")
@@ -114,19 +102,15 @@ pub(crate) fn window(
                 &mut mem,
                 (track, slot, beat, input_level),
                 k,
+                clipboard,
             );
         });
     // Undo and Redo: a gesture is one step.
     if edited.params != insert.params {
         let (pressed, down) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_down()));
         if pressed || !down {
-            if mem.undo.last() != Some(&insert.params) {
-                mem.undo.push(insert.params);
-                if mem.undo.len() > 50 {
-                    mem.undo.remove(0);
-                }
-            }
-            mem.redo.clear();
+            mem.history
+                .record(Settings::of(insert), Settings::of(&edited));
         }
     }
     ctx.data_mut(|d| d.insert_temp(id, mem));
@@ -141,6 +125,7 @@ fn body(
     mem: &mut Memory,
     (track, slot, beat, input_level): (&Track, usize, f64, f32),
     k: f32,
+    clipboard: &mut Clipboard,
 ) {
     let w = BASE_W * k;
     let params = edited.kind.params();
@@ -345,59 +330,39 @@ fn body(
         pushed += place.1 - wd;
         place
     });
-    let comparing = mem.stashed.is_some();
-    if button(ui, compare.0, compare.1, compare.2, comparing, true) {
-        match mem.stashed.take() {
-            Some(back) => edited.params = back,
-            None => {
-                mem.stashed = Some(edited.params);
-                if let Some(o) = mem.original {
-                    edited.params = o;
-                }
-            }
-        }
+    // Every setting is moved, for its automation.
+    let mut replace = |edited: &mut Insert, to: [f32; MAX_FX_PARAMS]| {
+        edited.params = to;
         edits.extend((0..params.len()).map(|p| Edit {
             param: p,
             value: edited.params[p],
             ended: true,
         }));
+    };
+    let comparing = mem.history.comparing();
+    if button(ui, compare.0, compare.1, compare.2, comparing, true) {
+        let to = mem.history.compare(Settings::of(edited));
+        replace(edited, to.params);
     }
     if button(ui, copy.0, copy.1, copy.2, false, true) {
-        if let Ok(mut c) = clipboard().lock() {
-            *c = Some(edited.params);
+        *clipboard = Some((edited.kind, Settings::of(edited)));
+    }
+    let clip = clipboard.filter(|(kind, _)| *kind == edited.kind);
+    if button(ui, paste.0, paste.1, paste.2, false, clip.is_some()) {
+        if let Some((_, c)) = clip {
+            replace(edited, c.params);
         }
     }
-    let have_clip = clipboard().lock().is_ok_and(|c| c.is_some());
-    if button(ui, paste.0, paste.1, paste.2, false, have_clip) {
-        if let Some(c) = clipboard().lock().ok().and_then(|c| *c) {
-            edited.params = c;
-            edits.extend((0..params.len()).map(|p| Edit {
-                param: p,
-                value: edited.params[p],
-                ended: true,
-            }));
+    let can_undo = mem.history.can_undo();
+    if button(ui, undo.0, undo.1, undo.2, false, can_undo) {
+        if let Some(prev) = mem.history.undo(Settings::of(edited)) {
+            replace(edited, prev.params);
         }
     }
-    if button(ui, undo.0, undo.1, undo.2, false, !mem.undo.is_empty()) {
-        if let Some(prev) = mem.undo.pop() {
-            mem.redo.push(edited.params);
-            edited.params = prev;
-            edits.extend((0..params.len()).map(|p| Edit {
-                param: p,
-                value: edited.params[p],
-                ended: true,
-            }));
-        }
-    }
-    if button(ui, redo.0, redo.1, redo.2, false, !mem.redo.is_empty()) {
-        if let Some(next) = mem.redo.pop() {
-            mem.undo.push(edited.params);
-            edited.params = next;
-            edits.extend((0..params.len()).map(|p| Edit {
-                param: p,
-                value: edited.params[p],
-                ended: true,
-            }));
+    let can_redo = mem.history.can_redo();
+    if button(ui, redo.0, redo.1, redo.2, false, can_redo) {
+        if let Some(next) = mem.history.redo(Settings::of(edited)) {
+            replace(edited, next.params);
         }
     }
     // View and the link toggle, at the right.

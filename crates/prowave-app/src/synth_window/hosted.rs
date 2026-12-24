@@ -8,6 +8,7 @@ use crate::i18n::tr;
 use crate::instrument_automation::Lanes;
 use crate::model::{AutoTarget, Track};
 use egui::{Id, Ui};
+use prowave_studio::plugin_settings::SettingsRow;
 use std::time::Duration;
 
 fn search_id() -> Id {
@@ -50,7 +51,10 @@ pub(super) fn content(ui: &mut Ui, t: &mut Track, plugin: u32, beat: Option<f64>
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
     let config = crate::recent_files::config_dir();
-    crate::plugin_settings_ui::row(ui, plugin, &instance, &info, config.as_deref());
+    let id = Id::unique(("plugin_settings", plugin));
+    let mut row: SettingsRow = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    crate::plugin_settings_ui::row(ui, &mut row, &instance, &info, config.as_deref());
+    ui.data_mut(|d| d.insert_temp(id, row));
     let pairs = instance.extra_outputs();
     crate::plugin_outputs_ui::section(ui, &mut t.hosted_outputs, pairs);
     let mut search: String = ui.data(|d| d.get_temp(search_id())).unwrap_or_default();

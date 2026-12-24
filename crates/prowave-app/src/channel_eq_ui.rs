@@ -7,7 +7,8 @@
 //! turns by dragging up and down (Shift for fine steps) or with the mouse wheel, and goes back to
 //! its default with a double-click.
 
-use crate::channel_eq_graph::{analyzer_buttons, graph, Analyzer};
+use crate::channel_eq_graph::{analyzer_buttons, graph};
+use crate::fx_curves::{channel_eq_text, Analyzer, BAND_NAMES};
 use crate::fx_tap::Tap;
 use crate::fx_ui::Edit;
 use crate::fxp_common::Ctl;
@@ -95,11 +96,11 @@ pub(crate) fn window(
     title: &str,
     name: &str,
     tap: &mut Tap,
+    analyzer: &mut Analyzer,
 ) -> Outcome {
     let id = egui::Id::unique(("channel_eq_window", ti, slot));
     let mut ctl = Ctl::new(insert, track, slot, beat, CYAN);
     let mut open = true;
-    let mut analyzer: Analyzer = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     egui::Window::new("channel_eq")
         .id(id)
         .title_bar(false)
@@ -113,19 +114,18 @@ pub(crate) fn window(
             if header(ui, o, id, &mut ctl.insert, name, &mut open) {
                 open = false;
             }
-            if analyzer != Analyzer::Off {
+            if *analyzer != Analyzer::Off {
                 tap.listen(ti, slot);
                 ui.ctx().request_repaint();
             }
-            analyzer_buttons(ui, o, id, &mut analyzer);
-            graph(ui, o, id, &mut ctl, tap, analyzer);
+            analyzer_buttons(ui, o, id, analyzer);
+            graph(ui, o, id, &mut ctl, tap, *analyzer);
             for band in 0..BANDS {
                 column(ui, o, id, &mut ctl, band);
             }
             bottom_row(ui, o, id, &mut ctl);
             footer(ui, o);
         });
-    ctx.data_mut(|d| d.insert_temp(id, analyzer));
     Outcome {
         edited: ctl.insert,
         edits: ctl.edits,
@@ -332,22 +332,6 @@ fn footer(ui: &Ui, o: Pos2) {
     );
 }
 
-/// The wording of a band's value.
-fn value_of(ctl: &Ctl, param: usize, v: f32) -> String {
-    let info = ctl.info(param);
-    if info.unit == "Hz" {
-        return if v >= 1_000.0 {
-            format!("{:.2} kHz", v / 1_000.0)
-        } else {
-            format!("{v:.0} Hz")
-        };
-    }
-    if info.unit == "dB" {
-        return format!("{v:+.1} dB");
-    }
-    crate::fxp_common::value_text(ctl.insert.kind, info, v).unwrap_or_else(|| format!("{v:.2}"))
-}
-
 /// A value box: drag it up and down (Shift for fine steps), turn the wheel over it, or
 /// double-click it for the default.
 fn field(ui: &mut Ui, id: egui::Id, rect: Rect, ctl: &mut Ctl, param: usize) {
@@ -393,7 +377,7 @@ fn field(ui: &mut Ui, id: egui::Id, rect: Rect, ctl: &mut Ctl, param: usize) {
     g.text(
         rect.center(),
         Align2::CENTER_CENTER,
-        value_of(ctl, param, value),
+        channel_eq_text(ctl.insert.kind, ctl.info(param), value),
         FontId::monospace(14.0),
         if free { ICE } else { FAINT },
     );
@@ -403,16 +387,6 @@ fn field(ui: &mut Ui, id: egui::Id, rect: Rect, ctl: &mut Ctl, param: usize) {
 fn column(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl, band: usize) {
     let x = COLUMN_X + band as f32 * COLUMN_W;
     let id = id.with(("band", band));
-    let names = [
-        "Low Cut",
-        "Low Shelf",
-        "Peak 1",
-        "Peak 2",
-        "Peak 3",
-        "Peak 4",
-        "High Shelf",
-        "High Cut",
-    ];
     let on_param = index(band, ON);
     let on = ctl.value(on_param) >= 0.5;
     let switch = span(o, x + 6.0, 730.0, x + COLUMN_W - 6.0, 790.0);
@@ -435,7 +409,7 @@ fn column(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl, band: usize) {
     ui.painter().text(
         switch.center(),
         Align2::CENTER_CENTER,
-        format!("{} {}", band + 1, names[band]),
+        format!("{} {}", band + 1, BAND_NAMES[band]),
         FontId::proportional(12.5),
         if on { TEXT } else { FAINT },
     );
@@ -480,7 +454,7 @@ fn bottom_row(ui: &mut Ui, o: Pos2, id: egui::Id, ctl: &mut Ctl) {
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
-            value_of(ctl, param, value),
+            channel_eq_text(ctl.insert.kind, info, value),
             FontId::monospace(14.0),
             ICE,
         );
@@ -504,6 +478,7 @@ mod tests {
         let track = Track::new("t", crate::model::TrackKind::Audio);
         let mut insert = Insert::new(prowave_engine::FxKind::ChannelEq);
         let mut tap = Tap::default();
+        let mut analyzer = Analyzer::Off;
         let on = index(3, ON);
         assert!(insert.params[on] >= 0.5);
         let mut h = crate::ui_test::Harness::new(1_100.0, 800.0);
@@ -521,6 +496,7 @@ mod tests {
                     "t",
                     "Channel EQ",
                     &mut tap,
+                    &mut analyzer,
                 );
                 insert = out.edited;
                 for e in out.edits {

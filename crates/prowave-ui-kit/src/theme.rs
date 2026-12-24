@@ -176,6 +176,40 @@ theme! {
     row: 0x252527,
     row_selected: 0x2a5599,
 
+    // Plug-in windows. *Measured* on the pictures of the plug-in window of Apple's Logic Pro
+    // User Guide ("Work in the plug-in window in Logic Pro for Mac", fetched 2026-12-24; not in
+    // this repository) unless it says estimated.
+    /// The header, the buttons of its first row and the darker ones, and the title bar.
+    plugin_header: 0x1f1f1f,
+    plugin_button: 0x434444,
+    plugin_button_dim: 0x303030,
+    /// The body under the header (estimated).
+    plugin_body: 0x2a2a2c,
+    /// A dark field or well in the body (estimated).
+    plugin_well: 0x151618,
+    /// The fine line round a well and the grid in it (estimated).
+    plugin_line: 0x35363a,
+    plugin_grid: 0x26282d,
+    /// The Link button when linked to one window, and by rows (the guide says purple and
+    /// yellow; the shades are estimated).
+    link_single: 0x7a5bd0,
+    link_multi: 0xc9a227,
+    /// The Channel EQ's display: its top and bottom, and the curve.
+    eq_display_top: 0x0a1118,
+    eq_display_bottom: 0x1d3249,
+    eq_display_curve: 0x7190b4,
+    /// The accents of the effect families (the egui app's).
+    family_eq: 0x6fb2ff,
+    family_dynamics: 0xe8b45a,
+    family_space: 0xa98bf5,
+    family_time: 0x8f9cff,
+    family_drive: 0xe07a5f,
+    family_filter: 0x5fd1c5,
+    family_pitch: 0x7cd97a,
+    /// The pointer of the Compressor's knobs, and its gold (the egui app's).
+    knob_pointer: 0x3a9cff,
+    compressor_gold: 0xf0b84a,
+
     // Shared.
     text: 0xf0f0f0,
     text_dim: 0x9a9a9a,

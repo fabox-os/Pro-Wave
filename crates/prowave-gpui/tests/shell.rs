@@ -91,16 +91,16 @@ fn an_insert_slot_takes_bypasses_and_drops_an_effect(cx: &mut TestAppContext) {
     click(cx, "mixer-t0-fx0");
     choose(cx, &["EQ", "Channel EQ", "Stereo"]);
     assert_eq!(read(&shell, cx, effects), one("Channel EQ", false));
-    // The egui app opens the plug-in's window here: the shell says it cannot yet.
-    assert_eq!(
-        status(&shell, cx),
-        "Plug-in window is not available in this version yet"
-    );
+    // Its window opens, as in the egui app.
+    let window = |s: &Session| s.ui.mixer.fx_window;
+    assert_eq!(read(&shell, cx, window), Some((0, 0)));
+    close_plugin(&shell, cx);
     click(cx, "mixer-t0-fx0-bypass");
     assert_eq!(read(&shell, cx, effects), one("Channel EQ", true));
     click(cx, "mixer-t0-fx0-menu");
     choose(cx, &["Dynamics", "Compressor", "Stereo"]);
     assert_eq!(read(&shell, cx, effects)[0].0, "Compressor");
+    close_plugin(&shell, cx);
     right_click(cx, "mixer-t0-fx0-open");
     choose(cx, &["Remove"]);
     assert!(read(&shell, cx, effects).is_empty());

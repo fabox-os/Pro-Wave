@@ -44,7 +44,6 @@ macro_rules! gap {
 }
 
 const GAPS: &[Gap] = &[
-    option!("Plug-in window", mixer.fx_window),
     flag!("Key Commands", key_commands.open),
     flag!("MIDI FX", show_midi_fx),
     option!("Project Settings", settings_tab),

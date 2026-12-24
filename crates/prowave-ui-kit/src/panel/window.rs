@@ -2,8 +2,8 @@
 
 use gpui::{
     div, px, size, AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
 };
 
 use super::{above, Build, PanelSpec, Panels, Shown};
@@ -14,6 +14,24 @@ pub(super) fn remove(handle: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         // It may be closed already.
         let _ = handle.update(cx, |_, window, _| window.remove_window());
+    });
+}
+
+/// Gives a window a new title and, if given one, a new content size in pixels.
+pub(super) fn retitle(
+    handle: AnyWindowHandle,
+    title: SharedString,
+    size_px: Option<(f32, f32)>,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        // It may be closed already.
+        let _ = handle.update(cx, |_, window, _| {
+            window.set_window_title(&title);
+            if let Some((w, h)) = size_px {
+                window.resize(size(px(w), px(h)));
+            }
+        });
     });
 }
 
@@ -76,7 +94,9 @@ pub(super) fn open(
     let of = |(w, h): (f32, f32)| size(px(w * point), px(h * point));
     let title = spec.title.clone();
     // Over the middle of the window that opens it, on the same display.
-    let bounds = Bounds::centered_at(owner.bounds().center(), of(spec.size));
+    let step = px(26.0 * point * f32::from(spec.cascade));
+    let middle = owner.bounds().center() + gpui::point(step, step);
+    let bounds = Bounds::centered_at(middle, of(spec.size));
     let display = owner.display(cx).map(|display| display.id());
     let above = above::owner_of(owner);
     let options = WindowOptions {

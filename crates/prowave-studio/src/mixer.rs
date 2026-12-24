@@ -68,6 +68,14 @@ pub struct MixerView {
     pub plugin_view_override: Option<PluginUiMode>,
     /// The hosted plug-in whose own window was asked for (see `fx_ui`).
     pub plugin_editor: Option<crate::fx_ui::EditorWindow>,
+    /// The plug-in windows of an interface that shows several (see `plugin_windows`).
+    pub plugin_windows: crate::plugin_windows::PluginWindows,
+    /// What each Channel EQ window's analyzer shows, by strip and slot.
+    pub eq_analyzers: HashMap<(usize, usize), crate::fx_curves::Analyzer>,
+    /// The settings menu of each hosted plug-in's window.
+    pub plugin_settings: HashMap<u32, crate::plugin_settings::SettingsRow>,
+    /// What a plug-in window's Copy kept, for its Paste.
+    pub plugin_clipboard: crate::plugin_history::Clipboard,
 }
 
 /// A channel strip's effects, sends, level and pan, as Copy Channel Strip keeps them.
@@ -93,6 +101,10 @@ impl CopiedStrip {
     /// Gives these settings to `t`'s strip.
     pub fn paste(&self, t: &mut crate::model::Track) {
         t.inserts.clone_from(&self.inserts);
+        // Its own inserts, which no open plug-in window shows yet.
+        for insert in &mut t.inserts {
+            insert.id = crate::model::InsertId::new();
+        }
         t.sends.clone_from(&self.sends);
         t.volume_db = self.volume_db;
         t.pan = self.pan;
@@ -131,6 +143,10 @@ impl MixerView {
             preferred_plugin_ui: PluginUiMode::default(),
             plugin_view_override: None,
             plugin_editor: None,
+            plugin_windows: Default::default(),
+            eq_analyzers: HashMap::new(),
+            plugin_settings: HashMap::new(),
+            plugin_clipboard: None,
         }
     }
 }

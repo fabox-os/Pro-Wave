@@ -1,42 +1,25 @@
 //! ChromaVerb's display (Logic: ChromaVerb): the room's name and how long each part of the
 //! spectrum rings, drawn from the decay and damping settings.
 
+use crate::fx_curves::decay_at;
 use crate::fxp_common::Ctl;
 use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Sense, Stroke, Ui};
 
-// Parameter positions of ChromaVerb.
+/// The parameter that names the room.
 const ROOM: usize = 0;
-const DECAY: usize = 3;
-const LOW_DECAY: usize = 9;
-const LOW_FREQ: usize = 10;
-const MID_DECAY: usize = 11;
-const HIGH_DECAY: usize = 12;
-const HIGH_FREQ: usize = 13;
-
-/// The decay time at `hz`, in seconds: the three bands, blended over an octave at each corner.
-pub(crate) fn decay_at(ctl: &Ctl, hz: f32) -> f32 {
-    let blend = |corner: f32| ((hz / corner).log2() + 0.5).clamp(0.0, 1.0);
-    let (low, mid, high) = (
-        ctl.value(LOW_DECAY),
-        ctl.value(MID_DECAY),
-        ctl.value(HIGH_DECAY),
-    );
-    let low_to_mid = low + (mid - low) * blend(ctl.value(LOW_FREQ));
-    let ratio = low_to_mid + (high - low_to_mid) * blend(ctl.value(HIGH_FREQ));
-    ctl.value(DECAY) * ratio
-}
 
 pub(crate) fn display(ui: &mut Ui, ctl: &Ctl) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 6.0, Color32::from_rgb(0x14, 0x10, 0x1e));
+    let values = ctl.values();
     let longest = (0..=60)
-        .map(|i| decay_at(ctl, 20.0 * 1000f32.powf(i as f32 / 60.0)))
+        .map(|i| decay_at(&values, 20.0 * 1000f32.powf(i as f32 / 60.0)))
         .fold(0.5, f32::max);
     let points: Vec<Pos2> = (0..=60)
         .map(|i| {
             let t = i as f32 / 60.0;
-            let secs = decay_at(ctl, 20.0 * 1000f32.powf(t));
+            let secs = decay_at(&values, 20.0 * 1000f32.powf(t));
             pos2(
                 rect.left() + rect.width() * t,
                 rect.bottom() - 6.0 - (rect.height() - 34.0) * secs / longest,
