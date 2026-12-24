@@ -88,6 +88,21 @@ fn searching_sounds_lists_patches_of_every_category(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn search_in_library_shows_it_and_takes_the_typing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (shell, cx) = open_in(cx, dir.path());
+    // What the key command "Search in Library" asks for.
+    change(&shell, cx, |s| {
+        s.ui.show_library = true;
+        s.ui.library.focus_search = true;
+    });
+    cx.simulate_input("bass");
+    cx.run_until_parked();
+    assert_eq!(read(&shell, cx, |s| s.ui.library.search.clone()), "bass");
+    assert!(!shell.read_with(cx, |s, _| s.shown_patches()).is_empty());
+}
+
+#[gpui::test]
 fn a_patch_is_saved_under_a_name_and_deleted_after_asking(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("a folder");
     let (shell, cx) = open_in(cx, dir.path());
