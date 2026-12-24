@@ -194,6 +194,11 @@ impl Render for ShellPanel {
         if !own {
             return root;
         }
+        // The window's root takes the focus as it opens: keys are heard here only while this
+        // element or one in it has it.
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         let (down, up) = (self.shell.clone(), self.shell.clone());
         root.track_focus(&self.focus)
             .capture_key_down(move |event, window, cx| {

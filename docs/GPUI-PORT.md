@@ -347,7 +347,8 @@ of N5, and the Smart Controls, the Atmos windows and Edit Groups.
   points. Only the strips in view are made; the others are empty room of their width.
 - **The inspector** (`shell/inspector/`): the Region box with More, the Track box and the two strips.
 - **Smart Controls** (`shell/smart/`), **Dolby Atmos** and the **3D Object Panner** (`shell/atmos.rs`) and
-  **Edit Groups** (`shell/groups.rs`). `shell/panel_view.rs` is the one view of the floating windows.
+  **Edit Groups** (`shell/groups.rs`). `shell/panel_view.rs` is the one view of the floating windows, which take
+  the key commands themselves (the Plug-in Manager's window still does not).
 - **Moved out of the egui views**, which now call it: `inspector::{number, choices, instrument}` (with
   `use_sampler` and `use_soundfont_file`), `mixer::{insert_move, menus}`, `midi_fx_slot`, the Smart Controls'
   knobs and mapping, the panner's moves, `pan_puck`'s modes and `region_edit::loop_room`. `apply_insert`,

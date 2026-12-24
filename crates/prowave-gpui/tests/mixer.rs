@@ -583,3 +583,33 @@ fn the_mixer_follows_the_metrics(cx: &mut TestAppContext) {
     let wide = left(cx, "mixer-t1-output") - left(cx, "mixer-t0-output");
     assert!((wide - m.strip_w * 1.4).abs() <= 0.5, "{wide}");
 }
+
+/// On the desktop the floating Mixer is a window of its own, which takes the keys itself.
+#[gpui::test]
+fn the_mixer_window_takes_the_key_commands(cx: &mut TestAppContext) {
+    cx.update(prowave_ui_kit::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let session = prowave_gpui::scenes::session();
+        let mut shell = Shell::with_menu_bar(session, true, cx).native_panels(cx);
+        shell.focus(window, cx);
+        shell
+    });
+    cx.run_until_parked();
+    change(&shell, cx, |s| s.ui.mixer_window.open = true);
+    let panels = shell.read_with(cx, |shell, _| shell.panels().clone());
+    let handle = panels
+        .read_with(cx, |panels, _| panels.window("mixer"))
+        .expect("a window of its own");
+    let mut window = VisualTestContext::from_window(handle, cx);
+    activate(&mut window);
+    let level = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        project(shell, cx, |p| p.tracks[0].volume_db)
+    };
+    drag_up(&mut window, "mixer-t0-fader", 30.0);
+    assert!(level(&shell, cx) > 0.5);
+    key(&mut window, UNDO);
+    assert_eq!(level(&shell, cx), 0.0);
+    key(&mut window, "space");
+    assert!(project(&shell, cx, |p| p.playing), "the transport starts");
+    key(&mut window, "space");
+}
