@@ -2,8 +2,8 @@
 //! step with the session after each tick.
 
 use gpui::{
-    div, AnyWindowHandle, App, AppContext, Context, Entity, ExternalPaths, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Window,
+    div, AnyWindowHandle, App, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Window,
 };
 use prowave_document::model::Project;
 use prowave_studio::editor_pane::Pane as EditorPane;

@@ -208,17 +208,26 @@ impl Shell {
             } => shell.answer(Answer::Confirm, window, cx),
             TextFieldEvent::Commit { .. } | TextFieldEvent::Cancel => {}
         });
-        let shown = field.clone();
-        // Not before it is drawn.
-        cx.defer_in(window, move |_, window, cx| {
-            shown.update(cx, |field, cx| {
-                field.select_all(cx);
-                field.focus(window, cx);
-            });
-        });
         self.browse.name = Some(Field {
             field,
             _events: events,
+        });
+        self.focus_patch_name(window, cx);
+    }
+
+    /// Gives the name field of the Save… dialog the keyboard, with all of it selected.
+    pub(super) fn focus_patch_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Not before it is drawn, and after the key that asked is done with it.
+        cx.defer_in(window, |shell, window, cx| {
+            if shell.session.ui.library.dialog.is_none() {
+                return;
+            }
+            if let Some(name) = &shell.browse.name {
+                name.field.update(cx, |field, cx| {
+                    field.focus(window, cx);
+                    field.select_all(cx);
+                });
+            }
         });
     }
 
@@ -251,13 +260,13 @@ impl Shell {
     }
 
     /// The paths the Loop Browser shows now, in order (tests).
-    pub fn shown_loops(&self) -> Vec<PathBuf> {
+    pub fn shown_loops(&self) -> Vec<SharedString> {
         let found = &self.session.ui.browser.loops.found;
         self.browse
             .loops
             .shown()
             .iter()
-            .filter_map(|&i| found.get(i).map(|e| e.path.clone()))
+            .filter_map(|&i| found.get(i).map(|e| e.name.clone().into()))
             .collect()
     }
 

@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod banks;
+pub mod browsers;
 pub mod lanes;
 pub mod piano;
 

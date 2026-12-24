@@ -240,6 +240,8 @@ impl Shell {
             Answer::Confirm => {
                 let session = &mut self.session;
                 prowave_studio::library::actions::confirm(&session.project, &mut session.ui);
+                // A name that was refused stays to be put right.
+                self.focus_patch_name(window, cx);
             }
             // The recovery question has no Cancel.
             Answer::Cancel => {
