@@ -4,49 +4,33 @@ pub(crate) use prowave_studio::fxp_delay_designer::*;
 use crate::fxp_common::Ctl;
 use crate::i18n::{tr, trf};
 use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
-use prowave_fx::delay_designer::{bank_of, idx, taps, Tap, MAX_TAPS, MAX_TIME_MS};
+use prowave_fx::delay_designer::{bank_of, idx, taps, Tap, MAX_TAPS};
 
-pub(crate) const VIEWS: [View; 5] = [
-    View::Level,
-    View::Pan,
-    View::Pitch,
-    View::Cutoff,
-    View::Resonance,
-];
-
-/// The time at the right edge of the display, in ms: room for the last tap, in round steps.
-pub(crate) fn span_ms(taps: &[Tap]) -> f32 {
-    let last = taps.iter().map(|t| t.time_ms).fold(0.0, f32::max);
-    ((last * 1.15 / 500.0).ceil() * 500.0).clamp(1_000.0, MAX_TIME_MS)
+/// The studio's plot over `rect`.
+fn plot(rect: Rect, span: f32) -> Plot {
+    Plot {
+        width: rect.width(),
+        height: rect.height(),
+        span,
+    }
 }
 
 /// The tap of the display under `pos`, if any.
 fn hit(taps: &[Tap], view: View, rect: Rect, span: f32, pos: Pos2) -> Option<usize> {
-    taps.iter()
-        .enumerate()
-        .map(|(i, t)| (i, place(t, view, rect, span).distance(pos)))
-        .filter(|(_, d)| *d <= 10.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
+    let at = pos - rect.min;
+    plot(rect, span).hit(taps, view, (at.x, at.y))
 }
 
 fn place(t: &Tap, view: View, rect: Rect, span: f32) -> Pos2 {
-    pos2(
-        rect.left() + rect.width() * t.time_ms / span,
-        rect.bottom() - rect.height() * view.height_of(t),
-    )
+    let (x, y) = plot(rect, span).place(t, view);
+    rect.min + vec2(x, y)
 }
 
 /// A new tap where the display was clicked.
+#[cfg(test)]
 pub(crate) fn tap_at(view: View, rect: Rect, span: f32, pos: Pos2) -> Tap {
-    let mut tap = Tap {
-        time_ms: ((pos.x - rect.left()) / rect.width() * span)
-            .round()
-            .clamp(1.0, MAX_TIME_MS),
-        ..Tap::default()
-    };
-    view.set_height(&mut tap, (rect.bottom() - pos.y) / rect.height());
-    tap
+    let at = pos - rect.min;
+    plot(rect, span).tap_at(view, (at.x, at.y))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -130,10 +114,8 @@ fn display(ui: &mut Ui, state: &mut Editing, list: &mut Vec<Tap>, ctl: &Ctl) -> 
     }
     if let (Some(i), Some(p), true) = (state.dragging, pointer, response.dragged()) {
         if let Some(t) = list.get_mut(i) {
-            t.time_ms = ((p.x - area.left()) / area.width() * span)
-                .round()
-                .clamp(1.0, MAX_TIME_MS);
-            view.set_height(t, (area.bottom() - p.y) / area.height());
+            let at = p - area.min;
+            plot(area, span).move_tap(t, view, (at.x, at.y));
             changed = true;
         }
     }
@@ -143,19 +125,18 @@ fn display(ui: &mut Ui, state: &mut Editing, list: &mut Vec<Tap>, ctl: &Ctl) -> 
     if let Some(p) = pointer {
         if response.secondary_clicked() {
             if let Some(i) = hit(list, view, area, span, p) {
-                list.remove(i);
-                state.selected = state.selected.min(list.len().saturating_sub(1));
-                changed = true;
+                changed = remove_tap(list, i, &mut state.selected) || changed;
             }
         } else if response.clicked() {
             match hit(list, view, area, span, p) {
                 Some(i) => state.selected = i,
-                None if list.len() < MAX_TAPS => {
-                    list.push(tap_at(view, area, span, p));
-                    state.selected = list.len() - 1;
-                    changed = true;
+                None => {
+                    let at = p - area.min;
+                    if let Some(new) = add_tap(list, plot(area, span), view, (at.x, at.y)) {
+                        state.selected = new;
+                        changed = true;
+                    }
                 }
-                None => {}
             }
         }
     }
@@ -193,31 +174,29 @@ fn selected_row(ui: &mut Ui, state: &mut Editing, list: &mut Vec<Tap>) -> bool {
     let mut remove = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(trf("Tap {}", &[&(state.selected + 1)]));
-        let field = |ui: &mut Ui, label: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
-            ui.label(label);
-            let speed = f64::from((hi - lo) / 300.0).max(0.01);
-            ui.add(
-                egui::DragValue::new(v)
-                    .range(lo..=hi)
-                    .speed(speed)
-                    .max_decimals(1)
-                    .suffix(unit),
-            );
-        };
-        field(ui, tr("Time"), &mut t.time_ms, 1.0, MAX_TIME_MS, " ms");
-        field(ui, tr("Level"), &mut t.level_db, -60.0, 6.0, " dB");
-        field(ui, tr("Pan"), &mut t.pan, -1.0, 1.0, "");
-        field(ui, tr("Transpose"), &mut t.pitch, -24.0, 24.0, " st");
-        field(ui, tr("High Cut"), &mut t.low_pass, 20.0, 20_000.0, " Hz");
-        field(ui, tr("Low Cut"), &mut t.high_pass, 20.0, 20_000.0, " Hz");
-        field(ui, tr("Resonance"), &mut t.resonance, 0.0, 1.0, "");
+        for field in TapField::ALL {
+            ui.label(field.name());
+            let (lo, hi) = field.range();
+            let mut v = field.get(t);
+            let changed = ui
+                .add(
+                    egui::DragValue::new(&mut v)
+                        .range(lo..=hi)
+                        .speed(f64::from(field.per_point()))
+                        .max_decimals(1)
+                        .suffix(field.suffix()),
+                )
+                .changed();
+            if changed {
+                field.set(t, v);
+            }
+        }
         ui.checkbox(&mut t.mute, tr("Mute"));
         remove = ui.button(tr("Delete")).clicked();
     });
     let changed = *t != before;
     if remove {
-        list.remove(state.selected);
-        state.selected = state.selected.min(list.len().saturating_sub(1));
+        remove_tap(list, state.selected, &mut state.selected);
     }
     changed || remove
 }

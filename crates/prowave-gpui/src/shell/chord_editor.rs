@@ -139,14 +139,19 @@ impl ShellPanel {
             return;
         };
         let read = field.read(cx);
-        if focus || (!read.is_editing() && read.text() != name) {
-            field.update(cx, |field, cx| {
-                field.set_text(&name, cx);
-                if focus {
+        if focus {
+            let field = field.clone();
+            // Not before the field has been drawn once: until then the window's own focus
+            // does not count it as inside, and takes the keys back.
+            cx.defer_in(window, move |_, window, cx| {
+                field.update(cx, |field, cx| {
+                    field.set_text(&name, cx);
                     field.select_all(cx);
                     field.focus(window, cx);
-                }
+                });
             });
+        } else if !read.is_editing() && read.text() != name {
+            field.update(cx, |field, cx| field.set_text(&name, cx));
         }
     }
 }

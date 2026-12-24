@@ -7,6 +7,7 @@ use prowave_document::hosted_plugins::{self, settings};
 use prowave_document::i18n::{tr, trf};
 use prowave_document::model::Insert;
 use prowave_document::recent_files;
+use prowave_engine::FxKind;
 use prowave_studio::fx_curves::Analyzer;
 use prowave_studio::fx_ui::{self, Edit};
 use prowave_studio::fxp_common::{choices, name_of, side_chain_param, value_text};
@@ -17,6 +18,7 @@ use prowave_studio::plugin_ui_prefs::PluginUiMode;
 use prowave_studio::plugin_windows::{LinkMode, PluginWindow};
 use prowave_ui_kit::{Anchoring, MenuSpec, Target};
 
+use super::memory::{follow_curve, ZOOMS};
 use super::{face, insert_of, view_of, View};
 use crate::shell::{choices as menus, Shell};
 
@@ -56,6 +58,8 @@ pub enum Act {
     Reload,
     /// What the Channel EQ's analyzer shows.
     Analyzer(Analyzer),
+    /// The size of Space Designer's window, in percent.
+    Zoom(u32),
 }
 
 impl Shell {
@@ -173,6 +177,7 @@ impl Shell {
                 let analyzers = &mut self.session.ui.mixer.eq_analyzers;
                 analyzers.insert((shown.strip, shown.slot), shows);
             }
+            Act::Zoom(zoom) => self.plugins.memories.of_mut(insert.id).zoom = zoom,
             Act::Reload => {
                 fx_ui::apply_plugin_window(
                     &mut self.session.project,
@@ -187,9 +192,24 @@ impl Shell {
         self.acted(window, cx);
     }
 
+    /// A change of the window's effect, for its own Undo.
+    pub(super) fn record_window(&mut self, shown: &PluginWindow, before: Insert, edited: Insert) {
+        let windows = &mut self.session.ui.mixer.plugin_windows;
+        if let Some(w) = windows.get_mut(shown.key) {
+            w.history
+                .record(Settings::of(&before), Settings::of(&edited));
+        }
+    }
+
     /// Replaces the settings of a built-in effect (or bypasses any) and remembers it for the
     /// window's Undo; `lanes` writes what changed to automation, as moving each knob would.
-    fn edit_insert(&mut self, shown: &PluginWindow, before: Insert, edited: Insert, lanes: bool) {
+    pub(super) fn edit_insert(
+        &mut self,
+        shown: &PluginWindow,
+        before: Insert,
+        edited: Insert,
+        lanes: bool,
+    ) {
         let edits: Vec<Edit> = (0..before.kind.params().len())
             .filter(|&i| lanes && before.params[i] != edited.params[i])
             .map(|param| Edit {
@@ -199,11 +219,7 @@ impl Shell {
             })
             .collect();
         if before.hosted == 0 {
-            let windows = &mut self.session.ui.mixer.plugin_windows;
-            if let Some(w) = windows.get_mut(shown.key) {
-                w.history
-                    .record(Settings::of(&before), Settings::of(&edited));
-            }
+            self.record_window(shown, before, edited);
         }
         fx_ui::apply_effect(
             &mut self.session.project,
@@ -213,6 +229,7 @@ impl Shell {
             edited,
             &edits,
         );
+        follow_curve(&mut self.session, shown.strip, shown.slot);
     }
 
     /// Moves one setting of a built-in effect in one go.
@@ -267,6 +284,7 @@ impl Shell {
             edited,
             &edits,
         );
+        follow_curve(&mut self.session, shown.strip, shown.slot);
     }
 
     /// Uses the settings menu of a hosted plug-in.
@@ -365,6 +383,15 @@ impl Shell {
             )
             .enabled(editor),
         ];
+        let mut items = items;
+        if insert.kind == FxKind::Reverb && insert.hosted == 0 && view == View::Face {
+            let now = self.plugins.memories.of(insert.id).zoom;
+            items.push(Item::Separator);
+            for zoom in ZOOMS {
+                let text = format!("{zoom} %");
+                items.push(Item::checked(text, zoom == now, Act::Zoom(zoom)));
+            }
+        }
         self.plugin_menu(key, items, Anchoring::Below(under), window, cx);
     }
 

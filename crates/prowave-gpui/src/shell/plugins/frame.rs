@@ -374,11 +374,15 @@ pub(super) fn window(
         Some(def) => {
             let track = prowave_studio::fx_ui::stand_in_track();
             let strip = head.shown.strip;
-            let (track, meters) = match look.project().tracks.get(strip) {
+            let (track, meters, input) = match look.project().tracks.get(strip) {
                 Some(t) if strip != prowave_studio::mixer::MASTER_STRIP => {
-                    (t, look.meters.reduction(strip))
+                    (t, look.meters.reduction(strip), look.meters.input(strip))
                 }
-                _ => (&track, look.meters.master_reduction()),
+                _ => (
+                    &track,
+                    look.meters.master_reduction(),
+                    look.meters.master_input(),
+                ),
             };
             let analyzers = &look.view().mixer.eq_analyzers;
             let analyzer = analyzers.get(&(strip, head.shown.slot)).copied();
@@ -396,6 +400,9 @@ pub(super) fn window(
                 reduction: meters,
                 tap: &look.view().fx_tap,
                 analyzer: analyzer.unwrap_or_default(),
+                input,
+                memory: look.plugins.memories.of(head.insert.id),
+                field: panel.fields.get(2).map(|(field, _)| field.clone()),
             };
             (def.draw)(&face)
         }

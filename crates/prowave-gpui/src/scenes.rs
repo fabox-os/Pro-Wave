@@ -48,6 +48,15 @@ pub fn open_plugin(session: &mut prowave_studio::session::Session, slot: usize) 
     session.ui.mixer.fx_window = Some((0, slot));
 }
 
+/// A face's name and the song that shows it.
+pub type FaceSong = (&'static str, fn() -> prowave_studio::session::Session);
+
+/// The demo song with one effect on its first track and that effect's window to open, for each
+/// of the faces measured by the `frames` example.
+pub fn face_songs() -> [FaceSong; 4] {
+    plugins::face_songs()
+}
+
 /// The heavy Tracks song alone.
 pub fn heavy_tracks() -> prowave_studio::session::Session {
     tracks::heavy()
@@ -82,6 +91,11 @@ pub const SCENES: &[Scene] = &[
     scene("plugin-rack", plugins::rack),
     scene("plugin-controls", plugins::controls),
     scene("plugin-two", plugins::two),
+    scene("plugin-delay-designer", plugins::delay_designer),
+    scene("plugin-pedalboard", plugins::pedalboard),
+    scene("plugin-match-eq", plugins::match_eq),
+    scene("plugin-space-designer", plugins::space_designer),
+    scene("plugin-space-filter", plugins::space_designer_filter),
     scene("mixer-window", console::floating),
     scene("shell-smart", console::smart),
     scene("atmos-windows", console::atmos),

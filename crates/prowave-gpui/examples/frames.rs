@@ -14,7 +14,8 @@ mod tool {
     use anyhow::{Context as _, Result};
     use gpui::{px, size, AppContext, Entity};
     use prowave_gpui::scenes::{
-        automated_song, heavy_song, heavy_tracks, open_plugin, plugin_song, song_of, Root,
+        automated_song, face_songs, heavy_song, heavy_tracks, open_plugin, plugin_song, song_of,
+        Root,
     };
     use prowave_gpui::shell::Shell;
     use prowave_studio::session::Session;
@@ -56,6 +57,9 @@ mod tool {
         for windows in [1, 3] {
             let name = format!("the same with {windows} plug-in windows, the analyzer on");
             measure_with(&name, move || plugin_song(windows), windows)?;
+        }
+        for (face, song) in face_songs() {
+            measure_with(&format!("the demo song with {face}'s window"), song, 1)?;
         }
         Ok(())
     }

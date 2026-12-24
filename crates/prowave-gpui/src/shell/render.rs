@@ -26,9 +26,9 @@ use super::meters::Meters;
 use super::plugin_manager::Dismissed;
 use super::toolbars::Toolbar;
 use super::{
-    control_bar, inspector, lists, menubar, mixer, panes, piano, plugin_manager, prompts, rename,
-    smart, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell, ShellPanel, SlotKind,
-    StripKey,
+    control_bar, inspector, lists, menubar, mixer, panes, piano, plugin_manager, plugins, prompts,
+    rename, smart, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell, ShellPanel,
+    SlotKind, StripKey,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -50,6 +50,7 @@ pub(super) struct Look<'a> {
     pub tracks: &'a tracks::State,
     pub piano: &'a piano::State,
     pub rename: Option<&'a rename::Rename>,
+    pub plugins: &'a plugins::State,
     /// The height of the editor pane, which can be dragged.
     pub editor_h: f32,
     pub targets: (
@@ -441,6 +442,7 @@ impl Render for Shell {
             tracks: &self.tracks,
             piano: &self.piano,
             rename: self.rename.as_ref(),
+            plugins: &self.plugins,
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),
         };

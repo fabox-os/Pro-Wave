@@ -8,9 +8,11 @@ mod actions;
 mod controls;
 mod edit;
 mod face;
+mod face_acts;
 mod faces;
 mod frame;
 mod graph;
+mod memory;
 
 use std::time::Duration;
 
@@ -18,8 +20,6 @@ use gpui::{AppContext, Context, Window};
 use prowave_document::hosted_plugins;
 use prowave_document::i18n::tr;
 use prowave_document::model::{Insert, Project};
-use prowave_engine::FxKind;
-use prowave_studio::fx_curves::Analyzer;
 use prowave_studio::fx_ui::{self, PluginView};
 use prowave_studio::mixer::edit::strip_inserts;
 use prowave_studio::mixer::MASTER_STRIP;
@@ -40,6 +40,8 @@ pub(super) struct State {
     before: Option<(u32, Settings)>,
     /// Where the saved settings of hosted plug-ins are, when not the user's folder.
     config: Option<std::path::PathBuf>,
+    /// What the faces remember.
+    memories: memory::Memories,
 }
 
 /// What the panel of the window `key` is known by.
@@ -96,10 +98,20 @@ pub(super) fn view_of(insert: &Insert, window: &PluginWindow, preferred: PluginU
     }
 }
 
-/// The content size of a window in points.
-pub(super) fn size_of(insert: &Insert, view: View, naming: bool, m: &Metrics) -> (f32, f32) {
+/// The content size of a window in points; a face shown at `zoom` percent.
+pub(super) fn size_of(
+    insert: &Insert,
+    view: View,
+    naming: bool,
+    zoom: u32,
+    m: &Metrics,
+) -> (f32, f32) {
     let (width, body) = match (view, face::face_of(insert)) {
-        (View::Face, Some(face)) => (face.size)(insert),
+        (View::Face, Some(face)) => {
+            let (width, body) = (face.size)(insert);
+            let k = zoom as f32 / 100.0;
+            (width * k, body * k)
+        }
         _ => controls::SIZE,
     };
     let rows = if naming { 3.0 } else { 2.0 };
@@ -170,9 +182,13 @@ impl Shell {
             // Controls must not leave the plug-in's window behind.
             fx_ui::forget_editor(&mut w.editor, None);
         }
+        if view == View::Face {
+            self.prepare_face(&shown, insert, window, cx);
+        }
         let naming = self.naming(insert.hosted);
         let m = *cx.global::<Metrics>();
-        let size = size_of(&insert, view, naming, &m);
+        let zoom = self.plugins.memories.of(insert.id).zoom;
+        let size = size_of(&insert, view, naming, zoom, &m);
         let title = strip_name(&self.session.project, strip);
         let id = panel_id(key);
         if self.panels.read(cx).is_open(&id) {
@@ -310,22 +326,6 @@ impl Shell {
     /// Whether a window shows an analyzer, which moves by itself.
     pub(super) fn analyzing(&self) -> bool {
         self.analyzed().is_some()
-    }
-
-    /// The strip and slot of the window the engine's tap is for: the one used last that shows
-    /// an analyzer.
-    fn analyzed(&self) -> Option<(usize, usize)> {
-        let mixer = &self.session.ui.mixer;
-        let preferred = mixer.preferred_plugin_ui;
-        let windows = mixer.plugin_windows.windows();
-        let found = windows.iter().rev().find(|w| {
-            let on = mixer.eq_analyzers.get(&(w.strip, w.slot));
-            on.is_some_and(|a| *a != Analyzer::Off)
-                && insert_of(&self.session.project, w.strip, w.slot).is_some_and(|i| {
-                    i.kind == FxKind::ChannelEq && view_of(&i, w, preferred) == View::Face
-                })
-        });
-        found.map(|w| (w.strip, w.slot))
     }
 
     /// Before a tick: asks the engine for the sound of the effect whose analyzer shows.

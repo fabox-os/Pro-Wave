@@ -6,38 +6,11 @@ use crate::fxp_common::{mini_knob, Ctl};
 use crate::i18n::{tr, trf};
 use egui::{vec2, Align, Color32, CornerRadius, Layout, RichText, Stroke, Ui};
 use prowave_fx::pedalboard::{bank_of, idx, slots, SlotSettings, GROUPS, MAX_SLOTS, PEDALS};
-
-const MACROS: [&str; 9] = ["–", "A", "B", "C", "D", "E", "F", "G", "H"];
+pub(crate) use prowave_studio::fxp_pedalboard::*;
 
 fn colour_of(group: &str) -> Color32 {
-    match group {
-        "Drive" => Color32::from_rgb(0xc4, 0x52, 0x32),
-        "Dynamics" => Color32::from_rgb(0x2f, 0x6f, 0xb0),
-        "Filter" => Color32::from_rgb(0x2c, 0x8a, 0x76),
-        "Modulation" => Color32::from_rgb(0x6b, 0x52, 0xb4),
-        "Pitch" => Color32::from_rgb(0x3f, 0x8f, 0x3c),
-        _ => Color32::from_rgb(0x8a, 0x6d, 0x22),
-    }
-}
-
-/// What a slot asks of the row.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum RowEdit {
-    Left(usize),
-    Right(usize),
-    Remove(usize),
-}
-
-/// The row after `edit`.
-pub(crate) fn apply(row: &mut Vec<SlotSettings>, edit: RowEdit) {
-    match edit {
-        RowEdit::Left(i) if i > 0 && i < row.len() => row.swap(i - 1, i),
-        RowEdit::Right(i) if i + 1 < row.len() => row.swap(i, i + 1),
-        RowEdit::Remove(i) if i < row.len() => {
-            row.remove(i);
-        }
-        _ => {}
-    }
+    let c = group_colour(group);
+    Color32::from_rgb(c.0, c.1, c.2)
 }
 
 /// A list of all pedals, grouped; returns the chosen one's number (1-based).
@@ -99,9 +72,7 @@ fn pedal_box(ui: &mut Ui, at: usize, slot: &mut SlotSettings) -> Option<RowEdit>
                 let name = pedal.map_or_else(|| tr("Empty"), |p| p.name);
                 ui.menu_button(RichText::new(name).size(11.5), |ui| {
                     if let Some(number) = pedal_list(ui) {
-                        let on = slot.on;
-                        *slot = SlotSettings::new(number);
-                        slot.on = on;
+                        swap(slot, number);
                     }
                 });
                 if let Some(pedal) = pedal {
@@ -111,7 +82,7 @@ fn pedal_box(ui: &mut Ui, at: usize, slot: &mut SlotSettings) -> Option<RowEdit>
                         }
                         ui.horizontal(|ui| {
                             if let Some(norm) = mini_knob(ui, slot.knobs[k] / 10.0, 11.0) {
-                                slot.knobs[k] = (norm * 100.0).round() / 10.0;
+                                slot.knobs[k] = knob_value(norm);
                             }
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(*label).size(9.0));
@@ -172,7 +143,7 @@ pub(crate) fn body(ui: &mut Ui, ctl: &mut Ctl) {
         ui.add_enabled_ui(row.len() < MAX_SLOTS, |ui| {
             ui.menu_button(tr("Add Pedal"), |ui| {
                 if let Some(number) = pedal_list(ui) {
-                    row.push(SlotSettings::new(number));
+                    add(&mut row, number);
                 }
             });
         });

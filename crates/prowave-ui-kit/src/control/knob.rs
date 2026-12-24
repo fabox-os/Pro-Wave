@@ -29,7 +29,12 @@ enum Face {
     /// right one, around `pan`.
     Width { pan: f32 },
     /// A plug-in window's knob: a cap inside an arc of `accent` that lights up to the value.
-    Arc { accent: Rgba, pointer: Option<Rgba> },
+    Arc {
+        accent: Rgba,
+        pointer: Option<Rgba>,
+        /// The cap's colours from top to bottom, when not the theme's.
+        cap: Option<(Rgba, Rgba)>,
+    },
 }
 
 /// A rotary knob, turned by dragging up and down.
@@ -117,6 +122,7 @@ impl Knob {
         self.face = Face::Arc {
             accent,
             pointer: None,
+            cap: None,
         };
         self.size = 40.0;
         self
@@ -126,6 +132,15 @@ impl Knob {
     pub fn pointer(mut self, color: Rgba) -> Self {
         if let Face::Arc { pointer, .. } = &mut self.face {
             *pointer = Some(color);
+        }
+        self
+    }
+
+    /// The colours, top to bottom, of the cap of an [`arc`](Knob::arc) knob: a light knob on a
+    /// light panel.
+    pub fn cap(mut self, top: Rgba, bottom: Rgba) -> Self {
+        if let Face::Arc { cap, .. } = &mut self.face {
+            *cap = Some((top, bottom));
         }
         self
     }
@@ -256,13 +271,18 @@ fn paint(p: &mut Painter, theme: &Theme, art: Art, lit: bool) {
                 p.disc(c + sin * radius, c - cos * radius, 2.0, color);
             }
         }
-        Face::Arc { accent, pointer } => {
+        Face::Arc {
+            accent,
+            pointer,
+            cap: colours,
+        } => {
             let width = (art.size * 0.07).max(2.0);
             let radius = c - width;
             p.arc((c, c), radius, (-SWING, SWING), width, theme.knob_ring);
             let (lo, hi) = (art.from.min(art.angle), art.from.max(art.angle));
             p.arc((c, c), radius, (lo, hi), width, accent);
             let cap = radius - width - 1.0;
+            let (top, bottom) = colours.unwrap_or((theme.knob_light, theme.knob_body));
             p.disc(c, c, cap + 1.0, theme.knob_mark);
             p.shaded(
                 c - cap,
@@ -270,7 +290,7 @@ fn paint(p: &mut Painter, theme: &Theme, art: Art, lit: bool) {
                 2.0 * cap,
                 2.0 * cap,
                 cap,
-                (shade(theme.knob_light), body),
+                (shade(top), shade(bottom)),
             );
             let mark = pointer.unwrap_or(theme.knob_mark);
             p.line(at(cap * 0.2), at(cap * 0.92), width * 0.9, mark);

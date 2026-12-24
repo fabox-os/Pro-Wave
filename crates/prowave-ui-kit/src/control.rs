@@ -16,6 +16,7 @@ mod gesture;
 pub(crate) mod knob;
 pub(crate) mod meter;
 pub(crate) mod node;
+pub(crate) mod pad;
 pub(crate) mod slot;
 pub(crate) mod splitter;
 
