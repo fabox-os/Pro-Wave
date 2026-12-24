@@ -285,3 +285,30 @@ pub fn playing(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Generator, TrackKind};
+
+    #[test]
+    fn the_playing_step_follows_the_playhead_while_it_is_inside_the_region() {
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        let r = p.add_generated_region(t, false, 1.0).expect("a region");
+        let pat = match p.tracks[t].regions[r].generated.as_ref().map(|g| &g.source) {
+            Some(Generator::Pattern(pat)) => pat.clone(),
+            other => panic!("{other:?}"),
+        };
+        let start = p.region_start_beats(&p.tracks[t].regions[r]);
+        // A sixteenth is a quarter of a beat: 1.3 beats in is the sixth step of every row.
+        p.position_beats = start + 1.3;
+        let at = playing(&p, (t, r), &pat, pat.steps);
+        assert_eq!(at.len(), pat.rows.len());
+        assert!(at.iter().all(|&(_, k)| k == 5), "{at:?}");
+        p.position_beats = start - 0.1;
+        assert!(playing(&p, (t, r), &pat, pat.steps).is_empty());
+        p.position_beats = start + p.region_len_beats(&p.tracks[t].regions[r]);
+        assert!(playing(&p, (t, r), &pat, pat.steps).is_empty());
+    }
+}

@@ -500,3 +500,48 @@ fn dragging_in_a_lane_sets_a_controller_step_by_step_in_one_undo(cx: &mut TestAp
     assert!(controls >= 3, "{controls}");
     assert_eq!(undo_steps(&shell, cx), steps + 1);
 }
+
+const SAVE_PATTERN: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-p"
+} else {
+    "ctrl-shift-p"
+};
+
+#[gpui::test]
+fn a_saved_pattern_is_listed_in_the_browser_and_deleted_there(cx: &mut TestAppContext) {
+    let (shell, cx) = pattern_editor(cx);
+    let at = cell(&shell, cx, 0, 0, ROW_H / 2.0);
+    left(cx, at);
+    let saved = pattern(&shell, cx);
+    key(cx, SAVE_PATTERN);
+    assert!(drawn(cx, "naming"));
+    cx.simulate_input("Mine");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    click(cx, "step-browser");
+    assert!(drawn(cx, "step-pattern-browser-saved-0"));
+    // The Browser takes room at the left: the grid has moved.
+    let at = cell(&shell, cx, 0, 0, ROW_H / 2.0);
+    left(cx, at);
+    assert_ne!(pattern(&shell, cx), saved);
+    click(cx, "step-pattern-browser-saved-0");
+    assert_eq!(pattern(&shell, cx), saved);
+    support::right_click(cx, "step-pattern-browser-saved-0");
+    choose(cx, &["Delete"]);
+    assert!(!drawn(cx, "step-pattern-browser-saved-0"));
+}
+
+#[gpui::test]
+fn a_shift_click_stretches_the_selection(cx: &mut TestAppContext) {
+    let (shell, cx) = pattern_editor(cx);
+    let at = cell(&shell, cx, 0, 2, ROW_H / 2.0);
+    left(cx, at);
+    let far = cell(&shell, cx, 2, 5, ROW_H / 2.0);
+    cx.simulate_mouse_move(far, None, Modifiers::none());
+    cx.simulate_mouse_down(far, MouseButton::Left, Modifiers::shift());
+    cx.simulate_mouse_up(far, MouseButton::Left, Modifiers::shift());
+    let selected = read(&shell, cx, |s| {
+        prowave_studio::step_editor::grid::selected(&s.ui)
+    });
+    assert_eq!(selected, ((0, 2), (2, 5)));
+}

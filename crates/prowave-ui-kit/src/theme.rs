@@ -357,7 +357,6 @@ theme! {
     // Pro User Guide (version 11, fetched 2026-12-24; not in this repository).
     tempo_ground: 0x162330,
     tempo_wave: 0x3d6794,
-    tempo_ruler: 0x141414,
     tempo_downbeat: 0xf09330,
     /// The tempo curve (the egui app's).
     tempo_curve: 0x6cd87a,

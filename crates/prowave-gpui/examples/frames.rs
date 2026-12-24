@@ -1,4 +1,5 @@
-//! What a frame costs, of the Piano Roll and the Score Editor with a region of 5 000 notes and
+//! What a frame costs, of the Piano Roll and the Score Editor with a region of 5 000 notes, of
+//! the Step Sequencer, audio, tempo and step editors with heavy songs, and
 //! of the Tracks area with many tracks of automation: a redraw of the whole window, and the
 //! ticks of a playing transport.
 //!
@@ -14,8 +15,8 @@ mod tool {
     use anyhow::{Context as _, Result};
     use gpui::{px, size, AppContext, Entity};
     use prowave_gpui::scenes::{
-        automated_song, face_songs, heavy_song, heavy_tracks, long_score, loop_song, open_plugin,
-        plugin_song, song_of, Root,
+        automated_song, editor_songs, face_songs, heavy_song, heavy_tracks, long_score, loop_song,
+        open_plugin, plugin_song, song_of, Root,
     };
     use prowave_gpui::shell::Shell;
     use prowave_studio::session::Session;
@@ -54,6 +55,13 @@ mod tool {
         measure("Score: 200 notes over 64 bars", || {
             long_score(200, 64.0, false)
         })?;
+        // The Step Sequencer, audio, tempo and step editors, each with more than is in view.
+        for (name, song) in editor_songs() {
+            measure(name, song)?;
+        }
+        if std::env::args().any(|a| a == "editors") {
+            return Ok(());
+        }
         measure("33 tracks, no automation shown", heavy_tracks)?;
         measure("33 tracks, 500 points on each lane", || {
             automated_song(500, false)
