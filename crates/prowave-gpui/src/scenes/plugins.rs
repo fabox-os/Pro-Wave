@@ -65,6 +65,17 @@ fn one(insert: Insert, window: &mut Window, cx: &mut App) -> AnyView {
     view(session(vec![insert]), Vec::new(), window, cx)
 }
 
+/// The demo song with the window of each face that keeps settings in a bank or draws a
+/// response, one at a time, by name; see [`super::face_songs`].
+pub(super) fn face_songs() -> [(&'static str, fn() -> Session); 4] {
+    [
+        ("Delay Designer", || session(vec![delay_designer_insert()])),
+        ("Pedalboard", || session(vec![pedalboard_insert()])),
+        ("Match EQ", || session(vec![match_eq_insert()])),
+        ("Space Designer", || session(vec![shaped_reverb()])),
+    ]
+}
+
 /// See [`super::plugin_song`].
 pub(super) fn several(windows: usize) -> Session {
     let mut session = session(vec![
@@ -124,7 +135,7 @@ pub(super) fn two(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 /// Delay Designer with taps of its own, one of them muted.
-pub(super) fn delay_designer(window: &mut Window, cx: &mut App) -> AnyView {
+fn delay_designer_insert() -> Insert {
     use prowave_fx::delay_designer::{bank_of, Tap};
     let tap = |time_ms: f32, level_db: f32, pan: f32| Tap {
         time_ms,
@@ -143,22 +154,30 @@ pub(super) fn delay_designer(window: &mut Window, cx: &mut App) -> AnyView {
     ];
     let mut insert = Insert::new(FxKind::DelayDesigner);
     insert.bank = Some(prowave_document::fx_banks::intern(&bank_of(&taps)));
-    one(insert, window, cx)
+    insert
+}
+
+pub(super) fn delay_designer(window: &mut Window, cx: &mut App) -> AnyView {
+    one(delay_designer_insert(), window, cx)
 }
 
 /// A row of pedals of different groups, one bypassed and one with a macro on a knob.
-pub(super) fn pedalboard(window: &mut Window, cx: &mut App) -> AnyView {
+fn pedalboard_insert() -> Insert {
     use prowave_fx::pedalboard::{bank_of, SlotSettings};
     let mut row: Vec<SlotSettings> = [1, 3, 20, 33, 12].map(SlotSettings::new).to_vec();
     row[1].macros[0] = 1;
     row[2].on = false;
     let mut insert = Insert::new(FxKind::Pedalboard);
     insert.bank = Some(prowave_document::fx_banks::intern(&bank_of(&row)));
-    one(insert, window, cx)
+    insert
+}
+
+pub(super) fn pedalboard(window: &mut Window, cx: &mut App) -> AnyView {
+    one(pedalboard_insert(), window, cx)
 }
 
 /// Match EQ with both sounds learned.
-pub(super) fn match_eq(window: &mut Window, cx: &mut App) -> AnyView {
+fn match_eq_insert() -> Insert {
     use prowave_fx::match_eq::{default_bank, BANDS};
     use prowave_studio::fxp_match_eq::{learned, Learning};
     let shaped = |f: fn(f32) -> f32| {
@@ -175,7 +194,11 @@ pub(super) fn match_eq(window: &mut Window, cx: &mut App) -> AnyView {
     learned(&mut bank, Learning::Current, &current, 30.0);
     let mut insert = Insert::new(FxKind::MatchEq);
     insert.bank = Some(prowave_document::fx_banks::intern(&bank));
-    one(insert, window, cx)
+    insert
+}
+
+pub(super) fn match_eq(window: &mut Window, cx: &mut App) -> AnyView {
+    one(match_eq_insert(), window, cx)
 }
 
 /// Space Designer with an envelope to see.
