@@ -165,7 +165,10 @@ pub(super) fn input(look: &Look, ids: Ids) -> Div {
             }
             TrackKind::Aux => match look.project().aux_bus_of(i) {
                 0 => slot("Input"),
-                bus => slot("Input").text(format!("Bus {bus}")),
+                // Blue, as the egui app draws the bus an Aux strip listens to.
+                bus => slot("Input")
+                    .text(format!("Bus {bus}"))
+                    .tone(SlotTone::Plugin),
             },
             TrackKind::ExternalMidi => {
                 let port = t.midi_port.clone();

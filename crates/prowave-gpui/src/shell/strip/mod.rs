@@ -245,7 +245,14 @@ pub(super) fn strip(
     };
     let frame = if vca {
         // A VCA strip is a fader with Mute and Solo: none of the channel strip's slots.
-        frame.child(row(rows.above(&look.m)).child("VCA"))
+        Part::ALL
+            .into_iter()
+            .filter(|&part| rows.shows(part))
+            .fold(frame, |frame, part| match part {
+                Part::Setting => frame.child(row(rows.height(part, &look.m)).child("VCA")),
+                Part::Icon => frame.child(route::icon_row(look, ids)),
+                _ => frame.child(row(rows.height(part, &look.m))),
+            })
     } else {
         Part::ALL
             .into_iter()
