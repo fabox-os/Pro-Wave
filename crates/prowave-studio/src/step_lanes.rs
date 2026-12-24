@@ -7,7 +7,9 @@ use crate::model::Region;
 use crate::model::PITCH_BEND;
 use crate::piano_ops;
 
+pub mod cells;
 pub mod ops;
+pub use cells::*;
 
 /// Beats in a step.
 pub const STEP: f32 = 0.25;

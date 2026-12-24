@@ -1,7 +1,6 @@
 //! The editor's tabs and its bar: menus, tools, Snap and the two zoom sliders.
 
 use gpui::{div, Div, InteractiveElement, ParentElement, Styled};
-use prowave_document::i18n::{tr, trf};
 use prowave_studio::piano_roll::content::{self, TABS};
 use prowave_studio::piano_roll::{Tool, TOOL_NAMES};
 use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Slider, Taper};
@@ -12,13 +11,8 @@ use super::super::parts::{caption, spacer, tool, toolbar};
 use super::super::Look;
 use super::{view_of, PianoMenu, Surface};
 
-/// The message of an editor that is not ported.
-pub(super) fn not_available(name: &str) -> String {
-    trf("{} is not available in this version yet", &[&tr(name)])
-}
-
-/// The row of editors. The Score's tab switches to it for an ordinary region; the others say
-/// they are not here.
+/// The row of editors. The Score's tab switches to it for an ordinary region; the others
+/// light up for the region they show.
 pub(super) fn tabs(look: &Look) -> Div {
     let t = look.theme;
     let shown = content::shown(look.project(), look.view());
@@ -42,19 +36,12 @@ pub(super) fn tabs(look: &Look) -> Div {
             button
         };
         // The Score is the one editor the region can be switched to, as in the egui app.
-        let button = if i < 2 {
-            button.on_click(look.on_shell(move |shell, window, cx| {
-                if ordinary {
-                    shell.session.ui.score_tab = i == 1;
-                    shell.acted(window, cx);
-                }
-            }))
-        } else {
-            let name: &'static str = name;
-            button.on_click(look.on_shell(move |shell, window, cx| {
-                shell.unavailable(name, window, cx);
-            }))
-        };
+        let button = button.on_click(look.on_shell(move |shell, window, cx| {
+            if ordinary && i < 2 {
+                shell.session.ui.score_tab = i == 1;
+                shell.acted(window, cx);
+            }
+        }));
         div().child(button)
     });
     div()

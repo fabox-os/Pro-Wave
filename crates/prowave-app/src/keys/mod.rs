@@ -2,7 +2,6 @@
 pub(crate) use prowave_studio::keys::*;
 
 mod cmds;
-pub(crate) use cmds::memory::StepCursor;
 pub(crate) use cmds::{naming, step_input};
 mod dispatch;
 pub(crate) mod focus;

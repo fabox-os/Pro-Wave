@@ -24,8 +24,9 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    control_bar, inspector, lists, mixer, naming, panes, piano, plugins, print, prompts, rename,
-    score, smart, toolbar_row, tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
+    audio, control_bar, editors, inspector, lists, mixer, naming, panes, piano, plugins, print,
+    prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane, Scrolls, Shell,
+    SlotKind, StripKey,
 };
 
 /// What every part of the shell draws with: the look, the session and the way back to the shell.
@@ -44,6 +45,7 @@ pub(super) struct Look<'a> {
     pub tracks: &'a tracks::State,
     pub piano: &'a piano::State,
     pub score: &'a score::State,
+    pub editors: &'a editors::State,
     pub rename: Option<&'a rename::Rename>,
     pub plugins: &'a plugins::State,
     /// The height of the editor pane, which can be dragged.
@@ -176,6 +178,7 @@ impl Render for Shell {
         self.make_browser_fields(window, cx);
         self.sync_piano_focus();
         self.prepare_piano(cx);
+        self.load_pattern_libraries();
         let bar_h = if self.bar.is_some() {
             m.menu_bar_h
         } else {
@@ -206,6 +209,10 @@ impl Render for Shell {
             Bottom::PianoRoll => Some(Pane::Editor),
             Bottom::Pane(EditorPane::SmartControls) => Some(Pane::SmartControls),
             Bottom::Pane(EditorPane::Score) => Some(Pane::Score),
+            Bottom::Pane(EditorPane::Steps) => Some(Pane::Steps),
+            Bottom::Pane(EditorPane::Session) => Some(Pane::Session),
+            Bottom::Pane(EditorPane::SmartTempo) => Some(Pane::SmartTempo),
+            Bottom::Pane(EditorPane::AudioEditor) => Some(Pane::AudioEditor),
             _ => ui.show_mixer.then_some(Pane::Mixer),
         };
         let (least, most) = Layout::editor_range(height, &m);
@@ -233,12 +240,13 @@ impl Render for Shell {
             tracks: &self.tracks,
             piano: &self.piano,
             score: &self.score,
+            editors: &self.editors,
             rename: self.rename.as_ref(),
             plugins: &self.plugins,
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),
         };
-        let resizes = matches!(pane, Some(Pane::Editor | Pane::SmartControls | Pane::Score));
+        let resizes = pane.is_some_and(|pane| pane != Pane::Mixer);
         let divider = resizes.then(|| {
             let shell = cx.entity();
             Splitter::new("editor-divider", look.editor_h, least, most, Grow::Up)
@@ -258,6 +266,18 @@ impl Render for Shell {
             Pane::Editor => piano::pane(&look),
             Pane::SmartControls => smart::pane(&look, self.mapping_name.as_ref(), cx),
             Pane::Score => score::pane(&look),
+            Pane::Steps => editors::pane(
+                &look,
+                EditorPane::Steps,
+                steps::editor(&look, editors::Surface::Dock),
+            ),
+            Pane::Session => editors::pane(
+                &look,
+                EditorPane::Session,
+                steps::editor(&look, editors::Surface::Dock),
+            ),
+            Pane::SmartTempo => tempo::pane(&look),
+            Pane::AudioEditor => audio::pane(&look),
         });
         let chooser = chooser::screen(&look, width, &self.chooser_scroll);
         let chartroom = chartroom::overlay(&look, &self.chartroom);

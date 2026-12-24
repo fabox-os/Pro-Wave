@@ -5,6 +5,7 @@ mod bar;
 mod browsers;
 mod console;
 mod controls;
+mod editors;
 mod fields;
 mod gallery;
 mod menus;
@@ -66,6 +67,12 @@ pub fn loop_song(count: usize) -> prowave_studio::session::Session {
     browsers::loop_browser(count)
 }
 
+/// A name and a heavy song for each of the Step Sequencer, audio, tempo and step editors,
+/// measured by the `frames` example.
+pub fn editor_songs() -> [FaceSong; 7] {
+    editors::HEAVY
+}
+
 /// The heavy Tracks song alone.
 pub fn heavy_tracks() -> prowave_studio::session::Session {
     tracks::heavy()
@@ -124,6 +131,16 @@ pub const SCENES: &[Scene] = &[
     scene("score-heavy", score::heavy),
     scene("print", score::print),
     scene("page-setup", score::page_setup),
+    scene("step-sequencer", editors::step_sequencer),
+    scene("step-sequencer-heavy", editors::step_sequencer_heavy),
+    scene("step-sequencer-window", editors::step_window),
+    scene("drummer-editor", editors::drummer_editor),
+    scene("audio-editor", editors::audio_track),
+    scene("flex-time", editors::flex_time),
+    scene("flex-pitch", editors::flex_pitch),
+    scene("flex-editor", editors::flex_window),
+    scene("smart-tempo", editors::smart_tempo),
+    scene("step-editor", editors::step_editor),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
     scene("tracks-global", arrange::build_global),

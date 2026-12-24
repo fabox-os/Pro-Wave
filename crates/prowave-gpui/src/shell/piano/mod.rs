@@ -29,7 +29,7 @@ use menus::PianoMenu;
 pub(in crate::shell) use menus::Pick;
 pub(in crate::shell) use step::content as step_content;
 
-use super::{score, Look, Shell};
+use super::{editors, score, steps, Look, Shell};
 
 /// Where the parts of a roll were last drawn, for tests and screenshots: the window point of
 /// its top left, the pixels in a point, its areas in points from there and the grid's scale.
@@ -225,7 +225,7 @@ impl Shell {
         let over = |at| self.piano.view(at).hover && open(s, at);
         let surface = if over(Surface::Window) {
             Some(Surface::Window)
-        } else if over(Surface::Dock) || self.score_pane_hovered() {
+        } else if over(Surface::Dock) || self.score_pane_hovered() || self.editor_pane_hovered() {
             Some(Surface::Dock)
         } else if s.piano.key_focus {
             match self.piano.active {
@@ -315,8 +315,8 @@ pub(super) fn editor(look: &Look, surface: Surface, height: f32) -> Stateful<Div
         Surface::Window => "piano-window",
     };
     let shows = shown(look.project(), look.view(), surface);
-    // The Score has a bar of its own.
-    let score = matches!(shows, Shown::Score(..));
+    // The Score and the Step Sequencer have bars of their own.
+    let own_bar = matches!(shows, Shown::Score(..) | Shown::Steps { .. });
     let body = match shows {
         Shown::Score(..) => div()
             .flex()
@@ -324,6 +324,18 @@ pub(super) fn editor(look: &Look, surface: Surface, height: f32) -> Stateful<Div
             .flex_1()
             .min_h_0()
             .child(score::editor(look, surface, None)),
+        Shown::Steps { .. } => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(steps::editor(
+                look,
+                match surface {
+                    Surface::Dock => editors::Surface::Dock,
+                    Surface::Window => editors::Surface::Piano,
+                },
+            )),
         Shown::Notes(t_, r) => div()
             .flex()
             .flex_1()
@@ -348,17 +360,13 @@ pub(super) fn editor(look: &Look, surface: Surface, height: f32) -> Stateful<Div
             shell.update(cx, |shell, _| shell.piano_pressed(surface));
         })
         .children((surface == Surface::Dock).then(|| bar::tabs(look)))
-        .children((!score).then(|| bar::bar(look, surface)))
+        .children((!own_bar).then(|| bar::bar(look, surface)))
         .child(body)
 }
 
 /// What stands where the notes would be.
 fn message(look: &Look, shown: Shown) -> Div {
-    let text = match shown {
-        Shown::Steps { drummer: false, .. } => bar::not_available("Step Sequencer"),
-        Shown::Steps { drummer: true, .. } => bar::not_available("Drummer Editor"),
-        _ => super::choices::say(shown.message().unwrap_or_default()).to_string(),
-    };
+    let text = super::choices::say(shown.message().unwrap_or_default());
     div()
         .debug_selector(|| "piano-message".to_string())
         .flex()

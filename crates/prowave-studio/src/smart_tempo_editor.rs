@@ -8,6 +8,7 @@ use prowave_engine::Analysis;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
+pub mod actions;
 pub mod ops;
 
 /// The multitrack analysis: tracks heard together.

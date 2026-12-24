@@ -555,7 +555,7 @@ the Q button, the floating window, and playing.
 |---|---|
 | Tab Piano Roll | there |
 | Tab Score | switches as in egui; the pane says the Score Editor is not available yet (V6) |
-| Tabs Step Sequencer, Drummer Editor, Smart Tempo | dimmed; they say they are not available yet (V7). A pattern or Drummer region's pane says the same |
+| Tabs Step Sequencer, Drummer Editor, Smart Tempo | labels, as in egui. A pattern or Drummer region's pane shows its editor (V7) |
 | Back chevron | greyed (it does nothing in egui either) |
 | Edit menu: Undo, Redo, Cut, Copy, Paste, Delete, Select All, the Select submenu, Quantize | there |
 | Functions menu: Scale Quantize, Note Repeat, Articulation | there |
@@ -950,6 +950,98 @@ heads' shape and tilt, and the brace. The sizes of the staff and the spacing are
 `score-heavy`, `print` and `page-setup`. The program was tried under Xvfb with openbox, a null audio device and
 a real pointer: a note selected, added and deleted, its length dragged and undone, the Layout menu, the wheel
 and Command+wheel, the floating window with its keys, and playing.
+
+## What lot V7 built (the Step Sequencer, audio and tempo editors)
+
+`shell/steps/` (Step Sequencer and Drummer Editor), `shell/audio/` (Audio Track Editor, Flex Time, Flex Pitch
+and the Flex Editor window), `shell/tempo/` (Smart Tempo), `shell/step_lanes.rs` (the Step Editor window) and
+`shell/editors/` (what they share: the docked pane, the canvas and its pointer, and which editor has the keys).
+
+- **Logic moved to `prowave-studio`** for both apps: the step grid's geometry and pointer, row edits, the
+  Drummer's controls and lanes, the lane cells, the waveform's layout, hit test and gestures, the Flex settings
+  and Flex Pitch figures, the pitch grid, the Smart Tempo picture and its actions. The egui files call them.
+- **The Drummer Editor is in this lot.** The egui app has one (View > Show Session Player, and the pane of a
+  Drummer region) and no other lot owned it.
+- **Only what is in view** is painted: rows and steps of the grid, lanes and steps of the Step Editor, the
+  waveform's columns, pitch notes and beat lines.
+
+| egui control | GPUI |
+|---|---|
+| View > Show Step Sequencer, Show Session Player, Show Audio Editor, Show Flex Editor, Show Smart Tempo | there |
+| Window > Step Sequencer, Step Editor, Smart Tempo, Audio Editor | there, desktop windows (egui: windows inside the app) |
+| The pane of a Pattern or Drummer region in the Piano Roll, docked and floating | there |
+| The editor tabs (only Piano Roll and Score can be clicked) | the same |
+| Pane close button, the "select a region" messages and New Pattern or Drummer Region | there |
+| Step Sequencer: Steps, Swing, Gate, Rate, Direction, Edit mode (all 12) | there; figures are dragged, they cannot be typed into (egui can) |
+| Browser, Learn, Live Record, Mono, New Variation, Add Row, Convert to MIDI Region | there; Learn and Live Record were not tried with a MIDI device |
+| Pattern Browser: factory patterns, My Patterns, My Templates, right-click Delete | there |
+| Steps: click, drag to paint, right-click or right-drag to erase, velocity by height, the other edit modes | there |
+| Shift-click selection, value lanes (subrows), loop, rate and direction of a row | there |
+| Row names: drag for pitch (heard while held), right-click Delete Row, tooltip | there; the sound was not listened to |
+| Playing step highlight, wheel to scroll the rows | there; the highlight is tested, not seen in the running app |
+| Step Sequencer key commands, including Rename Row and Save Pattern | there |
+| Drummer: the Loud and Soft, Simple and Complex pad, drummer and style pop-ups, New Variation | there |
+| Drummer: Swing and Fills sliders, the six parts, Follow, Convert to MIDI Region, the lanes | there; the figure beside each slider is only a figure (in egui it can be dragged and typed into) |
+| Audio: Track, Flex Time, Flex Pitch, Remove Flex Edits, Zoom | there |
+| Track view: Gain, Reverse, Reset Trim, Edit Transients, the sensitivity − and + | there |
+| Waveform: bar ruler, trim edges, selection, anchor, transient and Flex markers, resize cursor, scroll | there |
+| Flex Time: mode, Loop Length, Loop Offset, Decay, Quantize (grids and Groove Track), Make Groove Template, Reset Markers | there; Groove Track was not tried with a groove track set |
+| Flex Pitch: root, scale, strength, Correct Pitch to Scale, Keep Formants, Reset All Notes | there |
+| Flex Pitch: a note's eight figures, Reset Note, drag, double click to snap, right-click to reset | there |
+| Flex Editor window: the grid, drag, double click, right-click, the note count | there |
+| Audio Track Editor key commands | there; not tried one by one |
+| Smart Tempo: Region or Multitrack, Zoom, ×2, ÷2, the downbeat arrows | there |
+| Smart Tempo: click to add, drag, right-click to delete, double click for the downbeat, scroll | there |
+| Adapt Project Tempo, Region Follows Project Tempo, Analyse All Audio Regions, Analyse Selected Tracks | there |
+| Step Editor: Add Lane (Note and the controllers), lane names, ×, click and drag to set, right-click to clear | there |
+
+**Different from egui.**
+
+- Bars wrap onto a second line when the window is narrow; egui cuts them off (at 1600 wide, egui's Add Row is
+  under Convert to MIDI Region). New Variation keeps its room while hidden, so the grid does not move during a
+  drag.
+- The step grid has a scrollbar. Neither app scrolls it sideways.
+- The waveform fills the pane (egui stops at 360 points).
+- Row colours follow the drum piece, as in Logic's pictures; velocity shows as height (egui colours by velocity).
+- The floating Step Sequencer has its own view (mode, Browser, scroll) and its keys act on it (egui: on the
+  pane's). Learn and Live Record are shared by both.
+- The lane names of the Step Editor line up with their lanes (in egui they drift).
+
+**Fixed for both apps.** Flex notes found while no region was selected were thrown away, so the analysis started
+again on every tick.
+
+**Neither app has** Logic's inspectors for these editors, the Step Sequencer's Edit and Functions menus, or the
+Audio File Editor's processing tools.
+
+**Not in this lot.** View > Show Performers, which egui has and no lot in the plan owns; GPUI still says it is
+not available.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames -- editors` (release without LTO, layout
+and paint on the processor, 4 cores, no graphics card), 1470x920, the whole window, 90 frames a case, one run.
+
+| Editor with | Window drawn again: median (95th) | Playing, one tick: median (95th) |
+|---|---|---|
+| Step Sequencer: 16 rows of 64 steps, half with value lanes | 3.7 ms (4.4) | 3.9 ms (6.0) |
+| Drummer Editor | 2.3 ms (3.2) | 2.7 ms (3.6) |
+| Audio Track Editor: a 10-minute recording | 3.1 ms (3.6) | 3.5 ms (4.7) |
+| the same zoomed to 400 points a second | 3.0 ms (3.7) | 2.7 ms (3.1) |
+| Flex Pitch: 5 000 notes in 10 minutes | 4.0 ms (4.3) | 4.3 ms (4.6) |
+| Smart Tempo: 1 200 beats in 10 minutes | 6.3 ms (6.6) | 6.5 ms (6.8) |
+| Step Editor: 40 lanes over 256 bars | 4.6 ms (4.9) | 4.8 ms (5.5) |
+
+**Measured and estimated.** Measured from the pictures of Apple's Logic Pro user guide: the grounds and the
+kick, snare, hi-hat and tom colours of the Step Sequencer, the waveform and pitch grid of the Audio Track
+Editor, the Smart Tempo picture, and the Step Editor's ground and bars. Estimated: the other row names' ground
+and the colours of rows that are no drum piece. Taken from the egui app: the tempo curve, the figures in a step,
+and all sizes (row height, step widths, lane height).
+
+**Tests.** `tests/steps.rs` and `tests/audio.rs`, with the egui tests of these editors under their names where
+they drive the interface; two more in `prowave-studio`. In `tests/piano.rs`,
+`the_tabs_of_other_editors_say_they_are_not_here_yet` keeps its name and now checks that those tabs do nothing.
+Scenes: `step-sequencer`, `step-sequencer-heavy`, `step-sequencer-window`, `drummer-editor`, `audio-editor`,
+`flex-time`, `flex-pitch`, `flex-editor`, `smart-tempo` and `step-editor`. The program was tried under Xvfb with
+openbox, a null audio device and a real pointer. The null device plays faster than real time, so nothing about
+timing or sound was checked there.
 
 ## What N3 did differently from the plan
 

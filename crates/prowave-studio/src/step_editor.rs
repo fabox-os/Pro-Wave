@@ -15,9 +15,13 @@ use crate::model::Track;
 pub use crate::model::TrackKind;
 pub use live::pattern_region;
 
+pub mod drummer;
+pub mod edit;
 pub mod grid;
-
 pub mod library;
+pub mod names;
+pub mod pointer;
+pub use names::*;
 
 pub mod values;
 pub use values::EditMode;

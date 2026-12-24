@@ -13,6 +13,11 @@ use crate::ViewState;
 use prowave_engine::DetectedNote;
 use std::path::PathBuf;
 
+mod grid;
+pub use grid::{
+    apply, note_name, pitch_now, placed_notes, set_shift, shift_of, snap, Grid, MARGIN,
+};
+
 /// The height of one semitone on the grid, in points.
 pub const ROW_H: f32 = 14.0;
 
@@ -131,4 +136,32 @@ pub fn toggle(p: &Project, s: &mut ViewState) {
 /// Whether the menu entry can be chosen: an audio region is selected.
 pub fn can_open(p: &Project, s: &ViewState) -> bool {
     s.crest.open || target(p, s).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::waker::Waker;
+
+    #[test]
+    fn notes_found_with_nothing_selected_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        flex_edit::tests::write_clicks(&wav, &[0.5, 1.0], 2.0);
+        let mut p = Project::empty();
+        crate::import::import_audio(&mut p, &wav, &Waker::default()).unwrap();
+        let t = p.tracks.len() - 1;
+        let mut s = ViewState::default();
+        s.tracks.selected = None;
+        request_notes(&p, &mut s, (t, 0));
+        let began = std::time::Instant::now();
+        while s.flex.busy() {
+            flex_edit::poll(&Waker::default(), false, &mut p, &mut s);
+            assert!(began.elapsed().as_secs() < 30, "never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let a = flex_edit::audio_of(&p, t, 0).expect("audio");
+        let path = flex_edit::recording_path(a);
+        assert!(s.crest.heard_for((t, 0), path).is_some());
+    }
 }

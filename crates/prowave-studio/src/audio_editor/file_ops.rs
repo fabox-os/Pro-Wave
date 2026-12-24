@@ -127,6 +127,25 @@ pub fn anchor(p: &Project, (t, r): At) -> f64 {
     anchor.map_or(part.0, |frames| (frames as f64 / sr).min(total))
 }
 
+/// Moves the anchor to `secs`. Unless the position is locked, the region moves so the anchor
+/// stays where it was in the song.
+pub fn move_anchor(p: &mut Project, at: At, secs: f64, locked: bool) {
+    let Some((sr, total, _)) = extent(p, at) else {
+        return;
+    };
+    let secs = secs.clamp(0.0, total);
+    let was = anchor(p, at);
+    let start = p.region_start_beats(&p.tracks[at.0].regions[at.1]);
+    if !locked {
+        let map = p.tempo_map();
+        let moved = map.beat_at((map.seconds_at(start) + was - secs).max(0.0));
+        let bar = p.beats_to_bar(moved) as f32 + 1.0;
+        p.tracks[at.0].regions[at.1].start_bar = bar;
+    }
+    p.tracks[at.0].regions[at.1].extra.anchor = Some((secs * sr).round() as u64);
+    p.song_rev += 1;
+}
+
 /// Plays the recording between two of its seconds, as the region places it.
 pub fn play(p: &mut Project, at: At, from: f64, to: f64) {
     let (start, end) = (beat_of(p, at, from), beat_of(p, at, to));

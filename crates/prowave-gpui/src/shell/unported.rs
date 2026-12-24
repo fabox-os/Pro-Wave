@@ -57,7 +57,6 @@ const GAPS: &[Gap] = &[
     flag!("Lantern", lantern.open),
     flag!("Tidegauge", tidegauge.open),
     flag!("Capstone", capstone.open),
-    flag!("Flex Editor", crest.open),
     gap!("Musical Typing", |s| s.typing.open, |s| {
         s.typing.open = false;
         s.typing.release_all();
@@ -105,9 +104,6 @@ const GAPS: &[Gap] = &[
     flag!("Web Remote", remote.open),
     option!("Track settings", track_dialog),
     flag!("Live Loops", live.open),
-    flag!("Step Sequencer", editors.steps),
-    flag!("Audio Track Editor", editors.audio),
-    flag!("Step Lanes", step_lanes.open),
 ];
 
 /// Takes back every request for something the shell cannot show and says in the status line
@@ -123,7 +119,16 @@ pub(super) fn report(s: &mut ViewState) {
     }
     // An editor docked in the bottom pane that is not ported.
     match s.bottom {
-        Bottom::Pane(Pane::SmartControls | Pane::Score) | Bottom::Mixer | Bottom::PianoRoll => {}
+        Bottom::Pane(
+            Pane::SmartControls
+            | Pane::Score
+            | Pane::Steps
+            | Pane::Session
+            | Pane::SmartTempo
+            | Pane::AudioEditor,
+        )
+        | Bottom::Mixer
+        | Bottom::PianoRoll => {}
         Bottom::Pane(pane) => {
             s.bottom = Bottom::Mixer;
             named.get_or_insert(pane.title());

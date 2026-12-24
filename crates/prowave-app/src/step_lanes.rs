@@ -3,99 +3,18 @@ pub(crate) use prowave_studio::step_lanes::*;
 
 use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
-use crate::model::{Control, Note, Project, Region, Track, TrackKind, PITCH_BEND};
-use crate::piano_lane::LaneParam;
+#[cfg(test)]
+use crate::model::{Control, Note};
+use crate::model::{Project, Region};
 use crate::UiState;
 use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 const STEP_W: f32 = 16.0;
 const LANE_H: f32 = 48.0;
 const LABEL_W: f32 = 130.0;
-/// Most steps and lanes shown.
-const MOST_STEPS: usize = 4096;
-
-fn in_step(start: f32, step: usize) -> bool {
-    let from = step as f32 * STEP;
-    start >= from - 1e-3 && start < from + STEP - 1e-3
-}
-
-/// What step `step` of a lane holds: a note's velocity or the last controller value in it.
-pub fn value(r: &Region, lane: Lane, step: usize) -> Option<u16> {
-    match lane {
-        Lane::Note(pitch) => r
-            .notes
-            .iter()
-            .find(|n| n.pitch == pitch && in_step(n.start, step))
-            .map(|n| u16::from(n.vel)),
-        Lane::Control(num) => r
-            .controls
-            .iter()
-            .filter(|c| c.num == num && c.chan == 0 && in_step(c.start, step))
-            .max_by(|a, b| a.start.total_cmp(&b.start))
-            .map(|c| c.val),
-    }
-}
-
-/// Sets a step's value, or clears it with `None`. Returns true if the region changed.
-pub fn set(r: &mut Region, lane: Lane, step: usize, to: Option<u16>) -> bool {
-    if step >= MOST_STEPS || value(r, lane, step) == to.map(|v| v.min(most(lane))) {
-        return false;
-    }
-    let start = step as f32 * STEP;
-    match lane {
-        Lane::Note(pitch) => {
-            let here = |n: &Note| n.pitch == pitch && in_step(n.start, step);
-            match to {
-                None => r.notes.retain(|n| !here(n)),
-                Some(v) => {
-                    let vel = v.clamp(1, 127) as u8;
-                    match r.notes.iter_mut().find(|n| here(n)) {
-                        Some(n) => n.vel = vel,
-                        None => r.notes.push(Note {
-                            start,
-                            len: STEP,
-                            pitch,
-                            vel,
-                            ..Note::default()
-                        }),
-                    }
-                }
-            }
-        }
-        Lane::Control(num) => {
-            r.controls
-                .retain(|c| !(c.num == num && c.chan == 0 && in_step(c.start, step)));
-            if let Some(v) = to {
-                r.controls.push(Control {
-                    start,
-                    num,
-                    val: v.min(most(lane)),
-                    chan: 0,
-                });
-                r.controls.sort_by(|a, b| a.start.total_cmp(&b.start));
-            }
-        }
-    }
-    true
-}
-
-fn lane_name(t: &Track, lane: Lane) -> String {
-    match lane {
-        Lane::Note(pitch) => {
-            crate::step_editor::row_label(pitch, t.kind == TrackKind::Drummer, t.drums.as_ref())
-        }
-        Lane::Control(num) => crate::piano_lane::name(LaneParam::Control(num)),
-    }
-}
 
 /// The window's contents for region `ri` of track `ti`. Returns true when the region changed.
 fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usize) -> bool {
-    if state.shown_for != Some((ti, ri)) {
-        state.shown_for = Some((ti, ri));
-        state.lanes = lanes_of(&p.tracks[ti].regions[ri]);
-    }
-    if state.auto_define {
-        ops::define(&mut state.lanes, &p.tracks[ti].regions[ri]);
-    }
+    follow(state, p, (ti, ri));
     ui.horizontal(|ui| {
         ui.menu_button(tr("Add Lane"), |ui| {
             ui.menu_button(tr("Note"), |ui| {
@@ -111,7 +30,7 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
                         }
                     });
             });
-            for num in [1, 7, 10, 11, 64, 74, PITCH_BEND] {
+            for num in ADD_CONTROLS {
                 let lane = Lane::Control(num);
                 if ui.button(lane_name(&p.tracks[ti], lane)).clicked() {
                     add_lane(&mut state.lanes, lane);
@@ -121,8 +40,7 @@ fn body(ui: &mut Ui, p: &mut Project, state: &mut StepLanes, ti: usize, ri: usiz
         });
         ui.label(tr("Click or drag to set a step, right-click to clear it"));
     });
-    let steps = ((p.region_len_beats(&p.tracks[ti].regions[ri]) / f64::from(STEP)).ceil() as usize)
-        .clamp(1, MOST_STEPS);
+    let steps = steps_of(p, (ti, ri));
     let mut changed = false;
     let mut remove = None;
     egui::ScrollArea::vertical()
@@ -182,8 +100,7 @@ fn lane_cells(ui: &mut Ui, r: &mut Region, lane: Lane, index: usize, steps: usiz
     let mut changed = false;
     if let Some(pt) = resp.interact_pointer_pos().filter(|p| rect.contains(*p)) {
         let step = ((pt.x - rect.left()) / STEP_W) as usize;
-        let t = ((rect.bottom() - pt.y) / (rect.height() - 4.0)).clamp(0.0, 1.0);
-        let v = (t * f32::from(most(lane))).round() as u16;
+        let v = value_at(lane, (rect.bottom() - pt.y) / (rect.height() - 4.0));
         if resp.secondary_clicked() || resp.dragged_by(egui::PointerButton::Secondary) {
             changed |= set(r, lane, step, None);
         } else if resp.clicked() || resp.dragged_by(egui::PointerButton::Primary) {
@@ -228,8 +145,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         return;
     }
     let mut open = true;
-    let region = crate::piano_roll::target_region(p, s)
-        .filter(|&(t, r)| p.tracks[t].regions[r].folder.is_none());
+    let region = prowave_studio::step_lanes::region(p, s);
     egui::Window::new(tr("Step Editor"))
         .id(egui::Id::unique("step_lanes"))
         .open(&mut open)

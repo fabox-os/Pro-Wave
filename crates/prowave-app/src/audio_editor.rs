@@ -5,12 +5,12 @@ use crate::editor_pane::{self, Pane};
 use crate::flex_edit::{self, Command};
 use crate::i18n::tr;
 use crate::model::{Project, MAX_REGION_GAIN, MIN_REGION_GAIN};
-use crate::scales::{self};
 #[cfg(test)]
 use crate::waker::Waker;
 use crate::UiState;
 use egui::Ui;
 use prowave_engine::FlexMode;
+use prowave_studio::audio_editor::flex_settings;
 
 /// The entries' window and per-frame work.
 pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -29,10 +29,7 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         editor_pane::empty(ui, tr("Select an audio region to edit it."), None);
         return;
     };
-    if s.audio_editor.key != Some(p.key) {
-        s.audio_editor.key = Some(p.key);
-        (s.audio_editor.root, s.audio_editor.scale) = scales::of_key(p.key);
-    }
+    follow_key(p, s);
     egui::Frame::new().inner_margin(6).show(ui, |ui| {
         toolbar(ui, p, s, t, r);
         match s.audio_editor.view {
@@ -66,8 +63,7 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
             }
         }
         if mode_of(p, t, r).is_some() && ui.button(tr("Remove Flex Edits")).clicked() {
-            s.flex.remove_later(t, r);
-            s.audio_editor.view = View::Track;
+            remove_flex(s, (t, r));
         }
         ui.separator();
         ui.label(tr("Zoom"));
@@ -87,9 +83,7 @@ fn transient_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r
     {
         s.audio_editor.edit_transients = !s.audio_editor.edit_transients;
     }
-    let now = flex_edit::audio_of(p, t, r)
-        .and_then(|a| a.flex.as_ref())
-        .map_or(0.5, |f| f.sensitivity);
+    let now = sensitivity(p, (t, r));
     for (label, step) in [("−", -0.1f32), ("+", 0.1)] {
         if ui.small_button(label).clicked() {
             set_sensitivity(p, (t, r), now + step);
@@ -101,7 +95,7 @@ fn transient_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r
 fn track_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
     ui.horizontal(|ui| {
         ui.label(tr("Gain:"));
-        let params = &mut p.tracks[t].regions[r].params;
+        let params = &p.tracks[t].regions[r].params;
         let mut gain = params.gain_db;
         let resp = ui.add(
             egui::DragValue::new(&mut gain)
@@ -112,14 +106,11 @@ fn track_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: us
         let mut reverse = params.reverse;
         let turned = ui.checkbox(&mut reverse, tr("Reverse")).changed();
         if resp.changed() || turned {
-            params.gain_db = gain;
-            params.reverse = reverse;
-            p.song_rev += 1;
+            set_gain_reverse(p, (t, r), gain, reverse);
         }
         ui.separator();
-        let trimmed = flex_edit::audio_of(p, t, r).is_some_and(|a| a.plays_part());
         if ui
-            .add_enabled(trimmed, egui::Button::new(tr("Reset Trim")))
+            .add_enabled(trimmed(p, (t, r)), egui::Button::new(tr("Reset Trim")))
             .clicked()
         {
             crate::audio_editor_wave::trim(p, (t, r), 0.0, f64::MAX);
@@ -155,14 +146,7 @@ fn time_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usi
             flex_edit::start(p, s, t, r, Command::MakeGroove);
         }
         if ui.button(tr("Reset Markers")).clicked() {
-            if let Some(f) = p.tracks[t].regions[r]
-                .audio
-                .as_mut()
-                .and_then(|a| a.flex.as_mut())
-            {
-                f.markers.clear();
-                p.song_rev += 1;
-            }
+            reset_markers(p, (t, r));
         }
         ui.separator();
         transient_controls(ui, p, s, t, r);
@@ -171,71 +155,39 @@ fn time_controls(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usi
 
 /// The settings of the region's Flex mode (Logic: the Flex parameters of the Track inspector).
 fn mode_settings(ui: &mut Ui, p: &mut Project, s: &mut UiState, t: usize, r: usize) {
-    let Some(f) = p.tracks[t].regions[r]
-        .audio
-        .as_mut()
-        .and_then(|a| a.flex.as_mut())
-    else {
+    let Some((mode, mut params)) = flex_settings::params(p, (t, r)) else {
         return;
     };
-    let mut params = f.params;
     let mut dragging = false;
-    let mut slider = |ui: &mut Ui, label: &str, v: &mut f32, lo: f32, hi: f32, unit: &str| {
-        ui.label(label);
-        let resp = ui.add(
-            egui::DragValue::new(v)
-                .range(lo..=hi)
-                .speed((hi - lo) / 200.0)
-                .suffix(unit),
-        );
-        dragging |= resp.dragged();
-    };
-    let percent = |x: f32| x * 100.0;
-    match f.mode {
-        FlexMode::Slicing => {
-            ui.checkbox(&mut params.fill_gaps, tr("Fill Gaps"));
-            let mut decay = percent(params.decay);
-            slider(ui, tr("Decay"), &mut decay, 0.0, 100.0, " %");
-            params.decay = decay / 100.0;
-            let mut length = percent(params.slice_length);
-            slider(ui, tr("Slice Length"), &mut length, 10.0, 100.0, " %");
-            params.slice_length = length / 100.0;
+    for &setting in flex_settings::of(mode) {
+        let mut shown = setting.get(&params);
+        if setting.switch() {
+            let mut on = shown > 0.5;
+            ui.checkbox(&mut on, setting.label());
+            shown = f32::from(u8::from(on));
+        } else {
+            let (lo, hi) = setting.range();
+            ui.label(setting.label());
+            let resp = ui.add(
+                egui::DragValue::new(&mut shown)
+                    .range(lo..=hi)
+                    .speed((hi - lo) / 200.0)
+                    .suffix(setting.unit()),
+            );
+            dragging |= resp.dragged();
         }
-        FlexMode::Rhythmic => {
-            let mut length = params.loop_length * 1000.0;
-            slider(ui, tr("Loop Length"), &mut length, 10.0, 500.0, " ms");
-            params.loop_length = length / 1000.0;
-            let mut offset = params.loop_offset * 1000.0;
-            slider(ui, tr("Loop Offset"), &mut offset, 0.0, 200.0, " ms");
-            params.loop_offset = offset / 1000.0;
-            let mut decay = percent(params.decay);
-            slider(ui, tr("Decay"), &mut decay, 0.0, 100.0, " %");
-            params.decay = decay / 100.0;
+        if shown != setting.get(&params) {
+            setting.put(&mut params, shown);
         }
-        FlexMode::Monophonic => {
-            ui.checkbox(&mut params.percussive, tr("Percussive"));
-        }
-        FlexMode::Tempophone => {
-            let mut grain = params.grain * 1000.0;
-            slider(ui, tr("Grain Size"), &mut grain, 5.0, 250.0, " ms");
-            params.grain = grain / 1000.0;
-            let mut fade = percent(params.grain_crossfade);
-            slider(ui, tr("Crossfade"), &mut fade, 0.0, 100.0, " %");
-            params.grain_crossfade = fade / 100.0;
-        }
-        FlexMode::Polyphonic | FlexMode::Speed => {}
     }
-    if params.clamped() != f.params {
-        f.params = params.clamped();
-        p.song_rev += 1;
-    }
+    flex_settings::set(p, (t, r), params);
     s.flex.editor_dragging |= dragging;
 }
 
 fn quantize_menu(ui: &mut Ui, p: &Project, s: &mut UiState, t: usize, r: usize) {
     ui.menu_button(tr("Quantize"), |ui| {
         let mut chosen = None;
-        for (label, grid) in [("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25), ("1/32", 0.125)] {
+        for (label, grid) in QUANTIZE_GRIDS {
             if ui.button(label).clicked() {
                 chosen = Some(Command::Quantize { grid });
             }

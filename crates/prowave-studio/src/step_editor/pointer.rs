@@ -1,48 +1,53 @@
 //! The pointer in the pattern grid: what a press or a drag on a step sets in the current mode.
+use super::edit::velocity_at;
 use super::grid::{value_at, Geometry, Gesture, SUB_MODES};
 use super::values::{faster, EditMode};
-use super::{velocity_at, StepView};
+use super::StepView;
 use crate::keys::StepCursor;
 use crate::pattern::{PatternParams, PatternRow, DEFAULT_VELOCITY};
-use crate::UiState;
-use egui::{Sense, Ui};
+use crate::ViewState;
 
-pub(super) fn pointer(
-    ui: &mut Ui,
-    s: &mut UiState,
-    (ti, ri): (usize, usize),
-    geo: &Geometry,
-    pat: &mut PatternParams,
-) -> bool {
-    let resp = ui.interact(
-        geo.grid,
-        ui.scope_id().with(("pattern_grid", ti, ri)),
-        Sense::click_and_drag(),
-    );
-    let (pressed, down, sec_pressed, sec_down, shift) = ui.input(|i| {
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.pointer.secondary_pressed(),
-            i.pointer.secondary_down(),
-            i.modifiers.shift,
-        )
-    });
-    let pointer = ui.input(|i| i.pointer.interact_pos());
+/// What the interface saw of the pointer over the grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pointer {
+    /// Where it is, in the units of the [`Geometry`].
+    pub at: Option<(f32, f32)>,
+    /// The primary button went down since the last call.
+    pub pressed: bool,
+    pub down: bool,
+    /// The secondary button went down since the last call.
+    pub sec_pressed: bool,
+    pub sec_down: bool,
+    pub shift: bool,
+    /// The grid is what the pointer is over.
+    pub hovered: bool,
+}
+
+/// Applies the pointer to `pat`. Returns whether `pat` changed.
+pub fn pointer(s: &mut ViewState, input: Pointer, geo: &Geometry, pat: &mut PatternParams) -> bool {
+    let Pointer {
+        at,
+        pressed,
+        down,
+        sec_pressed,
+        sec_down,
+        shift,
+        hovered,
+    } = input;
     let mode = s.steps.mode;
     let mut changed = false;
-    let hit = pointer.and_then(|pt| geo.hit(pt));
-    if let Some(pt) = pointer {
+    let hit = at.and_then(|(x, y)| geo.hit(x, y));
+    if let Some((_, y)) = at {
         match s.steps.gesture {
             Some(Gesture::Velocity {
                 row,
                 step,
                 from_y,
                 moved,
-            }) if down => {
-                let moved = moved || (pt.y - from_y).abs() > 3.0;
+            }) if down && row < pat.rows.len() => {
+                let moved = moved || (y - from_y).abs() > 3.0;
                 if moved {
-                    let vel = velocity_at(pt.y, geo.cell(row, step));
+                    let vel = velocity_at(y, geo.cell(row, step));
                     let r = &mut pat.rows[row];
                     changed |= r.steps[step] != vel;
                     r.steps[step] = vel;
@@ -64,7 +69,7 @@ pub(super) fn pointer(
                     Some(sub) => geo.sub_cell(row, sub, step),
                     None => geo.cell(row, step),
                 };
-                let value = value_at(mode, pt.y, cell);
+                let value = value_at(mode, y, cell);
                 let r = &mut pat.rows[row];
                 changed |= mode.get(r, step) != value;
                 mode.set(r, step, value);
@@ -72,7 +77,7 @@ pub(super) fn pointer(
             _ => {}
         }
     }
-    if let (true, Some((r, sub, k))) = (resp.hovered() && (pressed || sec_pressed), hit) {
+    if let (true, Some((r, sub, k))) = (hovered && (pressed || sec_pressed), hit) {
         // A press moves the cursor; with Shift it stretches the selection from it.
         let m = &mut s.key_commands.memory;
         if shift {
@@ -81,14 +86,14 @@ pub(super) fn pointer(
             m.step_anchor = None;
         }
         m.step = StepCursor { row: r, step: k };
-        changed |= press(&mut s.steps, pat, geo, (r, sub, k), pointer, pressed);
-    } else if let (Some((r, None, k)), Some(pt)) = (hit, pointer) {
+        changed |= press(&mut s.steps, pat, geo, (r, sub, k), at, pressed);
+    } else if let (Some((r, None, k)), Some((_, y))) = (hit, at) {
         let vel = pat.rows[r].steps[k];
         if s.steps.gesture == Some(Gesture::Paint) && down && vel == 0 {
             pat.rows[r].steps[k] = if mode == EditMode::OnOff {
                 DEFAULT_VELOCITY
             } else {
-                velocity_at(pt.y, geo.cell(r, k))
+                velocity_at(y, geo.cell(r, k))
             };
             pat.keep_mono(r, k);
             changed = true;
@@ -122,10 +127,10 @@ fn press(
     pat: &mut PatternParams,
     geo: &Geometry,
     (r, sub, k): (usize, Option<usize>, usize),
-    pointer: Option<egui::Pos2>,
+    at: Option<(f32, f32)>,
     primary: bool,
 ) -> bool {
-    let Some(pt) = pointer else {
+    let Some((_, y)) = at else {
         return false;
     };
     let mode = sub.map_or(v.mode, |s| SUB_MODES[s]);
@@ -171,7 +176,7 @@ fn press(
                 v.gesture = Some(Gesture::Velocity {
                     row: r,
                     step: k,
-                    from_y: pt.y,
+                    from_y: y,
                     moved: false,
                 });
                 false
@@ -183,7 +188,7 @@ fn press(
                 row.steps[k] = if mode == EditMode::OnOff {
                     DEFAULT_VELOCITY
                 } else {
-                    velocity_at(pt.y, geo.cell(r, k))
+                    velocity_at(y, geo.cell(r, k))
                 };
                 v.gesture = Some(Gesture::Paint);
                 pat.keep_mono(r, k);
@@ -209,7 +214,7 @@ fn press(
                     mode,
                     sub,
                 });
-                mode.set(row, k, value_at(mode, pt.y, cell));
+                mode.set(row, k, value_at(mode, y, cell));
             } else {
                 let usual = PatternRow::new(row.pitch);
                 mode.set(row, k, mode.get(&usual, k));

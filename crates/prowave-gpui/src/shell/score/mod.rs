@@ -205,9 +205,19 @@ impl Shell {
         }
     }
 
-    /// Runs `run` on the session while the floating window's view stands for the docked one,
-    /// when that window has the keys: the Score's key commands act on the score in use.
-    pub(super) fn with_score_keys<R>(&mut self, run: impl FnOnce(&mut Session) -> R) -> R {
+    /// Runs `run` on the session while the view of the floating Score or Step Sequencer
+    /// stands for the docked one, when that window has the keys: the key commands act on the
+    /// editor in use.
+    pub(super) fn with_window_keys<R>(&mut self, run: impl FnOnce(&mut Session) -> R) -> R {
+        if self.editors.step_window_has_keys(&self.session) {
+            self.with_step_keys(run)
+        } else {
+            self.with_score_keys(run)
+        }
+    }
+
+    /// [`Shell::with_window_keys`] for the Score.
+    fn with_score_keys<R>(&mut self, run: impl FnOnce(&mut Session) -> R) -> R {
         let window = self.score.active == Some(Surface::Window)
             && self.session.ui.editors.score
             && prowave_studio::keys::focus::scope(&self.session.project, &self.session.ui)
