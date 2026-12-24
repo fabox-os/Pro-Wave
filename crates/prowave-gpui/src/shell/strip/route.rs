@@ -2,6 +2,7 @@
 //! its track icon.
 
 use gpui::{canvas, div, Div, ParentElement, Rgba, Styled};
+use prowave_document::i18n::trf;
 use prowave_document::model::{AutoMode, TrackKind};
 use prowave_studio::mixer::{menus, slot_menus};
 use prowave_ui_kit::{dp, DpStyled, Icon, Painter, Slot, SlotTone};
@@ -18,7 +19,7 @@ pub(super) fn output(look: &Look, ids: Ids) -> Div {
     let text = match t.output {
         0 if ids.inspector() => choices::say("Stereo Out").to_string(),
         0 => "St Out".to_string(),
-        bus => format!("Bus {bus}"),
+        bus => trf("Bus {}", &[&bus]),
     };
     area.child(
         ids.slot("output", "Output")
@@ -76,7 +77,7 @@ pub(super) fn automation(look: &Look, ids: Ids) -> Div {
     };
     let mode = t.auto.mode;
     let held = t.auto.held.is_some();
-    let mut slot = Slot::new(ids.id("auto"), "Automation")
+    let mut slot = Slot::new(ids.id("auto"), choices::say("Automation"))
         .text(choices::say(mode.label()))
         .tone(SlotTone::Field)
         .ink(mode_colour(look, mode, held))

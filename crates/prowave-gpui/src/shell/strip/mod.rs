@@ -13,6 +13,7 @@ use prowave_studio::mixer::components::{Hidden, Part};
 use prowave_studio::mixer::edit;
 use prowave_ui_kit::{dp, DpStyled, Metrics, Slot, Taper};
 
+use super::choices::say;
 use super::{rename, Look, StripKey};
 
 /// The height of each row, so that the Mixer's labels line up with the strips.
@@ -174,7 +175,7 @@ impl Ids {
 
     /// An empty slot of this strip.
     fn slot(self, what: &str, placeholder: &'static str) -> Slot {
-        Slot::new(self.id(what), placeholder).captioned(self.inspector())
+        Slot::new(self.id(what), say(placeholder)).captioned(self.inspector())
     }
 }
 
@@ -249,7 +250,7 @@ pub(super) fn strip(
             .into_iter()
             .filter(|&part| rows.shows(part))
             .fold(frame, |frame, part| match part {
-                Part::Setting => frame.child(row(rows.height(part, &look.m)).child("VCA")),
+                Part::Setting => frame.child(row(rows.height(part, &look.m)).child(say("VCA"))),
                 Part::Icon => frame.child(route::icon_row(look, ids)),
                 _ => frame.child(row(rows.height(part, &look.m))),
             })

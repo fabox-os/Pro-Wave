@@ -2,6 +2,7 @@
 //! FX slot and what the strip takes its signal from.
 
 use gpui::{canvas, div, Div, ParentElement, Styled};
+use prowave_document::i18n::trf;
 use prowave_document::model::TrackKind;
 use prowave_engine::{FxKind, InputSource};
 use prowave_studio::{instrument_slot, midi_fx_slot};
@@ -26,7 +27,7 @@ pub(super) fn setting(look: &Look, ids: Ids) -> Div {
         return area.child(slot.child(text));
     }
     area.child(
-        Slot::new(ids.id("setting"), "Setting")
+        Slot::new(ids.id("setting"), choices::say("Setting"))
             .text(text)
             .tone(SlotTone::Input)
             .on_event(look.slot(ids.key, SlotKind::Setting)),
@@ -71,7 +72,7 @@ pub(super) fn eq(look: &Look, ids: Ids) -> Div {
         .text_size(dp(10.0))
         .text_color(theme.text_dim);
     let area = match found {
-        None => area.child("EQ"),
+        None => area.child(choices::say("EQ")),
         Some((kind, params)) => area.child(
             canvas(
                 |_, _, _| (),
@@ -167,7 +168,7 @@ pub(super) fn input(look: &Look, ids: Ids) -> Div {
                 0 => slot("Input"),
                 // Blue, as the egui app draws the bus an Aux strip listens to.
                 bus => slot("Input")
-                    .text(format!("Bus {bus}"))
+                    .text(trf("Bus {}", &[&bus]))
                     .tone(SlotTone::Plugin),
             },
             TrackKind::ExternalMidi => {

@@ -5,6 +5,7 @@ use gpui::{
     IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Window,
 };
+use prowave_document::i18n::trf;
 use prowave_document::model::{TrackKind, MAX_SENDS};
 use prowave_studio::mixer::insert_move::InsertAt;
 use prowave_studio::mixer::{edit, menus, MASTER_STRIP};
@@ -160,7 +161,7 @@ pub(super) fn sends(look: &Look, ids: Ids, rows: Rows) -> Div {
             .on_event(look.slot(ids.key, SlotKind::Send(k)));
         if let Some(send) = send {
             if let Some(bus) = send.bus {
-                slot = slot.text(format!("Bus {bus}"));
+                slot = slot.text(trf("Bus {}", &[&bus]));
                 if silent {
                     slot = slot.state(SlotState::Bypassed);
                 }
