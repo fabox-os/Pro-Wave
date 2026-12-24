@@ -196,6 +196,7 @@ impl RenderOnce for DragValue {
             wheel: false,
             disabled: self.disabled,
             on_edit: self.on_edit,
+            reset: None,
         };
         gesture::drive(control, &state, drive, cx)
     }

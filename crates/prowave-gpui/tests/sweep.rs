@@ -63,10 +63,7 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
     let prompt = drawn(cx, "prompt");
     let (panel, renaming, menu) = shell.read_with(cx, |shell, cx| {
         (
-            (
-                shell.panels().read(cx).is_open("plugin-manager"),
-                shell.panels().read(cx).is_open("mixer"),
-            ),
+            shell.panels().read(cx).ids(),
             shell.rename_field().is_some(),
             shell.menu_host().read(cx).menu().is_some(),
         )

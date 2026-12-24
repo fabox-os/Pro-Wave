@@ -15,9 +15,11 @@ use crate::shell::Look;
 
 pub(super) const HEAD_H: f32 = 22.0;
 pub(super) const ROW_H: f32 = 20.0;
-const LABEL_W: f32 = 76.0;
-const VALUE_LEFT: f32 = 82.0;
-const RIGHT: f32 = 10.0;
+const LABEL_W: f32 = 87.0;
+const VALUE_LEFT: f32 = 90.0;
+const RIGHT: f32 = 4.0;
+/// The boxes' text, small enough for "MIDI Out Channel:".
+pub(super) const TEXT: f32 = 10.0;
 /// The width of the value column.
 pub(super) const VALUE_W: f32 = 180.0 - VALUE_LEFT - RIGHT;
 /// Points of drag for one step of a field, as in the egui app.

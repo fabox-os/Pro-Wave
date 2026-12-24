@@ -2,7 +2,6 @@
 //! are made, so that a song with many tracks costs what one screen of strips costs.
 
 mod bar;
-mod window;
 
 use gpui::{div, App, Div, InteractiveElement, ParentElement, Styled};
 use prowave_document::fader::db_to_frac;
@@ -18,7 +17,6 @@ use super::strip::{strip, Rows, DB_H};
 use super::{Look, StripKey};
 
 pub(super) use bar::FILTERS;
-pub use window::{MixerWindow, MIXER_WINDOW};
 
 /// How much wider a wide channel strip is.
 pub(super) const WIDE: f32 = 1.4;

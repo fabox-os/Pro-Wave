@@ -151,6 +151,8 @@ impl Shell {
 
     /// An action of the user is done: one undo step, and the session moves on it at once.
     pub(super) fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A control moved while Learn listens is mapped in the same step.
+        prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
         self.session.end_gesture();
         self.tick(window, cx);
     }

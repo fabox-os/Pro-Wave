@@ -126,7 +126,8 @@ pub(super) fn name(look: &Look, place: &'static str, channel: StripKey) -> State
         .get(track)
         .map(|t| t.name.clone())
         .unwrap_or_default();
-    row.child(text)
+    // A box of its own, so that a name that may wrap wraps within the row.
+    row.child(div().flex_1().min_w_0().child(text))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if event.click_count == 2 {
                 window.prevent_default();

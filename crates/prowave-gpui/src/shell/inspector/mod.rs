@@ -78,8 +78,8 @@ pub(super) fn inspector(look: &Look) -> Div {
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&look.scrolls.inspector)
-        .child(region)
-        .child(track)
+        .child(region.text_size(dp(rows::TEXT)))
+        .child(track.text_size(dp(rows::TEXT)))
         .child(strips);
     div()
         .relative()

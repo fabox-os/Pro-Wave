@@ -181,9 +181,9 @@ impl Shell {
 
     /// The focus a window goes back to: none of its controls.
     pub(super) fn home_focus(&self, window: &Window) -> &gpui::FocusHandle {
-        match &self.panel {
-            Some(panel) if panel.window == window.window_handle() => &panel.focus,
-            _ => &self.focus,
+        match self.panel_of(window) {
+            Some(panel) => &panel.focus,
+            None => &self.focus,
         }
     }
 

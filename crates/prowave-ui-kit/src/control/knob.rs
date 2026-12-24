@@ -7,7 +7,7 @@ use gpui::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
-use super::gesture::{self, Drive, Motion};
+use super::gesture::{self, Drive, Motion, OnReset};
 use super::{focus_ring, hovered, readout, shows_focus, Edit, OnEdit, Preview, Taper};
 use crate::{dp, Painter, Theme};
 
@@ -48,6 +48,7 @@ pub struct Knob {
     label: SharedString,
     format: Option<Format>,
     on_edit: Option<OnEdit>,
+    on_reset: Option<OnReset>,
 }
 
 impl Knob {
@@ -70,6 +71,7 @@ impl Knob {
             label: SharedString::default(),
             format: None,
             on_edit: None,
+            on_reset: None,
         }
     }
 
@@ -160,6 +162,12 @@ impl Knob {
     /// How its value reads, shown above it while it is dragged.
     pub fn format<T: Into<SharedString>>(mut self, format: impl Fn(f32) -> T + 'static) -> Self {
         self.format = Some(Rc::new(move |value| format(value).into()));
+        self
+    }
+
+    /// Called on a double click and on Backspace, in place of going to a default value.
+    pub fn on_reset(mut self, on_reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_reset = Some(Rc::new(on_reset));
         self
     }
 
@@ -288,6 +296,7 @@ impl RenderOnce for Knob {
             wheel: self.wheel,
             disabled: self.disabled,
             on_edit: self.on_edit,
+            reset: self.on_reset,
         };
         gesture::drive(control, &state, drive, cx)
     }

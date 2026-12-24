@@ -275,7 +275,15 @@ pub(super) fn strip(
                 .mt(dp(NAME_GAP))
                 .bg(color(look, key))
                 .text_size(dp(10.5))
-                .child(rename::name(look, place, key).justify_center()),
+                // Two lines, as Logic's strips have.
+                .child(
+                    rename::name(look, place, key)
+                        .justify_center()
+                        .text_center()
+                        .whitespace_normal()
+                        .line_clamp(2)
+                        .line_height(dp(13.0)),
+                ),
         )
 }
 
