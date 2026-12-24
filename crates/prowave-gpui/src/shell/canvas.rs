@@ -164,6 +164,22 @@ impl<'a> Canvas<'a> {
         ));
     }
 
+    /// A rounded rectangle with a line of one point inside its edge, as one primitive.
+    pub fn framed(&mut self, a: Area, radius: f32, face: Rgba, edge: Rgba) {
+        if a.empty() {
+            return;
+        }
+        let bounds = self.bounds(a);
+        self.window.paint_quad(quad(
+            bounds,
+            px(radius * self.point),
+            face,
+            Edges::all(px(self.point)),
+            edge,
+            BorderStyle::Solid,
+        ));
+    }
+
     /// A filled polygon.
     pub fn polygon(&mut self, points: &[(f32, f32)], color: impl Into<gpui::Background>) {
         let Some((&first, rest)) = points.split_first() else {

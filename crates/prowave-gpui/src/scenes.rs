@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::shell::Shell;
 
-pub use piano::heavy_song;
+pub use piano::{heavy_song, song_of};
 pub use session::{plugins, session};
 
 /// The song the Tracks area's pictures and tests use.

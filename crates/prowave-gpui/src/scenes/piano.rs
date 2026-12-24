@@ -35,17 +35,22 @@ pub(super) fn demo() -> Session {
 
 /// One region of `count` notes over 64 bars.
 pub fn heavy_song(count: usize) -> Session {
+    song_of(count, 64.0, 48)
+}
+
+/// One region of `count` notes over `bars` bars, `rows` pitches from C2 up.
+pub fn song_of(count: usize, bars: f32, rows: usize) -> Session {
     let mut project = Project::empty();
     project.tracks.clear();
     let t = project.add_track(TrackKind::Instrument);
-    let r = project.add_midi_region(t, 0.0, 64.0).unwrap_or(0);
-    let beats = 64.0 * 4.0;
+    let r = project.add_midi_region(t, 0.0, bars).unwrap_or(0);
+    let beats = bars * 4.0;
     let region = &mut project.tracks[t].regions[r];
     region.notes = (0..count)
         .map(|i| Note {
             start: beats * i as f32 / count.max(1) as f32,
             len: 0.5,
-            pitch: 40 + (i * 7 % 48) as u8,
+            pitch: 48 + (i * 7 % rows.max(1)) as u8,
             vel: 30 + (i * 13 % 97) as u8,
             ..Note::default()
         })

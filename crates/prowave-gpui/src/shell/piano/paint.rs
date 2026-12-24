@@ -199,11 +199,10 @@ impl Scene<'_> {
                 (base, mix(base, dark, 0.6), mix(base, WHITE, 0.65))
             };
             let a = area(bar);
-            c.round(a, 1.5, fill);
-            c.outline(a, 1.5, 1.0, edge);
-            // Logic draws each note's velocity as a line along it.
+            c.framed(a, 1.5, fill, edge);
+            // Logic draws each note's velocity as a line along it; a short note has no room.
             let w = (a.w - 5.0) * f32::from(n.vel.min(127)) / 127.0;
-            if w > 1.0 && a.h >= 6.0 {
+            if a.w >= 10.0 && w > 1.0 && a.h >= 6.0 {
                 let y = (a.y + a.h / 2.0 - 0.75).floor();
                 c.rect(Area::new(a.x + 2.5, y, w, 1.5), ink);
             }
@@ -435,8 +434,10 @@ impl Scene<'_> {
                 (self.theme.lane_line, self.theme.lane_dot)
             };
             // Logic shows each note's velocity as a dot with a line along the note.
-            let end = axis.x(n.start + n.len).max(x + 2.0);
-            c.rect(Area::new(x, top - 0.75, end - x, 1.5), line);
+            let end = axis.x(n.start + n.len);
+            if end - x >= 6.0 {
+                c.rect(Area::new(x, top - 0.75, end - x, 1.5), line);
+            }
             c.round(Area::new(x - 2.5, top - 2.5, 5.0, 5.0), 2.5, dot);
         }
     }
