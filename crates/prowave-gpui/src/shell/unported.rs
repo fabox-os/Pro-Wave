@@ -56,9 +56,6 @@ const GAPS: &[Gap] = &[
     option!("Drum Kit Designer", instruments.kit),
     flag!("Lantern", lantern.open),
     flag!("Tidegauge", tidegauge.open),
-    flag!("Chartroom", chartroom.open),
-    flag!("Skimmer", skimmer.open),
-    flag!("Onyx Drum Vault", shelf.open),
     flag!("Capstone", capstone.open),
     flag!("Flex Editor", crest.open),
     gap!("Musical Typing", |s| s.typing.open, |s| {
@@ -69,10 +66,6 @@ const GAPS: &[Gap] = &[
     flag!("MIDI Transform", transform.open),
     option!("SysEx", sysex_entry),
     flag!("Aria", aria.open),
-    flag!("Library", show_library),
-    option!("Browsers", browser.open),
-    flag!("Project Audio", browser.project_audio.open),
-    option!("Project Audio", browser.project_audio.request),
     gap!(
         "Project Alternatives",
         |s| s.file_menu.alternatives.list_open() || s.file_menu.alternatives.ask.is_some(),
@@ -85,9 +78,6 @@ const GAPS: &[Gap] = &[
     gap!("Spectrogram", |s| s.lookout.is_open(), |s| s
         .lookout
         .close()),
-    gap!("Sound Library", |s| s.file_menu.library.is_open(), |s| {
-        s.file_menu.library.close()
-    }),
     option!("Templates", file_menu.template.window),
     option!("Rename Project…", file_menu.rename.window),
     option!("Share", file_menu.share.dialog),
@@ -122,7 +112,6 @@ const GAPS: &[Gap] = &[
     flag!("Audio Track Editor", editors.audio),
     flag!("Step Lanes", step_lanes.open),
     option!("Rename", key_commands.memory.naming),
-    option!("Project Chooser", chooser),
 ];
 
 /// Takes back every request for something the shell cannot show and says in the status line
@@ -155,11 +144,6 @@ pub(super) fn report(s: &mut ViewState) {
     s.logicx_report = None;
 }
 
-/// What a new session has open that the shell cannot show.
-pub(super) fn close_at_start(s: &mut ViewState) {
-    s.show_library = false;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,7 +151,6 @@ mod tests {
     #[test]
     fn a_new_session_asks_for_nothing_the_shell_lacks() {
         let mut s = ViewState::new();
-        close_at_start(&mut s);
         for gap in GAPS {
             assert!(!(gap.open)(&s), "{}", gap.name);
         }
@@ -178,7 +161,6 @@ mod tests {
     #[test]
     fn a_window_asked_for_is_taken_back_and_named() {
         let mut s = ViewState::new();
-        close_at_start(&mut s);
         s.show_colors = true;
         s.bottom = Bottom::Pane(Pane::Movie);
         report(&mut s);

@@ -191,13 +191,10 @@ fn the_control_bar_switches_panes_and_hides_the_inspector(cx: &mut TestAppContex
 #[gpui::test]
 fn tab_reaches_the_controls_and_space_works_them(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
-    // The first control is the Library button, and the Library is not ported: it says so.
+    // The first control is the Library button.
     key(cx, "tab");
     key(cx, "space");
-    assert_eq!(
-        status(&shell, cx),
-        "Library is not available in this version yet"
-    );
+    assert!(read(&shell, cx, |s| s.ui.show_library));
     assert!(!read(&shell, cx, |s| s.project.playing), "not also Play");
     key(cx, "tab");
     key(cx, "enter");

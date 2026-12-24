@@ -6,6 +6,8 @@ use prowave_ui_kit::Metrics;
 
 /// The narrowest Tracks area beside which the inspector is still shown.
 const MIN_MAIN_W: f32 = 700.0;
+/// The same beside the Library or a browser.
+const MIN_BESIDE_PANES: f32 = 440.0;
 /// The lowest Tracks area.
 const MIN_TRACKS_H: f32 = 200.0;
 /// The least the divider leaves the editor pane and the Tracks area.
@@ -32,6 +34,17 @@ impl Layout {
     pub fn editor_range(height: f32, m: &Metrics) -> (f32, f32) {
         let most = height - m.control_bar_h - DRAG_TRACKS_H;
         (DRAG_PANE_H, most.max(DRAG_PANE_H).floor())
+    }
+
+    /// Whether the inspector is shown with `panes` points taken by the Library and a browser.
+    /// Without them it goes when the Tracks area would be narrower than its usual least;
+    /// with them, which the user asked for, only when it would be all but gone.
+    pub fn inspector_beside(&self, panes: f32, m: &Metrics) -> bool {
+        if panes > 0.0 {
+            self.width - panes - m.inspector_w >= MIN_BESIDE_PANES
+        } else {
+            self.inspector
+        }
     }
 
     pub fn new(width: f32, height: f32, m: &Metrics) -> Self {
@@ -79,6 +92,16 @@ mod tests {
             assert!(l.pane_h >= m.pane_min_h);
             assert!(height - m.control_bar_h - l.pane_h >= MIN_TRACKS_H);
         }
+    }
+
+    #[test]
+    fn the_inspector_makes_way_for_the_side_panes_only_in_a_narrow_window() {
+        let m = Metrics::LOGIC;
+        let at = |width, panes| Layout::new(width, 800.0, &m).inspector_beside(panes, &m);
+        assert!(at(1024.0, 0.0));
+        assert!(at(1024.0, m.library_w), "554 points of Tracks are left");
+        assert!(!at(1024.0, m.library_w + m.browser_w));
+        assert!(at(1280.0, m.library_w + m.browser_w));
     }
 
     #[test]

@@ -91,6 +91,14 @@ pub struct Metrics {
     pub plugin_link_w: f32,
     pub plugin_gap: f32,
     pub plugin_foot_h: f32,
+    /// The Library pane at the left, and the browser at the right.
+    pub library_w: f32,
+    pub browser_w: f32,
+    /// A row of the Library's lists, and of a browser's.
+    pub library_row_h: f32,
+    pub browser_row_h: f32,
+    /// The search field of the Library and of the browsers.
+    pub search_h: f32,
 }
 
 impl Metrics {
@@ -186,6 +194,15 @@ impl Metrics {
         plugin_link_w: 29.0,
         plugin_gap: 9.0,
         plugin_foot_h: 24.0,
+        // Measured on the pictures named at the theme's browser colours, taken at two pixels
+        // per point: the Library's rows 20, the File Browser's 22.5, the search fields 22. The
+        // Library is 327 wide and the browsers 408 in those pictures, which show them widened;
+        // the widths here are the egui app's (290) and an estimate.
+        library_w: 290.0,
+        browser_w: 300.0,
+        library_row_h: 20.0,
+        browser_row_h: 22.0,
+        search_h: 22.0,
     };
 }
 

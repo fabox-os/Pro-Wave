@@ -5,30 +5,8 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::UiState;
-use std::path::Path;
 
-const TITLES: [&str; 2] = ["Drum Kits", "Project Templates"];
-
-fn title(group: usize) -> &'static str {
-    match group {
-        0 => tr("Drum Kits"),
-        _ => tr("Project Templates"),
-    }
-}
-
-/// Removes `item`, if it is directly inside `dir`.
-fn remove(dir: &Path, item: &Path) -> std::io::Result<()> {
-    let same = |a: &Path, b: &Path| Ok::<_, std::io::Error>(a.canonicalize()? == b.canonicalize()?);
-    let parent = item.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-    if !same(parent, dir)? {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
-    }
-    if item.symlink_metadata()?.is_dir() {
-        std::fs::remove_dir_all(item)
-    } else {
-        std::fs::remove_file(item)
-    }
-}
+const IDS: [&str; 2] = ["Drum Kits", "Project Templates"];
 
 /// Unpacks a Hydrogen kit archive into the kits folder.
 fn install(s: &mut UiState) {
@@ -39,50 +17,11 @@ fn install(s: &mut UiState) {
     else {
         return;
     };
-    let into = s
-        .file_menu
-        .library
-        .window
-        .as_ref()
-        .and_then(|w| w.groups[0].dir.clone());
-    let done = match into {
+    let done = match kits_folder(s) {
         Some(into) => crate::hydrogen_archive::unpack(&archive, &into).map(|_| ()),
         None => Err(tr("No settings folder to keep drum kits in.").to_string()),
     };
-    if let Err(e) = done {
-        s.status = Some(e);
-    }
-    s.file_menu.library.window = Some(read(s));
-}
-
-fn name_of(path: &Path) -> String {
-    path.file_stem()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-}
-
-/// Applies the answer to "remove this?".
-fn answer(s: &mut UiState, reply: Reply) {
-    let Some(w) = s.file_menu.library.window.as_mut() else {
-        return;
-    };
-    let Some((group, item)) = w.removing.take() else {
-        return;
-    };
-    if reply == Reply::Cancel {
-        return;
-    }
-    let target = w.groups.get(group).and_then(|g| {
-        let item = g.items.get(item)?;
-        Some((g.dir.clone()?, item.path.clone()))
-    });
-    let Some((dir, path)) = target else {
-        return;
-    };
-    s.status = Some(match remove(&dir, &path) {
-        Ok(()) => trf("removed {}", &[&name_of(&path)]),
-        Err(e) => trf("could not delete: {}", &[&e]),
-    });
-    s.file_menu.library.window = Some(read(s));
+    installed(s, done);
 }
 
 pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
@@ -107,7 +46,7 @@ pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
                         if group.items.is_empty() {
                             ui.weak(tr("Nothing installed."));
                         }
-                        egui::Grid::new(("library", TITLES[g]))
+                        egui::Grid::new(("library", IDS[g]))
                             .num_columns(4)
                             .striped(true)
                             .show(ui, |ui| {
@@ -152,7 +91,7 @@ pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     if let Some(question) = question {
         let detail = tr("Projects that use it will no longer find its sounds.");
         if let Some(reply) = prompts::confirm(ctx, "library", &question, detail, tr("Delete")) {
-            answer(s, reply);
+            answer_removal(s, reply == Reply::Ok);
         }
     }
     if install_kit {
@@ -186,23 +125,11 @@ mod tests {
         h.settle(|ui| show(&ui.ctx().clone(), &mut p, &mut s));
 
         s.file_menu.library.window.as_mut().unwrap().removing = Some((0, 0));
-        answer(&mut s, Reply::Cancel);
+        answer_removal(&mut s, false);
         assert!(kits.join("TR-808").exists());
         s.file_menu.library.window.as_mut().unwrap().removing = Some((0, 0));
-        answer(&mut s, Reply::Ok);
+        answer_removal(&mut s, true);
         assert!(!kits.join("TR-808").exists());
         assert!(templates.join("Band.prowave").exists());
-    }
-
-    #[test]
-    fn nothing_outside_the_folder_is_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let kits = dir.path().join("kits");
-        std::fs::create_dir_all(&kits).unwrap();
-        let outside = dir.path().join("keep.txt");
-        std::fs::write(&outside, b"x").unwrap();
-        assert!(remove(&kits, &outside).is_err());
-        assert!(remove(&kits, &kits.join("../keep.txt")).is_err());
-        assert!(outside.exists());
     }
 }

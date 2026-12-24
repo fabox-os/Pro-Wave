@@ -1,4 +1,5 @@
 //! The interface of [`prowave_studio::library`].
+pub(crate) use prowave_studio::library::actions::*;
 pub(crate) use prowave_studio::library::*;
 
 mod rows;
@@ -7,7 +8,6 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::prompts::{self, Reply};
 use crate::track_icons::{draw_icon, track_icon};
-use crate::waker::Waker;
 use crate::widgets::{stroke, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui};
@@ -16,110 +16,33 @@ use rows::{column, footer_button};
 
 const PANEL_BG: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
 
-/// Loads the clicked patch onto the selected track.
-fn load(p: &mut Project, s: &mut UiState, hit: &Hit, waker: &Waker) {
-    let v = &mut s.library;
-    let result = match hit {
-        Hit::Factory(c, pi) => {
-            let dir = v.sound_dir();
-            load::factory_patch(p, v, *c, *pi, &dir)
-        }
-        Hit::User(i) => match v.user_patches().get(*i).cloned() {
-            Some(patch) => user::load(&patch.path, waker)
-                .map(|strip| load::user_strip(p, v, &strip, &patch.path)),
-            None => Ok(()),
-        },
-    };
-    if let Err(e) = result {
-        s.status = Some(trf("Cannot load the patch: {}", &[&e]));
-    }
-}
-
-/// Saves the selected track's strip as the user patch `name`.
-fn save_as(p: &Project, s: &mut UiState, name: &str) -> bool {
-    if p.tracks.get(p.selected_track).is_none() {
-        return false;
-    }
-    let v = &mut s.library;
-    let Some(dir) = v.patch_dir() else {
-        s.status = Some(tr("Cannot save the patch: there is no config folder").into());
-        return false;
-    };
-    match user::save_track(&dir, name, p, p.selected_track) {
-        Ok(path) => {
-            v.user = None;
-            v.loaded = None;
-            v.loaded_user = Some(path);
-            s.status = Some(trf("Patch saved: {}", &[&name]));
-            true
-        }
-        Err(e) => {
-            s.status = Some(trf("Cannot save the patch: {}", &[&e]));
-            false
-        }
-    }
-}
-
-fn delete(s: &mut UiState, patch: &user::UserPatch) {
-    let v = &mut s.library;
-    match std::fs::remove_file(&patch.path) {
-        Ok(()) => {
-            v.user = None;
-            v.loaded_user = None;
-            s.status = Some(trf("Patch deleted: {}", &[&patch.name]));
-        }
-        Err(e) => s.status = Some(trf("Cannot delete the patch: {}", &[&e.to_string()])),
-    }
-}
-
-/// The user patch that Delete would remove: the one last loaded or saved.
-fn deletable(v: &mut LibraryView) -> Option<user::UserPatch> {
-    let path = v.loaded_user.clone()?;
-    v.user_patches().iter().find(|p| p.path == path).cloned()
-}
-
 fn dialogs(ctx: &egui::Context, p: &Project, s: &mut UiState) {
-    let Some(mut dialog) = s.library.dialog.clone() else {
-        return;
-    };
-    let open = match &mut dialog {
-        Dialog::Save { name, error } => {
+    let reply = match s.library.dialog.as_mut() {
+        None => return,
+        Some(Dialog::Save { name, error }) => {
             let help = error.then(prompts::name_help);
-            match prompts::name_window(
+            prompts::name_window(
                 ctx,
                 "library-save",
                 tr("Save Patch"),
                 name,
                 tr("Save"),
                 help,
-            ) {
-                Some(Reply::Ok) => match prompts::valid_name(name) {
-                    Some(valid) => !save_as(p, s, &valid),
-                    None => {
-                        *error = true;
-                        true
-                    }
-                },
-                Some(Reply::Cancel) => false,
-                None => true,
-            }
+            )
         }
-        Dialog::Delete(patch) => match prompts::confirm(
+        Some(Dialog::Delete(patch)) => prompts::confirm(
             ctx,
             "library-delete",
             &trf("Delete the patch “{}”?", &[&patch.name]),
             tr("This cannot be undone."),
             tr("Delete"),
-        ) {
-            Some(Reply::Ok) => {
-                delete(s, patch);
-                false
-            }
-            Some(Reply::Cancel) => false,
-            None => true,
-        },
+        ),
     };
-    s.library.dialog = open.then_some(dialog);
+    match reply {
+        Some(Reply::Ok) => confirm(p, s),
+        Some(Reply::Cancel) => s.library.dialog = None,
+        None => {}
+    }
 }
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
@@ -273,7 +196,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         }
     }
     if let Some(hit) = clicked {
-        load(p, s, &hit, &ui.ctx().waker());
+        load_hit(p, s, &hit, &ui.ctx().waker());
     }
 
     // Footer: Revert / Delete / Save…
@@ -298,15 +221,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         tr("Delete"),
         doomed.is_some(),
     ) {
-        s.library.dialog = doomed.map(Dialog::Delete);
+        ask_delete(&mut s.library);
     }
     if footer_button(ui, &g, button(2.0), "save", tr("Save…"), user::can_save(p)) {
-        let name = p
-            .tracks
-            .get(p.selected_track)
-            .map(|t| t.name.clone())
-            .unwrap_or_default();
-        s.library.dialog = Some(Dialog::Save { name, error: false });
+        ask_save(p, &mut s.library);
     }
     dialogs(ui.ctx(), p, s);
 }

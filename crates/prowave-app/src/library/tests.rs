@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::TrackKind;
 use crate::ui_test::Harness;
+use crate::waker::Waker;
 
 fn state(dir: &std::path::Path) -> UiState {
     let mut s = UiState::new();
@@ -33,7 +34,7 @@ fn a_strip_saved_as_a_patch_is_listed_searched_loaded_and_deleted() {
 
     p.tracks[ti].volume_db = 0.0;
     p.tracks[ti].name = "Other".into();
-    load(&mut p, &mut s, &Hit::User(0), &Waker::default());
+    load_hit(&mut p, &mut s, &Hit::User(0), &Waker::default());
     assert_eq!(p.tracks[ti].volume_db, -7.0);
     assert_eq!(p.tracks[ti].name, "Night Keys");
     assert!(s.library.is_loaded(&Hit::User(0)));

@@ -818,6 +818,69 @@ under Xvfb with a null audio device and a real pointer: tooltips, play, a tempo 
 display menus, the `>>` menu, Customize Toolbar and Go to Position in their own windows, recording. No window
 manager ran, so the floating windows' title bars were not seen there.
 
+## What lot V9 built (the browsers and the sound-file windows)
+
+`shell/browse/` (Library, Loop Browser, All Files, dragging), `shell/media/` (Project Audio, Skimmer, Drum
+Vault, Sound Library Manager), `shell/chooser.rs` and `shell/chartroom.rs`.
+
+| In the egui app | In the GPUI shell |
+|---|---|
+| Library: the track's icon and name, Search Sounds, categories and patches, "No results", Revert, Delete, Save… with their questions, Search in Library | there; open when the program starts, as in egui |
+| Loop Browser: Choose Folder…, All Instruments and All Genres, Search, Preview Volume, the folder, click to play, double-click to add, drag onto the lanes | there; the two menus are Logic's Instrument and Genre buttons, with ✕ to show everything |
+| All Files: Back, Enclosing Folder, Home, Computer, Search, Sort by, Preview Volume, click, double-click, drag | there; a click on a column's name sorts too |
+| Project Audio: its ten buttons, groups, files, their regions, the speaker, Command or Shift to select more, its key commands | there, as Logic's Audio File, Edit and View menus, with Show and Hide All Regions and the preview's level |
+| Chartroom: typing, Up, Down, Return, Escape, a press outside, check marks and shortcuts | there |
+| Project Chooser: New Project, Recent, Project Templates and the saved ones, double-click, Return, Escape, Open an existing project… | there |
+| Skimmer: the three cleanings and their sliders, Clean Up | there; the cleaning is one Undo step |
+| Onyx Drum Vault: Open Folder…, the kind chips, the sixteen pads, Load Kit, the sample list with lengths | there, in the window's standard title bar (egui draws its own with a logo) |
+| Sound Library Manager: Show in File Manager, Delete… with its question, Install Drum Kit…, Rescan | there |
+| Dragging onto the Live Loops grid | not there: the grid is not ported (V16) |
+
+Loops and files are dragged with their name under the pointer; the lanes outline where they will land, and
+Escape lets go.
+
+**Moved into `prowave-studio`**, which the egui app now calls: the file and loop panes' clicks, lists and
+texts; the Library's Save and Delete; Project Audio's file commands and their dialogs; Chartroom's ranking;
+the Skimmer's start and finish; the Drum Vault's kit loading; the Sound Library's removal; the Chooser's
+choice; and the check of a name that becomes a file name. Two things changed for the egui app too: a folder
+listing leaves out what is not a regular file (a pipe named as a sound), and the remembered loop folder is
+read up to 8 KiB only.
+
+**Files are untrusted.** Folders are read on threads, the sizes and counts are the egui app's caps, and only
+the rows in view are built. Nothing is written or removed without the button that says so. The Sound Library
+Manager adds up its own folders' sizes on the interface's thread, as egui does.
+
+**Measured and estimated.** Read from Apple's Logic Pro 11 user guide pictures: the rows of 20 (Library) and
+22 (browsers), the search field of 22, and the colours of the panes, the selection, the loop tabs and the loop
+squares. Estimated: the hover colour, the icons, the columns' widths, the browser's width of 300 and the
+keyword buttons' layout. The Library's width of 290 is the egui app's (the guide's picture shows a wider one).
+The Chooser and the Drum Vault keep the egui app's colours. Not there, and the egui app has none of them:
+the Library's path bar and options menu, the Loop Browser's scale, signature, favourites, descriptors and
+sound packs, and Project Audio's Info column and waveforms.
+
+**Judgment calls.**
+
+- With the Library or a browser open, the inspector stays while the Tracks area keeps 440 points.
+- A loop's category is in its hover text, not on its row (egui: on a second line).
+- Loading a kit from the Drum Vault does not open the Drum Machine (V13): the Vault's note says what was done.
+- The Vault reads the samples' lengths, and Install Drum Kit unpacks, off the interface's thread.
+- The Chartroom brings the main window forward, so that what is typed does not reach the song from a
+  floating window.
+
+New texts without a translation yet: "Show All Regions", "Hide All Regions", "Show Regions" (a screen reader
+name) and "{} items".
+
+**Frame cost** (`frames` example, release, layout and paint on the processor, 4 cores). The Loop Browser
+costs the same with 100 loops and with 20 000: 10 to 12 ms for the whole window, idle or playing. A letter
+typed in its search: median 12 ms with 100 loops, 24 ms (95th: 37 ms) with 20 000.
+
+**Tests.** `tests/browsers.rs` and `tests/media.rs`. Scenes: `shell-library`, `shell-loops`, `shell-files`,
+`project-audio`, `chartroom`, `project-chooser`, `drum-vault`, `skimmer` and `sound-library`. The program was
+tried under Xvfb with a null audio device and a real pointer: a patch, a loop and a file dragged onto the
+lanes, a double-click, Chartroom, the Chooser with the "save changes?" question. No window manager and no file
+portal ran there, so the system's file dialogs and the floating windows' title bars were not tried, and
+nothing was heard.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

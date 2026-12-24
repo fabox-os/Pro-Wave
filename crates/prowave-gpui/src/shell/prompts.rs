@@ -1,14 +1,19 @@
 //! The questions the window stops for: save the changes, revert to the saved file, recover what
-//! an earlier run left. Nothing behind a question can be used until it is answered.
+//! an earlier run left, a name for a patch, and whether to delete one. Nothing behind a
+//! question can be used until it is answered.
 
 use gpui::{
     div, hsla, AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Styled,
 };
+use prowave_document::i18n::{tr, trf};
 use prowave_studio::file_dialog::{recover_prompt, revert_prompt, save_prompt};
+use prowave_studio::library::Dialog;
+use prowave_studio::prompts::name_help;
 use prowave_studio::tidemark;
 use prowave_ui_kit::{dp, Button, DpStyled};
 
+use super::browse::Field;
 use super::choices::say;
 use super::files::Answer;
 use super::{Look, Shell};
@@ -19,6 +24,31 @@ type Reply = (&'static str, &'static str, Answer);
 /// What is asked, and the answers in the order of their buttons.
 fn question(look: &Look) -> Option<([String; 2], Vec<Reply>)> {
     let ui = look.view();
+    match &ui.library.dialog {
+        Some(Dialog::Save { error, .. }) => {
+            let help = if *error { name_help() } else { tr("Name") };
+            return Some((
+                [tr("Save Patch").to_string(), help.to_string()],
+                vec![
+                    ("prompt-cancel", "Cancel", Answer::Cancel),
+                    ("prompt-save", "Save", Answer::Confirm),
+                ],
+            ));
+        }
+        Some(Dialog::Delete(patch)) => {
+            return Some((
+                [
+                    trf("Delete the patch “{}”?", &[&patch.name]),
+                    tr("This cannot be undone.").to_string(),
+                ],
+                vec![
+                    ("prompt-cancel", "Cancel", Answer::Cancel),
+                    ("prompt-delete", "Delete", Answer::Confirm),
+                ],
+            ));
+        }
+        None => {}
+    }
     if ui.ask_save.is_some() {
         return Some((
             save_prompt(look.project()),
@@ -60,7 +90,12 @@ fn cover(dim: f32) -> Div {
 }
 
 /// The question on screen, or, while a file dialog is up, a cover that keeps the window still.
-pub(super) fn overlay(look: &Look, focus: &FocusHandle, asking: bool) -> Option<AnyElement> {
+pub(super) fn overlay(
+    look: &Look,
+    focus: &FocusHandle,
+    asking: bool,
+    name: Option<&Field>,
+) -> Option<AnyElement> {
     if asking {
         let cover = cover(0.2).debug_selector(|| "file-dialog-cover".to_string());
         return Some(cover.into_any_element());
@@ -87,6 +122,7 @@ pub(super) fn overlay(look: &Look, focus: &FocusHandle, asking: bool) -> Option<
         .border_color(t.split)
         .child(div().text_size(dp(13.0)).child(title))
         .child(div().text_color(t.text_dim).child(detail))
+        .children(name.map(|f| div().child(f.field.clone())))
         .child(div().flex().justify_end().gap(dp(8.0)).children(buttons));
     Some(
         cover(0.5)

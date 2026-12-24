@@ -129,12 +129,23 @@ impl Shell {
         if self.menu_open(window, cx) {
             return;
         }
+        // Escape lets go of what is being dragged.
+        if key.key == "escape" && cx.stop_active_drag(window) {
+            cx.stop_propagation();
+            self.tracks.overlay.drop = None;
+            return;
+        }
         if self.prompting() {
             if key.key == "escape" {
                 cx.stop_propagation();
                 self.cancel_prompt(window, cx);
                 return;
             }
+        } else if self.chartroom_key(&key.key, window, cx)
+            || (!key.modifiers.modified() && self.chooser_key(&key.key, window, cx))
+        {
+            cx.stop_propagation();
+            return;
         } else if key.key == "escape" {
             if !typing_in_field(window, cx) && self.escape_tool_window(window, cx) {
                 cx.stop_propagation();

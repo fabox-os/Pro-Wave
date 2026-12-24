@@ -2,102 +2,16 @@
 pub(crate) use prowave_studio::shelf_ui::*;
 
 use crate::i18n::{tr, trf};
-use crate::model::{Project, TrackKind};
-use crate::shelf_kit::{counts, pads, Listing};
+use crate::model::Project;
+#[cfg(test)]
+use crate::model::TrackKind;
+use crate::shelf_kit::{counts, pads};
 use crate::shelf_sort::SoundKind;
 use crate::UiState;
 use egui::{Color32, RichText, ScrollArea};
 use prowave_engine::drum_machine::key_of;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::TryRecvError;
-
-/// For pictures (`PROWAVE_SHOT_SCENE=shelf`): a folder of made-up, silent samples named as a
-/// kit's are, opened in the window.
-pub fn demo(shelf: &mut Shelf) {
-    let root = crate::host::temp_dir().join("Shelf Demo Kit");
-    for f in [
-        "Kicks/Kick 01.wav",
-        "Kicks/Kick 02.wav",
-        "Kicks/808 Sub Bass C.wav",
-        "Snares/Snare 01.wav",
-        "Snares/Snare 02.wav",
-        "Claps/Clap 01.wav",
-        "Hats/Closed Hat 01.wav",
-        "Hats/Open Hat 01.wav",
-        "Toms/Tom Low.wav",
-        "Toms/Tom Mid.wav",
-        "Toms/Tom High.wav",
-        "Cymbals/Crash 01.wav",
-        "Cymbals/Ride 01.wav",
-        "Percussion/Shaker 01.wav",
-        "Percussion/Cowbell.wav",
-        "FX/Riser 01.wav",
-        "Loops/Drum Loop 120bpm.wav",
-    ] {
-        let path = root.join(f);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let data = 4000u32 * 2;
-        let mut v = b"RIFF".to_vec();
-        v.extend_from_slice(&(36 + data).to_le_bytes());
-        v.extend_from_slice(b"WAVEfmt ");
-        v.extend_from_slice(&16u32.to_le_bytes());
-        for x in [1u16, 1] {
-            v.extend_from_slice(&x.to_le_bytes());
-        }
-        v.extend_from_slice(&44_100u32.to_le_bytes());
-        v.extend_from_slice(&88_200u32.to_le_bytes());
-        v.extend_from_slice(&2u16.to_le_bytes());
-        v.extend_from_slice(&16u16.to_le_bytes());
-        v.extend_from_slice(b"data");
-        v.extend_from_slice(&data.to_le_bytes());
-        v.extend(std::iter::repeat_n(0u8, data as usize));
-        let _ = std::fs::write(path, v);
-    }
-    shelf.open = true;
-    shelf.read(root);
-}
-
-/// Puts the kit on the Drum Machine of `ti` (the track is given one if it has none): each pad
-/// that has a sample takes it, and a sample that cannot be read leaves its pad as it was.
-/// Returns how many pads took a sample and how many could not.
-pub fn load_kit(p: &mut Project, ti: usize, listing: &Listing) -> (usize, usize) {
-    let Some(track) = p.tracks.get(ti) else {
-        return (0, 0);
-    };
-    let mut kit = track.drums.clone().unwrap_or_default();
-    let (mut put, mut failed) = (0, 0);
-    for (pad, sample) in pads(&listing.samples).iter().enumerate() {
-        let Some(sample) = sample.map(|i| &listing.samples[i]) else {
-            continue;
-        };
-        if crate::drum_kit::check_sample(&sample.path).is_err() {
-            failed += 1;
-            continue;
-        }
-        kit.pads[pad].set_sound(pad, &sample.path);
-        put += 1;
-    }
-    p.set_drums(ti, kit);
-    if put > 0 {
-        let track = &mut p.tracks[ti];
-        track.sampler = None;
-        track.epiano = None;
-        track.soundfont = None;
-        track.synth = None;
-        track.acoustic = None;
-        p.song_rev += 1;
-    }
-    (put, failed)
-}
-
-/// The track a kit goes on: the selected one if it plays MIDI notes.
-fn target(p: &Project) -> Option<usize> {
-    let t = p.tracks.get(p.selected_track)?;
-    matches!(t.kind, TrackKind::Instrument | TrackKind::Drummer).then_some(p.selected_track)
-}
 
 const INK: Color32 = Color32::from_rgb(0x08, 0x0c, 0x13);
 const PANEL: Color32 = Color32::from_rgb(0x0c, 0x12, 0x1b);
@@ -252,28 +166,13 @@ fn logo(g: &egui::Painter, centre: egui::Pos2, r: f32) {
     g.add(Shape::closed_line(hex(0.55), Stroke::new(1.4, CYAN_DIM)));
 }
 
-/// "1:05" for 65 seconds.
-fn clock(seconds: f64) -> String {
-    let n = seconds.round().max(0.0) as u64;
-    format!("{}:{:02}", n / 60, n % 60)
-}
-
 /// Window > Onyx Drum Vault.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.shelf.open {
         return;
     }
-    if let Some(r) = &s.shelf.reading {
-        match r.rx.try_recv() {
-            Ok(listing) => {
-                s.shelf.listing = listing;
-                s.shelf.reading = None;
-            }
-            Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100))
-            }
-            Err(TryRecvError::Disconnected) => s.shelf.reading = None,
-        }
+    if s.shelf.poll() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     let mut open = true;
     let mut load = false;
@@ -506,24 +405,16 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                             .size(17.0)
                             .strong(),
                     );
-                    let shown: Vec<usize> = (0..total)
-                        .filter(|i| {
-                            shelf
-                                .filter
-                                .is_none_or(|k| shelf.listing.samples[*i].kind == k)
-                        })
-                        .collect();
+                    let shown = shelf.shown();
                     ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show_rows(ui, 38.0, shown.len(), |ui, range| {
                             for &i in &shown[range] {
                                 let sm = shelf.listing.samples[i].clone();
-                                let seconds =
-                                    *shelf.lengths.entry(sm.path.clone()).or_insert_with(|| {
-                                        prowave_engine::AudioFile::open(&sm.path)
-                                            .ok()
-                                            .map(|f| f.duration_secs())
-                                    });
+                                let seconds = *shelf
+                                    .lengths
+                                    .entry(sm.path.clone())
+                                    .or_insert_with(|| length_of(&sm.path));
                                 let (rect, _) = ui.allocate_exact_size(
                                     egui::vec2(ui.available_width(), 34.0),
                                     egui::Sense::hover(),
@@ -582,30 +473,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         }
     }
     if load {
-        if let Some(ti) = target(p) {
-            let (put, failed) = load_kit(p, ti, &s.shelf.listing);
-            let mut text = trf(
-                "Put {} samples on the pads of {}",
-                &[&put, &p.tracks[ti].name],
-            );
-            if failed > 0 {
-                text = format!("{text}. {}", trf("{} could not be read", &[&failed]));
-            }
-            s.shelf.note = Some(text);
+        if let Some(ti) = load_selected(p, &mut s.shelf) {
             s.show_drum_machine = Some(ti);
         }
     }
     if !open {
         s.shelf.open = false;
-    }
-}
-
-/// `text` cut to `n` characters, with "…" where it was cut.
-fn crop(text: &str, n: usize) -> String {
-    if text.chars().count() <= n {
-        text.to_string()
-    } else {
-        format!("{}…", text.chars().take(n - 1).collect::<String>())
     }
 }
 

@@ -53,7 +53,7 @@ pub struct FileDialogSpec {
 }
 
 impl FileDialogSpec {
-    fn new(picker: Picker) -> Self {
+    pub fn new(picker: Picker) -> Self {
         Self {
             picker,
             title: None,
@@ -62,17 +62,17 @@ impl FileDialogSpec {
         }
     }
 
-    fn title(mut self, title: &str) -> Self {
+    pub fn title(mut self, title: &str) -> Self {
         self.title = Some(title.to_string());
         self
     }
 
-    fn filter(mut self, name: &str, extensions: &'static [&'static str]) -> Self {
+    pub fn filter(mut self, name: &str, extensions: &'static [&'static str]) -> Self {
         self.filters.push((name.to_string(), extensions));
         self
     }
 
-    fn name(mut self, name: String) -> Self {
+    pub fn name(mut self, name: String) -> Self {
         self.file_name = Some(name);
         self
     }

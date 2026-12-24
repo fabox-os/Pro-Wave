@@ -11,7 +11,22 @@ pub mod loops_pane;
 
 pub mod scan;
 use crate::loops::preview::PreviewState;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The user's home folder.
+pub fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// The top of the disk the home folder is on.
+pub fn computer() -> PathBuf {
+    home()
+        .as_deref()
+        .and_then(|h| h.ancestors().last())
+        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {

@@ -5,68 +5,42 @@ use super::ops::{self, FileRow};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
+#[cfg(not(target_arch = "wasm32"))]
+use prowave_studio::file_dialog::Picker;
 
 /// Asks for the file or folder `request` needs and does it.
 #[cfg(not(target_arch = "wasm32"))]
-fn answer(p: &mut Project, s: &mut UiState, request: Request) {
-    let dialog = rfd::FileDialog::new();
-    match request {
-        Request::Reveal => {
-            if let Some(path) = s.browser.project_audio.selected.first().cloned() {
-                if let Err(e) = crate::file_commands::reveal(&path) {
-                    s.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
-                }
-            }
-        }
-        Request::OpenExternal => {
-            if let Some(path) = s.browser.project_audio.selected.first().cloned() {
-                if let Err(e) = crate::file_commands::open_external(&path) {
-                    s.status = Some(trf("cannot open {}: {}", &[&path.display(), &e]));
-                }
-            }
-        }
-        Request::Add => {
-            let sounds = [
-                "wav", "wave", "aif", "aiff", "flac", "mp3", "caf", "ogg", "m4a",
-            ];
-            if let Some(path) = dialog.add_filter(tr("Audio File…"), &sounds).pick_file() {
-                if let Err(e) = ops::add_file(p, &mut s.browser.project_audio, &path) {
-                    s.status = Some(trf("cannot import {}: {}", &[&path.display(), &e]));
-                }
-            }
-        }
-        Request::Backup | Request::CopyConvert => {
-            if let Some(dir) = dialog.pick_folder() {
-                if request == Request::Backup {
-                    ops::backup_to(p, s, &dir);
-                } else {
-                    ops::convert_to(p, s, &dir);
-                }
-            }
-        }
-        Request::ImportInfo => {
-            if let Some(path) = dialog.add_filter("JSON", &["json"]).pick_file() {
-                ops::import_info(p, s, &path);
-            }
-        }
-        Request::ExportInfo => {
-            let dialog = dialog.add_filter("JSON", &["json"]);
-            if let Some(path) = dialog.set_file_name("regions.json").save_file() {
-                ops::export_info(p, s, &path);
-            }
-        }
+fn answer_request(p: &mut Project, s: &mut UiState, request: Request) {
+    let Some(spec) = request.dialog() else {
+        open_selected(s, request);
+        return;
+    };
+    let mut dialog = rfd::FileDialog::new();
+    for (name, extensions) in &spec.filters {
+        dialog = dialog.add_filter(name, extensions);
+    }
+    if let Some(name) = spec.file_name {
+        dialog = dialog.set_file_name(name);
+    }
+    let picked = match spec.picker {
+        Picker::OpenFile => dialog.pick_file(),
+        Picker::OpenFolder => dialog.pick_folder(),
+        Picker::SaveFile => dialog.save_file(),
+    };
+    if let Some(path) = picked {
+        answer(p, s, request, &path);
     }
 }
 
 /// A browser has no dialog that answers at once.
 #[cfg(target_arch = "wasm32")]
-fn answer(_: &mut Project, s: &mut UiState, _: Request) {
+fn answer_request(_: &mut Project, s: &mut UiState, _: Request) {
     s.status = Some(tr("Not available in the browser").into());
 }
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if let Some(request) = s.browser.project_audio.request.take() {
-        answer(p, s, request);
+        answer_request(p, s, request);
     }
     if !s.browser.project_audio.open {
         return;

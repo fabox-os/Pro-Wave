@@ -105,6 +105,13 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
             v.mixer.wide,
             v.status.clone(),
         );
+        // The browsers, the Chartroom and the Project Chooser.
+        let browsers = (
+            v.show_library,
+            v.browser.open,
+            v.chartroom.open,
+            v.chooser.is_some(),
+        );
         // What the global tracks and the automation lanes show.
         let lanes = (
             prowave_studio::global_tracks::shown(v),
@@ -117,7 +124,7 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
         );
         format!(
             "{transport:?} {clicks:?} {tracks:?} {selection:?} {zoom:?} {panes:?} {looks:?} \
-             {more:?} {lanes:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
+             {more:?} {lanes:?} {browsers:?} {} {panel:?} {prompt} {renaming} {menu} {dialogs}",
             s.has_unsaved_changes(),
         )
     })

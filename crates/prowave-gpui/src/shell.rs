@@ -4,19 +4,24 @@
 
 mod atmos;
 mod automation_editor;
+mod browse;
 mod canvas;
+mod chartroom;
 mod choices;
+mod chooser;
 mod chord_editor;
 mod commands;
 mod control_bar;
 mod controls;
 mod drive;
 mod files;
+mod follow;
 mod groups;
 mod inspector;
 mod keys;
 mod layout;
 mod lists;
+mod media;
 mod menubar;
 mod meters;
 mod mixer;
@@ -44,7 +49,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, Entity, FocusHandle, ScrollHandle, Subscription,
-    Window,
+    UniformListScrollHandle, Window,
 };
 use prowave_document::hosted_plugins;
 use prowave_studio::launch::Launch;
@@ -56,6 +61,7 @@ use prowave_ui_kit::{
     Target,
 };
 
+pub use browse::Keywords;
 pub use choices::Choice;
 pub use controls::Param;
 pub use files::PickFile;
@@ -96,6 +102,10 @@ pub struct Shell {
     scrolls: Scrolls,
     tracks: tracks::State,
     piano: piano::State,
+    browse: browse::State,
+    media: media::State,
+    chartroom: chartroom::State,
+    chooser_scroll: UniformListScrollHandle,
     editor: automation_editor::State,
     /// The height the editor pane was dragged to.
     editor_h: Option<f32>,
@@ -172,8 +182,6 @@ impl Shell {
     pub fn with_menu_bar(mut session: Session, drawn: bool, cx: &mut Context<Self>) -> Self {
         // The Piano Roll can also be opened in a window of its own.
         session.ui.piano_windows = true;
-        // Windows the shell cannot show yet and that a new session has open.
-        unported::close_at_start(&mut session.ui);
         let panels = cx.new(|cx| Panels::new(PanelMode::Overlay, cx));
         let events = vec![cx.subscribe(&panels, Self::panel_event)];
         let mut shell = Self {
@@ -189,6 +197,10 @@ impl Shell {
             scrolls: Scrolls::default(),
             tracks: tracks::State::default(),
             piano: piano::State::default(),
+            browse: browse::State::default(),
+            media: media::State::default(),
+            chartroom: chartroom::State::default(),
+            chooser_scroll: UniformListScrollHandle::new(),
             editor: automation_editor::State::default(),
             editor_h: None,
             scale: 1.0,

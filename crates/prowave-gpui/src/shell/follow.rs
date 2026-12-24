@@ -1,0 +1,237 @@
+//! What is kept in step with the session after each tick: what was asked for, the windows
+//! that follow the view state, the menus and the status line.
+
+use std::time::Duration;
+
+use gpui::{div, AppContext, Context, InteractiveElement, ParentElement, Styled, Window};
+use prowave_studio::piano_roll::PianoView;
+use prowave_studio::plugin_list;
+use prowave_studio::track_dialogs::TrackDialog;
+use prowave_ui_kit::{dp, set_ui_scale, system_menus, Metrics, PanelSpec, Theme};
+
+use super::plugin_manager::Dismissed;
+use super::{
+    menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel, StripKey,
+};
+
+/// How often the Plugin Manager looks at a running scan.
+const SCAN_LOOK: Duration = Duration::from_millis(200);
+
+impl Shell {
+    /// Brings the window up to what the session says after a tick: what was asked for, the
+    /// windows that follow the view state, the menus and the status line.
+    pub(super) fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.session.ui.track_dialog.take() {
+            Some(TrackDialog::Rename { track, .. }) => {
+                self.begin_rename("header", StripKey::Track(track), window, cx);
+            }
+            other => self.session.ui.track_dialog = other,
+        }
+        if std::mem::take(&mut self.session.ui.new_track.open) {
+            self.open_new_track(window, cx);
+        }
+        if std::mem::take(&mut self.session.ui.stack_dialog.open) {
+            self.open_stack_choice(window, cx);
+        }
+        self.follow_region_name(window, cx);
+        self.window_command(window);
+        self.follow_plugin_manager(window, cx);
+        self.follow_automation_editor(window, cx);
+        self.follow_panels(window, cx);
+        self.follow_plugins(window, cx);
+        self.follow_mapping_name(window, cx);
+        self.follow_piano(cx);
+        if std::mem::take(&mut self.session.ui.movie.pick) {
+            let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
+            self.ask(ask, None, window, cx);
+        }
+        unported::report(&mut self.session.ui);
+        // Smart Controls' Learn takes the first control moved.
+        prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
+        self.follow_lists(cx);
+        self.follow_notes(cx);
+        self.follow_browsers(window, cx);
+        self.follow_media(window, cx);
+        self.follow_chartroom(window, cx);
+        self.follow_menus(cx);
+        self.follow_scale(window);
+        self.follow_menu_look(cx);
+        self.follow_tracks(window, cx);
+        self.follow_global(window, cx);
+    }
+
+    fn follow_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.panels.read(cx).is_open(plugin_manager::ID);
+        match (self.session.ui.show_plugin_manager, open) {
+            (true, false) => self.open_plugin_manager(window, cx),
+            (false, true) => {
+                let panels = self.panels.clone();
+                panels.update(cx, |panels, cx| {
+                    panels.close(plugin_manager::ID, window, cx);
+                });
+            }
+            _ => {}
+        }
+        let Some(view) = self
+            .plugin_manager
+            .clone()
+            .filter(|_| self.session.ui.show_plugin_manager)
+        else {
+            return;
+        };
+        // The table is read again while a scan finds more, and once when it has ended.
+        let scanning = plugin_list::scanning();
+        let refresh = scanning || self.scanning;
+        self.scanning = scanning;
+        let missing = plugin_list::not_found(&self.session.project);
+        view.update(cx, |view, cx| {
+            view.set_missing(missing, cx);
+            if refresh {
+                view.refresh(cx);
+            }
+        });
+        if scanning {
+            self.schedule(SCAN_LOOK, window, cx);
+        }
+    }
+
+    /// Opens and closes the floating windows as the view state asks.
+    fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for kind in PanelKind::ALL {
+            let wanted = kind.wanted(&self.session.project, &self.session.ui);
+            let panels = self.panels.clone();
+            let open = panels.read(cx).is_open(&kind.id());
+            // The panner of another track has another title.
+            let stale = kind == PanelKind::Panner
+                && self.panner_shown != self.session.ui.file_menu.atmos.panner;
+            if open && (wanted.is_none() || stale) {
+                panels.update(cx, |panels, cx| panels.close(&kind.id(), window, cx));
+            }
+            if let Some(title) = wanted.filter(|_| !open || stale) {
+                if kind == PanelKind::PianoRoll {
+                    // Its view starts from the docked one's.
+                    let ui = &mut self.session.ui;
+                    ui.editors.piano_view = PianoView::for_window(&ui.piano);
+                }
+                self.open_panel(kind, title, window, cx);
+            }
+        }
+        self.panner_shown = self.session.ui.file_menu.atmos.panner;
+    }
+
+    fn open_panel(
+        &mut self,
+        kind: PanelKind,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = *cx.global::<Metrics>();
+        let (size, least) = kind.size(mixer::needed_height(&self.session, &m));
+        let spec = PanelSpec::new(kind.id(), title, size).min_size(least.0, least.1);
+        let shell = cx.weak_entity();
+        self.panels.update(cx, |host, cx| {
+            host.open(
+                spec,
+                move |_, cx| {
+                    let owner = shell.upgrade();
+                    let view = owner.map(|owner| cx.new(|cx| ShellPanel::new(kind, owner, cx)));
+                    let _ = shell.update(cx, |shell, _| {
+                        shell.panel_views.retain(|(k, _)| *k != kind);
+                        shell
+                            .panel_views
+                            .extend(view.clone().map(|view| (kind, view)));
+                    });
+                    // The shell may be gone by then.
+                    view.map_or_else(|| cx.new(|_| gpui::Empty).into(), Into::into)
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn open_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = cx.weak_entity();
+        let panels = self.panels.downgrade();
+        let source = self.plugin_source.clone();
+        let spec = PanelSpec::new(plugin_manager::ID, "Plugin Manager", (680.0, 440.0))
+            .min_size(520.0, 260.0);
+        self.panels.update(cx, |host, cx| {
+            host.open(
+                spec,
+                move |window, cx| {
+                    let view = cx.new(|cx| PluginManager::new(source.clone(), panels, window, cx));
+                    // The shell may be gone by then.
+                    let _ = shell.update(cx, |shell, cx| {
+                        let done = cx.subscribe(&view, |shell, _, _: &Dismissed, cx| {
+                            shell.session.ui.show_plugin_manager = false;
+                            cx.notify();
+                        });
+                        shell._events.push(done);
+                        shell.plugin_manager = Some(view.clone());
+                    });
+                    view.into()
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// The status line, and the menus where they are the system's.
+    fn follow_menus(&mut self, cx: &mut Context<Self>) {
+        let status = self.session.ui.status.clone();
+        if let Some(bar) = &self.bar {
+            let titles = menubar::titles();
+            if bar.read(cx).titles() != titles.as_slice() {
+                // Another language: the bar is made again.
+                self.make_menu_bar(cx);
+            }
+        }
+        if let Some(bar) = &self.bar {
+            bar.update(cx, |bar, cx| {
+                bar.set_status(status.map(Into::into), cx);
+            });
+        }
+        if cfg!(target_os = "macos") {
+            let menus = menubar::system_tree(&self.session);
+            if self.system_menus.as_ref() != Some(&menus) {
+                cx.set_menus(system_menus(&menus));
+                self.system_menus = Some(menus);
+            }
+        }
+    }
+
+    /// View > Bigger and Smaller Interface Size. Only a change is applied: the window may have
+    /// been given a scale of its own.
+    fn follow_scale(&mut self, window: &mut Window) {
+        let scale = self.session.ui.ui_scale;
+        if scale != self.scale {
+            self.scale = scale;
+            set_ui_scale(window, scale);
+        }
+    }
+
+    /// Where the menus are the system's, the status line lies over the foot of the window.
+    pub(super) fn status_overlay(&self, theme: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
+        if self.bar.is_some() {
+            return None;
+        }
+        let status = self.session.ui.status.clone()?;
+        Some(
+            div()
+                .id("status")
+                .debug_selector(|| "status".to_string())
+                .absolute()
+                .left(dp(8.0))
+                .bottom(dp(8.0))
+                .px(dp(8.0))
+                .py(dp(3.0))
+                .rounded(dp(4.0))
+                .bg(theme.tooltip)
+                .text_color(theme.status)
+                .child(status),
+        )
+    }
+}
