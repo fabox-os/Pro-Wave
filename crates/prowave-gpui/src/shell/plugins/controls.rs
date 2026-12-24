@@ -393,10 +393,18 @@ impl ShellPanel {
             self.fields.push((name, events));
         }
         let shell = self.shell().read(cx);
+        let windows = &shell.session.ui.mixer.plugin_windows;
+        let search = windows.get(key).map(|w| w.search.clone());
         let naming = shell.plugin(key).and_then(|(_, insert)| {
             let rows = &shell.session.ui.mixer.plugin_settings;
             rows.get(&insert.hosted).and_then(|r| r.naming.clone())
         });
+        // A window shown another plug-in starts with an empty search.
+        if let (Some((field, _)), Some(search)) = (self.fields.first(), search) {
+            if field.read(cx).text() != search {
+                field.update(cx, |field, cx| field.set_text(&search, cx));
+            }
+        }
         let opened = naming.is_some() && !self.naming;
         self.naming = naming.is_some();
         let Some((field, _)) = self.fields.get(1) else {

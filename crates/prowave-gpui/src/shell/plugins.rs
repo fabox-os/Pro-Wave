@@ -242,6 +242,15 @@ impl Shell {
     fn close_plugin_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let panels = self.panels.clone();
         panels.update(cx, |panels, cx| panels.close(id, window, cx));
+        if let Some(key) = key_of(id) {
+            self.drop_plugin_view(key);
+        }
+    }
+
+    /// A window's view goes with it: a key is never used again.
+    fn drop_plugin_view(&mut self, key: u32) {
+        self.panel_views
+            .retain(|(kind, _)| *kind != PanelKind::Plugin(key));
     }
 
     fn open_plugin_panel(
@@ -293,6 +302,7 @@ impl Shell {
 
     /// The user closed the window of `key`.
     pub(super) fn plugin_closed(&mut self, key: u32) {
+        self.drop_plugin_view(key);
         let mixer = &mut self.session.ui.mixer;
         mixer.plugin_windows.close(key, &mut mixer.fx_window);
     }

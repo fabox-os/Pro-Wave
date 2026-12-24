@@ -269,3 +269,31 @@ fn the_name_field_of_a_native_window_takes_the_typing(cx: &mut TestAppContext) {
     let folder = settings::folder(config.path(), &info);
     assert_eq!(settings::list(&folder), ["Warm"]);
 }
+
+#[gpui::test]
+fn a_window_shown_another_plug_in_starts_its_search_afresh(cx: &mut TestAppContext) {
+    let Some(mut w) = Hosted::open(cx) else {
+        return;
+    };
+    let second = hosted::add(&w.info, None);
+    let _playing = hosted::fx(second, false, 48_000.0);
+    change(&w.shell, w.cx, |s| {
+        s.project.tracks[0].inserts.push(Insert {
+            hosted: second,
+            ..Insert::new(FxKind::Plugin)
+        });
+    });
+    w.click("search");
+    w.cx.simulate_input("cra");
+    w.cx.run_until_parked();
+    // Linked, the one window shows the other slot.
+    assert_eq!(show(&w.shell, w.cx, 0, 1), w.key);
+    w.click("search");
+    w.cx.simulate_input("g");
+    w.cx.run_until_parked();
+    let search = read(&w.shell, w.cx, |s| {
+        let windows = &s.ui.mixer.plugin_windows;
+        windows.windows()[0].search.clone()
+    });
+    assert_eq!(search, "g");
+}

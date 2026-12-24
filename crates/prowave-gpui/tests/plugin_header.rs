@@ -193,9 +193,12 @@ fn a_window_stays_with_its_plug_in_when_it_moves_and_closes_when_it_goes(cx: &mu
 fn closing_the_panel_closes_the_window_and_v_hides_and_shows(cx: &mut TestAppContext) {
     let (shell, cx, key) = open_on(cx, &[FxKind::Compressor]);
     let id = format!("plugin-{key}");
+    let view = prowave_gpui::shell::PanelKind::Plugin(key);
+    assert!(shell.read_with(cx, |s, _| s.panel_view(view).is_some()));
     click(cx, &format!("panel:{id}:close"));
     assert_eq!(windows_open(&shell, cx), 0);
     assert_eq!(window_at(&shell, cx), None);
+    assert!(shell.read_with(cx, |s, _| s.panel_view(view).is_none()));
     show(&shell, cx, 0, 0);
     key_press(cx, "v");
     assert_eq!(windows_open(&shell, cx), 0);
