@@ -1,5 +1,6 @@
 //! The views the screenshot tool can photograph, by name.
 
+mod console;
 mod controls;
 mod fields;
 mod gallery;
@@ -43,6 +44,12 @@ pub const SCENES: &[Scene] = &[
     scene("shell-mixer", |_, cx| {
         cx.new(|cx| Shell::new(session(), cx)).into()
     }),
+    scene("shell-console", console::mixer),
+    scene("shell-console-64", console::heavy),
+    scene("mixer-window", console::floating),
+    scene("shell-smart", console::smart),
+    scene("atmos-windows", console::atmos),
+    scene("groups-window", console::groups),
     scene("shell-editor", |_, cx| {
         cx.new(|cx| Shell::new(session::editor(), cx)).into()
     }),

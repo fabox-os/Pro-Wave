@@ -96,6 +96,7 @@ impl RenderOnce for Splitter {
             wheel: false,
             disabled: false,
             on_edit: self.on_edit,
+            reset: None,
         };
         let mut hit = div()
             .absolute()

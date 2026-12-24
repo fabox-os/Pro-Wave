@@ -2,8 +2,8 @@
 //! a field there; Return or a press elsewhere takes the name, Escape leaves it.
 
 use gpui::{
-    div, AppContext, Context, Entity, InteractiveElement, MouseButton, ParentElement, SharedString,
-    Stateful, Styled, Subscription, Window,
+    div, AnyWindowHandle, AppContext, Context, Entity, InteractiveElement, MouseButton,
+    ParentElement, SharedString, Stateful, Styled, Subscription, Window,
 };
 use prowave_studio::track_dialogs::{rename_track, MAX_TRACK_NAME};
 use prowave_ui_kit::{TextField, TextFieldEvent};
@@ -16,6 +16,8 @@ pub(super) struct Rename {
     /// Which of the places that show the name has the field.
     pub place: &'static str,
     pub track: usize,
+    /// The window the field is in.
+    pub window: AnyWindowHandle,
     pub field: Entity<TextField>,
     _events: Subscription,
 }
@@ -47,7 +49,7 @@ impl Shell {
         else {
             return;
         };
-        let home = self.focus.clone();
+        let home = self.home_focus(window).clone();
         let field = cx.new(|cx| {
             TextField::new("rename", window, cx)
                 .bare()
@@ -74,6 +76,7 @@ impl Shell {
         self.rename = Some(Rename {
             place,
             track,
+            window: window.window_handle(),
             field,
             _events: events,
         });
@@ -112,7 +115,8 @@ pub(super) fn name(look: &Look, place: &'static str, channel: StripKey) -> State
         StripKey::StereoOut => return row.child(say("Stereo Out")),
         StripKey::Master => return row.child(say("Master")),
     };
-    if let Some(rename) = look.rename.filter(|r| (r.place, r.track) == (place, track)) {
+    let here = |r: &&Rename| (r.place, r.track, r.window) == (place, track, look.window);
+    if let Some(rename) = look.rename.filter(here) {
         return row.child(rename.field.clone());
     }
     let shell = look.shell.clone();
@@ -122,7 +126,8 @@ pub(super) fn name(look: &Look, place: &'static str, channel: StripKey) -> State
         .get(track)
         .map(|t| t.name.clone())
         .unwrap_or_default();
-    row.child(text)
+    // A box of its own, so that a name that may wrap wraps within the row.
+    row.child(div().flex_1().min_w_0().child(text))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if event.click_count == 2 {
                 window.prevent_default();

@@ -126,7 +126,7 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        if self.menu_open(cx) {
+        if self.menu_open(window, cx) {
             return;
         }
         if self.prompting() {
@@ -150,7 +150,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.asking || self.menu_open(cx) {
+        if self.asking || self.menu_open(window, cx) {
             return;
         }
         let key = &event.keystroke;
@@ -179,15 +179,24 @@ impl Shell {
         }
     }
 
-    fn focused_elsewhere(&self, window: &Window, cx: &Context<Self>) -> bool {
-        window.focused(cx).is_some_and(|focus| focus != self.focus)
+    /// The focus a window goes back to: none of its controls.
+    pub(super) fn home_focus(&self, window: &Window) -> &gpui::FocusHandle {
+        match self.panel_of(window) {
+            Some(panel) => &panel.focus,
+            None => &self.focus,
+        }
     }
 
-    fn menu_open(&self, cx: &Context<Self>) -> bool {
+    fn focused_elsewhere(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let home = self.home_focus(window);
+        window.focused(cx).is_some_and(|focus| focus != *home)
+    }
+
+    fn menu_open(&self, window: &Window, cx: &Context<Self>) -> bool {
         self.bar
             .as_ref()
             .is_some_and(|bar| bar.read(cx).open_index().is_some())
-            || self.host.read(cx).menu().is_some()
+            || self.host_of(window).read(cx).menu().is_some()
     }
 
     /// Runs the command of the key, if one can run now. Returns whether one did: nothing else

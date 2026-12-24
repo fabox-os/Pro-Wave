@@ -1,52 +1,23 @@
 //! The interface of [`prowave_studio::smart_controls`].
-#[cfg(test)]
 pub(crate) use prowave_studio::smart_controls::*;
 
 #[cfg(test)]
 use crate::editor_pane;
 #[cfg(test)]
 use crate::editor_pane::Pane;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 #[cfg(test)]
 use crate::keys::Key;
 use crate::model::Project;
-use crate::smart_layout::{self, Knob, KNOBS};
-use crate::smart_targets::{self as targets, Scope};
+#[cfg(test)]
+use crate::smart_layout;
+#[cfg(test)]
+use crate::smart_layout::Knob;
+use crate::smart_layout::KNOBS;
+use crate::smart_targets::Scope;
 use crate::widgets::{draw_knob, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, FontId, Id, Rect, Sense, Ui};
-
-pub fn scope(p: &Project, s: &UiState) -> Scope {
-    if s.smart.master || p.tracks.is_empty() {
-        Scope::Master
-    } else {
-        Scope::Track(p.selected_track.min(p.tracks.len() - 1))
-    }
-}
-
-/// Where the knob stands: from the first thing it moves that is still there.
-pub fn knob_value(p: &Project, scope: Scope, knob: &Knob) -> Option<f32> {
-    knob.maps
-        .iter()
-        .find_map(|m| targets::read(p, scope, m.target).map(|n| m.knob(n)))
-}
-
-/// Turns the knob to `k` (0..=1).
-pub fn turn(p: &mut Project, scope: Scope, knob: &Knob, k: f32) {
-    for m in &knob.maps {
-        targets::write(p, scope, m.target, m.scaled(k));
-    }
-}
-
-/// The name under the knob: the user's, else that of what it moves.
-pub fn knob_name(p: &Project, scope: Scope, knob: &Knob) -> String {
-    if !knob.name.is_empty() {
-        return knob.name.clone();
-    }
-    knob.maps
-        .first()
-        .map_or_else(String::new, |m| targets::label(p, scope, m.target).1)
-}
 
 pub(crate) fn panel(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     egui::ScrollArea::vertical()
@@ -93,12 +64,12 @@ fn header(ui: &mut Ui, p: &Project, s: &mut UiState) {
 }
 
 fn knobs(ui: &mut Ui, p: &mut Project, s: &mut UiState, scope: Scope) {
-    let layout = smart_layout::layout(p, scope);
+    let shown = prowave_studio::smart_controls::knobs(p, scope);
     let width = ui.available_width().max(KNOBS as f32 * 60.0);
     let (row, _) = ui.allocate_exact_size(vec2(width, 112.0), Sense::hover());
     let cell = (row.width() / KNOBS as f32).min(130.0);
     let left = row.left() + (row.width() - cell * KNOBS as f32) / 2.0;
-    for (i, knob) in layout.knobs.iter().enumerate() {
+    for (i, knob) in shown.iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(left + cell * i as f32, row.top()),
             vec2(cell, row.height()),
@@ -130,11 +101,7 @@ fn knobs(ui: &mut Ui, p: &mut Project, s: &mut UiState, scope: Scope) {
             font,
             colour,
         );
-        if let Some(m) = knob.maps.first() {
-            let mut text = targets::value_text(p, scope, m.target);
-            if knob.maps.len() > 1 {
-                text = format!("{text}  +{}", knob.maps.len() - 1);
-            }
+        if let Some(text) = knob_text(p, scope, knob) {
             g.text(
                 pos2(centre.x, rect.top() + 95.0),
                 Align2::CENTER_CENTER,
@@ -149,11 +116,7 @@ fn knobs(ui: &mut Ui, p: &mut Project, s: &mut UiState, scope: Scope) {
             continue;
         }
         if resp.double_clicked() {
-            for m in &knob.maps {
-                let n = targets::default_norm(p, scope, m.target);
-                targets::write(p, scope, m.target, n);
-                targets::release(p, scope, m.target);
-            }
+            reset(p, scope, knob);
             continue;
         }
         if resp.drag_started() {
@@ -166,27 +129,16 @@ fn knobs(ui: &mut Ui, p: &mut Project, s: &mut UiState, scope: Scope) {
                 } else {
                     1.0
                 };
-                let v = (v - resp.drag_delta().y * fine / 150.0).clamp(0.0, 1.0);
+                let v = (v - resp.drag_delta().y * fine / KNOB_TRAVEL).clamp(0.0, 1.0);
                 s.smart.drag = Some((k, v));
                 turn(p, scope, knob, v);
             }
         }
         if resp.drag_stopped() {
             s.smart.drag = None;
-            for m in &knob.maps {
-                targets::release(p, scope, m.target);
-            }
+            release(p, scope, knob);
         }
     }
-}
-
-fn tooltip(p: &Project, scope: Scope, i: usize, knob: &Knob) -> String {
-    let mut text = trf("Knob {}", &[&(i + 1)]);
-    for m in &knob.maps {
-        let (from, name) = targets::label(p, scope, m.target);
-        text.push_str(&format!("\n{from} · {name}"));
-    }
-    text
 }
 
 #[cfg(test)]

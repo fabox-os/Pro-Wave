@@ -1,8 +1,7 @@
 //! The interface of [`prowave_studio::pan_puck`].
 pub(crate) use prowave_studio::pan_puck::*;
 
-use crate::i18n::{tr, trf};
-use crate::native_popup::Item;
+use crate::i18n::trf;
 use egui::{pos2, vec2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
 /// The radius of the width ring round a knob of radius 12.
@@ -15,17 +14,8 @@ const SWAPPED: Color32 = Color32::from_rgb(0xf0, 0x90, 0x28);
 /// The right-click menu of a pan knob. Returns the new width when the mode was changed: `None`
 /// inside is Balance.
 pub(crate) fn mode_menu(resp: &egui::Response, width: Option<f32>) -> Option<Option<f32>> {
-    let picked = crate::native_popup::context_menu(resp, || {
-        vec![
-            Item::checked(tr("Balance"), width.is_none(), Mode::Balance),
-            Item::checked(tr("Stereo Pan"), width.is_some(), Mode::Stereo),
-        ]
-    })?;
-    match (picked, width) {
-        (Mode::Balance, Some(_)) => Some(None),
-        (Mode::Stereo, None) => Some(Some(1.0)),
-        _ => None,
-    }
+    let picked = crate::native_popup::context_menu(resp, || mode_items(width))?;
+    pick_mode(picked, width)
 }
 
 fn point(c: Pos2, at: f32) -> Pos2 {
@@ -87,12 +77,6 @@ fn vec_of(c: Pos2) -> Vec<Pos2> {
         .map(|k| point(c, -1.0 + k as f32 / 12.0))
         .map(|p| pos2(p.x, p.y))
         .collect()
-}
-
-/// The width as Logic counts it: -64..63 style numbers are for the position; the width reads
-/// as a percentage.
-fn width_text(width: f32) -> String {
-    format!("{:.0} %", width * 100.0)
 }
 
 #[cfg(test)]

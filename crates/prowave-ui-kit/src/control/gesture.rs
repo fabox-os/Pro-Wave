@@ -77,7 +77,13 @@ pub(crate) struct Drive {
     pub wheel: bool,
     pub disabled: bool,
     pub on_edit: Option<OnEdit>,
+    /// What a double click and Backspace do in place of going to `default`: for an owner whose
+    /// defaults are not one value of the control.
+    pub reset: Option<OnReset>,
 }
+
+/// The owner's own reset of a value control.
+pub(crate) type OnReset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a control remembers from one frame to the next: its keyboard focus and the gesture under
 /// way. Never the value.
@@ -274,6 +280,10 @@ fn press(
     cx: &mut App,
 ) {
     if event.click_count == 2 {
+        if let Some(reset) = &drive.reset {
+            reset(window, cx);
+            return;
+        }
         if let Some(default) = drive.default {
             jump(drive, default, window, cx);
             return;
@@ -439,6 +449,13 @@ pub(crate) fn drive(
             if held.read(cx).grabbed() {
                 return;
             }
+            let reset_key = matches!(event.keystroke.key.as_str(), "backspace" | "delete")
+                && !event.keystroke.modifiers.modified();
+            if let Some(reset) = keys.reset.as_ref().filter(|_| reset_key) {
+                cx.stop_propagation();
+                reset(window, cx);
+                return;
+            }
             if let Some(to) = keyed(&keys, event) {
                 cx.stop_propagation();
                 jump(&keys, to, window, cx);
@@ -482,6 +499,7 @@ mod tests {
             wheel: false,
             disabled: false,
             on_edit: None,
+            reset: None,
         }
     }
 

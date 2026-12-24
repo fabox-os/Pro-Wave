@@ -1,13 +1,16 @@
 //! The Track Inspector's MIDI In Port, MIDI In Channel and Flex Mode rows.
 
-use crate::egui_edge::ContextWaker;
-use crate::waker::Waker;
 use egui::{pos2, vec2, Painter, Rect, Ui};
-use prowave_engine::FlexMode;
+pub(crate) use prowave_studio::inspector::choices::set_flex_mode;
+use prowave_studio::inspector::choices::{
+    channel_text, flex_items, midi_channel_items, midi_in_items,
+};
 
+use crate::egui_edge::ContextWaker;
 use crate::i18n::tr;
 use crate::inspector::{label, popup, ROW_H};
 use crate::model::Project;
+use crate::native_popup::lines;
 use crate::region_midi::Columns;
 
 fn field(c: &Columns, y: f32) -> Rect {
@@ -28,78 +31,24 @@ pub(crate) fn midi_rows(
     let shown = t.midi_in_port.as_deref().unwrap_or_else(|| tr("All"));
     if let Some(resp) = popup(ui, g, field(c, *y), "midi_in_port", shown, true) {
         egui::Popup::menu(&resp).show(|ui| {
-            if ui
-                .selectable_label(t.midi_in_port.is_none(), tr("All"))
-                .clicked()
-            {
-                t.midi_in_port = None;
-                ui.close();
-            }
-            for name in crate::mtc_in::ports() {
-                let on = t.midi_in_port.as_deref() == Some(&name);
-                if ui.selectable_label(on, &name).clicked() {
-                    t.midi_in_port = Some(name);
-                    ui.close();
-                }
+            let items = midi_in_items(t.midi_in_port.as_deref(), &crate::mtc_in::ports());
+            if let Some(port) = lines(ui, &items) {
+                t.midi_in_port = port;
             }
         });
     }
     *y += ROW_H;
     label(g, c.left, *y, tr("MIDI In Channel:"), true);
     let channel = &mut t.params.midi_in_channel;
-    let shown = if *channel == 0 {
-        tr("All").to_string()
-    } else {
-        channel.to_string()
-    };
+    let shown = channel_text(*channel);
     if let Some(resp) = popup(ui, g, field(c, *y), "midi_in_channel", &shown, true) {
         egui::Popup::menu(&resp).show(|ui| {
-            for n in 0..=16u8 {
-                let text = if n == 0 {
-                    tr("All").to_string()
-                } else {
-                    n.to_string()
-                };
-                if ui.selectable_label(*channel == n, text).clicked() {
-                    *channel = n;
-                    ui.close();
-                }
+            if let Some(n) = lines(ui, &midi_channel_items(*channel)) {
+                *channel = n;
             }
         });
     }
     *y += ROW_H;
-}
-
-/// Sets audio track `ti`'s Flex mode. A mode turns Flex on for its regions with that
-/// algorithm. Off turns it off where nothing was edited; regions with Flex edits keep them.
-pub(crate) fn set_flex_mode(p: &mut Project, ti: usize, mode: Option<FlexMode>, waker: &Waker) {
-    let Some(t) = p.tracks.get_mut(ti) else {
-        return;
-    };
-    t.params.flex_mode = mode;
-    for r in 0..t.regions.len() {
-        if let Some(mode) = mode {
-            crate::flex_edit::set_mode(p, ti, r, mode);
-            continue;
-        }
-        let Some(a) = p.tracks[ti].regions[r].audio.as_ref() else {
-            continue;
-        };
-        let unedited = a
-            .flex
-            .as_ref()
-            .is_some_and(|f| f.markers.is_empty() && f.pitch.is_empty() && f.shapes.is_empty());
-        if !unedited {
-            continue;
-        }
-        // `remove` goes back to the whole recording: keep the part the region plays.
-        let part = (a.start_frame, a.len_frames);
-        crate::flex_edit::remove(p, ti, r, waker);
-        if let Some(a) = p.tracks[ti].regions[r].audio.as_mut() {
-            (a.start_frame, a.len_frames) = part;
-        }
-    }
-    p.song_rev += 1;
 }
 
 /// The Flex Mode row of an audio track.
@@ -109,16 +58,8 @@ pub(crate) fn flex_row(ui: &Ui, g: &Painter, c: &Columns, y: &mut f32, p: &mut P
     let shown = now.map_or_else(|| tr("Off"), crate::flex_edit::mode_label);
     if let Some(resp) = popup(ui, g, field(c, *y), "flex", shown, true) {
         egui::Popup::menu(&resp).show(|ui| {
-            if ui.selectable_label(now.is_none(), tr("Off")).clicked() {
-                set_flex_mode(p, ti, None, &ui.ctx().waker());
-                ui.close();
-            }
-            for mode in FlexMode::ALL {
-                let text = crate::flex_edit::mode_label(mode);
-                if ui.selectable_label(now == Some(mode), text).clicked() {
-                    set_flex_mode(p, ti, Some(mode), &ui.ctx().waker());
-                    ui.close();
-                }
+            if let Some(mode) = lines(ui, &flex_items(now)) {
+                set_flex_mode(p, ti, mode, &ui.ctx().waker());
             }
         });
     }
@@ -130,6 +71,8 @@ pub(crate) fn flex_row(ui: &Ui, g: &Painter, c: &Columns, y: &mut f32, p: &mut P
 mod tests {
     use super::*;
     use crate::model::TrackKind;
+    use crate::waker::Waker;
+    use prowave_engine::FlexMode;
 
     #[test]
     fn the_track_flex_mode_covers_its_regions_and_off_keeps_edited_ones() {

@@ -9,9 +9,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled,
-    Window,
+    canvas, div, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, RenderOnce, Rgba, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window,
 };
 
 use super::button::{focus_of, keep_press};
@@ -33,6 +33,8 @@ pub enum SlotTone {
     Output,
     /// A software instrument: green.
     Instrument,
+    /// A mode, on the dark of an empty slot: what is read is in its ink.
+    Field,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +63,9 @@ pub enum SlotEvent {
 
 type Handler = Rc<dyn Fn(&SlotEvent, &mut Window, &mut App)>;
 
+/// What the owner adds to the slot's element, such as dragging it and dropping on it.
+type Decorate = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
+
 #[derive(IntoElement)]
 pub struct Slot {
     id: ElementId,
@@ -73,6 +78,10 @@ pub struct Slot {
     disabled: bool,
     preview: Preview,
     on_event: Option<Handler>,
+    tooltip: Option<SharedString>,
+    decorate: Option<Decorate>,
+    ink: Option<Rgba>,
+    captioned: bool,
 }
 
 impl Slot {
@@ -90,7 +99,39 @@ impl Slot {
             disabled: false,
             preview: Preview::Live,
             on_event: None,
+            tooltip: None,
+            decorate: None,
+            ink: None,
+            captioned: false,
         }
+    }
+
+    /// The colour of its text and marks, instead of its tone's.
+    pub fn ink(mut self, color: Rgba) -> Self {
+        self.ink = Some(color);
+        self
+    }
+
+    /// An empty slot names itself all the time, as the inspector's do.
+    pub fn captioned(mut self, captioned: bool) -> Self {
+        self.captioned = captioned;
+        self
+    }
+
+    /// Shown when the pointer rests on it.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+
+    /// Gives the slot's element to `decorate` once it is made: for what a slot does not do by
+    /// itself, such as being dragged or taking a drop.
+    pub fn decorate(
+        mut self,
+        decorate: impl FnOnce(Stateful<Div>) -> Stateful<Div> + 'static,
+    ) -> Self {
+        self.decorate = Some(Box::new(decorate));
+        self
     }
 
     /// Fills it.
@@ -148,6 +189,7 @@ fn face(tone: SlotTone, state: SlotState, theme: &Theme) -> (Rgba, Rgba) {
         (SlotState::Active, SlotTone::Input) => (theme.slot_input, theme.text),
         (SlotState::Active, SlotTone::Output) => (theme.slot_output, theme.text),
         (SlotState::Active, SlotTone::Instrument) => (theme.slot_instrument, theme.text),
+        (SlotState::Active, SlotTone::Field) => (theme.slot_empty, theme.text),
     }
 }
 
@@ -173,6 +215,7 @@ impl RenderOnce for Slot {
         } else {
             (theme.slot_empty, theme.text)
         };
+        let ink = self.ink.unwrap_or(ink);
         let focus = focus_of(self.id.clone(), window, cx);
         let place = {
             let key = SharedString::from(format!("{}-place", self.id));
@@ -246,7 +289,7 @@ impl RenderOnce for Slot {
             None => {
                 let placeholder = div().child(self.placeholder.clone());
                 slot = slot
-                    .child(if lit {
+                    .child(if lit || self.captioned {
                         placeholder
                     } else {
                         placeholder
@@ -261,8 +304,14 @@ impl RenderOnce for Slot {
             }
         }
         slot = slot.children(focused.then(|| focus_ring(theme.focus_line, radius)));
+        if let Some(text) = self.tooltip {
+            slot = slot.tooltip(crate::tooltip(text));
+        }
         if self.disabled {
             return slot.opacity(0.4);
+        }
+        if let Some(decorate) = self.decorate {
+            slot = decorate(slot);
         }
 
         let handler = self.on_event;

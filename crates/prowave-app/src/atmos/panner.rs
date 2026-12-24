@@ -2,16 +2,16 @@
 //! from the front, and the puck that is where the track plays. Dragging it is automation
 //! like any other control: in Touch and Latch it is written while the project plays.
 
+use super::axis_text;
 use super::placeable;
 use super::window::role_choice;
-use super::{axis_text, move_puck};
 use crate::i18n::{tr, trf};
-use crate::model::{AutoMode, AutoTarget, Project, Track};
+use crate::model::{Project, Track};
 use egui::{pos2, vec2, Color32, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 use prowave_engine::spatial::Role;
+use prowave_studio::atmos::panner::{editable, move_to, position_at, release, strip_puck};
 
 const PUCK: Color32 = Color32::from_rgb(0x50, 0xd2, 0xc8);
-const HELD: AutoTarget = AutoTarget::Position { axis: 0 };
 
 fn request_id() -> Id {
     Id::unique("atmos_panner_request")
@@ -22,33 +22,14 @@ pub(super) fn requested(ctx: &egui::Context) -> Option<usize> {
     ctx.data_mut(|d| d.remove_temp::<usize>(request_id()))
 }
 
-/// Where the track is at `beat`: its lanes while it plays them.
-fn position_at(t: &Track, beat: f64) -> [f32; 3] {
-    let mut at = t.params.spatial.position;
-    for (axis, v) in at.iter_mut().enumerate() {
-        let target = AutoTarget::Position { axis: axis as u8 };
-        *v = t.auto.played(target, beat).unwrap_or(*v);
-    }
-    at
-}
-
-/// The puck can be moved: in Read the lanes rule.
-fn editable(t: &Track) -> bool {
-    !(t.auto.mode == AutoMode::Read && t.auto.spatial.iter().any(|l| !l.is_empty()))
-}
-
 /// In the Mixer and the Inspector, a placed track shows its place where the pan knob was.
 /// Returns whether it did.
 pub(crate) fn knob(ui: &Ui, g: &Painter, c: Pos2, p: &Project, i: usize) -> bool {
-    let Some(t) = p.tracks.get(i) else {
+    let Some(at) = strip_puck(p, i) else {
         return false;
     };
-    if !p.atmos.on || t.params.spatial.role == Role::Stereo || t.output > 0 || !placeable(t) {
-        return false;
-    }
     let r = Rect::from_center_size(c, vec2(26.0, 26.0));
     g.rect_filled(r, 3.0, Color32::from_gray(0x20));
-    let at = position_at(t, p.position_beats);
     let dot = pos2(c.x + at[0] * 10.0, c.y - at[1] * 10.0);
     g.circle_filled(dot, 2.5 + 2.0 * at[2], PUCK);
     let id = Id::unique(("atmos_puck", i, c.x as i32, c.y as i32));
@@ -149,7 +130,8 @@ fn shape(ui: &mut Ui, t: &mut Track) {
 
 /// The panner window of track `i`. Returns whether it stays open.
 pub(super) fn window(ctx: &egui::Context, p: &mut Project, i: usize) -> bool {
-    let (beat, playing, on) = (p.position_beats, p.playing, p.atmos.on);
+    let (beat, on) = (p.position_beats, p.atmos.on);
+    let mut dragged = (None, false);
     let Some(t) = p.tracks.get_mut(i).filter(|t| placeable(t)) else {
         return false;
     };
@@ -182,12 +164,7 @@ pub(super) fn window(ctx: &egui::Context, p: &mut Project, i: usize) -> bool {
             let at = position_at(t, beat);
             let free = editable(t);
             let (to, let_go) = ui.add_enabled_ui(free, |ui| room(ui, t, at)).inner;
-            if let Some(to) = to.filter(|_| free) {
-                move_puck(t, to);
-            }
-            if let_go {
-                crate::automation::released(t, HELD, beat, playing);
-            }
+            dragged = (to.filter(|_| free), let_go);
             if !free {
                 ui.weak(tr(
                     "The track reads its position automation. Choose Touch or Latch to move it.",
@@ -197,6 +174,12 @@ pub(super) fn window(ctx: &egui::Context, p: &mut Project, i: usize) -> bool {
             shape(ui, t);
         });
     p.atmos.on |= turn_on;
+    if let Some(to) = dragged.0 {
+        move_to(p, i, to);
+    }
+    if dragged.1 {
+        release(p, i);
+    }
     open
 }
 

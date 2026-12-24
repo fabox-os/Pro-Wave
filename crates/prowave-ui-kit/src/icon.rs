@@ -88,6 +88,10 @@ icons! {
     Zoom => "zoom",
     ZoomHorizontal => "zoom-horizontal",
     ZoomVertical => "zoom-vertical",
+    Eye => "eye",
+    Stereo => "stereo",
+    StripsNarrow => "strips-narrow",
+    StripsWide => "strips-wide",
 }
 
 pub(crate) fn svg_bytes(path: &str) -> Option<&'static [u8]> {

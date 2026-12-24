@@ -11,8 +11,12 @@ use super::StripKey;
 #[derive(Default)]
 pub(super) struct Meters {
     tracks: HashMap<usize, MeterBallistics>,
-    /// The output: the Stereo Out and Master strips and the control bar.
+    /// The output, as the Stereo Out strip and the control bar show it.
     master: MeterBallistics,
+    /// The same output on the Master strip, which holds its own peak.
+    monitor: MeterBallistics,
+    /// The gain reduction of each track, in dB.
+    reduction: Vec<f32>,
     silent: MeterBallistics,
 }
 
@@ -30,12 +34,20 @@ impl Meters {
         // A track that is gone, or an engine that stopped, leaves nothing to fall from.
         self.tracks.retain(|&track, _| track < measured.len());
         self.master.update(db(levels.meters.master), dt);
+        self.monitor.update(db(levels.meters.master), dt);
+        self.reduction.clone_from(&levels.meters.reduction);
+    }
+
+    /// How much the compressors of track `track` take off, in dB.
+    pub fn reduction(&self, track: usize) -> f32 {
+        self.reduction.get(track).copied().unwrap_or(0.0)
     }
 
     pub fn strip(&self, key: StripKey) -> &MeterBallistics {
         match key {
             StripKey::Track(track) => self.tracks.get(&track).unwrap_or(&self.silent),
-            StripKey::StereoOut | StripKey::Master => &self.master,
+            StripKey::StereoOut => &self.master,
+            StripKey::Master => &self.monitor,
         }
     }
 
@@ -47,7 +59,8 @@ impl Meters {
                     meter.reset_peak();
                 }
             }
-            StripKey::StereoOut | StripKey::Master => self.master.reset_peak(),
+            StripKey::StereoOut => self.master.reset_peak(),
+            StripKey::Master => self.monitor.reset_peak(),
         }
     }
 

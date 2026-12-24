@@ -2,6 +2,7 @@
 //! Tracks area, and under it the Mixer or an editor. It owns the application's [`Session`]:
 //! every control reads the project from it and writes back to it.
 
+mod atmos;
 mod choices;
 mod commands;
 mod control_bar;
@@ -9,6 +10,7 @@ mod controls;
 mod drive;
 mod editor;
 mod files;
+mod groups;
 mod inspector;
 mod keys;
 mod layout;
@@ -17,13 +19,16 @@ mod menubar;
 mod meters;
 mod mixer;
 mod open;
+mod panel_view;
 mod panes;
 mod parts;
 mod plugin_manager;
 mod prompts;
 mod rename;
 mod render;
+mod smart;
 mod strip;
+mod strip_menus;
 mod texts;
 mod toolbars;
 mod tracks;
@@ -49,10 +54,12 @@ pub use choices::Choice;
 pub use controls::Param;
 pub use files::PickFile;
 pub use layout::Layout;
-pub use open::SlotKind;
+pub use mixer::mixer_pane_height;
+pub use panel_view::{PanelKind, ShellPanel};
 pub use plugin_manager::{PluginManager, PluginSource};
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
+pub use strip_menus::SlotKind;
 pub use toolbars::Toolbar;
 
 /// What the bottom pane shows.
@@ -60,6 +67,7 @@ pub use toolbars::Toolbar;
 pub enum Pane {
     Mixer,
     Editor,
+    SmartControls,
 }
 
 /// The main window's view.
@@ -99,7 +107,25 @@ pub struct Shell {
     prompt_focus: FocusHandle,
     /// The window the shell is drawn in.
     window: Option<AnyWindowHandle>,
+    /// The floating windows that are windows of the desktop.
+    panel_windows: Vec<PanelWindow>,
+    /// The views of the floating windows, while they have been open.
+    panel_views: Vec<(PanelKind, Entity<ShellPanel>)>,
+    /// The name field of the Smart Controls mapping view.
+    mapping_name: Option<smart::MappingName>,
+    /// The view of the room being dragged in.
+    pad: Option<&'static str>,
+    /// The track the 3D Object Panner's window was opened for.
+    panner_shown: Option<usize>,
     _events: Vec<Subscription>,
+}
+
+/// Another window of the desktop that shows part of the shell: its menus open there and its
+/// keys are the shell's.
+struct PanelWindow {
+    window: AnyWindowHandle,
+    host: Entity<MenuHost>,
+    focus: FocusHandle,
 }
 
 /// The scroll positions of the areas. The Tracks area keeps its own in the view state.
@@ -107,6 +133,9 @@ pub struct Shell {
 struct Scrolls {
     /// The Mixer's strips, sideways.
     mixer: ScrollHandle,
+    inspector: ScrollHandle,
+    /// The Smart Controls mappings, or the list of a floating window.
+    mappings: ScrollHandle,
 }
 
 /// Puts the menus in the macOS menu bar, before the first window. The shell keeps them up to
@@ -154,6 +183,11 @@ impl Shell {
             asking: false,
             prompt_focus: cx.focus_handle(),
             window: None,
+            panel_windows: Vec::new(),
+            panel_views: Vec::new(),
+            mapping_name: None,
+            pad: None,
+            panner_shown: None,
             _events: events,
         };
         if drawn {
@@ -197,6 +231,12 @@ impl Shell {
             self.session.ui.show_plugin_manager = false;
             cx.notify();
         }
+        for kind in PanelKind::ALL {
+            if id.as_ref() == kind.id() {
+                kind.closed(&mut self.session.ui);
+                cx.notify();
+            }
+        }
     }
 
     /// Uses `pick` for the file dialogs, in tests.
@@ -229,6 +269,7 @@ impl Shell {
     pub fn pane(&self) -> Pane {
         match self.session.ui.bottom {
             Bottom::PianoRoll => Pane::Editor,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::SmartControls) => Pane::SmartControls,
             _ => Pane::Mixer,
         }
     }
@@ -269,6 +310,45 @@ impl Shell {
 
     pub fn menu_host(&self) -> &Entity<MenuHost> {
         &self.host
+    }
+
+    /// The view of a floating window, once opened.
+    pub fn panel_view(&self, kind: PanelKind) -> Option<&Entity<ShellPanel>> {
+        let found = self.panel_views.iter().find(|(k, _)| *k == kind);
+        found.map(|(_, view)| view)
+    }
+
+    /// Takes note of a floating window. Returns whether it is a window of its own, not a box
+    /// over this one.
+    fn set_panel(&mut self, panel: PanelWindow) -> bool {
+        if self.window == Some(panel.window) {
+            return false;
+        }
+        self.panel_windows.retain(|p| p.window != panel.window);
+        self.panel_windows.push(panel);
+        true
+    }
+
+    /// The size of the box a floating window has where it is drawn over the main window.
+    fn panel_box(&self, kind: PanelKind, cx: &App) -> gpui::Size<gpui::Pixels> {
+        let fallback = kind.size(560.0).0;
+        let size = self.panels.read(cx).box_size(kind.id());
+        let (w, h) = size.unwrap_or(fallback);
+        gpui::size(gpui::px(w), gpui::px(h))
+    }
+
+    /// The floating window `window` is, if it is one.
+    fn panel_of(&self, window: &Window) -> Option<&PanelWindow> {
+        let handle = window.window_handle();
+        self.panel_windows.iter().find(|p| p.window == handle)
+    }
+
+    /// Where the menus of `window` open.
+    fn host_of(&self, window: &Window) -> Entity<MenuHost> {
+        match self.panel_of(window) {
+            Some(panel) => panel.host.clone(),
+            None => self.host.clone(),
+        }
     }
 
     /// The whole menu tree as it would open now, each menu with its title.

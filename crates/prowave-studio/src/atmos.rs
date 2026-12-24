@@ -4,5 +4,6 @@
 //! is a 3D object of its own. See `prowave_engine::spatial` for the room.
 
 pub use window::{State, FEATURE};
+pub mod panner;
 pub mod window;
 pub use prowave_document::atmos::*;

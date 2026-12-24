@@ -47,26 +47,6 @@ pub fn handle(
     resp.drag_stopped()
 }
 
-/// How many quarter notes there are from the end of region `r` of track `t` to the next
-/// region on the track, or to the end of the song: what Loop fills.
-pub(crate) fn room(p: &Project, t: usize, r: usize) -> f32 {
-    let Some(track) = p.tracks.get(t) else {
-        return 0.0;
-    };
-    let Some(region) = track.regions.get(r) else {
-        return 0.0;
-    };
-    let end = p.region_end_beats(region);
-    let next = track
-        .regions
-        .iter()
-        .map(|other| p.region_start_beats(other))
-        .filter(|&start| start >= end - 1e-6)
-        .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.min(b))));
-    let to = next.unwrap_or_else(|| crate::render_queue::song_end(p));
-    (to - end).max(0.0) as f32
-}
-
 /// The shading of a loop's repeats and a mark where each repeat begins: a seam down the region's
 /// height with a notch at the top.
 pub fn draw_repeats(

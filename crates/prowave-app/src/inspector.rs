@@ -2,14 +2,28 @@
 
 use crate::i18n::tr;
 use crate::mixer::{channel_strip, fx_rows_for, rows, send_rows_for, Meters, NameStyle, StripKey};
-use crate::model::{Project, SoundFontUse, TrackKind, MAX_REGION_GAIN, MIN_REGION_GAIN};
+#[cfg(test)]
+use crate::model::SoundFontUse;
+use crate::model::{Project, TrackKind};
+use crate::native_popup::{lines, Item};
 use crate::track_icons::{draw_icon, track_icon};
 use crate::widgets::{stroke, BTN_BG, TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
 };
-use prowave_engine::FadeCurve;
+use prowave_studio::inspector::choices::{self, QuantizePick, RegionFlag};
+use prowave_studio::inspector::instrument::{self, InstrumentPick, Then};
+#[cfg(test)]
+pub(crate) use prowave_studio::inspector::number::SAMPLER_ROWS;
+pub(crate) use prowave_studio::inspector::number::{piano_text, PIANO_ROWS};
+use prowave_studio::inspector::number::{RegionKind, RegionNum, SoundNum, TrackNum};
+#[cfg(test)]
+pub(crate) use prowave_studio::inspector::{
+    choices::{FADE_CURVES, QUANTIZE},
+    instrument::soundfont_label,
+    number::{fade_text, gain_text, note_name as key_name, sampler_text},
+};
 
 mod widgets;
 pub(crate) use widgets::{checkbox, drag_value, label, popup};
@@ -25,318 +39,119 @@ const LABEL_RIGHT: f32 = 76.0;
 const VALUE_LEFT: f32 = 82.0;
 const STRIPS_MIN_H: f32 = 430.0;
 
-/// Fade lengths move in 1/16 notes.
-const FADE_STEPS_PER_BEAT: i32 = 4;
-
-pub(crate) const FADE_CURVES: [(&str, FadeCurve); 3] = [
-    ("Equal Power", FadeCurve::EqualPower),
-    ("Linear", FadeCurve::Linear),
-    ("S-Curve", FadeCurve::SCurve),
-];
-
-/// A SoundFont setting in the inspector: the preset and the file name, or the file name and
-/// "missing" when the file is gone.
-fn soundfont_label(sf: &SoundFontUse) -> String {
-    let path = std::path::Path::new(&sf.path);
-    let file = path
-        .file_name()
-        .map_or_else(|| sf.path.clone(), |n| n.to_string_lossy().into_owned());
-    let preset = crate::soundfonts::loaded(&sf.path).and_then(|bank| {
-        bank.presets()
-            .iter()
-            .find(|pr| pr.bank == sf.bank && pr.program == sf.program)
-            .map(|pr| pr.name.clone())
-    });
-    match preset {
-        Some(name) => format!("{name} ({file})"),
-        None if !path.exists() => format!("{file} · {}", tr("missing")),
-        None => file,
-    }
-}
-
-/// The `drumkit.xml` to play for what the user picked: an archive is unpacked first.
-fn hydrogen_kit_file(path: &std::path::Path) -> Result<String, String> {
-    let file = if crate::hydrogen_archive::is_archive(path) {
-        let into = crate::hydrogen_archive::kits_dir()
-            .ok_or_else(|| "there is no folder to unpack the drum kit into".to_string())?;
-        crate::hydrogen_archive::unpack(path, &into)?
-    } else {
-        path.to_path_buf()
-    };
-    Ok(file.to_string_lossy().into_owned())
-}
-
-/// Gives track `ti` the SoundFont or Hydrogen drum kit at `path`, playing its first preset.
-fn use_soundfont_file(p: &mut Project, ti: usize, path: String) {
-    // Read the file again, even if it was loaded before.
-    crate::soundfonts::forget(&path);
-    let first = match crate::soundfonts::load(&path) {
-        Ok(bank) => bank
-            .presets()
-            .first()
-            .map_or((0, 0), |pr| (pr.bank, pr.program)),
-        Err(e) => {
-            tracing::warn!("{e}");
-            (0, 0)
-        }
-    };
-    crate::instruments::clear(&mut p.tracks[ti]);
-    p.tracks[ti].soundfont = Some(SoundFontUse {
-        path,
-        bank: first.0,
-        program: first.1,
-    });
-}
-
-/// The Sampler's dials as inspector rows: dial, name, drag steps per unit and range in steps.
-pub(crate) type SamplerRow = (usize, &'static str, f32, (i32, i32));
-
-pub(crate) const SAMPLER_ROWS: [SamplerRow; prowave_engine::sampler::PARAMS] = [
-    (
-        prowave_engine::sampler::dial::LEVEL,
-        "Level:",
-        2.0,
-        (-48, 24),
-    ),
-    (
-        prowave_engine::sampler::dial::ATTACK,
-        "Attack:",
-        1.0,
-        (0, 2000),
-    ),
-    (
-        prowave_engine::sampler::dial::RELEASE,
-        "Release:",
-        1.0,
-        (0, 5000),
-    ),
-];
-
-/// The text of a Sampler dial at `steps`.
-fn sampler_text(dial: usize, steps: i32) -> String {
-    match dial {
-        prowave_engine::sampler::dial::LEVEL => format!("{:+.1} dB", steps as f32 / 2.0),
-        _ => format!("{steps} ms"),
-    }
-}
-
-/// The name of MIDI key `key` (60 is C3, as in Logic).
-fn key_name(key: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[usize::from(key % 12)],
-        i32::from(key / 12) - 2
+/// A field that shows `n` and returns the new value when it was dragged or reset.
+fn field(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    key: &str,
+    n: prowave_studio::inspector::number::Number,
+) -> Option<i32> {
+    drag_value(
+        ui, g, r, key, n.value, n.range, n.default, n.text, n.enabled,
     )
 }
 
-/// Makes the track play the Sampler with `source`, and not a SoundFont or the Electric Piano.
-fn use_sampler(p: &mut Project, ti: usize, source: crate::sampler_load::SamplerSource) {
-    let sampler = crate::instruments::import::new_sampler(source);
-    crate::instruments::set_sampler(p, ti, sampler);
-}
-
 /// The Sampler's rows under the instrument row: its three dials, and for a single audio file its
-/// root key and loop. Returns the changed Sampler, if the user changed it. `y` moves past the
-/// rows.
+/// root key and loop. `y` moves past the rows.
 fn sampler_rows(
     ui: &Ui,
     g: &Painter,
-    (left, vx, vw): (f32, f32, f32),
+    c: &crate::region_midi::Columns,
     y: &mut f32,
-    current: &crate::model::SamplerUse,
-) -> Option<crate::model::SamplerUse> {
-    use crate::sampler_load::SamplerSource;
-    let mut next = current.clone();
-    let mut changed = false;
-    for (dial, name, per_unit, range) in SAMPLER_ROWS {
-        label(g, left, *y, tr(name), true);
-        let r = Rect::from_min_size(pos2(vx, *y + 2.0), vec2(vw, ROW_H - 4.0));
-        let steps = (current.params[dial] * per_unit).round() as i32;
-        let default = (prowave_engine::sampler::defaults()[dial] * per_unit).round() as i32;
-        if let Some(v) = drag_value(
-            ui,
-            g,
-            r,
-            &format!("sampler{dial}"),
-            steps,
-            range,
-            default,
-            sampler_text(dial, steps),
-            true,
-        ) {
-            next.params[dial] = v as f32 / per_unit;
-            changed = true;
+    t: &mut crate::model::Track,
+) {
+    let rows = prowave_studio::inspector::number::SAMPLER_ROWS;
+    let dials = rows.iter().enumerate().map(|(row, &(dial, name, ..))| {
+        (tr(name), format!("sampler{dial}"), SoundNum::Sampler(row))
+    });
+    let audio = [
+        (
+            tr("Root Key:"),
+            "sampler_root".to_string(),
+            SoundNum::RootKey,
+        ),
+        (
+            tr("Loop:"),
+            "sampler_loop".to_string(),
+            SoundNum::SampleLoop,
+        ),
+    ];
+    for (name, key, num) in dials.chain(audio) {
+        let Some(n) = num.get(t) else {
+            continue;
+        };
+        label(g, c.left, *y, name, true);
+        if let Some(v) = field(ui, g, c.field(*y), &key, n) {
+            num.set(t, v);
         }
         *y += ROW_H;
-    }
-    if let SamplerSource::Audio { path, root, looped } = &current.source {
-        label(g, left, *y, tr("Root Key:"), true);
-        let r = Rect::from_min_size(pos2(vx, *y + 2.0), vec2(vw, ROW_H - 4.0));
-        if let Some(v) = drag_value(
-            ui,
-            g,
-            r,
-            "sampler_root",
-            i32::from(*root),
-            (0, 127),
-            60,
-            key_name(*root),
-            true,
-        ) {
-            next.source = SamplerSource::Audio {
-                path: path.clone(),
-                root: v.clamp(0, 127) as u8,
-                looped: *looped,
-            };
-            changed = true;
-        }
-        *y += ROW_H;
-        label(g, left, *y, tr("Loop:"), true);
-        let r = Rect::from_min_size(pos2(vx, *y + 2.0), vec2(vw, ROW_H - 4.0));
-        let text = if *looped { tr("On") } else { tr("Off") }.to_string();
-        if let Some(v) = drag_value(
-            ui,
-            g,
-            r,
-            "sampler_loop",
-            i32::from(*looped),
-            (0, 1),
-            0,
-            text,
-            true,
-        ) {
-            // The source is the same file: only its loop changes (the sound is made again).
-            next.source = SamplerSource::Audio {
-                path: path.clone(),
-                root: *root,
-                looped: v != 0,
-            };
-            changed = true;
-        }
-        *y += ROW_H;
-    }
-    changed.then_some(next)
-}
-
-/// The Electric Piano's dials as inspector rows: name, drag steps per unit, range in steps and
-/// the text for a value.
-pub(crate) type PianoRow = (usize, &'static str, f32, (i32, i32));
-
-pub(crate) const PIANO_ROWS: [PianoRow; prowave_engine::epiano::PARAMS] = [
-    (
-        prowave_engine::epiano::dial::TREMOLO_DEPTH,
-        "Tremolo:",
-        100.0,
-        (0, 100),
-    ),
-    (
-        prowave_engine::epiano::dial::TREMOLO_RATE,
-        "Tremolo Rate:",
-        10.0,
-        (10, 100),
-    ),
-    (prowave_engine::epiano::dial::BARK, "Bark:", 100.0, (0, 100)),
-    (prowave_engine::epiano::dial::TONE, "Tone:", 100.0, (0, 100)),
-    (
-        prowave_engine::epiano::dial::DECAY,
-        "Decay:",
-        100.0,
-        (50, 200),
-    ),
-    (
-        prowave_engine::epiano::dial::LEVEL,
-        "Level:",
-        2.0,
-        (-24, 12),
-    ),
-];
-
-/// The text of an Electric Piano dial at `steps` (see [`PIANO_ROWS`]).
-pub(crate) fn piano_text(dial: usize, steps: i32) -> String {
-    use prowave_engine::epiano::dial as d;
-    match dial {
-        d::TREMOLO_RATE => format!("{:.1} Hz", steps as f32 / 10.0),
-        d::DECAY => format!("{:.2}x", steps as f32 / 100.0),
-        d::LEVEL => format!("{:+.1} dB", steps as f32 / 2.0),
-        _ => format!("{steps} %"),
     }
 }
 
-/// Draws the Electric Piano's dials under the instrument row and returns the new dials when one
-/// was dragged. Each row is one `ROW_H` tall; `y` moves past them.
+/// Draws the Electric Piano's dials under the instrument row. Each row is one `ROW_H` tall; `y`
+/// moves past them.
 fn piano_rows(
     ui: &Ui,
     g: &Painter,
-    (left, vx, vw): (f32, f32, f32),
+    c: &crate::region_midi::Columns,
     y: &mut f32,
-    dials: [f32; prowave_engine::epiano::PARAMS],
-) -> Option<[f32; prowave_engine::epiano::PARAMS]> {
-    let mut out = None;
-    for (dial, name, per_unit, range) in PIANO_ROWS {
-        label(g, left, *y, tr(name), true);
-        let r = Rect::from_min_size(pos2(vx, *y + 2.0), vec2(vw, ROW_H - 4.0));
-        let steps = (dials[dial] * per_unit).round() as i32;
-        let default = (prowave_engine::epiano::defaults()[dial] * per_unit).round() as i32;
-        if let Some(v) = drag_value(
-            ui,
-            g,
-            r,
-            &format!("piano{dial}"),
-            steps,
-            range,
-            default,
-            piano_text(dial, steps),
-            true,
-        ) {
-            let mut next = out.unwrap_or(dials);
-            next[dial] = v as f32 / per_unit;
-            out = Some(prowave_engine::epiano::clamp(next));
+    t: &mut crate::model::Track,
+) {
+    for (row, &(dial, name, ..)) in PIANO_ROWS.iter().enumerate() {
+        let num = SoundNum::Piano(row);
+        let Some(n) = num.get(t) else {
+            continue;
+        };
+        label(g, c.left, *y, tr(name), true);
+        if let Some(v) = field(ui, g, c.field(*y), &format!("piano{dial}"), n) {
+            num.set(t, v);
         }
         *y += ROW_H;
     }
-    out
 }
 
-fn gain_text(db: f32) -> String {
-    if db == 0.0 {
-        "0 dB".into()
-    } else {
-        format!("{db:+.1} dB")
+/// The instrument row's menu.
+fn instrument_menu(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize) {
+    let menu = instrument::menu(&p.tracks[ti]);
+    let mut picked = lines(ui, &menu.head);
+    ui.menu_button(menu.sampler_title, |ui| {
+        picked = lines(ui, &menu.sampler).or(picked);
+        if let Some(e) = &menu.sampler_error {
+            ui.colored_label(egui::Color32::from_rgb(0xe0, 0x70, 0x60), e);
+        }
+        picked = lines(ui, &menu.sampler_remove).or(picked);
+    });
+    picked = lines(ui, &menu.foot).or(picked);
+    if !menu.presets.is_empty() {
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| picked = lines(ui, &menu.presets).or(picked));
+    }
+    picked = lines(ui, &menu.tail).or(picked);
+    if let Some(pick) = picked {
+        pick_instrument(ui, p, s, ti, pick);
     }
 }
 
-/// A fade of `beats` at `bpm`, in milliseconds like Logic shows it.
-fn fade_text(beats: f32, bpm: f32) -> String {
-    if beats <= 0.0 {
-        "0".into()
-    } else {
-        format!("{:.0} ms", beats * 60_000.0 / bpm.max(1.0))
+/// Carries out a choice of the instrument menu, asking for the file it needs.
+fn pick_instrument(ui: &Ui, p: &mut Project, s: &mut UiState, ti: usize, pick: InstrumentPick) {
+    match instrument::apply(p, s, ti, pick) {
+        Then::Nothing => {}
+        Then::Window => crate::synth_window::open(ui.ctx(), ti),
+        Then::File(wanted) => {
+            let path = rfd::FileDialog::new()
+                .add_filter(wanted.name, wanted.extensions)
+                .pick_file();
+            if let Some(path) = path {
+                instrument::load(p, s, ti, wanted.pick, path);
+            }
+        }
     }
 }
-
-pub(crate) const QUANTIZE: [(&str, Option<f32>); 7] = [
-    ("Off", None),
-    ("1/4 Note", Some(1.0)),
-    ("1/8 Note", Some(0.5)),
-    ("1/16 Note", Some(0.25)),
-    ("1/32 Note", Some(0.125)),
-    ("1/8 Triplet", Some(1.0 / 3.0)),
-    ("1/16 Triplet", Some(1.0 / 6.0)),
-];
 
 fn id(key: impl std::hash::Hash + std::fmt::Debug) -> egui::Id {
     egui::Id::unique(("inspector", key))
-}
-
-/// Logic note names: 0 = C-2, 127 = G8.
-fn note_name(n: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!("{}{}", NAMES[(n % 12) as usize], n as i32 / 12 - 2)
 }
 
 /// Disclosure triangle + "Title: name" section header. Returns true when toggled.
@@ -390,14 +205,6 @@ fn section_header(
     resp.clicked()
 }
 
-fn signed(v: i32) -> String {
-    match v {
-        0 => String::new(),
-        v if v > 0 => format!("+{v}"),
-        v => v.to_string(),
-    }
-}
-
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let panel = ui.available_rect_before_wrap();
     ui.allocate_rect(panel, Sense::hover());
@@ -438,194 +245,86 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
     }
     y += HEADER_H + 4.0;
     if s.inspector.region_open {
-        let is_audio = sel.is_some_and(|(t, r)| {
-            p.tracks[t].regions[r].audio.is_some() || p.tracks[t].kind == TrackKind::Audio
-        });
-        let has = sel.is_some();
-        let midi = has && !is_audio;
+        let kind = RegionKind::of(p, sel);
+        let has = kind.has;
+        let midi = kind.midi;
+        let audio = kind.audio;
         let mut params = sel
             .map(|(t, r)| p.tracks[t].regions[r].params)
             .unwrap_or_default();
         let vx = left + VALUE_LEFT;
         let vw = w - VALUE_LEFT - 10.0;
+        let columns = crate::region_midi::Columns { left, vx, vw };
+        use crate::region_midi::{flag, number};
 
-        label(&g, left, y, tr("Mute:"), has);
-        if checkbox(ui, &g, pos2(vx, y), "region_mute", params.mute, has) {
-            params.mute = !params.mute;
-        }
-        y += ROW_H;
-        // Loop: the region repeats up to the next one on its track, or the end of the song.
-        let looped = sel.is_some_and(|(t, r)| p.tracks[t].regions[r].params.loop_beats > 0.0);
-        label(&g, left, y, tr("Loop:"), has);
-        if checkbox(ui, &g, pos2(vx, y), "region_loop", looped, has) {
-            params.loop_beats = if looped {
-                0.0
-            } else {
-                sel.map_or(0.0, |(t, r)| crate::eddy::room(p, t, r))
-            };
-        }
-        y += ROW_H;
-        label(&g, left, y, tr("Quantize:"), midi);
-        let grid = QUANTIZE.iter().find(|(_, q)| *q == params.quantize);
-        let q_text = crate::groove_quantize::chosen(&p.groove_templates, params.midi.groove)
-            .unwrap_or_else(|| grid.map_or(tr("Off"), |(t, _)| tr(t)));
-        if let Some(resp) = popup(
+        let row = (tr("Mute:"), "region_mute");
+        let at = (&*p, sel);
+        flag(
             ui,
             &g,
-            Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-            "quantize",
-            q_text,
-            midi,
-        ) {
+            &columns,
+            &mut y,
+            row,
+            RegionFlag::Mute,
+            &mut params,
+            has,
+            at,
+        );
+        // Loop: the region repeats up to the next one on its track, or the end of the song.
+        let row = (tr("Loop:"), "region_loop");
+        flag(
+            ui,
+            &g,
+            &columns,
+            &mut y,
+            row,
+            RegionFlag::Loop,
+            &mut params,
+            has,
+            at,
+        );
+        label(&g, left, y, tr("Quantize:"), midi);
+        let q_text = choices::quantize_label(p, &params);
+        if let Some(resp) = popup(ui, &g, columns.field(y), "quantize", q_text, midi) {
             egui::Popup::menu(&resp).show(|ui| {
-                for (t, q) in QUANTIZE {
-                    let on = params.midi.groove.is_none() && params.quantize == q;
-                    if ui.selectable_label(on, tr(t)).clicked() {
-                        (params.quantize, params.midi.groove) = (q, None);
-                        ui.close();
-                    }
+                match lines(ui, &choices::quantize_items(p, &params)) {
+                    Some(QuantizePick::Make) => make_groove = true,
+                    Some(pick) => choices::apply_quantize(&mut params, pick),
+                    None => {}
                 }
-                make_groove |= crate::groove_quantize::region_menu(
-                    ui,
-                    &p.groove_templates,
-                    &mut params.quantize,
-                    &mut params.midi.groove,
-                );
             });
         }
         y += ROW_H;
-        let columns = crate::region_midi::Columns { left, vx, vw };
-        let swung = midi && params.quantize.is_some();
-        crate::region_midi::swing_row(ui, &g, &columns, &mut y, &mut params.midi, swung);
-        // A loop that follows the project can be transposed like a MIDI region.
-        let pitched =
-            midi || sel.is_some_and(|(t, r)| crate::loops::follows(&p.tracks[t].regions[r]));
-        label(&g, left, y, tr("Transpose:"), pitched);
-        let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-        if let Some(v) = drag_value(
-            ui,
-            &g,
-            r,
-            "region_transpose",
-            params.transpose as i32,
-            (-96, 96),
-            0,
-            signed(params.transpose as i32),
-            pitched,
-        ) {
-            params.transpose = v as i8;
-        }
-        y += ROW_H;
-        label(&g, left, y, tr("Velocity:"), midi);
-        let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-        if let Some(v) = drag_value(
-            ui,
-            &g,
-            r,
-            "region_velocity",
-            params.velocity as i32,
-            (-99, 99),
-            0,
-            signed(params.velocity as i32),
-            midi,
-        ) {
-            params.velocity = v as i8;
-        }
-        y += ROW_H;
-
-        // Audio regions: gain, fades and reverse (applied by the engine, file unchanged).
-        let audio = has && is_audio;
-        let (start_beat, len_beats) = sel.map_or((0.0, 0.0), |(t, r)| {
-            let reg = &p.tracks[t].regions[r];
-            (p.region_start_beats(reg), p.region_len_beats(reg))
-        });
-        let bpm = p.tempo_at(start_beat);
-        label(&g, left, y, tr("Gain:"), audio);
-        let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-        if let Some(v) = drag_value(
-            ui,
-            &g,
-            r,
-            "region_gain",
-            (params.gain_db * 2.0).round() as i32,
-            (
-                (MIN_REGION_GAIN * 2.0) as i32,
-                (MAX_REGION_GAIN * 2.0) as i32,
-            ),
-            0,
-            gain_text(params.gain_db),
-            audio,
-        ) {
-            params.gain_db = v as f32 / 2.0;
-        }
-        y += ROW_H;
-        // Fades move in 1/16-note steps and show in milliseconds, as in Logic.
-        let max_fade = (len_beats * FADE_STEPS_PER_BEAT as f64) as i32;
-        for (name, key, which) in [
-            (tr("Fade In:"), "region_fade_in", 0),
-            (tr("Fade Out:"), "region_fade_out", 1),
+        for (row, num) in [
+            ((tr("Q-Swing:"), "region_q_swing"), RegionNum::Swing),
+            ((tr("Transpose:"), "region_transpose"), RegionNum::Transpose),
+            ((tr("Velocity:"), "region_velocity"), RegionNum::Velocity),
+            // Audio regions: gain, fades and reverse (applied by the engine, file unchanged).
+            ((tr("Gain:"), "region_gain"), RegionNum::Gain),
+            // Fades move in 1/16-note steps and show in milliseconds, as in Logic.
+            ((tr("Fade In:"), "region_fade_in"), RegionNum::FadeIn),
+            ((tr("Fade Out:"), "region_fade_out"), RegionNum::FadeOut),
         ] {
-            let beats = if which == 0 {
-                params.fade_in
-            } else {
-                params.fade_out
-            };
-            label(&g, left, y, name, audio);
-            let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r,
-                key,
-                (beats * FADE_STEPS_PER_BEAT as f32).round() as i32,
-                (0, max_fade.max(0)),
-                0,
-                fade_text(beats, bpm),
-                audio,
-            ) {
-                let beats = v as f32 / FADE_STEPS_PER_BEAT as f32;
-                if which == 0 {
-                    params.fade_in = beats;
-                } else {
-                    params.fade_out = beats;
-                }
-            }
-            y += ROW_H;
+            number(ui, &g, &columns, &mut y, row, num, &mut params, &kind);
         }
         label(&g, left, y, tr("Curve:"), audio);
-        let curve_name = FADE_CURVES
-            .iter()
-            .find(|(_, c)| *c == params.fade_curve)
-            .map_or(tr("Equal Power"), |(t, _)| tr(t));
-        if let Some(resp) = popup(
-            ui,
-            &g,
-            Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-            "fade_curve",
-            curve_name,
-            audio,
-        ) {
+        let curve_name = choices::curve_label(params.fade_curve);
+        if let Some(resp) = popup(ui, &g, columns.field(y), "fade_curve", curve_name, audio) {
             egui::Popup::menu(&resp).show(|ui| {
-                for (t, c) in FADE_CURVES {
-                    if ui.selectable_label(params.fade_curve == c, tr(t)).clicked() {
-                        params.fade_curve = c;
-                        ui.close();
-                    }
+                if let Some(c) = lines(ui, &choices::curve_items(params.fade_curve)) {
+                    params.fade_curve = c;
                 }
             });
-        }
-        y += ROW_H;
-        label(&g, left, y, tr("Reverse:"), audio);
-        if checkbox(ui, &g, pos2(vx, y), "region_reverse", params.reverse, audio) {
-            params.reverse = !params.reverse;
         }
         y += ROW_H;
         // Crossfades with the audio region this one overlaps (Drag: X-Fade sets it too).
-        label(&g, left, y, &format!("{}:", tr("X-Fade")), audio);
-        if checkbox(ui, &g, pos2(vx, y), "region_xfade", params.crossfade, audio) {
-            params.crossfade = !params.crossfade;
+        let xfade = format!("{}:", tr("X-Fade"));
+        for (row, which) in [
+            ((tr("Reverse:"), "region_reverse"), RegionFlag::Reverse),
+            ((xfade.as_str(), "region_xfade"), RegionFlag::Crossfade),
+        ] {
+            flag(ui, &g, &columns, &mut y, row, which, &mut params, audio, at);
         }
-        y += ROW_H;
 
         // "More" disclosure with the rest of Logic's region parameters.
         let more = Rect::from_min_size(pos2(left, y), vec2(w, ROW_H));
@@ -656,7 +355,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         );
         y += ROW_H;
         if s.inspector.more_open {
-            crate::region_midi::more_rows(ui, &g, &columns, &mut y, &mut params.midi, midi);
+            let at = (&*p, sel);
+            crate::region_midi::more_rows(ui, &g, &columns, &mut y, &mut params, &kind, at);
         }
         if let Some((t, r)) = sel {
             if p.tracks[t].regions[r].params != params {
@@ -664,10 +364,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 changed_song = true;
             }
             if make_groove {
-                s.status = Some(match crate::groove_quantize::make_from_region(p, t, r) {
-                    Some(name) => crate::i18n::trf("Groove template saved: {}", &[&name]),
-                    None => tr("no hits found to quantize").into(),
-                });
+                s.status = Some(choices::make_groove(p, (t, r)));
             }
         }
         y += 4.0;
@@ -693,7 +390,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         let vx = left + VALUE_LEFT;
         let vw = w - VALUE_LEFT - 10.0;
         let audio = p.tracks[ti].kind == TrackKind::Audio;
-        let mut tp = p.tracks[ti].params;
+        let columns = crate::region_midi::Columns { left, vx, vw };
 
         label(&g, left, y, tr("Icon:"), true);
         draw_icon(
@@ -704,337 +401,70 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         y += 30.0;
         let channel = p.channel_name(ti);
         label(&g, left, y, tr("Channel:"), false);
-        popup(
-            ui,
-            &g,
-            Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-            "channel",
-            &channel,
-            false,
-        );
+        popup(ui, &g, columns.field(y), "channel", &channel, false);
         y += ROW_H;
+        let mut tp = p.tracks[ti].params;
         if audio {
             label(&g, left, y, tr("Freeze Mode:"), false);
-            popup(
-                ui,
-                &g,
-                Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                "freeze",
-                tr("Pre Fader"),
-                false,
-            );
+            popup(ui, &g, columns.field(y), "freeze", tr("Pre Fader"), false);
             y += ROW_H;
             label(&g, left, y, tr("Q-Reference:"), false);
             checkbox(ui, &g, pos2(vx, y), "qref", true, false);
             y += ROW_H;
-            let columns = crate::region_midi::Columns { left, vx, vw };
             crate::track_inputs::flex_row(ui, &g, &columns, &mut y, p, ti);
         } else {
             let external = p.tracks[ti].kind == TrackKind::ExternalMidi;
             if external {
                 // Where this track's notes go: a MIDI output port and a channel.
                 label(&g, left, y, tr("MIDI Out Port:"), true);
-                let port = p.tracks[ti]
-                    .midi_port
-                    .clone()
-                    .unwrap_or_else(|| tr("No Port").to_string());
-                if let Some(resp) = popup(
-                    ui,
-                    &g,
-                    Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                    "midi_out_port",
-                    &port,
-                    true,
-                ) {
+                let current = p.tracks[ti].midi_port.clone();
+                let port = current.clone().unwrap_or_else(|| tr("No Port").to_string());
+                if let Some(resp) = popup(ui, &g, columns.field(y), "midi_out_port", &port, true) {
                     egui::Popup::menu(&resp).show(|ui| {
-                        let current = p.tracks[ti].midi_port.clone();
-                        if ui
-                            .selectable_label(current.is_none(), tr("No Port"))
-                            .clicked()
-                        {
-                            p.tracks[ti].midi_port = None;
-                            ui.close();
-                        }
-                        for name in crate::midi_out::ports() {
-                            if ui
-                                .selectable_label(current.as_deref() == Some(&name), &name)
-                                .clicked()
-                            {
-                                p.tracks[ti].midi_port = Some(name);
-                                ui.close();
-                            }
+                        let ports = crate::midi_out::ports();
+                        let items: Vec<Item<_>> =
+                            choices::midi_out_items(current.as_deref(), &ports);
+                        if let Some(port) = lines(ui, &items) {
+                            p.tracks[ti].midi_port = port;
                         }
                     });
-                }
-                y += ROW_H;
-                label(&g, left, y, tr("MIDI Out Channel:"), true);
-                let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-                let channel = p.tracks[ti].midi_channel.clamp(1, 16);
-                if let Some(v) = drag_value(
-                    ui,
-                    &g,
-                    r,
-                    "midi_out_channel",
-                    channel as i32,
-                    (1, 16),
-                    1,
-                    channel.to_string(),
-                    true,
-                ) {
-                    p.tracks[ti].midi_channel = v as u8;
                 }
                 y += ROW_H;
                 // The sound sent when the track is routed: a program, and a bank (both optional;
                 // the top of each range is Off).
-                label(&g, left, y, tr("MIDI Program:"), true);
-                let program = p.tracks[ti].midi_program.map_or(128, i32::from);
-                if let Some(v) = drag_value(
-                    ui,
-                    &g,
-                    Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                    "midi_out_program",
-                    program,
-                    (0, 128),
-                    128,
-                    if program == 128 {
-                        tr("Off").to_string()
-                    } else {
-                        program.to_string()
-                    },
-                    true,
-                ) {
-                    p.tracks[ti].midi_program = (v < 128).then_some(v as u8);
+                for (name, key, num) in [
+                    (
+                        tr("MIDI Out Channel:"),
+                        "midi_out_channel",
+                        SoundNum::MidiChannel,
+                    ),
+                    (
+                        tr("MIDI Program:"),
+                        "midi_out_program",
+                        SoundNum::MidiProgram,
+                    ),
+                    (tr("MIDI Bank:"), "midi_out_bank", SoundNum::MidiBank),
+                ] {
+                    label(&g, left, y, name, true);
+                    if let Some(n) = num.get(&p.tracks[ti]) {
+                        if let Some(v) = field(ui, &g, columns.field(y), key, n) {
+                            num.set(&mut p.tracks[ti], v);
+                        }
+                    }
+                    y += ROW_H;
                 }
-                y += ROW_H;
-                label(&g, left, y, tr("MIDI Bank:"), true);
-                let bank = p.tracks[ti].midi_bank.map_or(16384, i32::from);
-                if let Some(v) = drag_value(
-                    ui,
-                    &g,
-                    Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                    "midi_out_bank",
-                    bank,
-                    (0, 16384),
-                    16384,
-                    if bank == 16384 {
-                        tr("Off").to_string()
-                    } else {
-                        bank.to_string()
-                    },
-                    true,
-                ) {
-                    p.tracks[ti].midi_bank = (v < 16384).then_some(v as u16);
-                }
-                y += ROW_H;
             }
             if !external {
                 // The SoundFont instrument this track plays instead of its synth patch.
                 label(&g, left, y, tr("SoundFont:"), true);
-                let current = p.tracks[ti].soundfont.clone();
-                let piano = p.tracks[ti].epiano;
-                let sampler = p.tracks[ti].sampler.clone();
-                let has_drums = p.tracks[ti].drums.is_some();
-                let has_deepwater = p.tracks[ti].deepwater.is_some();
-                let has_kit = p.tracks[ti].acoustic.is_some();
-                let shown = match (&current, piano) {
-                    _ if has_kit => tr("Drum Kit Designer").to_string(),
-                    _ if has_drums => tr("Drum Machine").to_string(),
-                    _ if has_deepwater => "Deepwater".to_string(),
-                    _ if sampler.is_some() => {
-                        let name = sampler
-                            .as_ref()
-                            .map(|s| s.source.name())
-                            .unwrap_or_default();
-                        let quick = sampler.as_ref().is_some_and(|s| s.source.kind() == "quick");
-                        let kind = if quick {
-                            tr("Quick Sampler")
-                        } else {
-                            tr("Sampler")
-                        };
-                        format!("{kind} · {name}")
-                    }
-                    (_, Some(_)) => tr("Electric Piano").to_string(),
-                    (None, None) => crate::synth_window::shown(&p.tracks[ti]),
-                    (Some(sf), None) => soundfont_label(sf),
-                };
-                let rect = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-                if let Some(resp) = popup(ui, &g, rect, "soundfont", &shown, true) {
-                    egui::Popup::menu(&resp).show(|ui| {
-                        if ui.button(tr("Choose SoundFont…")).clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("SoundFont", &["sf2", "SF2"])
-                                .pick_file()
-                            {
-                                use_soundfont_file(p, ti, path.to_string_lossy().into_owned());
-                            }
-                            ui.close();
-                        }
-                        if ui.button(tr("Choose Hydrogen Drum Kit…")).clicked() {
-                            // A kit is a downloaded `.h2drumkit` archive, or the `drumkit.xml`
-                            // of one that is already unpacked.
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Hydrogen drum kit", &["h2drumkit", "xml"])
-                                .pick_file()
-                            {
-                                match hydrogen_kit_file(&path) {
-                                    Ok(file) => use_soundfont_file(p, ti, file),
-                                    Err(e) => {
-                                        tracing::warn!("{e}");
-                                        s.status = Some(e);
-                                    }
-                                }
-                            }
-                            ui.close();
-                        }
-                        if ui.button(tr("Electric Piano")).clicked() {
-                            crate::instruments::clear(&mut p.tracks[ti]);
-                            p.tracks[ti].epiano = Some(crate::model::EPianoUse::default());
-                            ui.close();
-                        }
-                        if ui.button("Deepwater").clicked() {
-                            crate::instruments::clear(&mut p.tracks[ti]);
-                            p.tracks[ti].deepwater = Some(crate::model::DeepwaterUse::default());
-                            s.show_deepwater = Some(ti);
-                            ui.close();
-                        }
-                        if has_deepwater {
-                            if ui.button(tr("Edit Deepwater…")).clicked() {
-                                s.show_deepwater = Some(ti);
-                                ui.close();
-                            }
-                            if ui.button(tr("Remove Deepwater")).clicked() {
-                                p.tracks[ti].deepwater = None;
-                                p.tracks[ti].synth = None;
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        if ui.button(tr("Drum Machine")).clicked() {
-                            crate::instruments::clear(&mut p.tracks[ti]);
-                            p.tracks[ti].drums = Some(crate::drum_kit::DrumsUse::new());
-                            s.show_drum_machine = Some(ti);
-                            ui.close();
-                        }
-                        if has_drums {
-                            if ui.button(tr("Edit Drum Machine…")).clicked() {
-                                s.show_drum_machine = Some(ti);
-                                ui.close();
-                            }
-                            if ui.button(tr("Remove Drum Machine")).clicked() {
-                                p.tracks[ti].drums = None;
-                                ui.close();
-                            }
-                        }
-                        if ui.button(tr("Drum Kit Designer")).clicked() {
-                            crate::instruments::open_kit(p, s, ti);
-                            ui.close();
-                        }
-                        if has_kit && ui.button(tr("Remove Drum Kit")).clicked() {
-                            p.tracks[ti].acoustic = None;
-                            ui.close();
-                        }
-                        ui.separator();
-                        crate::synth_window::inspector_menu(ui, &mut p.tracks[ti], ti);
-                        ui.separator();
-                        ui.menu_button(tr("Sampler"), |ui| {
-                            use crate::sampler_load::SamplerSource;
-                            if ui.button(tr("Open Sampler…")).clicked() {
-                                crate::instruments::open_sampler(p, s, ti);
-                                ui.close();
-                            }
-                            if ui.button(tr("Open Quick Sampler…")).clicked() {
-                                crate::instruments::open_quick(p, s, ti);
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button(tr("Load SFZ Instrument…")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("SFZ", &["sfz", "SFZ"])
-                                    .pick_file()
-                                {
-                                    use_sampler(p, ti, SamplerSource::Sfz(path));
-                                }
-                                ui.close();
-                            }
-                            if ui.button(tr("Load EXS Instrument…")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("EXS", &["exs", "EXS"])
-                                    .pick_file()
-                                {
-                                    use_sampler(p, ti, SamplerSource::Exs(path));
-                                }
-                                ui.close();
-                            }
-                            if ui.button(tr("Load Audio File (Quick Sampler)…")).clicked() {
-                                if let Some(path) = crate::instruments::common::pick_audio() {
-                                    crate::instruments::open_quick(p, s, ti);
-                                    crate::instruments::load_quick(p, s, ti, &path);
-                                }
-                                ui.close();
-                            }
-                            if let Some(s) = &sampler {
-                                if let Some(e) = crate::sampler_load::error(s.source.path()) {
-                                    ui.colored_label(
-                                        egui::Color32::from_rgb(0xe0, 0x70, 0x60),
-                                        crate::i18n::trf("Cannot load: {}", &[&e]),
-                                    );
-                                }
-                                ui.separator();
-                                if ui.button(tr("Remove Sampler")).clicked() {
-                                    p.tracks[ti].sampler = None;
-                                    ui.close();
-                                }
-                            }
-                        });
-                        if piano.is_some() {
-                            ui.separator();
-                            if ui.button(tr("Remove Electric Piano")).clicked() {
-                                p.tracks[ti].epiano = None;
-                                ui.close();
-                            }
-                        }
-                        if let (Some(sf), None, None) = (current.as_ref(), piano, sampler.as_ref())
-                        {
-                            if let Some(bank) = crate::soundfonts::loaded(&sf.path) {
-                                ui.separator();
-                                egui::ScrollArea::vertical()
-                                    .max_height(320.0)
-                                    .show(ui, |ui| {
-                                        for preset in bank.presets() {
-                                            let picked = preset.bank == sf.bank
-                                                && preset.program == sf.program;
-                                            if ui.selectable_label(picked, &preset.name).clicked() {
-                                                p.tracks[ti].soundfont = Some(SoundFontUse {
-                                                    path: sf.path.clone(),
-                                                    bank: preset.bank,
-                                                    program: preset.program,
-                                                });
-                                                ui.close();
-                                            }
-                                        }
-                                    });
-                            }
-                            ui.separator();
-                            if ui.button(tr("Remove SoundFont")).clicked() {
-                                p.tracks[ti].soundfont = None;
-                                ui.close();
-                            }
-                        }
-                    });
+                let shown = instrument::shown(&p.tracks[ti]);
+                if let Some(resp) = popup(ui, &g, columns.field(y), "soundfont", &shown, true) {
+                    egui::Popup::menu(&resp).show(|ui| instrument_menu(ui, p, s, ti));
                 }
                 y += ROW_H;
-                if let Some(ep) = p.tracks[ti].epiano {
-                    if let Some(dials) = piano_rows(ui, &g, (left, vx, vw), &mut y, ep.params) {
-                        p.tracks[ti].epiano = Some(crate::model::EPianoUse { params: dials });
-                    }
-                }
-                if let Some(current) = p.tracks[ti].sampler.clone() {
-                    if let Some(next) = sampler_rows(ui, &g, (left, vx, vw), &mut y, &current) {
-                        p.tracks[ti].sampler = Some(next);
-                    }
-                }
+                piano_rows(ui, &g, &columns, &mut y, &mut p.tracks[ti]);
+                sampler_rows(ui, &g, &columns, &mut y, &mut p.tracks[ti]);
             }
-            let columns = crate::region_midi::Columns { left, vx, vw };
             crate::track_inputs::midi_rows(ui, &g, &columns, &mut y, p, ti);
             for (t, v) in [
                 (tr("MIDI Out Channel:"), tr("All")),
@@ -1044,129 +474,46 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
             .filter(|(t, _)| !(external && *t == tr("MIDI Out Channel:")))
             {
                 label(&g, left, y, t, false);
-                popup(
-                    ui,
-                    &g,
-                    Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                    t,
-                    v,
-                    false,
-                );
+                popup(ui, &g, columns.field(y), t, v, false);
                 y += ROW_H;
             }
-            label(&g, left, y, tr("Transpose:"), true);
-            let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r,
-                "track_transpose",
-                tp.transpose as i32,
-                (-96, 96),
-                0,
-                signed(tp.transpose as i32),
-                true,
-            ) {
-                tp.transpose = v as i8;
+            for (name, key, num) in [
+                (tr("Transpose:"), "track_transpose", TrackNum::Transpose),
+                (tr("Velocity:"), "track_velocity", TrackNum::Velocity),
+            ] {
+                label(&g, left, y, name, true);
+                if let Some(v) = field(ui, &g, columns.field(y), key, num.get(&tp)) {
+                    num.set(&mut tp, v);
+                }
+                y += ROW_H;
             }
-            y += ROW_H;
-            label(&g, left, y, tr("Velocity:"), true);
-            let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r,
-                "track_velocity",
-                tp.velocity as i32,
-                (-99, 99),
-                0,
-                signed(tp.velocity as i32),
-                true,
-            ) {
-                tp.velocity = v as i8;
-            }
-            y += ROW_H;
             let half = (vw - 4.0) / 2.0;
-            label(&g, left, y, tr("Key Limit:"), true);
-            let (lo, hi) = tp.key_limit;
-            let r1 = Rect::from_min_size(pos2(vx, y + 2.0), vec2(half, ROW_H - 4.0));
-            let r2 = Rect::from_min_size(pos2(vx + half + 4.0, y + 2.0), vec2(half, ROW_H - 4.0));
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r1,
-                "key_lo",
-                lo as i32,
-                (0, hi as i32),
-                0,
-                note_name(lo),
-                true,
-            ) {
-                tp.key_limit.0 = v as u8;
+            for (name, limits) in [
+                (
+                    tr("Key Limit:"),
+                    [("key_lo", TrackNum::KeyLow), ("key_hi", TrackNum::KeyHigh)],
+                ),
+                (
+                    tr("Vel Limit:"),
+                    [("vel_lo", TrackNum::VelLow), ("vel_hi", TrackNum::VelHigh)],
+                ),
+            ] {
+                label(&g, left, y, name, true);
+                // Both fields start from the limit as it was before this frame.
+                let shown = limits.map(|(key, num)| (key, num, num.get(&tp)));
+                for (i, (key, num, n)) in shown.into_iter().enumerate() {
+                    let at = pos2(vx + i as f32 * (half + 4.0), y + 2.0);
+                    let r = Rect::from_min_size(at, vec2(half, ROW_H - 4.0));
+                    if let Some(v) = field(ui, &g, r, key, n) {
+                        num.set(&mut tp, v);
+                    }
+                }
+                y += ROW_H;
             }
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r2,
-                "key_hi",
-                hi as i32,
-                (lo as i32, 127),
-                127,
-                note_name(hi),
-                true,
-            ) {
-                tp.key_limit.1 = v as u8;
-            }
-            y += ROW_H;
-            label(&g, left, y, tr("Vel Limit:"), true);
-            let (lo, hi) = tp.vel_limit;
-            let r1 = Rect::from_min_size(pos2(vx, y + 2.0), vec2(half, ROW_H - 4.0));
-            let r2 = Rect::from_min_size(pos2(vx + half + 4.0, y + 2.0), vec2(half, ROW_H - 4.0));
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r1,
-                "vel_lo",
-                lo as i32,
-                (1, hi as i32),
-                1,
-                lo.to_string(),
-                true,
-            ) {
-                tp.vel_limit.0 = v as u8;
-            }
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r2,
-                "vel_hi",
-                hi as i32,
-                (lo as i32, 127),
-                127,
-                hi.to_string(),
-                true,
-            ) {
-                tp.vel_limit.1 = v as u8;
-            }
-            y += ROW_H;
             label(&g, left, y, tr("Delay:"), true);
-            let r = Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0));
-            let max = i32::from(crate::track_delay::MAX_MS);
-            if let Some(v) = drag_value(
-                ui,
-                &g,
-                r,
-                "track_delay",
-                i32::from(tp.delay_ms),
-                (-max, max),
-                0,
-                match i32::from(tp.delay_ms) {
-                    0 => String::new(),
-                    ms => crate::i18n::trf("{} ms", &[&signed(ms)]),
-                },
-                true,
-            ) {
-                tp.delay_ms = v as i16;
+            let delay = TrackNum::Delay.get(&tp);
+            if let Some(v) = field(ui, &g, columns.field(y), "track_delay", delay) {
+                TrackNum::Delay.set(&mut tp, v);
             }
             y += ROW_H;
             for t in [tr("No Transpose:"), tr("No Reset:")] {
@@ -1175,24 +522,10 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 y += ROW_H;
             }
             label(&g, left, y, tr("Staff Style:"), false);
-            popup(
-                ui,
-                &g,
-                Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                "staff",
-                tr("Auto"),
-                false,
-            );
+            popup(ui, &g, columns.field(y), "staff", tr("Auto"), false);
             y += ROW_H;
             label(&g, left, y, tr("Articulation Set:"), false);
-            popup(
-                ui,
-                &g,
-                Rect::from_min_size(pos2(vx, y + 2.0), vec2(vw, ROW_H - 4.0)),
-                "artic",
-                "",
-                false,
-            );
+            popup(ui, &g, columns.field(y), "artic", "", false);
             y += ROW_H;
         }
         if p.tracks[ti].params != tp {

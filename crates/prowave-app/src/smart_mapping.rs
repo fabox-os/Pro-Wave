@@ -4,63 +4,10 @@ pub(crate) use prowave_studio::smart_mapping::*;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::smart_layout::{self, Mapping, KNOBS, MAX_MAPS};
-use crate::smart_targets::{self as targets, Scope, Target};
+use crate::smart_targets::{self as targets, Scope};
 use crate::widgets::TEXT_DIM;
 use crate::UiState;
 use egui::Ui;
-
-pub fn begin(p: &Project, scope: Scope, knob: usize) -> Learn {
-    Learn {
-        scope,
-        knob,
-        before: targets::available(p, scope)
-            .into_iter()
-            .filter_map(|t| targets::read_own(p, scope, t).map(|v| (t, v)))
-            .collect(),
-    }
-}
-
-/// While Learn listens, takes the first control that moved.
-pub(crate) fn poll(p: &mut Project, s: &mut UiState) {
-    let Some(learn) = &s.smart.learn else {
-        return;
-    };
-    let scope = crate::smart_controls::scope(p, s);
-    if scope != learn.scope || s.smart.knob != learn.knob {
-        s.smart.learn = None;
-        return;
-    }
-    let moved = learn
-        .before
-        .iter()
-        .find(|(t, was)| targets::read_own(p, scope, *t).is_some_and(|v| (v - was).abs() > 1e-3));
-    let Some(&(target, _)) = moved else {
-        return;
-    };
-    let knob = learn.knob;
-    s.smart.learn = None;
-    if add(p, scope, knob, target) {
-        let (from, name) = targets::label(p, scope, target);
-        s.status = Some(trf(
-            "Smart Controls: knob {} now moves {}",
-            &[&(knob + 1), &format!("{from} · {name}")],
-        ));
-    }
-}
-
-/// Makes knob `knob` move `target` too. Returns whether it was added.
-pub fn add(p: &mut Project, scope: Scope, knob: usize, target: Target) -> bool {
-    let mut layout = smart_layout::layout(p, scope);
-    let Some(k) = layout.knobs.get_mut(knob) else {
-        return false;
-    };
-    if k.maps.len() >= MAX_MAPS || k.maps.iter().any(|m| m.target == target) {
-        return false;
-    }
-    k.maps.push(Mapping::new(target));
-    smart_layout::set_custom(p, scope, Some(layout));
-    true
-}
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, scope: Scope) {
     let i = s.smart.knob.min(KNOBS - 1);

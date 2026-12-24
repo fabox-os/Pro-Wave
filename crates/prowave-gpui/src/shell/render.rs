@@ -4,10 +4,11 @@
 use std::time::Duration;
 
 use gpui::{
-    div, App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window,
+    div, AnyWindowHandle, App, AppContext, Context, Entity, ExternalPaths, InteractiveElement,
+    IntoElement, ParentElement, Render, Styled, Window,
 };
 use prowave_document::model::Project;
+use prowave_studio::editor_pane::Pane as EditorPane;
 use prowave_studio::plugin_list;
 use prowave_studio::session::Session;
 use prowave_studio::track_dialogs::TrackDialog;
@@ -25,7 +26,8 @@ use super::plugin_manager::Dismissed;
 use super::toolbars::Toolbar;
 use super::{
     control_bar, editor, inspector, lists, menubar, mixer, panes, plugin_manager, prompts, rename,
-    tracks, unported, Pane, PluginManager, Scrolls, Shell, SlotKind, StripKey,
+    smart, tracks, unported, Pane, PanelKind, PluginManager, Scrolls, Shell, ShellPanel, SlotKind,
+    StripKey,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -39,6 +41,8 @@ pub(super) struct Look<'a> {
     pub session: &'a Session,
     pub meters: &'a Meters,
     pub shell: Entity<Shell>,
+    /// The window drawn.
+    pub window: AnyWindowHandle,
     /// Pixels in a point.
     pub point: f32,
     pub scrolls: &'a Scrolls,
@@ -171,7 +175,11 @@ impl Shell {
         self.follow_region_name(window, cx);
         self.window_command(window);
         self.follow_plugin_manager(window, cx);
+        self.follow_panels(window, cx);
+        self.follow_mapping_name(window, cx);
         unported::report(&mut self.session.ui);
+        // Smart Controls' Learn takes the first control moved.
+        prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
         self.follow_lists(cx);
         self.follow_notes(cx);
         self.follow_menus(cx);
@@ -212,6 +220,57 @@ impl Shell {
         if scanning {
             self.schedule(SCAN_LOOK, window, cx);
         }
+    }
+
+    /// Opens and closes the floating windows as the view state asks.
+    fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for kind in PanelKind::ALL {
+            let wanted = kind.wanted(&self.session.project, &self.session.ui);
+            let panels = self.panels.clone();
+            let open = panels.read(cx).is_open(kind.id());
+            // The panner of another track has another title.
+            let stale = kind == PanelKind::Panner
+                && self.panner_shown != self.session.ui.file_menu.atmos.panner;
+            if open && (wanted.is_none() || stale) {
+                panels.update(cx, |panels, cx| panels.close(kind.id(), window, cx));
+            }
+            if let Some(title) = wanted.filter(|_| !open || stale) {
+                self.open_panel(kind, title, window, cx);
+            }
+        }
+        self.panner_shown = self.session.ui.file_menu.atmos.panner;
+    }
+
+    fn open_panel(
+        &mut self,
+        kind: PanelKind,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = *cx.global::<Metrics>();
+        let (size, least) = kind.size(mixer::needed_height(&self.session, &m));
+        let spec = PanelSpec::new(kind.id(), title, size).min_size(least.0, least.1);
+        let shell = cx.weak_entity();
+        self.panels.update(cx, |host, cx| {
+            host.open(
+                spec,
+                move |_, cx| {
+                    let owner = shell.upgrade();
+                    let view = owner.map(|owner| cx.new(|cx| ShellPanel::new(kind, owner, cx)));
+                    let _ = shell.update(cx, |shell, _| {
+                        shell.panel_views.retain(|(k, _)| *k != kind);
+                        shell
+                            .panel_views
+                            .extend(view.clone().map(|view| (kind, view)));
+                    });
+                    // The shell may be gone by then.
+                    view.map_or_else(|| cx.new(|_| gpui::Empty).into(), Into::into)
+                },
+                window,
+                cx,
+            );
+        });
     }
 
     fn open_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,9 +396,11 @@ impl Render for Shell {
             + if shows_notes { panes::NOTES_W } else { 0.0 };
         let pane = match ui.bottom {
             Bottom::PianoRoll => Some(Pane::Editor),
+            Bottom::Pane(EditorPane::SmartControls) => Some(Pane::SmartControls),
             _ => ui.show_mixer.then_some(Pane::Mixer),
         };
         let (least, most) = Layout::editor_range(height, &m);
+        let mixer_height = mixer::mixer_pane_height(&self.session, height, layout.pane_h, &m);
         let editor_h = self.editor_h.unwrap_or(layout.pane_h);
         let look = Look {
             theme,
@@ -347,14 +408,17 @@ impl Render for Shell {
             layout: Layout {
                 main_w: (whole - right).max(0.0),
                 inspector,
-                // A strip with many effects gets a taller Mixer, while the window has room.
-                pane_h: (layout.pane_h + mixer::extra_height(&self.session, &m))
-                    .min(most.max(layout.pane_h)),
+                pane_h: if pane == Some(Pane::Mixer) {
+                    mixer_height
+                } else {
+                    layout.pane_h
+                },
                 ..layout
             },
             session: &self.session,
             meters: &self.meters,
             shell: cx.entity(),
+            window: window.window_handle(),
             point,
             scrolls: &self.scrolls,
             tracks: &self.tracks,
@@ -362,7 +426,8 @@ impl Render for Shell {
             editor_h: editor_h.min(most).max(least),
             targets: (&self.choice_targets, &self.toolbar_targets),
         };
-        let divider = (pane == Some(Pane::Editor)).then(|| {
+        let resizes = matches!(pane, Some(Pane::Editor | Pane::SmartControls));
+        let divider = resizes.then(|| {
             let shell = cx.entity();
             Splitter::new("editor-divider", look.editor_h, least, most, Grow::Up)
                 .default_value(look.layout.pane_h)
@@ -377,8 +442,9 @@ impl Render for Shell {
                 })
         });
         let pane = pane.map(|pane| match pane {
-            Pane::Mixer => mixer::mixer(&look, cx),
+            Pane::Mixer => mixer::pane(&look, cx),
             Pane::Editor => editor::editor(&look),
+            Pane::SmartControls => smart::pane(&look, self.mapping_name.as_ref(), cx),
         });
         let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking);
         div()

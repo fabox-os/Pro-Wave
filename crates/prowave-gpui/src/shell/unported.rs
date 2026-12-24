@@ -3,6 +3,7 @@
 //! and nothing happens silently.
 
 use prowave_document::i18n::{tr, trf};
+use prowave_studio::editor_pane::Pane;
 use prowave_studio::{global_tracks, Bottom, ViewState};
 
 /// A window or view: whether the view state asks for it, and how to take the request back.
@@ -49,7 +50,6 @@ const GAPS: &[Gap] = &[
     flag!("MIDI FX", show_midi_fx),
     option!("Project Settings", settings_tab),
     flag!("Colors", show_colors),
-    flag!("Groups", show_groups),
     flag!("Undo History", show_undo_history),
     option!("Drum Machine", show_drum_machine),
     option!("Deepwater", show_deepwater),
@@ -111,8 +111,6 @@ const GAPS: &[Gap] = &[
     option!("Consolidate", file_menu.consolidate.choice),
     option!("Clean Up", file_menu.clean_up.window),
     option!("Bounce", file_menu.bounce.window),
-    flag!("Dolby Atmos", file_menu.atmos.settings),
-    option!("3D Object Panner", file_menu.atmos.panner),
     option!("AAF Export", file_menu.aaf.dialog),
     option!("ADM Export", file_menu.adm.dialog),
     option!("Stem Splitter", stems.target),
@@ -127,7 +125,6 @@ const GAPS: &[Gap] = &[
     option!("Track settings", track_dialog),
     flag!("Automation Quick Access", quick_access.open),
     flag!("Live Loops", live.open),
-    flag!("Mixer window", mixer_window.open),
     flag!("Score Editor", editors.score),
     flag!("Step Sequencer", editors.steps),
     flag!("Audio Track Editor", editors.audio),
@@ -152,9 +149,12 @@ pub(super) fn report(s: &mut ViewState) {
         }
     }
     // An editor docked in the bottom pane that is not ported.
-    if let Bottom::Pane(pane) = s.bottom {
-        s.bottom = Bottom::Mixer;
-        named.get_or_insert(pane.title());
+    match s.bottom {
+        Bottom::Pane(Pane::SmartControls) | Bottom::Mixer | Bottom::PianoRoll => {}
+        Bottom::Pane(pane) => {
+            s.bottom = Bottom::Mixer;
+            named.get_or_insert(pane.title());
+        }
     }
     if let Some(name) = named {
         s.status = Some(trf("{} is not available in this version yet", &[&tr(name)]));
@@ -192,7 +192,7 @@ mod tests {
         let mut s = ViewState::new();
         close_at_start(&mut s);
         s.show_colors = true;
-        s.bottom = Bottom::Pane(prowave_studio::editor_pane::Pane::SmartControls);
+        s.bottom = Bottom::Pane(Pane::Movie);
         report(&mut s);
         assert!(!s.show_colors);
         assert_eq!(s.bottom, Bottom::Mixer);

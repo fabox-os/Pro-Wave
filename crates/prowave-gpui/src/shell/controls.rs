@@ -3,16 +3,28 @@
 
 use gpui::{Context, Window};
 use prowave_document::model::{Project, SigPart};
+use prowave_studio::atmos::panner as atmos;
+use prowave_studio::inspector::number::{RegionNum, SoundNum, TrackNum};
 use prowave_studio::mixer::edit;
 use prowave_studio::send_menu;
 use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{MAX_ROW_H, MIN_ROW_H};
+use prowave_studio::{smart_controls, smart_mapping};
 use prowave_ui_kit::Edit;
 
 use super::{Shell, StripKey};
 
 /// The narrowest and widest bar of the Tracks area, in points, as in the egui app.
 const BAR_W: (f32, f32) = (6.0, 600.0);
+
+/// How big a track sounds in the room, how far apart its sides are and how much of it goes to
+/// the LFE.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Size,
+    Spread,
+    Lfe,
+}
 
 /// What a value control changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +37,23 @@ pub enum Param {
     Send(usize, usize),
     /// Sends on Faders: the pan of the track's send to that bus.
     SendPan(usize),
+    /// The stereo width of a track in Stereo Pan.
+    Width(usize),
+    /// A number of a region: the track, the region and which.
+    Region(usize, usize, RegionNum),
+    /// A number of a track's playback.
+    TrackPlay(usize, TrackNum),
+    /// A number of the sound a track makes or sends to.
+    Sound(usize, SoundNum),
+    /// A knob of Smart Controls.
+    Smart(usize),
+    /// The least and greatest of what a knob does to its `k`th control.
+    SmartMin(usize, usize),
+    SmartMax(usize, usize),
+    /// An axis of a track's place in the Dolby Atmos room.
+    Position(usize, usize),
+    /// The shape of a track in the room.
+    Shape(usize, Shape),
     MasterVolume,
     Tempo,
     /// Beats per bar, at the playhead.
@@ -73,6 +102,64 @@ fn set(session: &mut Session, param: Param, value: f32) {
                 *pan = value.clamp(-1.0, 1.0);
             }
         }
+        Param::Width(track) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                t.stereo_width = Some(value.clamp(-1.0, 1.0));
+            }
+        }
+        Param::Region(t, r, num) => {
+            if let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) {
+                num.set(&mut region.params, value.round() as i32);
+            }
+        }
+        Param::TrackPlay(track, num) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                num.set(&mut t.params, value.round() as i32);
+            }
+        }
+        Param::Sound(track, num) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                num.set(t, value.round() as i32);
+            }
+        }
+        Param::Smart(i) => {
+            let scope = smart_controls::scope(p, s);
+            let knob = smart_controls::knobs(p, scope)[i].clone();
+            let value = value.clamp(0.0, 1.0);
+            s.smart.drag = Some((i, value));
+            smart_controls::turn(p, scope, &knob, value);
+        }
+        Param::SmartMin(i, k) | Param::SmartMax(i, k) => {
+            let scope = smart_controls::scope(p, s);
+            let low = matches!(param, Param::SmartMin(..));
+            smart_mapping::edit(p, scope, i, |knob| {
+                if let Some(m) = knob.maps.get_mut(k) {
+                    let end = if low { &mut m.min } else { &mut m.max };
+                    *end = (value / 100.0).clamp(0.0, 1.0);
+                }
+            });
+        }
+        Param::Position(track, axis) => {
+            let beat = p.position_beats;
+            if let Some(t) = p.tracks.get(track) {
+                let mut to = atmos::position_at(t, beat);
+                if let Some(v) = to.get_mut(axis) {
+                    *v = value;
+                }
+                atmos::move_to(p, track, to);
+            }
+        }
+        Param::Shape(track, shape) => {
+            if let Some(t) = p.tracks.get_mut(track) {
+                let spatial = &mut t.params.spatial;
+                let v = value.clamp(0.0, 1.0);
+                match shape {
+                    Shape::Size => spatial.size = v,
+                    Shape::Spread => spatial.spread = v,
+                    Shape::Lfe => spatial.lfe = v,
+                }
+            }
+        }
         Param::MasterVolume => p.master_vol = value.clamp(0.0, 1.0),
         Param::Tempo => p.set_tempo_at(p.position_beats, value),
         Param::Beats => {
@@ -94,11 +181,20 @@ fn set(session: &mut Session, param: Param, value: f32) {
 
 /// The control was let go: automation stops writing.
 fn release(session: &mut Session, param: Param) {
-    let (p, s) = (&mut session.project, &session.ui);
+    let (p, s) = (&mut session.project, &mut session.ui);
     match param {
         Param::Volume(key) => edit::release_fader(p, &s.mixer, key),
         Param::TrackVolume(track) => edit::release_track_volume(p, track),
         Param::Pan(track) => edit::release_pan(p, track),
+        Param::Smart(i) => {
+            s.smart.drag = None;
+            let scope = smart_controls::scope(p, s);
+            let knob = smart_controls::knobs(p, scope)[i].clone();
+            smart_controls::release(p, scope, &knob);
+        }
+        Param::Position(track, _) => atmos::release(p, track),
+        // The engine's song is built with these: once, when the field is let go.
+        Param::Region(..) | Param::TrackPlay(..) => p.song_rev += 1,
         _ => {}
     }
 }

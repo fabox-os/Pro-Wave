@@ -335,6 +335,78 @@ interface calls it for the dragged region only.
 
 New strings for the i18n lot: "Track header width".
 
+## What lots V3 and V4 built (the Mixer and the Inspector)
+
+The two lots are one because they share the channel strip. With them went the Mixer's and the Inspector's part
+of N5, and the Smart Controls, the Atmos windows and Edit Groups.
+
+- **The strip** (`shell/strip/`) is one component, drawn by the Mixer and by the inspector. Its rows are those
+  of `mixer::components`, so View > Channel Strip Components hides them in both.
+- **The Mixer** (`shell/mixer/`) is the bottom pane or, from Window > Mixer, a panel of the kit's `Panels` host
+  (a native window on the desktop). The pane grows until the strips are whole and leaves the Tracks area 100
+  points. Only the strips in view are made; the others are empty room of their width.
+- **The inspector** (`shell/inspector/`): the Region box with More, the Track box and the two strips.
+- **Smart Controls** (`shell/smart/`), **Dolby Atmos** and the **3D Object Panner** (`shell/atmos.rs`) and
+  **Edit Groups** (`shell/groups.rs`). `shell/panel_view.rs` is the one view of the floating windows, which take
+  the key commands themselves (the Plug-in Manager's window still does not).
+- **Moved out of the egui views**, which now call it: `inspector::{number, choices, instrument}` (with
+  `use_sampler` and `use_soundfont_file`), `mixer::{insert_move, menus}`, `midi_fx_slot`, the Smart Controls'
+  knobs and mapping, the panner's moves, `pan_puck`'s modes and `region_edit::loop_room`. `apply_insert`,
+  `paste_strips` and the fader law were already there. `cargo tree` still shows no egui or gpui in the studio.
+- **View state.** What the GPUI views keep between frames is in typed state: `InspectorView`, `MixerView`,
+  `SmartState` and, for what only this interface needs, the shell (scroll positions, the name fields, the puck
+  drag).
+
+**Frame cost.** Release build, layout and paint on the processor (4 cores, lavapipe; not the graphics card's
+time, and not a frame of a real window). The shell is one view, so this is what every tick costs while the
+song plays, 30 times a second.
+
+| Scene | 1470x920 | 1920x1080 |
+|---|---|---|
+| `shell-mixer` (the demo, six tracks) | 2.4 to 3.5 ms | 2.4 to 3.8 ms |
+| `shell-console` (effects, sends, Aux strips) | 6.5 to 11 ms | 6.7 to 11 ms |
+| `shell-console-64` (70 strips) | 16 to 31 ms, median 25 | 21 to 28 ms, median 23 |
+| the same with every strip made | 38 to 45 ms | 44 to 61 ms |
+| the same with the Mixer hidden | 9 to 10 ms | 9 to 22 ms |
+
+With 64 tracks the strips in view cost about 15 ms, and a tick fits in its 33 ms without much to spare. If Q2
+needs more room, the next step is to keep each strip as a cached view, so that a meter repaints its own strip.
+
+**Tests:** `tests/{mixer,inspector,smart,spatial}.rs` drive the views through GPUI's test context, with the
+egui tests' names where the behaviour is the same. The egui tests of pure functions stay where they are
+(menu contents, the knobs' ranges, the colour of a missing plug-in, the sampler's names). Scenes:
+`shell-console`, `shell-console-64`, `mixer-window`, `shell-smart`, `atmos-windows` and `groups-window`.
+The real program was tried under Xvfb with a null audio device: a fader and Undo, an effect added and
+bypassed, a send, the floating Mixer, a region's Transpose, and playing with the meters.
+
+**New in the GPUI interface** (the egui app does not do it): dragging an effect to another slot or strip, with
+Option to copy it; a strip's name takes two lines; the row labels' column widens for "Gain Reduction".
+
+**Controls of the egui areas.**
+
+| egui control | GPUI |
+|---|---|
+| Mixer bar: Edit, Options and View menus | there; Create New Output Channel Strip is greyed, as in egui |
+| Sends on Faders, Single, Tracks, All, the filters or the Show menu, narrow and wide strips | there |
+| Back chevron | greyed (it does nothing in egui either) |
+| Strip: click to select, Setting menu, gain reduction, EQ thumbnail, MIDI FX slot and its menus | there |
+| Input slot of every kind of strip and its menus; instrument slot; external MIDI port | there |
+| Audio FX slots: add, bypass, replace, No Plug-in, move up and down, remove, +N, missing note | there; Open and Controls say the window is not available yet |
+| Sends: slot menu, level knob (double-click for nothing), pre-fader eye, Sends on Faders | there |
+| Output, Group (with Group Settings, VCA) and Automation menus; track icon; pads triangle | there |
+| Pan knob (double-click), send pan, Stereo Pan ring and its menu, Atmos puck | there |
+| dB figure, peak figure (click to reset), fader, meter, M S R I, Bnc, name | there; Bnc and the Master's D are greyed, as in egui |
+| Pointer hidden while a fader or pan knob is dragged | **not there**: GPUI 0.3.0 has no cursor style for it |
+| Inspector: Region, More and Track boxes, every row, the instrument menu and its file dialog | there |
+| Inspector: the two strips | there; their faders show ticks without figures |
+| Smart Controls: Track, Master, eight knobs (Shift is finer, double-click resets), Mapping | there |
+| Mapping: name, Learn, Add Mapping, Clear, Automatic Mapping, Min, Max, Invert, remove | there |
+| Dolby Atmos window and 3D Object Panner: every switch, menu, view and slider | there |
+| Edit Groups: name, Volume, Pan, Mute, Solo, delete, New Group | there |
+| Plug-in, instrument and MIDI FX windows | lots V8 and V10 to V13; the slot says so |
+
+The egui app's colours that no Logic picture gave are in the theme marked "estimated".
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

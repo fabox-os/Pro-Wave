@@ -7,7 +7,7 @@ use gpui::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
-use super::gesture::{self, Drive, Motion};
+use super::gesture::{self, Drive, Motion, OnReset};
 use super::{focus_ring, hovered, readout, shows_focus, Edit, OnEdit, Preview, Taper};
 use crate::{dp, Painter, Theme};
 
@@ -19,12 +19,15 @@ const TRAVEL: f32 = 1.0 / 0.006;
 
 type Format = Rc<dyn Fn(f32) -> SharedString>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Face {
     /// A grey cap in a dark ring that lights from 12 o'clock to the value.
     Large,
     /// The small dot beside a send.
     Small,
+    /// The ring of Stereo Pan under a pan knob: the arc from the left side of the image to the
+    /// right one, around `pan`.
+    Width { pan: f32 },
 }
 
 /// A rotary knob, turned by dragging up and down.
@@ -43,8 +46,10 @@ pub struct Knob {
     disabled: bool,
     preview: Preview,
     label: SharedString,
+    tooltip: Option<SharedString>,
     format: Option<Format>,
     on_edit: Option<OnEdit>,
+    on_reset: Option<OnReset>,
 }
 
 impl Knob {
@@ -65,8 +70,10 @@ impl Knob {
             disabled: false,
             preview: Preview::Live,
             label: SharedString::default(),
+            tooltip: None,
             format: None,
             on_edit: None,
+            on_reset: None,
         }
     }
 
@@ -87,6 +94,19 @@ impl Knob {
             .label("Send level");
         knob.face = Face::Small;
         knob.size = 14.0;
+        knob
+    }
+
+    /// The width ring of a track in Stereo Pan, around a knob at `pan`: 1 is the whole image,
+    /// 0 mono and below 0 the sides swapped. Double click for the whole image. Draw the knob
+    /// over its middle.
+    pub fn width_ring(id: impl Into<ElementId>, width: f32, pan: f32) -> Self {
+        let mut knob = Self::new(id, width, Taper::linear(-1.0, 1.0))
+            .travel(200.0)
+            .default_value(1.0)
+            .label("Stereo width");
+        knob.face = Face::Width { pan };
+        knob.size = 38.0;
         knob
     }
 
@@ -141,9 +161,21 @@ impl Knob {
         self
     }
 
+    /// What the knob says while the pointer rests on it.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+
     /// How its value reads, shown above it while it is dragged.
     pub fn format<T: Into<SharedString>>(mut self, format: impl Fn(f32) -> T + 'static) -> Self {
         self.format = Some(Rc::new(move |value| format(value).into()));
+        self
+    }
+
+    /// Called on a double click and on Backspace, in place of going to a default value.
+    pub fn on_reset(mut self, on_reset: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_reset = Some(Rc::new(on_reset));
         self
     }
 
@@ -186,6 +218,23 @@ fn paint(p: &mut Painter, theme: &Theme, art: Art, lit: bool) {
                 (shade(theme.knob_light), body),
             );
             p.line(at(disc * 0.5), at(disc * 0.95), 1.6, theme.knob_mark);
+        }
+        Face::Width { pan } => {
+            let width = SWING.recip() * art.angle;
+            let radius = c - 2.0;
+            let color = shade(if width < 0.0 {
+                theme.width_swapped
+            } else {
+                theme.pan_dot
+            });
+            p.arc((c, c), radius, (-SWING, SWING), 1.0, theme.knob_ring);
+            let side = |x: f32| (pan + x).clamp(-1.0, 1.0) * SWING;
+            let (lo, hi) = (side(-width.abs()), side(width.abs()));
+            p.arc((c, c), radius, (lo, hi), 2.5, color);
+            for end in [lo, hi] {
+                let (sin, cos) = end.to_radians().sin_cos();
+                p.disc(c + sin * radius, c - cos * radius, 2.0, color);
+            }
         }
         Face::Small => {
             p.disc(c, c, c, theme.knob_ring);
@@ -241,6 +290,9 @@ impl RenderOnce for Knob {
             .child(picture)
             .children(focused.then(|| focus_ring(theme.focus_line, self.size / 2.0)))
             .children((grabbed && self.format.is_some()).then(|| readout(text, &theme)));
+        if let Some(text) = self.tooltip {
+            control = control.tooltip(crate::tooltip(text));
+        }
         if self.disabled {
             control = control.opacity(0.4);
         }
@@ -255,6 +307,7 @@ impl RenderOnce for Knob {
             wheel: self.wheel,
             disabled: self.disabled,
             on_edit: self.on_edit,
+            reset: self.on_reset,
         };
         gesture::drive(control, &state, drive, cx)
     }

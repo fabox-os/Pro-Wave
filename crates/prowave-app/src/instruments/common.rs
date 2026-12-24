@@ -9,7 +9,7 @@ use crate::piano_roll::Audition;
 use crate::UiState;
 
 /// The audio files the samplers read.
-pub const AUDIO_TYPES: &[&str] = &["wav", "aif", "aiff", "flac", "ogg", "mp3", "caf", "m4a"];
+pub use prowave_studio::inspector::instrument::AUDIO_TYPES;
 
 /// Whether `path` names a file the samplers can decode, by its extension.
 pub fn is_audio(path: &std::path::Path) -> bool {
