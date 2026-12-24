@@ -106,3 +106,9 @@ pub(super) fn floating(window: &mut Window, cx: &mut App) -> AnyView {
     session.ui.editors.piano = true;
     shell(session, 300.0, window, cx)
 }
+
+pub(super) fn step_input(window: &mut Window, cx: &mut App) -> AnyView {
+    let mut session = demo();
+    session.ui.key_commands.memory.step_input.open = true;
+    shell(session, 440.0, window, cx)
+}

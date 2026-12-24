@@ -27,23 +27,27 @@ pub(in crate::shell) fn content(look: &Look) -> Div {
             let name = title.trim_start_matches("Note ");
             Button::new(id)
                 .text(name)
-                .width(34.0)
+                .width(36.0)
                 .on_click(look.act(move |s| step_input::note(&mut s.project, &mut s.ui, i as i32)))
         },
     ));
     let values = line().children(VALUES.into_iter().zip(VALUE_IDS).map(|(value, id)| {
         Button::new(id)
             .text(format!("1/{value}"))
+            .width(46.0)
             .on(st.value == value)
             .on_click(look.act(move |s| step_input::settings_of(&mut s.ui).value = value))
     }));
-    let toggle =
-        |id: &'static str, text: &'static str, on: bool, flip: fn(&mut step_input::StepInput)| {
-            Button::new(id)
-                .text(say(text))
-                .on(on)
-                .on_click(look.act(move |s| flip(step_input::settings_of(&mut s.ui))))
-        };
+    let toggle = |id: &'static str,
+                  (text, width): (&'static str, f32),
+                  on: bool,
+                  flip: fn(&mut step_input::StepInput)| {
+        Button::new(id)
+            .text(say(text))
+            .width(width)
+            .on(on)
+            .on_click(look.act(move |s| flip(step_input::settings_of(&mut s.ui))))
+    };
     let number = |id: &'static str, label: &'static str, value: f32, range: (f32, f32), param| {
         div()
             .flex()
@@ -60,18 +64,23 @@ pub(in crate::shell) fn content(look: &Look) -> Div {
             )
     };
     let settings = line()
-        .child(toggle("step-triplet", "Triplet", st.triplet, |s| {
+        .child(toggle("step-triplet", ("Triplet", 60.0), st.triplet, |s| {
             s.triplet = !s.triplet;
         }))
-        .child(toggle("step-dotted", "Dotted", st.dotted, |s| {
+        .child(toggle("step-dotted", ("Dotted", 60.0), st.dotted, |s| {
             s.dotted = !s.dotted;
         }))
-        .child(toggle("step-chord", "Chord Mode", st.chord, |s| {
+        .child(toggle("step-chord", ("Chord Mode", 92.0), st.chord, |s| {
             s.chord = !s.chord;
         }))
-        .child(toggle("step-quantize", "Quantize", st.quantize, |s| {
-            s.quantize = !s.quantize;
-        }))
+        .child(toggle(
+            "step-quantize",
+            ("Quantize", 72.0),
+            st.quantize,
+            |s| {
+                s.quantize = !s.quantize;
+            },
+        ))
         .child(number(
             "step-velocity",
             "Velocity",

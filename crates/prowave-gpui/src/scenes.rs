@@ -59,6 +59,7 @@ pub const SCENES: &[Scene] = &[
     scene("piano-controllers", piano::controllers),
     scene("piano-heavy", piano::heavy),
     scene("piano-window", piano::floating),
+    scene("step-input", piano::step_input),
     scene("shell-tracks", tracks::build),
     scene("shell-tracks-heavy", tracks::build_heavy),
     scene("gallery", |_, cx| cx.new(|_| gallery::Gallery).into()),

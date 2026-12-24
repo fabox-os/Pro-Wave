@@ -102,7 +102,7 @@ impl PanelKind {
             PanelKind::Atmos => ((440.0, 500.0), (380.0, 300.0)),
             PanelKind::Groups => ((680.0, 300.0), (660.0, 160.0)),
             PanelKind::PianoRoll => ((960.0, 560.0), (600.0, 320.0)),
-            PanelKind::StepInput => ((520.0, 190.0), (460.0, 170.0)),
+            PanelKind::StepInput => ((600.0, 150.0), (600.0, 150.0)),
         }
     }
 }
