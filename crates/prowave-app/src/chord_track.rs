@@ -336,30 +336,6 @@ pub(crate) fn editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-/// Writes the names of the chords under a region (which starts at beat `origin` and lasts
-/// `len`) above the Score's staves; `x_of` takes beats from the start of the region.
-pub(crate) fn draw_symbols(
-    g: &egui::Painter,
-    p: &Project,
-    origin: f64,
-    len: f64,
-    x_of: impl Fn(f32) -> f32,
-    y: f32,
-) {
-    for c in &p.chords {
-        if c.end() <= origin + 1e-6 || c.beat >= origin + len - 1e-6 {
-            continue;
-        }
-        g.text(
-            pos2(x_of((c.beat - origin).max(0.0) as f32), y),
-            Align2::LEFT_CENTER,
-            c.name(p.spells_flats()),
-            FontId::proportional(13.0),
-            Color32::from_rgb(0x8f, 0xd8, 0xd4),
-        );
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

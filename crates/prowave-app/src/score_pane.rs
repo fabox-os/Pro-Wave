@@ -1,4 +1,5 @@
 //! The interface of [`prowave_studio::score_pane`].
+pub(crate) use prowave_studio::score_pane::*;
 
 use crate::editor_pane::{self, Pane};
 use crate::i18n::tr;
@@ -10,31 +11,18 @@ use egui::Ui;
 pub(crate) fn frame(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     editor_pane::window(ctx, p, s, Pane::Score);
     // A note just added stops sounding even when the score went away meanwhile.
-    if let Some((pitch, until)) = s.score_heard {
-        if ctx.input(|i| i.time) >= until {
-            s.audition.push(crate::piano_roll::Audition::Off { pitch });
-            s.score_heard = None;
-        }
-    }
+    crate::score::pointer_of::release_heard(s, ctx.input(|i| i.time));
 }
 
 /// The score of the selected MIDI region, or why there is none to show.
 pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
-    let kind_of = |t: usize| p.tracks[t].kind;
-    let found = editor_pane::region_for(p, s, |r| r.audio.is_none() && r.folder.is_none())
-        .filter(|(t, _)| kind_of(*t) != crate::model::TrackKind::Audio);
-    let Some((t, r)) = found else {
-        editor_pane::empty(ui, tr("Select a MIDI region to see its score."), None);
-        return;
+    let (t, r) = match region(p, s) {
+        Ok(at) => at,
+        Err(why) => {
+            editor_pane::empty(ui, tr(why), None);
+            return;
+        }
     };
-    if p.tracks[t].regions[r].generated.is_some() {
-        editor_pane::empty(
-            ui,
-            tr("This region is made by the Step Sequencer or a Session Player: convert it to a MIDI region to see its score."),
-            None,
-        );
-        return;
-    }
     let body = ui.max_rect();
     crate::score::show(ui, p, s, t, r, body);
 }

@@ -258,12 +258,15 @@ pub fn shapes(
     space: f32,
 ) -> Vec<Prim> {
     let chords = &engraving.chords;
-    let shown = |c: &Chord| c.at >= range.0 - EPS && c.at < range.1 - EPS;
+    // The chords are sorted by position: only those of the range are looked at.
+    let first = chords.partition_point(|c| c.at < range.0 - EPS);
+    let end = chords.partition_point(|c| c.at < range.1 - EPS).max(first);
     let mut out = Vec::new();
     let stem_dx = 0.58 * space;
-    let mut stems: Vec<Option<Stem>> = Vec::with_capacity(chords.len());
-    for (ci, c) in chords.iter().enumerate() {
-        if !shown(c) || c.notes.is_empty() {
+    // One entry for each chord of the range.
+    let mut stems: Vec<Option<Stem>> = Vec::with_capacity(end - first);
+    for (ci, c) in chords.iter().enumerate().take(end).skip(first) {
+        if c.notes.is_empty() {
             stems.push(None);
             continue;
         }
@@ -346,21 +349,25 @@ pub fn shapes(
         }));
     }
 
-    let mut beamed = vec![false; chords.len()];
+    let mut beamed = vec![false; stems.len()];
+    let has = |stems: &[Option<Stem>], i: usize| {
+        i >= first && stems.get(i - first).is_some_and(Option::is_some)
+    };
     for beam in &engraving.beams {
-        let ends: Vec<usize> = beam
-            .iter()
-            .copied()
-            .filter(|&i| stems[i].is_some())
-            .collect();
-        let (Some(&first), Some(&last)) = (ends.first(), ends.last()) else {
+        // A beam's chords are in order: one that ends before the range or starts after it is
+        // not in it.
+        if beam.first().is_none_or(|&i| i >= end) || beam.last().is_none_or(|&i| i < first) {
+            continue;
+        }
+        let ends: Vec<usize> = beam.iter().copied().filter(|&i| has(&stems, i)).collect();
+        let (Some(&head), Some(&tail)) = (ends.first(), ends.last()) else {
             continue;
         };
         if ends.len() < 2 {
             continue;
         }
-        let up = chords[first].stem_up;
-        let (Some(a), Some(b)) = (&stems[first], &stems[last]) else {
+        let up = chords[head].stem_up;
+        let (Some(a), Some(b)) = (&stems[head - first], &stems[tail - first]) else {
             continue;
         };
         let (x0, x1, y0) = (a.x, b.x, a.end);
@@ -370,13 +377,13 @@ pub fn shapes(
         let line = |x: f32| y0 + slope * (x - x0);
         let shift = ends
             .iter()
-            .filter_map(|&i| stems[i].as_ref())
+            .filter_map(|&i| stems[i - first].as_ref())
             .map(|s| s.end - line(s.x))
             .fold(0.0f32, |acc, d| if up { acc.min(d) } else { acc.max(d) });
         let line = |x: f32| line(x) + shift;
         for &i in &ends {
-            beamed[i] = true;
-            if let Some(s) = stems[i].as_mut() {
+            beamed[i - first] = true;
+            if let Some(s) = stems[i - first].as_mut() {
                 s.end = line(s.x);
             }
         }
@@ -392,14 +399,14 @@ pub fn shapes(
             if flags(chords[i].value) < 2 {
                 continue;
             }
-            let Some(x) = stems[i].as_ref().map(|s| s.x) else {
+            let Some(x) = stems[i - first].as_ref().map(|s| s.x) else {
                 continue;
             };
             let two = |j: Option<&usize>| j.is_some_and(|&j| flags(chords[j].value) >= 2);
             let previous = k.checked_sub(1).and_then(|k| ends.get(k));
             let next = ends.get(k + 1);
             let to = if two(next) {
-                next.and_then(|&j| stems[j].as_ref()).map(|s| s.x)
+                next.and_then(|&j| stems[j - first].as_ref()).map(|s| s.x)
             } else if two(previous) {
                 None
             } else {
@@ -429,8 +436,9 @@ pub fn shapes(
         if beamed[i] {
             continue;
         }
-        let way = if chords[i].stem_up { 1.0 } else { -1.0 };
-        for f in 0..flags(chords[i].value) {
+        let chord = &chords[first + i];
+        let way = if chord.stem_up { 1.0 } else { -1.0 };
+        for f in 0..flags(chord.value) {
             let y = s.end + way * f32::from(f) * 0.6 * space;
             out.push(Prim::Flag {
                 from: (s.x, y),
