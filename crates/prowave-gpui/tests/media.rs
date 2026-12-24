@@ -278,3 +278,25 @@ fn the_sound_library_removes_only_after_asking(cx: &mut TestAppContext) {
     assert!(!kits.join("My Kit").exists());
     assert!(!drawn(cx, "sounds-delete:1"));
 }
+
+#[gpui::test]
+fn a_drum_kit_that_cannot_be_unpacked_is_reported(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let kits = dir.path().join("kits");
+    let templates = dir.path().join("templates");
+    std::fs::create_dir_all(&kits).expect("a folder");
+    let broken = dir.path().join("broken.h2drumkit");
+    std::fs::write(&broken, b"not an archive").expect("written");
+    let mut given = session(dir.path());
+    given.ui.file_menu.library.dirs = Some([kits.clone(), templates]);
+    let (shell, cx) = open_in(cx, given);
+    let asked = dialogs(&shell, cx);
+    pick(&shell, cx, "Open in Sound Library Manager");
+    change(&shell, cx, |s| s.ui.status = None);
+    asked.borrow_mut().answers.push(broken.clone());
+    click(cx, "sounds-install");
+    wait(cx, "the answer", |cx| !status(&shell, cx).is_empty());
+    assert!(broken.exists());
+    let left = std::fs::read_dir(&kits).expect("the kits").count();
+    assert_eq!(left, 0, "nothing half unpacked");
+}

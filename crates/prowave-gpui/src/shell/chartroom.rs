@@ -54,6 +54,8 @@ impl Shell {
         if !std::mem::take(&mut self.session.ui.chartroom.fresh) {
             return;
         }
+        // Asked for from a floating window, the typing is wanted here.
+        window.activate_window();
         let home = self.focus.clone();
         let field = cx.new(|cx| {
             TextField::new("chartroom", window, cx)
