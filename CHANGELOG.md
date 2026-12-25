@@ -5,6 +5,11 @@ being released into the GitHub Release notes, so keep one `## <version>` heading
 
 ## Unreleased
 
+### Changed
+
+- **A new interface.** Pro Wave is now drawn with GPUI instead of egui. On macOS it needs macOS 12 or newer.
+- **The browser version is gone.** Pro Wave is a desktop program. The Web Remote, which drives it from a phone or tablet, stays.
+
 ### New
 
 ✅ **Processing Threads and a faster mix:** **Settings > Audio > Processing Threads** (Automatic, or 1 to the number of cores; Logic's setting of the same name) says how many threads mix the tracks, in playback and bounce, and changes without restarting the audio. Songs with effects also render faster on one thread: each track now goes through its effects a block at a time. The sound is the same to the last bit at every setting. Not in the browser, which mixes on one thread.

@@ -6,7 +6,7 @@
 //! at once and saves the choice (`language.txt`, next to the recent projects), so the next start
 //! is in that language too. The `PROWAVE_LANG` environment variable (a code such as `de` or
 //! `pt-BR`) overrides it for one run, for testing. Text in Chinese, Japanese, Korean and Hindi is drawn
-//! with the system's fonts (eframe's `system_fonts`), shaped by egui.
+//! with the system's fonts.
 //!
 //! Texts are looked up with [`tr`] (or [`trf`] for texts with `{}` placeholders) where they are
 //! drawn, so changing the language takes effect on the next frame.

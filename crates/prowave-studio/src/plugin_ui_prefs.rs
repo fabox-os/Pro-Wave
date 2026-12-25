@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// The view a hosted plug-in opens in (Logic Pro: View > Controls or View > Editor).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PluginUiMode {
-    /// Normalized egui sliders built from the plug-in's parameter metadata. The default: the
+    /// Normalized sliders built from the plug-in's parameter metadata. The default: the
     /// portable view that works on every platform.
     #[default]
     Sliders,

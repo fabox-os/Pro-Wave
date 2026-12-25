@@ -3,31 +3,22 @@
 # up, puts a window on screen and has its menus in the system menu bar. The app checks the
 # menu bar from inside (PROWAVE_MENU_REPORT, see crates/prowave-studio/src/menu_report.rs);
 # reading it from outside with osascript needs a permission a runner may not give.
-# It does so for the egui app (prowave-app) and the GPUI one (prowave-app). Only the egui app
-# hands out a picture of its own window; screen.png is the screen's for both.
 # GitHub's macOS runners are virtual machines on Apple hardware: this shows nothing about
 # sound, latency or any particular Mac.
 #
-# usage: macos_app_check.sh <output folder> [prowave-app|prowave-app]
+# usage: macos_app_check.sh <output folder>
 set -euo pipefail
 
 mkdir -p "${1:?usage: macos_app_check.sh <output folder>}"
 out="$(cd "$1" && pwd)"
 app="dist/Pro Wave.app"
 report="$out/menu-report.txt"
-package="${2:-prowave-app}"
-case "$package" in
-  prowave-app) program=prowave ;;
-  prowave-app) program=prowave-app ;;
-  *) echo "::error::unknown package $package"; exit 2 ;;
-esac
-
-cargo build --release -p "$package"
+cargo build --release -p prowave-app
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp dist/macos/prowave.icns "$app/Contents/Resources/prowave.icns"
-cp "target/release/$program" "$app/Contents/MacOS/prowave"
+cp target/release/prowave "$app/Contents/MacOS/prowave"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,7 +29,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>prowave</string>
   <key>CFBundleIconFile</key><string>prowave</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Pro Wave records audio from your inputs.</string>
 </dict>
@@ -116,7 +107,4 @@ fi
 
 kill "$pid"
 grep -qx 'result: ok' "$report" || fail "$(grep '^result:' "$report")"
-if [ "$package" = prowave-app ]; then
-  test -s "$out/menu-report.png" || fail "no picture of the window"
-fi
-echo "::notice title=macOS app ($package)::launched, window on screen, menus in the system menu bar"
+echo "::notice title=macOS app::launched, window on screen, menus in the system menu bar"

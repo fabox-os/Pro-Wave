@@ -4,8 +4,8 @@
 //! user can make everything bigger or smaller (View > Bigger / Smaller / Actual Interface Size,
 //! Cmd/Ctrl + = / - / 0), remembered between launches.
 //!
-//! A new zoom makes egui draw every font again, which costs a whole frame, so the fit moves in
-//! 5 % steps and waits until the window has stopped changing size (a maximize animation, a
+//! A new zoom can make an interface draw every font again, which costs a whole frame, so the
+//! fit moves in 5 % steps and waits until the window has stopped changing size (a maximize animation, a
 //! drag of the window's edge) before it changes: the animation itself stays smooth.
 use std::path::PathBuf;
 use std::time::Duration;

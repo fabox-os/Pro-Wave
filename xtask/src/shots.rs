@@ -1,4 +1,4 @@
-//! `cargo xtask shots`: the named scenes of the GPUI interface photographed at the window sizes it
+//! `cargo xtask shots`: the named scenes of the interface photographed at the window sizes it
 //! is designed for, with no display server (options: crates/prowave-app/examples/shots.rs). The
 //! pictures go to `target/shots` unless a folder is given.
 use std::path::{Path, PathBuf};

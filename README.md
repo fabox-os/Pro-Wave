@@ -4,7 +4,7 @@
 
 <p align="center"><b>An open-source music production app in pure Rust, with the look and workflow of Logic Pro.</b></p>
 
-<p align="center">Tracks, MIDI and audio, a Piano Roll, a Mixer with real effects and automation, and a lock-free real-time engine. Drawn with egui, played through cpal: no Electron, no JUCE.</p>
+<p align="center">Tracks, MIDI and audio, a Piano Roll, a Mixer with real effects and automation, and a lock-free real-time engine. Drawn with GPUI, played through cpal: no Electron, no JUCE.</p>
 
 <p align="center">
   <a href="https://github.com/fabox-os/Pro-Wave/actions"><img src="https://img.shields.io/github/actions/workflow/status/fabox-os/Pro-Wave/ci.yml?branch=main&label=CI" alt="CI"></a>
@@ -58,7 +58,7 @@ to update this section.
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
 | Menu entries | 238 | 0 | 238 | 100.00% |
-| Roadmap items | 64 | 8 | 77 | 83.12% |
+| Roadmap items | 63 | 8 | 76 | 82.89% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.
@@ -79,8 +79,8 @@ Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW:
 - **Audio regions.** WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk; region gain, fades, crossfades, reverse and normalize, never destructive.
 - **Bounce and export.** Bounce the project or a cycle section to a 32-bit WAV, export one track, and write the selection as a MIDI file.
 - **Open formats.** `.prowave` projects (a zip with `project.json` and the audio in `media/`), MIDI files (including SMPTE time and markers), audio files, and the audio of GarageBand projects.
-- **Light on resources.** A program of about 15 MB that starts in a few hundred milliseconds. See [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
-- **Command line.** `prowave --help`, `--play`, `--bench` and `--layout-shots`.
+- **Light on resources.** One native program, with targets for its size, startup time and memory: see [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
+- **Command line.** `prowave --help`, `--play`, `--piano` and `--bench`.
 - **Linux, macOS and Windows.** Releases for all three, as .deb, .rpm, AppImage, Flatpak, a macOS app and a Windows zip.
 
 ## Downloads
@@ -115,7 +115,6 @@ cargo run --release -p prowave-app -- song.prowave   # open a project
 cargo run --release -p prowave-app -- drums.wav      # new project, import audio files
 cargo run --release -p prowave-app -- --play         # start playing right away
 cargo run --release -p prowave-app -- --piano        # open the Piano Roll on start
-cargo run --release -p prowave-app -- --screenshot shot.png   # save one picture of the window, then exit
 cargo run -p prowave-engine --example beep           # 440 Hz test tone, reports output latency
 ```
 
@@ -132,50 +131,54 @@ Rust stable is required. On Linux, install the development files of ALSA and lil
 | Fedora, RHEL | `alsa-lib-devel lilv-devel pkgconf-pkg-config` |
 | Arch, Manjaro, EndeavourOS | `alsa-lib lilv pkgconf` |
 
+The interface (GPUI) also needs the development files of xkbcommon (with its X11 part), Wayland
+and fontconfig: `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev` on
+Debian and Ubuntu. On macOS the build needs Xcode's Metal compiler (the program runs on macOS
+12 or newer); on Windows the Windows SDK's `rc.exe` and `fxc.exe`.
+
 ```sh
 cargo build --release -p prowave-app   # the program is target/release/prowave
-cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny, wasm check
+cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny
 ```
 
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the speed measurements and how to repeat them,
 including against REAPER.
 
-### In a browser
+### Web Remote
 
-`cargo xtask web --serve` builds the app for the browser and serves it on this computer. It has
-no recording or third-party plug-ins; see [`docs/WEB.md`](docs/WEB.md), which also covers the
-desktop app's Web Remote.
+**Help > Web Remote…** serves a page to a phone or tablet on your network, to drive the
+transport and the mixer: see [`docs/WEB-REMOTE.md`](docs/WEB-REMOTE.md).
 
 ### Wayland without X11
 
-The app normally builds with winit's X11 and Wayland backends. For a Wayland-only desktop (and
-as the starting point for issue #79's OpenBSD request), leave both X11 and the screen-reader
-feature out — `accesskit_winit`'s defaults pull the X11 backend in on Linux:
+The app normally builds with its X11 and Wayland backends. For a Wayland-only desktop (and as
+the starting point for issue #79's OpenBSD request), leave the `x11` feature out:
 
 ```sh
 cargo build --release -p prowave-app --no-default-features
 ```
 
-That build has no X11 dependency (`cargo tree --no-default-features -e features | grep x11`
-finds none) and uses the Wayland backend. It has not been tested on OpenBSD itself, which is
-not a Rust tier-1 target; a report from a build there is welcome.
+That build has not been tested on OpenBSD itself, which is not a Rust tier-1 target; a report
+from a build there is welcome.
 
 ## Workspace
 
 | Crate | What it is |
 |---|---|
 | [`crates/prowave-engine`](crates/prowave-engine) | Real-time audio engine: transport, tempo map, synth, mixer, disk streaming, cpal output |
-| [`crates/prowave-app`](crates/prowave-app) | The desktop app (egui): every view and editor |
+| [`crates/prowave-app`](crates/prowave-app) | The program: the GPUI shell with every view and editor |
+| [`crates/prowave-studio`](crates/prowave-studio) | Commands, menus, window state and session logic, without a user interface |
+| [`crates/prowave-document`](crates/prowave-document) | The project model, its edits, imports and translations |
+| [`crates/prowave-ui-kit`](crates/prowave-ui-kit) | The GPUI theme, controls, menus, text fields, lists and headless screenshots |
 | [`crates/prowave-project`](crates/prowave-project) | The `.prowave` project file format |
-| [`crates/prowave-instruments`](crates/prowave-instruments) | Software instruments (ES2, Vintage B3 and Clav, Retro Synth, Sculpture, Alchemy, Ultrabeat, Studio Strings and Horns): pure DSP, no UI, builds for wasm32 |
+| [`crates/prowave-instruments`](crates/prowave-instruments) | Software instruments (ES2, Vintage B3 and Clav, Retro Synth, Sculpture, Alchemy, Ultrabeat, Studio Strings and Horns): pure DSP, no UI |
 | [`crates/prowave-hydrogen-import`](crates/prowave-hydrogen-import) | Hydrogen `.h2song` session reading: kit, instruments, patterns and sequence |
 | [`crates/prowave-exs`](crates/prowave-exs) | EXS24 `.exs` sampler instrument reading: zones, groups, samples, loops and round-robin |
 | [`crates/prowave-sfz`](crates/prowave-sfz) | SFZ sampler instrument reading: regions, groups, sample paths and loops |
 | [`crates/prowave-plugin-host`](crates/prowave-plugin-host) | CLAP, VST3 and Audio Unit hosting: scanning, loading, parameters, state and the audio-thread processor |
 | [`crates/prowave-logicx-import`](crates/prowave-logicx-import) | Logic Pro `.logicx` bundles: save shapes, active alternative, metadata plists and the ProjectData envelope |
-| [`crates/prowave-wasm`](crates/prowave-wasm) | What the browser build needs from the browser: audio worklet, storage, downloads |
 | [`crates/prowave-remote`](crates/prowave-remote) | The Web Remote's server and page |
-| [`xtask`](xtask) | `cargo xtask check`, `wasm-check`, `rt-check` and `web` |
+| [`xtask`](xtask) | `cargo xtask check`, `rt-check`, `bench`, `shots`, `lines` and `status` |
 | [`dist/linux`](dist/linux) | Linux desktop entry, icon, MIME type, `install.sh` and the .deb, .rpm and Flatpak recipes |
 
 ## Documentation

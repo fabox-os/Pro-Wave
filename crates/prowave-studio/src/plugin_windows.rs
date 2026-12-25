@@ -1,4 +1,4 @@
-//! Several plug-in windows at once, for an interface that shows them (the egui app shows one,
+//! Several plug-in windows at once, for an interface that shows them (the simplest shows one,
 //! the insert `MixerView::fx_window` names). `fx_window` stays what the rest of the program
 //! asks with and names the window used last; [`PluginWindows::sync`] opens, moves and closes
 //! windows to match it and the project.

@@ -95,12 +95,3 @@ Instructions (Callgrind) of 16 tracks of 5 s with effects, at 1 thread:
 - **The next gains** would be ChromaVerb and the effects in blocks, so that the compiler can
   vectorise them, and block reading of the sources. The convolution reverb, the effects' FFT and
   Breakwater's filters are already written that way, on stable Rust with no `unsafe`.
-
-## In the browser
-
-One thread does everything there, and Processing Threads is hidden ([`WEB.md`](WEB.md) has the
-playback measurements). The browser figures below date from before the mixer worked in segments
-and have not been measured again. The build
-turns on WebAssembly's 128-bit vector instructions. The engine alone, rendering 20 s of the
-16-track song with effects in Chromium, took a median of 3.8 s with them and 4.3 s without (six
-runs each, 3.2 to 4.8 s against 3.8 to 4.9 s): about a tenth faster, with identical peaks.

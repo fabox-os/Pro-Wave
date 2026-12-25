@@ -8,8 +8,8 @@
 //! [`ViewState`].
 //!
 //! An interface that does not change the project while it draws calls [`Session::tick`] once
-//! for each frame. egui edits the project as it draws, so it calls the stages of a tick between
-//! its panels, in the order `tick` does them: the order matters to the engine and to Undo.
+//! for each frame. One that does calls the stages of a tick between its panels, in the order
+//! `tick` does them: the order matters to the engine and to Undo.
 //!
 //! **Undo.** An edit is recorded when the gesture that made it ends: the interface says so with
 //! [`Session::end_gesture`] (a button let go, a key, a menu entry), and a key command says so
