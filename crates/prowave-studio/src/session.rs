@@ -288,7 +288,7 @@ impl Session {
                     &[&sync.underruns()],
                 ));
             }
-        } else if self.project.playing && !cfg!(target_arch = "wasm32") {
+        } else if self.project.playing {
             // No audio device: fall back to the interface's clock.
             let map = self.project.tempo_map();
             self.project.position_beats = map.advance(self.project.position_beats, dt);

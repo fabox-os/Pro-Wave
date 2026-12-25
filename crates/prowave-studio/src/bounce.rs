@@ -151,21 +151,17 @@ impl Settings {
             tail: false,
             rate: None,
             realtime: realtime_requested(),
-            in_frames: cfg!(target_arch = "wasm32"),
+            in_frames: false,
         }
     }
 }
-
-/// How the page hands rendered files over as downloads; the browser build sets it when it starts.
-#[cfg(target_arch = "wasm32")]
-pub static DELIVER: std::sync::OnceLock<fn(&[(String, Vec<u8>)])> = std::sync::OnceLock::new();
 
 /// A finished bounce: the file.
 pub struct Finished {
     pub path: PathBuf,
     /// The files as names and bytes, when nothing was written to disk (see
     /// [`Settings::in_frames`]).
-    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -377,15 +373,7 @@ impl Bounce {
                     .ok_or_else(|| tr("cannot bounce: there is no audio output").to_string())?;
                 running.finish(engine, project, reached_end)
             }
-            Self::Offline(running) => {
-                let finished = running.finish();
-                // A browser hands the files over as downloads.
-                #[cfg(target_arch = "wasm32")]
-                if let (Some(deliver), Ok(Some(done))) = (DELIVER.get(), &finished) {
-                    deliver(&done.files);
-                }
-                finished
-            }
+            Self::Offline(running) => running.finish(),
         }
     }
 }
@@ -485,7 +473,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::sync::Arc;
     use std::thread;
-    use web_time::Instant;
+    use std::time::Instant;
 
     /// A bounce with no engine behind it: its state maths is what the tests check.
     fn bounced(start_beat: f64, end_beat: f64) -> RealTime {

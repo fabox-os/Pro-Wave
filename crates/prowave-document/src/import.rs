@@ -33,7 +33,7 @@ pub fn audio_region(file: AudioFile, waker: &Waker) -> AudioRegion {
     let peaks = Arc::new(OnceLock::new());
     {
         let (file, peaks, waker) = (file.clone(), peaks.clone(), waker.clone());
-        crate::host::overview(move || match file.peaks(PEAK_BINS) {
+        crate::host::spawn(move || match file.peaks(PEAK_BINS) {
             Ok(v) => {
                 let _ = peaks.set(v);
                 waker.wake();

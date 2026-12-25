@@ -51,7 +51,7 @@ fn project_with(path: &std::path::Path) -> (Project, usize) {
 
 fn settle(p: &mut Project, s: &mut ViewState) {
     let waker = Waker::default();
-    let began = web_time::Instant::now();
+    let began = std::time::Instant::now();
     loop {
         poll(&waker, false, p, s);
         if !s.flex.busy() {

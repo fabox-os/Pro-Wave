@@ -9,7 +9,7 @@ pub use crate::model::Project;
 use crate::ViewState;
 use std::path::PathBuf;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 pub const FEATURE: Feature = Feature {
     labels: LABELS,

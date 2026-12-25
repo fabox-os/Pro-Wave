@@ -1,4 +1,3 @@
-
 use crate::library::CATEGORIES;
 use crate::model::Project;
 

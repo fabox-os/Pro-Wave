@@ -213,11 +213,11 @@ const RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Whether `every` has passed since `last` last said yes; a yes starts the wait again.
-fn due(last: &Mutex<Option<web_time::Instant>>, every: std::time::Duration) -> bool {
+fn due(last: &Mutex<Option<std::time::Instant>>, every: std::time::Duration) -> bool {
     last.lock().is_ok_and(|mut last| {
         let due = last.is_none_or(|at| at.elapsed() >= every);
         if due {
-            *last = Some(web_time::Instant::now());
+            *last = Some(std::time::Instant::now());
         }
         due
     })
@@ -255,8 +255,8 @@ pub fn set_waker(waker: Waker) {
 /// Once a frame, on the UI thread: the main-thread work the loaded plug-ins asked for, and now
 /// and then a copy of their state.
 pub fn idle() {
-    static LAST_KEPT: Mutex<Option<web_time::Instant>> = Mutex::new(None);
-    static LAST_RETRY: Mutex<Option<web_time::Instant>> = Mutex::new(None);
+    static LAST_KEPT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    static LAST_RETRY: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     if due(&LAST_RETRY, RETRY_EVERY) {
         retry_missing();
     }

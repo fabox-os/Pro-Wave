@@ -24,7 +24,7 @@ impl Session {
         let mut events = Vec::new();
         input.poll(&mut events);
         self.chase
-            .update(&mut self.project, &events, web_time::Instant::now());
+            .update(&mut self.project, &events, std::time::Instant::now());
         if self.chase.is_following() {
             // Look again soon enough to notice when the time code stops.
             waker.wake_after(mtc_in::STALL / 3);
@@ -71,7 +71,7 @@ impl Session {
                 input.clear();
             }
         }
-        let now = web_time::Instant::now();
+        let now = std::time::Instant::now();
         self.ui
             .quick_access
             .update(&mut self.project, &controllers, now);

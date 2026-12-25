@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// The most time of a frame a render without threads takes, so the interface keeps answering.
 const SLICE: Duration = Duration::from_millis(30);

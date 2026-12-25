@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 pub use effect::*;
 pub use scan::*;

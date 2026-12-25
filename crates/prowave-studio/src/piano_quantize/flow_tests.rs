@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::groove_quantize::template_of_notes;
 

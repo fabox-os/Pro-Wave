@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::thread;
-use web_time::Instant;
+use std::time::Instant;
 
 /// What one step did.
 pub enum Step {

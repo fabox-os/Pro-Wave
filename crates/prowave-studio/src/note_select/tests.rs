@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn note(start: f32, pitch: u8, chan: u8) -> Note {

@@ -53,7 +53,7 @@ fn engine(spent: Rc<Cell<u64>>, notes: usize) -> Engine {
     e.set_max_expr_depths(64, 32);
     // Room for the notes it is given (twice over) and a little more.
     e.set_max_array_size((notes * 2 + 1024).min(MAX_NOTES_OUT));
-    let began = web_time::Instant::now();
+    let began = std::time::Instant::now();
     e.set_max_map_size(64);
     e.set_max_string_size(1_000);
     e.set_max_variables(256);

@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// How often the window asks the system for its ports again.
 const PORT_REFRESH: Duration = Duration::from_secs(3);

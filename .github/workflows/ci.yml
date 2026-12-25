@@ -68,7 +68,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo check -p prowave-app --no-default-features
-          cargo check -p prowave-gpui --no-default-features
+          cargo check -p prowave-app --no-default-features
 
   # The lightweight targets of LINUX-MACOS-LIGHTWEIGHT.md (startup, memory, binary size, 24-track
   # DSP load) on a release build, plus pictures of the layout at several window sizes (a 13-inch
@@ -115,7 +115,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [prowave-app, prowave-gpui]
+        package: [prowave-app, prowave-app]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

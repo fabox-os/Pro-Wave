@@ -226,14 +226,12 @@ pub mod transform_fields;
 pub mod transform_ui;
 pub mod ui_scale;
 pub mod undertow;
-#[cfg_attr(target_arch = "wasm32", path = "web_updater.rs")]
 pub mod updater;
 pub mod vamp;
 pub mod view_options;
 mod view_state;
 pub mod vortex_ui;
 pub mod waterline;
-#[cfg_attr(target_arch = "wasm32", path = "web_remote_stub.rs")]
 pub mod web_remote;
 pub mod whirlpool;
 pub mod window_commands;
@@ -250,6 +248,9 @@ mod export_samples_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod hosted_plugin_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod i18n_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod mix_dod_tests;

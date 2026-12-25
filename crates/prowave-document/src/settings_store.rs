@@ -1,14 +1,9 @@
-//! The small settings files (language, interface size, key commands…). On the desktop they are
-//! files in the config folder. A browser has no file system, so there the same paths are keys
-//! of the page's local storage, which keeps them across reloads.
+//! The small settings files (language, interface size, key commands…) of the config folder.
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// The folder of the settings, if there is one.
 pub fn dir() -> Option<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    return Some(PathBuf::from("/settings"));
-    #[cfg(not(target_arch = "wasm32"))]
     crate::recent_files::config_dir()
 }
 
@@ -27,7 +22,6 @@ pub fn read(path: &Path, most: u64) -> io::Result<String> {
     Ok(text)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn read_text(path: &Path, most: u64) -> io::Result<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -37,14 +31,7 @@ fn read_text(path: &Path, most: u64) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn read_text(path: &Path, _most: u64) -> io::Result<String> {
-    prowave_wasm::host::setting_read(&path.to_string_lossy())
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
-}
-
-/// Replaces a setting. On the desktop the old file stays until the new one is whole.
-#[cfg(not(target_arch = "wasm32"))]
+/// Replaces a setting. The old file stays until the new one is whole.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -53,12 +40,6 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
     aside.push(".new");
     std::fs::write(&aside, text)?;
     std::fs::rename(&aside, path)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn write(path: &Path, text: &str) -> io::Result<()> {
-    prowave_wasm::host::setting_write(&path.to_string_lossy(), text)
-        .map_err(|e| io::Error::other(format!("{e:?}")))
 }
 
 #[cfg(test)]

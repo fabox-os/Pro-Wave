@@ -14,7 +14,7 @@ use std::sync::mpsc::sync_channel;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// How long the time code may be silent before the transport stops.
 pub const STALL: Duration = Duration::from_millis(300);

@@ -3,12 +3,12 @@
 # up, puts a window on screen and has its menus in the system menu bar. The app checks the
 # menu bar from inside (PROWAVE_MENU_REPORT, see crates/prowave-studio/src/menu_report.rs);
 # reading it from outside with osascript needs a permission a runner may not give.
-# It does so for the egui app (prowave-app) and the GPUI one (prowave-gpui). Only the egui app
+# It does so for the egui app (prowave-app) and the GPUI one (prowave-app). Only the egui app
 # hands out a picture of its own window; screen.png is the screen's for both.
 # GitHub's macOS runners are virtual machines on Apple hardware: this shows nothing about
 # sound, latency or any particular Mac.
 #
-# usage: macos_app_check.sh <output folder> [prowave-app|prowave-gpui]
+# usage: macos_app_check.sh <output folder> [prowave-app|prowave-app]
 set -euo pipefail
 
 mkdir -p "${1:?usage: macos_app_check.sh <output folder>}"
@@ -18,7 +18,7 @@ report="$out/menu-report.txt"
 package="${2:-prowave-app}"
 case "$package" in
   prowave-app) program=prowave ;;
-  prowave-gpui) program=prowave-gpui ;;
+  prowave-app) program=prowave-app ;;
   *) echo "::error::unknown package $package"; exit 2 ;;
 esac
 

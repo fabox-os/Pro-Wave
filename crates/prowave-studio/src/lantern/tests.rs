@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn ticks(gap: f64, n: usize) -> VecDeque<f64> {

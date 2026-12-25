@@ -14,7 +14,7 @@ use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// The sample rate of the sound taken from and given to a movie.
 pub const RATE: u32 = 48_000;

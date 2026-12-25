@@ -168,7 +168,7 @@ fn write_square_wav(path: &std::path::Path, amp: f32) {
 
 fn wait_for_normalize(p: &mut Project, s: &mut ViewState) {
     let waker = Waker::default();
-    let began = web_time::Instant::now();
+    let began = std::time::Instant::now();
     while !s.tracks.normalize_jobs.is_empty() {
         assert!(began.elapsed().as_secs() < 10, "the scan never finished");
         poll_normalize(&waker, p, s);

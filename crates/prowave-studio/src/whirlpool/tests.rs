@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn bars(b: f64) -> f64 {

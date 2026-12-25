@@ -51,9 +51,7 @@ impl Options {
 
 /// The formats offered, those this build can write.
 pub fn kinds() -> impl Iterator<Item = FileKind> {
-    [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a]
-        .into_iter()
-        .filter(|k| k.offered())
+    [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a].into_iter()
 }
 
 impl Options {

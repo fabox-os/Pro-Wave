@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::OnceLock;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// The most library files looked at in one folder.
 const MAX_FILES_PER_DIR: usize = 4096;
@@ -38,8 +38,6 @@ pub fn search_paths() -> Vec<PathBuf> {
         }
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    // No system below matches the browser build, which then never writes the list.
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut paths = Vec::new();
     #[cfg(target_os = "linux")]
     {

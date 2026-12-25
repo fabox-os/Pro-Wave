@@ -7,7 +7,7 @@ use crate::session::Session;
 use crate::waker::Waker;
 use crate::{i18n, midi_out};
 use prowave_engine::{Command, Engine, EngineError, InputFeed, PIPEWIRE_DEVICE};
-use web_time::{Duration, Instant};
+use std::time::{Duration, Instant};
 
 /// What [`Session::watch_audio`] remembers between ticks.
 #[derive(Default)]

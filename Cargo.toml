@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/prowave-app", "crates/prowave-cantor", "crates/prowave-document", "crates/prowave-drumkit", "crates/prowave-dsp-kit", "crates/prowave-dssi", "crates/prowave-engine", "crates/prowave-export", "crates/prowave-exs", "crates/prowave-fx", "crates/prowave-gpui", "crates/prowave-garageband-import", "crates/prowave-guitarpro", "crates/prowave-hydrogen-import", "crates/prowave-instruments", "crates/prowave-ladspa", "crates/prowave-live", "crates/prowave-logicx-import", "crates/prowave-midi", "crates/prowave-musicxml", "crates/prowave-mxl", "crates/prowave-plugin-host", "crates/prowave-project", "crates/prowave-remote", "crates/prowave-rex", "crates/prowave-sfz", "crates/prowave-signalman", "crates/prowave-spatial", "crates/prowave-stretch", "crates/prowave-studio", "crates/prowave-ui-kit", "crates/prowave-vamp", "crates/prowave-wasm", "xtask"]
+members = ["crates/prowave-app", "crates/prowave-cantor", "crates/prowave-document", "crates/prowave-drumkit", "crates/prowave-dsp-kit", "crates/prowave-dssi", "crates/prowave-engine", "crates/prowave-export", "crates/prowave-exs", "crates/prowave-fx", "crates/prowave-garageband-import", "crates/prowave-guitarpro", "crates/prowave-hydrogen-import", "crates/prowave-instruments", "crates/prowave-ladspa", "crates/prowave-live", "crates/prowave-logicx-import", "crates/prowave-midi", "crates/prowave-musicxml", "crates/prowave-mxl", "crates/prowave-plugin-host", "crates/prowave-project", "crates/prowave-remote", "crates/prowave-rex", "crates/prowave-sfz", "crates/prowave-signalman", "crates/prowave-spatial", "crates/prowave-stretch", "crates/prowave-studio", "crates/prowave-ui-kit", "crates/prowave-vamp", "xtask"]
 
 
 # The drum kits are synthesized when an instrument is built: too slow without optimizing.
@@ -13,9 +13,3 @@ codegen-units = 1
 strip = true
 panic = "abort"
 opt-level = 3
-
-# The browser build (`cargo xtask web`): quicker to link than `release`, and as fast enough.
-[profile.web]
-inherits = "release"
-lto = "thin"
-codegen-units = 16

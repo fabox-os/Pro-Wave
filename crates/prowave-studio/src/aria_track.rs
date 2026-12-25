@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// A sound being made.
 pub struct Render {
