@@ -3,20 +3,23 @@
 
 use std::time::Duration;
 
-use gpui::{div, AppContext, Context, InteractiveElement, ParentElement, Styled, Window};
-use prowave_document::model::HeaderPart;
+use gpui::{
+    div, AppContext, Context, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+};
+use prowave_document::model::{HeaderPart, Project};
 use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
 use prowave_studio::track_dialogs::TrackDialog;
-use prowave_ui_kit::{dp, set_ui_scale, Metrics, PanelSpec, Theme};
+use prowave_ui_kit::{dp, set_ui_scale, tooltip, Metrics, PanelSpec, Theme};
 
 use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
     menubar, mixer, plugin_manager, system_bar, PanelKind, PluginManager, Shell, ShellPanel,
     StripKey, Tool,
 };
-use prowave_document::i18n::tr;
+use prowave_document::i18n::{tr, trf};
 
 /// How often the Plugin Manager looks at a running scan.
 const SCAN_LOOK: Duration = Duration::from_millis(200);
@@ -242,9 +245,11 @@ impl Shell {
                 self.make_menu_bar(cx);
             }
         }
+        let silent = silent_tracks(&self.session.project);
         if let Some(bar) = &self.bar {
             bar.update(cx, |bar, cx| {
                 bar.set_status(status.map(Into::into), cx);
+                bar.set_notice(silent, cx);
             });
         }
         if cfg!(target_os = "macos") {
@@ -271,7 +276,18 @@ impl Shell {
         if self.bar.is_some() {
             return None;
         }
-        let status = self.session.ui.status.clone()?;
+        let status = self.session.ui.status.clone();
+        let silent = silent_tracks(&self.session.project);
+        if status.is_none() && silent.is_none() {
+            return None;
+        }
+        let silent = silent.map(|(text, hover)| {
+            div()
+                .id("status-notice")
+                .debug_selector(|| "status-notice".to_string())
+                .child(text)
+                .tooltip(tooltip(hover))
+        });
         Some(
             div()
                 .id("status")
@@ -284,7 +300,24 @@ impl Shell {
                 .rounded(dp(4.0))
                 .bg(theme.tooltip)
                 .text_color(theme.status)
-                .child(status),
+                .children(status)
+                .children(silent),
         )
     }
+}
+
+/// The warning, and its hover text, while the project has more tracks than the engine plays:
+/// the others are silent, which would otherwise show nowhere.
+fn silent_tracks(p: &Project) -> Option<(SharedString, SharedString)> {
+    let most = prowave_engine::MAX_TRACKS;
+    (p.tracks.len() > most).then(|| {
+        let text = trf(
+            "Tracks {}–{} are silent (limit {})",
+            &[&(most + 1), &p.tracks.len(), &most],
+        );
+        let hover = tr(
+            "The audio engine plays up to 1024 tracks. Tracks after that are kept in the project but not played.",
+        );
+        (text.into(), hover.to_string().into())
+    })
 }

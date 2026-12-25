@@ -200,3 +200,23 @@ fn tab_reaches_the_controls_and_space_works_them(cx: &mut TestAppContext) {
     key(cx, "enter");
     assert!(!read(&shell, cx, |s| s.ui.show_inspector));
 }
+
+#[gpui::test]
+fn tracks_past_the_engines_limit_are_said_to_be_silent(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx);
+    assert!(!drawn(cx, "menubar-notice"));
+    change(&shell, cx, |s| {
+        while s.project.tracks.len() <= 1024 {
+            s.project
+                .add_track(prowave_document::model::TrackKind::Audio);
+        }
+    });
+    assert!(drawn(cx, "menubar-notice"));
+    hover(cx, "menubar-notice");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(drawn(cx, "tooltip"), "it says why");
+    change(&shell, cx, |s| s.project.tracks.truncate(1024));
+    assert!(!drawn(cx, "menubar-notice"));
+}
