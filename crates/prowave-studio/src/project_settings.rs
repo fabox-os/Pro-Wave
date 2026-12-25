@@ -13,7 +13,57 @@
 //!   each audio track. One page, as the Devices page of Logic Pro's Settings > Audio.
 //! - MIDI: which MIDI input plays live notes.
 
+use crate::audio_prefs::{threads_for, AudioPrefs};
 use crate::i18n::tr;
+use crate::ViewState;
+
+/// The longest project name the window accepts.
+pub const MAX_NAME_CHARS: usize = 128;
+
+/// The choice that plays on `device` (`None`: the system's default), keeping the buffer size
+/// when that device takes it.
+pub fn device_choice(prefs: &AudioPrefs, device: Option<String>) -> AudioPrefs {
+    let range = prowave_engine::buffer_range(device.as_deref());
+    prefs.with_device(device, range)
+}
+
+/// The output device in use, as its pop-up names it.
+pub fn device_text(s: &ViewState) -> String {
+    let chosen = s.audio_prefs.device.as_deref();
+    chosen
+        .and_then(|id| s.audio_devices.iter().find(|d| d.id == id))
+        .map_or_else(|| tr("System Default").to_string(), |d| d.name.clone())
+}
+
+/// The I/O buffer size in use, as its pop-up names it: the size chosen, or else the one the
+/// engine runs at.
+pub fn buffer_text(s: &ViewState) -> String {
+    let running = s.audio_info.as_ref().and_then(|i| i.buffer_frames);
+    let effective = s.audio_prefs.buffer.or(running);
+    effective.map_or_else(|| tr("Default").to_string(), |n| n.to_string())
+}
+
+/// The processing threads in use, as their pop-up names them. A number saved on a larger
+/// machine shows as the threads that run here.
+pub fn threads_text(s: &ViewState, cores: usize) -> String {
+    s.audio_prefs.threads.map_or_else(
+        || tr("Automatic").to_string(),
+        |n| threads_for(Some(n), cores).to_string(),
+    )
+}
+
+/// The Audio tab reads the system's outputs when it is opened, not every frame. Returns
+/// whether the lists were read now.
+pub fn follow_audio_tab(s: &mut ViewState) -> bool {
+    let open = s.settings_tab == Some(SettingsTab::Audio);
+    let opened = open && !s.audio_tab_open;
+    if opened {
+        s.refresh_audio_list();
+    }
+    s.audio_tab_open = open;
+    opened
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
     General,

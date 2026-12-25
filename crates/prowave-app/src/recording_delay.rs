@@ -2,27 +2,13 @@
 pub(crate) use prowave_studio::recording_delay::*;
 
 use crate::egui_edge::ContextWaker;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
 use egui::{Context, DragValue, Ui};
-use prowave_engine::LoopbackError;
 #[cfg(test)]
 use prowave_engine::Measurement;
 use std::time::Duration;
-
-fn error_text(error: &LoopbackError) -> String {
-    match error {
-        LoopbackError::NoOutput => tr("There is no audio output.").to_string(),
-        LoopbackError::NoInput => tr("There is no audio input.").to_string(),
-        LoopbackError::NoChannel => tr("The input has no such channel.").to_string(),
-        LoopbackError::NotHeard => tr(
-            "The test signal was not heard. Check the cable, the input channel and the input level.",
-        )
-        .to_string(),
-        LoopbackError::Backend(e) => trf("The measurement failed: {}", &[e]),
-    }
-}
 
 /// The row of Project Settings > Audio.
 pub(crate) fn row(ui: &mut Ui, s: &mut UiState) {
@@ -49,8 +35,7 @@ pub(crate) fn window(ctx: &Context, p: &Project, s: &mut UiState) {
     if !s.recording_delay.window {
         return;
     }
-    let channels = s.mixer.inputs.channels().max(1);
-    let rate = s.audio_info.as_ref().map_or(48_000, |i| i.sample_rate);
+    let (channels, rate) = channels_and_rate(s);
     let busy = p.playing || p.recording;
     let mut measure = false;
     let mut open = true;
@@ -83,12 +68,8 @@ pub(crate) fn window(ctx: &Context, p: &Project, s: &mut UiState) {
             }
             match &delay.result {
                 Some(Ok(m)) => {
-                    let value = RecordingDelay::value_of(m, rate);
-                    let ms = f64::from(value) * 1000.0 / f64::from(rate.max(1));
-                    ui.label(trf(
-                        "The loop takes {} samples longer than the system reports ({} ms).",
-                        &[&value, &format!("{ms:.2}")],
-                    ));
+                    let (value, text) = found_text(m, rate);
+                    ui.label(text);
                     if ui.button(tr("Use This Value")).clicked() {
                         delay.samples = value;
                         delay.save();
@@ -102,10 +83,7 @@ pub(crate) fn window(ctx: &Context, p: &Project, s: &mut UiState) {
         });
     s.recording_delay.window = open;
     if measure {
-        let output = s.audio_prefs.device.clone();
-        let input = s.mixer.inputs.effective().map(String::from);
-        let buffer = s.audio_prefs.buffer;
-        s.recording_delay.start(output, input, buffer, &ctx.waker());
+        prowave_studio::recording_delay::measure(s, &ctx.waker());
     }
 }
 

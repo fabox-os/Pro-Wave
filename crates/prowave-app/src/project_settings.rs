@@ -8,9 +8,6 @@ use crate::model::{
     Project, DEFAULT_CLICK_DB, MAX_COUNT_IN_BARS, MAX_TUNING_HZ, MIN_CLICK_DB, MIN_TUNING_HZ,
 };
 
-/// The longest project name the window accepts.
-const MAX_NAME_CHARS: usize = 128;
-
 /// Draws the window when a tab is chosen. A change bumps nothing itself: the settings are read
 /// by the engine sync on the next frame.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
@@ -45,14 +42,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
             }
         });
     s.settings_tab = open.then_some(tab);
-    // The Audio tab reads the system's outputs when it is opened, not every frame. The frame
-    // after a switch draws the lists read now.
-    let audio_open = s.settings_tab == Some(SettingsTab::Audio);
-    if audio_open && !s.audio_tab_open {
-        s.refresh_audio_list();
+    // The frame after a switch draws the lists read now.
+    if follow_audio_tab(s) {
         ctx.request_repaint();
     }
-    s.audio_tab_open = audio_open;
 }
 
 fn general(ui: &mut egui::Ui, p: &mut Project) {
@@ -125,13 +118,8 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             row_label(ui, tr("Output Device"));
-            let shown = prefs
-                .device
-                .as_deref()
-                .and_then(|id| s.audio_devices.iter().find(|d| d.id == id))
-                .map_or_else(|| tr("System Default").to_string(), |d| d.name.clone());
             egui::ComboBox::from_id_salt("audio_output_device")
-                .selected_text(shown)
+                .selected_text(device_text(s))
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(prefs.device.is_none(), tr("System Default"))
@@ -150,8 +138,7 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
 
             row_label(ui, tr("I/O Buffer Size"));
             ui.horizontal(|ui| {
-                let effective = prefs.buffer.or(info.as_ref().and_then(|i| i.buffer_frames));
-                buffer_popup(ui, &prefs, s.audio_buffer_range, effective, &mut request);
+                buffer_popup(ui, s, &mut request);
                 ui.label(tr("Samples"));
             });
             ui.end_row();
@@ -160,7 +147,7 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
             if cfg!(not(target_arch = "wasm32")) {
                 row_label(ui, tr("Processing Threads"));
                 let cores = prowave_engine::available_threads();
-                threads_popup(ui, &prefs, cores, &mut request);
+                threads_popup(ui, s, cores, &mut request);
                 ui.end_row();
             }
 
@@ -226,21 +213,18 @@ fn audio(ui: &mut egui::Ui, s: &mut crate::UiState) {
     }
 }
 
-/// The I/O buffer size popup: the sizes the device takes, with the one in use shown. `effective`
-/// is the size the engine runs at (the default's, when no size was chosen). Returns the button's
-/// response.
+/// The I/O buffer size popup: the sizes the device takes, with the one in use shown. Returns
+/// the button's response.
 fn buffer_popup(
     ui: &mut egui::Ui,
-    prefs: &AudioPrefs,
-    range: Option<(u32, u32)>,
-    effective: Option<u32>,
+    s: &crate::UiState,
     request: &mut Option<AudioPrefs>,
 ) -> egui::Response {
-    let shown = effective.map_or_else(|| tr("Default").to_string(), |n| n.to_string());
+    let prefs = &s.audio_prefs;
     egui::ComboBox::from_id_salt("audio_buffer_size")
-        .selected_text(shown)
+        .selected_text(buffer_text(s))
         .show_ui(ui, |ui| {
-            for n in prowave_engine::buffer_choices(range) {
+            for n in prowave_engine::buffer_choices(s.audio_buffer_range) {
                 if ui
                     .selectable_label(prefs.buffer == Some(n), n.to_string())
                     .clicked()
@@ -256,17 +240,13 @@ fn buffer_popup(
 /// Returns the button's response.
 fn threads_popup(
     ui: &mut egui::Ui,
-    prefs: &AudioPrefs,
+    s: &crate::UiState,
     cores: usize,
     request: &mut Option<AudioPrefs>,
 ) -> egui::Response {
-    // A number saved on a larger machine shows as the threads that run here.
-    let shown = prefs.threads.map_or_else(
-        || tr("Automatic").to_string(),
-        |n| crate::audio_prefs::threads_for(Some(n), cores).to_string(),
-    );
+    let prefs = &s.audio_prefs;
     egui::ComboBox::from_id_salt("audio_processing_threads")
-        .selected_text(shown)
+        .selected_text(threads_text(s, cores))
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(prefs.threads.is_none(), tr("Automatic"))
@@ -284,13 +264,6 @@ fn threads_popup(
             }
         })
         .response
-}
-
-/// The choice that plays on `device` (`None`: the system's default), keeping the buffer size
-/// when that device takes it.
-fn device_choice(prefs: &AudioPrefs, device: Option<String>) -> AudioPrefs {
-    let range = prowave_engine::buffer_range(device.as_deref());
-    prefs.with_device(device, range)
 }
 
 /// A label right-aligned in its column, as the rows of Logic Pro's Settings have them.
@@ -405,20 +378,19 @@ mod tests {
             output_latency_us: Some(5_000),
         });
         let mut h = crate::ui_test::Harness::new(900.0, 600.0);
-        let (prefs, range) = (s.audio_prefs.clone(), s.audio_buffer_range);
         let mut request = None;
         let mut button = None;
         for _ in 0..2 {
             h.frame(vec![], |ui| {
-                button = Some(buffer_popup(ui, &prefs, range, Some(128), &mut request).rect);
+                button = Some(buffer_popup(ui, &s, &mut request).rect);
             });
         }
         let rect = button.expect("the buffer size popup is drawn");
         h.click(rect.center(), |ui| {
-            buffer_popup(ui, &prefs, range, Some(128), &mut request);
+            buffer_popup(ui, &s, &mut request);
         });
         h.frame(vec![], |ui| {
-            buffer_popup(ui, &prefs, range, Some(128), &mut request);
+            buffer_popup(ui, &s, &mut request);
         });
         assert!(
             egui::Popup::is_any_open(&h.ctx),
@@ -433,27 +405,29 @@ mod tests {
 
     #[test]
     fn choosing_a_thread_count_asks_for_it() {
-        let prefs = AudioPrefs::default().with_threads(Some(2));
+        let mut s = crate::UiState::new();
+        s.audio_prefs = AudioPrefs::default().with_threads(Some(2));
+        let prefs = s.audio_prefs.clone();
         let mut h = crate::ui_test::Harness::new(900.0, 600.0);
         let mut request = None;
         let mut button = egui::Rect::NOTHING;
         let mut draw = |h: &mut crate::ui_test::Harness, request: &mut Option<AudioPrefs>| {
             h.frame(vec![], |ui| {
-                button = threads_popup(ui, &prefs, 4, request).rect;
+                button = threads_popup(ui, &s, 4, request).rect;
             });
             button
         };
         draw(&mut h, &mut request);
         let at = draw(&mut h, &mut request);
         h.click(at.center(), |ui| {
-            threads_popup(ui, &prefs, 4, &mut request);
+            threads_popup(ui, &s, 4, &mut request);
         });
         draw(&mut h, &mut request);
         assert!(egui::Popup::is_any_open(&h.ctx));
         assert!(request.is_none(), "opening the popup changes nothing");
         // Automatic is the first entry, just under the button.
         h.click(egui::pos2(at.center().x, at.bottom() + 16.0), |ui| {
-            threads_popup(ui, &prefs, 4, &mut request);
+            threads_popup(ui, &s, 4, &mut request);
         });
         assert_eq!(request, Some(prefs.with_threads(None)));
     }

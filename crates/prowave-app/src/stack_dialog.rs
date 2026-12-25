@@ -17,14 +17,6 @@ const CANCEL_BG: Color32 = Color32::from_rgb(84, 86, 90);
 const BLUE: Color32 = Color32::from_rgb(20, 100, 220);
 const LIGHT_TEXT: Color32 = Color32::from_rgb(220, 220, 222);
 
-/// What the Details panel says about a choice.
-fn description(choice: StackChoice) -> &'static str {
-    match choice {
-        StackChoice::Folder => tr("Organises the tracks in a folder that can be opened and closed. Every track keeps its own channel strip and output; mute, solo and level of the folder track act on all of them."),
-        StackChoice::Summing => tr("A multifunctional Track Stack that works like a mixing subgroup and can be saved as a patch. You can record and play MIDI regions on the same track for software instrument sub-tracks, or control recording remotely on audio sub-tracks."),
-    }
-}
-
 /// Shows the dialog while it is open. Create makes the stack from the selected tracks (there
 /// must be two or more); Cancel and Escape close it.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -59,8 +51,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             );
             ui.add_space(10.0);
             let choice = &mut s.stack_dialog.choice;
-            ui.radio_value(choice, StackChoice::Folder, tr("Folder Stack"));
-            ui.radio_value(choice, StackChoice::Summing, tr("Summing Stack"));
+            for kind in StackChoice::ALL {
+                ui.radio_value(choice, kind, kind.title());
+            }
 
             ui.add_space(12.0);
             details_header(ui, &mut s.stack_dialog.details_closed);
@@ -71,7 +64,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .show(ui, |ui| {
                         ui.set_width(content_w - 2.0 * MARGIN);
                         ui.label(
-                            RichText::new(description(s.stack_dialog.choice)).color(LIGHT_TEXT),
+                            RichText::new(s.stack_dialog.choice.description()).color(LIGHT_TEXT),
                         );
                     });
             }

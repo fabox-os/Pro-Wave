@@ -1,6 +1,7 @@
 //! The interface of [`prowave_studio::new_track_dialog`].
 pub(crate) use prowave_studio::new_track_dialog::*;
 
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::model::{Project, TrackKind};
 use crate::UiState;
@@ -25,47 +26,7 @@ const CHOICE_BG: Color32 = Color32::from_rgb(60, 60, 62);
 const CANCEL_BG: Color32 = Color32::from_rgb(84, 86, 90);
 const LIGHT_TEXT: Color32 = Color32::from_rgb(220, 220, 222);
 const DISABLED_TEXT: Color32 = Color32::from_rgb(105, 105, 108);
-const GREEN: Color32 = Color32::from_rgb(40, 160, 60);
 const BLUE: Color32 = Color32::from_rgb(20, 100, 220);
-
-/// The glyph drawn in a family's coloured circle.
-#[derive(Clone, Copy)]
-enum Glyph {
-    Note,
-    Wave,
-}
-
-/// One of the cards: its name, colour, glyph and the choices in it.
-struct Family {
-    name: &'static str,
-    color: Color32,
-    glyph: Glyph,
-    entries: Vec<Entry>,
-}
-
-fn families() -> [Family; 2] {
-    [
-        Family {
-            name: tr("MIDI"),
-            color: GREEN,
-            glyph: Glyph::Note,
-            entries: vec![
-                Entry::offered(Choice::SoftwareInstrument),
-                Entry::offered(Choice::ExternalMidi),
-                Entry::offered(Choice::Aria),
-            ],
-        },
-        Family {
-            name: tr("Audio"),
-            color: BLUE,
-            glyph: Glyph::Wave,
-            entries: vec![
-                Entry::offered(Choice::AudioMic),
-                Entry::offered(Choice::AudioGuitar),
-            ],
-        },
-    ]
-}
 
 /// Draws the dialog when it is open and creates the tracks when Create is pressed.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -111,8 +72,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 ui.spacing_mut().item_spacing.x = CARD_GAP;
                 for (i, family) in families.iter().enumerate() {
                     let selected = i == selected_family;
+                    let color = family.color.color32();
                     let border = if selected {
-                        Stroke::new(2.0, family.color)
+                        Stroke::new(2.0, color)
                     } else {
                         Stroke::new(1.0, CARD_BORDER)
                     };
@@ -128,7 +90,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                                 let (rect, _) =
                                     ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
                                 ui.painter()
-                                    .circle_filled(rect.center(), 28.0, family.color);
+                                    .circle_filled(rect.center(), 28.0, color);
                                 draw_glyph(ui.painter(), rect.center(), family.glyph);
                                 ui.add_space(10.0);
                                 ui.label(
@@ -142,7 +104,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                                     if n > 0 {
                                         ui.add_space(6.0);
                                     }
-                                    choice_button(ui, entry, family.color, &mut s.new_track.choice);
+                                    choice_button(ui, entry, color, &mut s.new_track.choice);
                                 }
                             });
                         });
@@ -214,7 +176,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 ui.label(tr("Number of tracks to create:"));
                 let mut count = s.new_track.count.max(1);
                 if ui
-                    .add(egui::DragValue::new(&mut count).range(1..=64))
+                    .add(egui::DragValue::new(&mut count).range(1..=MAX_COUNT))
                     .changed()
                 {
                     s.new_track.count = count;
@@ -241,10 +203,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         });
 
     if create {
-        if add_tracks(p, &s.new_track) {
-            s.show_library = true;
-        }
-        s.new_track.open = false;
+        prowave_studio::new_track_dialog::create(p, s);
     } else if cancel {
         s.new_track.open = false;
     }
