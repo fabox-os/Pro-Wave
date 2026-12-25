@@ -239,8 +239,9 @@ pub(super) fn grid(look: &Look, cx: &App) -> Div {
     let wide = look.view().live.wide;
     let w = cell_w(wide);
     let scenes = cells::scenes(p);
-    let across = f32::from(scenes) * (w + GAP);
-    let down = p.tracks.len() as f32 * (CELL_H + GAP);
+    // Without a gap after the last column and row.
+    let across = (f32::from(scenes) * (w + GAP) - GAP).max(0.0);
+    let down = (p.tracks.len() as f32 * (CELL_H + GAP) - GAP).max(0.0);
     let head = div()
         .flex()
         .flex_shrink_0()

@@ -86,10 +86,14 @@ fn pad(look: &Look, which: usize, side: f32, effect: Effect) -> Div {
         .child(say(NAMES[which]))
 }
 
-/// The row of pads, sized to the grid's `width`.
+/// The row of pads, sized to the grid's `width`, and smaller in a low window so that the
+/// grid keeps its rows.
 pub(super) fn pads(look: &Look, width: f32) -> Div {
     let live = &look.view().live;
-    let side = ((width - 16.0 - 3.0 * GAP) / 4.0).clamp(SIDE.0, SIDE.1);
+    let low = look.layout.height * 0.1;
+    let side = ((width - 16.0 - 3.0 * GAP) / 4.0)
+        .min(low)
+        .clamp(SIDE.0, SIDE.1);
     let square = Button::new("live-latch")
         .look(ButtonLook::Field)
         .width(13.0)

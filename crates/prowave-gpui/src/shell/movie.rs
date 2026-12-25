@@ -313,9 +313,14 @@ pub(super) fn window(look: &Look, (width, height): (f32, f32)) -> Div {
         .gap(dp(12.0))
         .children(start_control(look))
         .child(buttons(look, None));
-    body.child(picture(look, info, at, (across, (height - 82.0).max(90.0))))
-        .child(position)
-        .child(controls)
+    body.child(picture(
+        look,
+        info,
+        at,
+        (across, (height - 100.0).max(90.0)),
+    ))
+    .child(position)
+    .child(controls)
 }
 
 /// Pictures along the movie with the playhead over them; a press or a drag moves it there.
