@@ -1,6 +1,9 @@
 //! `cargo xtask status`: how far Pro Wave has come, for the README. Counts the menu entries
 //! that work (what `menus::enabled` turns on) and the ROADMAP.md checkboxes of the phases, draws
 //! `docs/status.svg` and rewrites the block between the status markers in README.md.
+mod menus;
+
+use menus::{handled_sources, menu_groups, menu_sources};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -60,52 +63,6 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
     };
     let rest = &text[at..];
     rest.find(to).map_or("", |end| &rest[..end])
-}
-
-/// Each menu of `menus.rs` with its entries, submenus opened. A menu entry that opens the list
-/// of languages or of recent projects is left out: it says nothing about the work done.
-fn menu_groups(menus: &str, file_commands: &str) -> Vec<Group> {
-    let enabled = between(menus, "pub(crate) fn enabled", "/// Start of every region");
-    let from_menu = between(file_commands, "pub fn from_menu", "pub fn pressed");
-    let works =
-        |label: &str| quoted(enabled).contains(&label) || quoted(from_menu).contains(&label);
-    let submenus = between(menus, "const SUBMENUS", "/// What is in the submenu");
-    let children = |title: &str| -> Option<Vec<&str>> {
-        submenus
-            .split('(')
-            .map(quoted)
-            .find(|q| q.first() == Some(&title) && q.len() > 1)
-            .map(|q| q[1..].to_vec())
-    };
-    let table = between(menus, "pub(crate) const MENUS", "];");
-    let mut groups = Vec::new();
-    for line in table.lines() {
-        let Some((name, constant)) = line.trim().strip_prefix("(\"").and_then(|l| {
-            let (name, rest) = l.split_once("\", ")?;
-            Some((name, rest.trim_end_matches("),")))
-        }) else {
-            continue;
-        };
-        let block = between(menus, &format!("const {constant}: &[&str]"), "\n];");
-        let mut items = Vec::new();
-        for label in quoted(block) {
-            if matches!(label, "-" | "Open Recent" | "Language") {
-                continue;
-            }
-            match children(label) {
-                Some(list) => items.extend(list.into_iter().map(works)),
-                None => items.push(works(label)),
-            }
-        }
-        groups.push(Group {
-            name: name.to_string(),
-            items: items
-                .into_iter()
-                .map(|on| if on { State::Done } else { State::Todo })
-                .collect(),
-        });
-    }
-    groups
 }
 
 /// A phase's short name: `### Phase 2: MIDI & Sequencer (Weeks 11-18)` is `2 MIDI & Sequencer`.
@@ -395,10 +352,7 @@ pub fn run(root: &Path) -> Result<(), String> {
             .map(|t| t.replace("\r\n", "\n"))
             .map_err(|e| format!("{path}: {e}"))
     };
-    let menus = menu_groups(
-        &read("crates/prowave-app/src/menus.rs")?,
-        &read("crates/prowave-app/src/file_commands.rs")?,
-    );
+    let menus = menu_groups(&menu_sources(root)?, &handled_sources(root)?);
     let roadmap = roadmap_groups(&read("ROADMAP.md")?);
     if total(&menus) == 0 || total(&roadmap) == 0 {
         return Err("no menu entries or roadmap items found".into());
@@ -424,6 +378,7 @@ pub fn run(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::menus::handled_in;
     use super::*;
 
     const MENUS: &str = r#"
@@ -458,12 +413,20 @@ pub(crate) fn enabled(label: &str) -> bool {
 "#;
     const FILES: &str = r#"
 pub fn from_menu(label: &str) { "New…" => Some(New), }
-pub fn pressed()
+impl Ends {
+}
 "#;
 
     #[test]
+    fn a_module_counts_the_entries_in_its_labels_list() {
+        let source = "const LABELS: &[&str] = &[\n    \"Print\",\n];\nfn f() {}";
+        let groups = menu_groups(MENUS, &handled_in(source));
+        assert_eq!(groups[0].items[1], State::Done);
+    }
+
+    #[test]
     fn menus_count_what_is_enabled_and_open_their_submenus() {
-        let groups = menu_groups(MENUS, FILES);
+        let groups = menu_groups(MENUS, &handled_in(FILES));
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].name, "File");
         assert_eq!(
@@ -476,6 +439,26 @@ pub fn pressed()
             [State::Todo],
             "the language list is left out"
         );
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn every_menu_entry_of_the_app_works() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the workspace");
+        let menus = menu_sources(root).expect("menus.rs");
+        let handled = handled_sources(root).expect("the sources");
+        for group in menu_groups(&menus, &handled) {
+            // A list the counter cannot find would pass for a menu with nothing to do.
+            assert!(!group.items.is_empty(), "{} has no entries", group.name);
+            assert_eq!(
+                group.count(State::Todo),
+                0,
+                "{} has entries with no action",
+                group.name
+            );
+        }
     }
 
     #[test]

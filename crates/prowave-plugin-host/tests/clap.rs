@@ -1,13 +1,16 @@
-//! The compiled C fixture: a CLAP gain with one parameter, a latency and a state.
+//! The compiled C fixture's effect: a CLAP gain with parameters, a latency and a state.
 
 use prowave_plugin_host::{load, scan_file, Format, PluginInfo, SongPosition};
 use std::path::Path;
 
-/// The fixture's entry in a scan, or `None` when the build had no C compiler (CI Windows).
+mod common;
+
+/// The fixture's entry in a scan, or `None` when the build had no C compiler (not allowed in CI).
 fn fixture() -> Option<PluginInfo> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let found = scan_file(Format::Clap, Path::new(path)).expect("the test plug-in scans");
-    assert_eq!(found.len(), 1, "the instrument in the file is left out");
+    assert_eq!(found.len(), 2, "the effect and the instrument");
+    assert!(!found[0].instrument);
     found.into_iter().next()
 }
 
@@ -21,7 +24,7 @@ fn scans_loads_and_processes() {
     assert_eq!(info.vendor, "Pro Wave");
 
     let instance = load(&info, 48_000.0, 64).expect("load");
-    assert_eq!(instance.params().len(), 4);
+    assert_eq!(instance.params().len(), 5);
     assert_eq!(instance.params()[0].name, "Gain");
     assert_eq!(instance.params()[0].default, 0.5);
     assert_eq!(instance.param(0), 0.5);

@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! project.json      the arrangement (tracks, regions, notes, mixer, transport), see ProjectDoc
+//! signature.json    optional Ed25519 signature of the other entries, see `signature`
 //! media/…           audio files used by audio regions, copied in when the project is saved
 //! ```
 //!
@@ -11,8 +12,28 @@
 //! the file stays human-readable and diffable. Every struct uses `#[serde(default)]`, so older
 //! files keep loading when fields are added; files from a newer format version are rejected.
 use serde::{Deserialize, Serialize};
+mod global_tracks;
+mod instruments;
+mod memory;
+pub use global_tracks::*;
+pub use instruments::*;
+pub use memory::{from_bytes, to_bytes, MemoryMedia, MAX_MEMORY_MEDIA_BYTES};
+mod extras;
+pub use extras::*;
+mod pattern;
+pub use pattern::*;
+mod live;
+pub use live::{LiveCellDoc, LiveDoc};
+mod patch;
+pub use patch::*;
+mod atmos;
+mod automation;
+pub mod signature;
+pub use atmos::*;
+pub use automation::*;
+
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -55,6 +76,19 @@ pub struct NoteDoc {
     pub len: f32,
     pub pitch: u8,
     pub vel: u8,
+    /// Articulation ID, 0 for none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub art: u8,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
+    /// How the Score Editor writes it, where that was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<NoteScoreDoc>,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// One take of a take folder.
@@ -63,6 +97,9 @@ pub struct NoteDoc {
 pub struct TakeDoc {
     pub notes: Vec<NoteDoc>,
     pub controls: Vec<ControlDoc>,
+    /// The media file of an audio take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<String>,
 }
 
 /// A stretch of a take folder that plays one take.
@@ -84,6 +121,22 @@ pub struct ControlDoc {
     pub num: u8,
     /// 0-127, or 0-16383 for pitch bend (see `Control::val` in the app).
     pub val: u16,
+    /// MPE member channel, 0 for the track's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chan: u8,
+}
+
+/// What a region keeps of the Apple Loop it comes from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AppleLoopDoc {
+    /// Quarter notes in the whole loop (none: its time is not changed).
+    pub beats: Option<f64>,
+    /// The pitch class of the root of the loop's key, 0 (C) to 11 (B); none: never moved.
+    pub key: Option<u8>,
+    pub minor: bool,
+    /// Drums and percussion keep their attacks when stretched.
+    pub percussive: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -127,14 +180,82 @@ pub struct RegionDoc {
     /// Eddy: how many quarter notes the region repeats for after its end (0: no loop).
     pub loop_beats: f32,
 
+    /// The Region Inspector's MIDI parameters, when any is changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_params: Option<RegionMidiDoc>,
+
     /// A Pattern region: the steps that make its `notes`.
     pub pattern: Option<PatternDoc>,
     /// A Drummer region: the settings that make its `notes`.
     pub drummer: Option<DrummerDoc>,
     /// Flex Time and Flex Pitch edits of an audio region (`audio` is then the recording).
     pub flex: Option<FlexDoc>,
+    /// The region comes from an Apple Loop and follows the project's tempo and key (`audio`
+    /// is then the loop itself).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apple_loop: Option<AppleLoopDoc>,
     /// A region of an Aria track: the words and the voice that sing its notes.
     pub aria: Option<AriaDoc>,
+    /// Automation kept in the region (older files have none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<RegionLaneDoc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<RegionExtraDoc>,
+}
+
+/// Q-Swing (percent), Q-Strength (percent), Q-Range and Q-Flam (ticks of 1/960 quarter),
+/// Dynamics (percent; 0: Fixed), Gate Time (percent; 0: Fixed, 65535: Legato), Clip Length
+/// and Score.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct RegionMidiDoc {
+    pub q_swing: u8,
+    pub q_strength: u8,
+    pub q_range: i16,
+    pub q_flam: i16,
+    pub dynamics: u16,
+    pub gate: u16,
+    pub clip_length: bool,
+    pub score: bool,
+    /// The groove template (its place in the project's list) the region is quantized to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groove: Option<u16>,
+    pub q_velocity: i8,
+    pub q_length: i8,
+}
+
+impl Default for RegionMidiDoc {
+    fn default() -> Self {
+        Self {
+            q_swing: 50,
+            q_strength: 100,
+            q_range: 0,
+            q_flam: 0,
+            dynamics: 100,
+            gate: 100,
+            clip_length: false,
+            score: true,
+            groove: None,
+            q_velocity: 0,
+            q_length: 0,
+        }
+    }
+}
+
+/// One automation lane kept in a region. `lane` is "volume", "pan", "fx" (then `slot` and
+/// `param` name the effect's setting) or "send" (then `slot` is the send).
+/// One automation point: `[beat, value, curve]`, followed by the two Bezier handles
+/// `x1, y1, x2, y2` when the stretch has them.
+pub type PointDoc = Vec<f64>;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct RegionLaneDoc {
+    pub lane: String,
+    pub slot: u8,
+    pub param: u8,
+    /// Points as [beat from the region's start, value, curve].
+    pub points: Vec<PointDoc>,
 }
 
 /// The words and the voice of a region of an Aria track (the sound is made again from them
@@ -165,6 +286,92 @@ pub struct FlexDoc {
     /// Flex Pitch keeps the formants of a voice in place (older files: off, the formants
     /// move with the pitch).
     pub keep_formants: bool,
+    /// The settings of the Flex mode, when they are not the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<FlexParamsDoc>,
+    /// Flex Pitch's drift, vibrato, formant and gain of single notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<NoteShapeDoc>,
+    /// The transients of the recording (seconds into it), when edited by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transients: Option<Vec<f64>>,
+    /// How many transients are found, 0 to 1 (absent: 0.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<f32>,
+    /// The markers follow the Groove Track.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follows_groove: bool,
+}
+
+/// The settings of the Flex modes (see the engine's `FlexParams`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct FlexParamsDoc {
+    pub fill_gaps: bool,
+    pub decay: f32,
+    pub slice_length: f32,
+    pub loop_length: f32,
+    pub loop_offset: f32,
+    pub percussive: bool,
+    pub grain: f32,
+    pub grain_crossfade: f32,
+}
+
+impl Default for FlexParamsDoc {
+    fn default() -> Self {
+        Self {
+            fill_gaps: true,
+            decay: 0.0,
+            slice_length: 1.0,
+            loop_length: 0.08,
+            loop_offset: 0.01,
+            percussive: true,
+            grain: 0.06,
+            grain_crossfade: 0.25,
+        }
+    }
+}
+
+/// Flex Pitch's settings of the note from `start` to `end` (seconds from the region's start).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct NoteShapeDoc {
+    pub start: f64,
+    pub end: f64,
+    pub drift: f32,
+    pub drift_in: f32,
+    pub drift_out: f32,
+    pub vibrato: f32,
+    pub formant: f32,
+    pub gain_db: f32,
+}
+
+impl Default for NoteShapeDoc {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            end: 0.0,
+            drift: 1.0,
+            drift_in: 0.0,
+            drift_out: 0.0,
+            vibrato: 1.0,
+            formant: 0.0,
+            gain_db: 0.0,
+        }
+    }
+}
+
+/// A groove template: how far (beats) from each sixteenth of a bar the hits sit.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct GrooveDoc {
+    pub name: String,
+    pub slots: Vec<f64>,
+    /// Velocity and length (beats) at each sixteenth; 0 where there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vels: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lens: Vec<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -173,81 +380,6 @@ pub struct FlexPitchDoc {
     pub start: f64,
     pub end: f64,
     pub semitones: f32,
-}
-
-/// The steps of a Pattern region.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct PatternDoc {
-    /// Steps in one run of the pattern (1-64).
-    pub steps: usize,
-    /// Length of a step: "1/4", "1/8", "1/16", "1/32", "1/8T" or "1/16T".
-    pub rate: String,
-    /// Fraction of a step every second step is pushed back (0-0.5).
-    pub swing: f32,
-    /// Fraction of a step a note lasts (0.05-1).
-    pub gate: f32,
-    pub rows: Vec<PatternRowDoc>,
-    /// "forward", "backward", "ping_pong" or "random".
-    pub direction: String,
-    pub seed: u32,
-}
-
-impl Default for PatternDoc {
-    fn default() -> Self {
-        Self {
-            steps: 16,
-            rate: "1/16".into(),
-            swing: 0.0,
-            gate: 0.9,
-            rows: Vec::new(),
-            direction: "forward".into(),
-            seed: 1,
-        }
-    }
-}
-
-/// A pitch of a pattern and the velocity of each of its steps (0 = off).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct PatternRowDoc {
-    pub pitch: u8,
-    pub steps: Vec<u8>,
-    /// Chance (percent) each step plays; empty when every step always plays.
-    pub chance: Vec<u8>,
-    /// Which steps are tied to the one before; empty when none is.
-    pub tie: Vec<bool>,
-    /// How many times each step repeats; empty when none does.
-    pub repeat: Vec<u8>,
-}
-
-/// The settings of a Drummer region.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct DrummerDoc {
-    /// "rock", "pop", "funk", "jazz", "hip_hop" or "electronic".
-    pub style: String,
-    pub complexity: u8,
-    pub loudness: u8,
-    pub swing: u8,
-    pub fills: u8,
-    /// The kit pieces that play, one bit each: kick, snare, hi-hat, toms, cymbals, percussion.
-    pub parts: u8,
-    pub seed: u32,
-}
-
-impl Default for DrummerDoc {
-    fn default() -> Self {
-        Self {
-            style: "rock".into(),
-            complexity: 50,
-            loudness: 60,
-            swing: 0,
-            fills: 30,
-            parts: 63,
-            seed: 1,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -262,6 +394,11 @@ pub struct TrackDoc {
     pub pan: f32,
     pub inserts: Vec<String>,
     pub instrument: Option<String>,
+    /// No Instrument was chosen: the track's synth patch is silent.
+    pub no_instrument: bool,
+    /// The instrument plug-in the track plays (none: it plays one of the others).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_plugin: Option<PluginDoc>,
     /// Library category of the loaded patch.
     pub category: Option<String>,
     pub transpose: i8,
@@ -279,14 +416,23 @@ pub struct TrackDoc {
     /// Automation: "Off", "Read", "Touch", "Latch" or "Write", and the points (beat, value)
     /// of the fader (dB) and pan lanes.
     pub auto_mode: String,
+    /// The Trim switch of Touch and Latch.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_trim: bool,
     /// Points as [beat, value, curve].
-    pub auto_volume: Vec<[f64; 3]>,
-    pub auto_pan: Vec<[f64; 3]>,
+    pub auto_volume: Vec<PointDoc>,
+    pub auto_pan: Vec<PointDoc>,
     /// The lanes of the effect parameters; a point's value is a position 0..=1 along the
     /// parameter's range.
     pub auto_fx: Vec<AutoFxDoc>,
     /// The lanes of the send levels; a point's value is a knob position 0..=1.
     pub auto_send: Vec<AutoSendDoc>,
+    /// The lanes of a hosted instrument's parameters; a point's value is a position 0..=1.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub auto_instrument: Vec<AutoInstrumentDoc>,
+    /// The bus of each further output pair of a multi-output instrument plug-in (0: none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hosted_outputs: Vec<u16>,
     /// The mix group of the track (index into `ProjectDoc::groups`).
     pub group: Option<usize>,
     /// Individual track height (factor of the global track zoom).
@@ -303,7 +449,21 @@ pub struct TrackDoc {
     pub vca: Option<usize>,
     /// External MIDI tracks: the MIDI output port (by name) and the channel, 1-16.
     pub midi_port: Option<String>,
+    /// The port live notes must come from (none: any).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub midi_in_port: Option<String>,
+    /// The channel live notes must come on (0: all).
+    pub midi_in_channel: u8,
+    /// The track's Delay in milliseconds (MIDI tracks).
+    #[serde(default, skip_serializing_if = "is_zero_i16")]
+    pub delay_ms: i16,
+    /// The track's Flex mode, by its name (none: chosen by each region).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flex_mode: Option<String>,
     pub midi_channel: u8,
+    /// Stereo Pan's width, -1 to 1; absent for the Balance knob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stereo_width: Option<f32>,
     /// External MIDI: the program and bank sent when the track is routed (absent: none).
     pub midi_program: Option<u8>,
     pub midi_bank: Option<u16>,
@@ -317,14 +477,30 @@ pub struct TrackDoc {
     pub epiano: Option<Vec<f32>>,
     /// The Drum Machine the track plays (none: not a Drum Machine).
     pub drums: Option<DrumsDoc>,
+    /// The pad of the Drum Machine above that this subtrack plays (none: not a pad's track).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<u8>,
     /// The Deepwater sub bass the track plays (none: not Deepwater).
     pub deepwater: Option<DeepwaterDoc>,
+    /// The software instrument of `prowave-instruments` the track plays (none: not one). Files
+    /// from before them have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synth: Option<InstrumentDoc>,
+    /// The acoustic drum kit the track plays (none: not Drum Kit Designer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acoustic: Option<KitDoc>,
     /// The icon the user picked (`IconKind::name`); absent or unknown names give the automatic one.
     pub icon: Option<String>,
     /// Audio tracks: the first input channel they record (0 is Input 1), and whether they
-    /// record it and the next one as a stereo pair.
+    /// record it and the next one as a stereo pair. Files from before bus inputs have none of
+    /// the two fields below.
     pub input: u16,
     pub input_stereo: bool,
+    /// Audio tracks with a bus input (Logic's bus inputs): the bus, 1 to 256. 0 is no bus.
+    pub input_bus: u16,
+    /// Audio tracks with No Input: they record and monitor nothing (ignored when `input_bus`
+    /// names a bus).
+    pub input_none: bool,
     /// The bus the track plays into; 0 is Stereo Out.
     pub output: u16,
     /// The bus an Aux track was made to listen to; 0 is the bus of its rank among the Aux
@@ -336,6 +512,53 @@ pub struct TrackDoc {
     pub groove: bool,
     pub follow_groove: bool,
     pub regions: Vec<RegionDoc>,
+    /// The loops of the track's row in Live Loops.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<LiveCellDoc>,
+    /// The Smart Controls mapping the user made; none is the automatic one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smart: Option<SmartDoc>,
+    /// Hiding and track alternatives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<TrackExtraDoc>,
+}
+
+/// The eight Smart Controls knobs of a channel strip.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartDoc {
+    pub knobs: Vec<SmartKnobDoc>,
+}
+
+/// One knob: its name (empty: that of what it moves) and what it moves.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartKnobDoc {
+    pub name: String,
+    pub maps: Vec<SmartMapDoc>,
+}
+
+/// One thing a knob moves: "volume", "pan", "send", "fx" (parameter `param` of the `effect` in
+/// insert `slot`), or dial `param` of an "epiano", "sampler" or "deepwater" instrument; over
+/// the part of its range from `min` to `max` (0 to 1), possibly the other way round.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SmartMapDoc {
+    pub target: String,
+    pub effect: String,
+    pub slot: u8,
+    pub param: u8,
+    pub min: f32,
+    pub max: f32,
+    pub invert: bool,
+}
+
+/// The project's movie: the file, and the time in the song at which it starts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct MovieDoc {
+    pub path: String,
+    pub start_secs: f64,
 }
 
 /// One effect of a channel strip: its kind ("Channel EQ", "Compressor", "Space D", "Tape Delay",
@@ -348,11 +571,22 @@ pub struct InsertDoc {
     pub params: Vec<f32>,
     /// A Space Designer's impulse-response file (its path), when it plays one.
     pub ir_file: Option<String>,
+    /// Settings that are not automatable parameters: Delay Designer's taps, the Pedalboard's
+    /// pedals, Match EQ's curves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bank: Vec<f32>,
     /// A hosted plug-in (LADSPA, CLAP, VST3, Audio Unit) instead of one of Pro Wave's effects;
     /// `kind` is then its name. A LADSPA effect's settings are the insert's `params`; the other
     /// formats keep theirs in `PluginDoc::state`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginDoc>,
+    /// The bus a hosted plug-in's side chain listens to, 0 for none.
+    #[serde(skip_serializing_if = "is_no_bus")]
+    pub side_chain: u16,
+}
+
+fn is_no_bus(n: &u16) -> bool {
+    *n == 0
 }
 
 /// A hosted plug-in in an effect slot: which one, and for most formats its own state.
@@ -378,21 +612,6 @@ pub struct PluginDoc {
     pub unique_id: u64,
 }
 
-/// A track's Sampler in a project file: where its sounds come from and its dials.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SamplerDoc {
-    /// `sfz`, `exs` or `audio`.
-    pub kind: String,
-    /// The instrument or audio file.
-    pub path: String,
-    /// For `audio`: the key the sample sounds at, and whether it loops.
-    pub root_key: u8,
-    pub looped: bool,
-    /// The dials (Level, Attack, Release).
-    pub params: Vec<f32>,
-}
-
 /// A track's Deepwater in a project file: the one-shot it plays (empty: the synthesized voice)
 /// and its dials in the order of `prowave_engine::deepwater::DEEPWATER_PARAMS`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -402,45 +621,14 @@ pub struct DeepwaterDoc {
     pub params: Vec<f32>,
 }
 
-/// A track's Drum Machine in a project file: its sixteen pads.
+/// A track's software instrument in a project file: its short name, its settings in the order
+/// of `prowave_instruments::params` and the audio file it plays (empty: none).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
-pub struct DrumsDoc {
-    pub pads: Vec<PadDoc>,
-}
-
-/// One drum pad in a project file.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct PadDoc {
-    /// The drum: `Kick`, `Snare`, `Sample`…
+pub struct InstrumentDoc {
     pub kind: String,
-    pub tune: f32,
-    pub decay: f32,
-    pub tone: f32,
-    pub level_db: f32,
-    pub pan: f32,
-    pub choke: u8,
-    /// The sample file of a `Sample` pad.
-    pub sample: Option<String>,
-}
-
-/// The automation lane of one effect parameter.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct AutoFxDoc {
-    pub slot: u8,
-    pub param: u8,
-    pub points: Vec<[f64; 3]>,
-}
-
-/// The automation lane of one send level.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct AutoSendDoc {
-    /// The send slot, 0 to `MAX_SENDS - 1`.
-    pub slot: u8,
-    pub points: Vec<[f64; 3]>,
+    pub params: Vec<f32>,
+    pub sample: String,
 }
 
 /// A mix group: tracks whose faders, pans, Mute and Solo move together as the flags say.
@@ -467,12 +655,22 @@ impl Default for GroupDoc {
 }
 
 /// One send of a channel strip.
+fn is_zero_i16(v: &i16) -> bool {
+    *v == 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct SendDoc {
     pub bus: u16,
     pub level: f32,
     pub pre: bool,
+    /// Logic's Post Fader: after the fader but before the pan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub post_fader: bool,
+    /// Logic's Independent Pan: the send's own position, -1..=1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f32>,
 }
 
 /// One MIDI FX of a track: its kind ("transposer", "velocity", "scale", "chord", "repeater",
@@ -510,6 +708,8 @@ impl Default for TrackDoc {
             pan: 0.0,
             inserts: Vec::new(),
             instrument: None,
+            no_instrument: false,
+            instrument_plugin: None,
             category: None,
             transpose: 0,
             velocity: 0,
@@ -521,10 +721,13 @@ impl Default for TrackDoc {
             fx: Vec::new(),
             sends: Vec::new(),
             auto_mode: "Read".into(),
+            auto_trim: false,
             auto_volume: Vec::new(),
             auto_pan: Vec::new(),
             auto_fx: Vec::new(),
             auto_send: Vec::new(),
+            auto_instrument: Vec::new(),
+            hosted_outputs: Vec::new(),
             group: None,
             height: 1.0,
             indent: 0,
@@ -532,7 +735,12 @@ impl Default for TrackDoc {
             summing_stack: false,
             vca: None,
             midi_port: None,
+            midi_in_port: None,
+            midi_in_channel: 0,
+            delay_ms: 0,
+            flex_mode: None,
             midi_channel: 1,
+            stereo_width: None,
             midi_program: None,
             midi_bank: None,
             soundfont: None,
@@ -541,24 +749,57 @@ impl Default for TrackDoc {
             sampler: None,
             epiano: None,
             drums: None,
+            pad: None,
             deepwater: None,
+            synth: None,
+            acoustic: None,
             icon: None,
             input: 0,
             input_stereo: false,
+            input_bus: 0,
+            input_none: false,
             output: 0,
             aux_bus: 0,
             midi_fx: Vec::new(),
             groove: false,
             follow_groove: false,
             regions: Vec::new(),
+            live: Vec::new(),
+            smart: None,
+            extra: None,
         }
     }
+}
+
+/// The paper File > Print lays the project out on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct PageSetupDoc {
+    /// "A4", "US Letter", "US Legal" or "A3".
+    pub paper: String,
+    pub landscape: bool,
+    pub margin_mm: f32,
+}
+
+/// One version of the project (Logic's alternatives).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AlternativeDoc {
+    pub name: String,
+    /// The alternative itself; absent for the one the enclosing document holds.
+    pub doc: Option<Box<ProjectDoc>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct ProjectDoc {
     pub format_version: u32,
+    /// The project's alternatives (versions), in order; empty when it has only one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<AlternativeDoc>,
+    /// File > Page Setup…; absent for the default page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_setup: Option<PageSetupDoc>,
     pub name: String,
     pub tempo: f32,
     pub sig: (u8, u8),
@@ -567,6 +808,10 @@ pub struct ProjectDoc {
     pub cycle: bool,
     pub cycle_start: f64,
     pub cycle_end: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub autopunch: bool,
+    pub punch_start: f64,
+    pub punch_end: f64,
     pub metronome: bool,
     pub count_in: bool,
     /// The Note Pad's text.
@@ -584,6 +829,10 @@ pub struct ProjectDoc {
     pub tempo_ramp: bool,
     /// Marker track.
     pub markers: Vec<MarkerDoc>,
+    /// Chord track.
+    pub chords: Vec<ChordDoc>,
+    /// Arrangement track: the sections of the song.
+    pub arrangement: Vec<SectionDoc>,
     /// Signature track: time-signature changes after bar 1 (`sig` is the first bar's).
     pub sig_changes: Vec<SigChangeDoc>,
     /// SMPTE frame rate: "24", "25", "29.97" (non-drop), "29.97df" (drop frame) or "30".
@@ -608,44 +857,36 @@ pub struct ProjectDoc {
     pub midi_clock_out: Option<String>,
     /// MIDI input port (by name) whose clock the song follows (start, stop, position, tempo).
     pub midi_clock_in: Option<String>,
+    /// Dolby Atmos (absent: never used).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atmos: Option<AtmosDoc>,
     /// Track > Show Master Track: the master strip under the tracks.
     pub show_master_track: bool,
     /// Names of the track-header parts that are hidden (Track > Configure Track Header).
     pub header_hidden: Vec<String>,
-}
-
-/// A time-signature change: `num/den` from the start of the 1-based `bar` on.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct SigChangeDoc {
-    pub bar: u32,
-    pub num: u8,
-    pub den: u8,
-}
-
-/// A marker from `beat` (quarter notes from the start) on.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct MarkerDoc {
-    pub beat: f64,
-    pub name: String,
-    pub color: [u8; 3],
-}
-
-/// A tempo change: `bpm` from `beat` (quarter notes from the start) on.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct TempoChangeDoc {
-    pub beat: f64,
-    pub bpm: f32,
-    /// Moves in a straight line to the next change's tempo instead of holding (a tempo curve).
-    pub ramp: bool,
+    /// The Smart Controls mapping of the Stereo Out, when the user made one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_smart: Option<SmartDoc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieDoc>,
+    /// Live Loops settings; absent for the usual ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveDoc>,
+    /// Groove templates made from regions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groove_templates: Vec<GrooveDoc>,
+    /// Screensets, hidden groups, Project Audio and score layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extras: Option<ProjectExtrasDoc>,
 }
 
 impl Default for ProjectDoc {
     fn default() -> Self {
         Self {
             format_version: FORMAT_VERSION,
+            alternatives: Vec::new(),
+            page_setup: None,
+            extras: None,
             name: "Untitled".into(),
             tempo: 120.0,
             sig: (4, 4),
@@ -654,6 +895,9 @@ impl Default for ProjectDoc {
             cycle: false,
             cycle_start: 0.0,
             cycle_end: 16.0,
+            autopunch: false,
+            punch_start: 0.0,
+            punch_end: 0.0,
             metronome: false,
             count_in: true,
             notes: String::new(),
@@ -665,6 +909,8 @@ impl Default for ProjectDoc {
             tempo_changes: Vec::new(),
             tempo_ramp: false,
             markers: Vec::new(),
+            chords: Vec::new(),
+            arrangement: Vec::new(),
             sig_changes: Vec::new(),
             smpte_rate: "25".into(),
             smpte_start: [1, 0, 0, 0],
@@ -677,8 +923,13 @@ impl Default for ProjectDoc {
             midi_in_port: None,
             midi_clock_out: None,
             midi_clock_in: None,
+            atmos: None,
             show_master_track: false,
             header_hidden: Vec::new(),
+            master_smart: None,
+            movie: None,
+            live: None,
+            groove_templates: Vec::new(),
         }
     }
 }
@@ -781,30 +1032,41 @@ pub fn save(path: &Path, doc: &ProjectDoc, media: &[MediaFile]) -> Result<(), Pr
 }
 
 fn write_archive(tmp: &Path, doc: &ProjectDoc, media: &[MediaFile]) -> Result<(), ProjectError> {
-    {
-        let mut zip = ZipWriter::new(File::create(tmp)?);
-        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        // Audio barely compresses: store it as-is (also faster to save and load).
-        let stored = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Stored)
-            .large_file(true);
-        let mut doc = doc.clone();
-        doc.format_version = FORMAT_VERSION;
-        let json =
-            serde_json::to_vec_pretty(&doc).map_err(|e| ProjectError::Json(e.to_string()))?;
-        zip.start_file(PROJECT_JSON, deflated)?;
-        zip.write_all(&json)?;
-        for m in media {
-            if !is_media_path(&m.zip_path) {
-                return Err(ProjectError::Zip(format!("bad media path {}", m.zip_path)));
-            }
-            zip.start_file(m.zip_path.as_str(), stored)?;
-            let mut f = File::open(&m.source)?;
-            std::io::copy(&mut f, &mut zip)?;
-        }
-        zip.finish()?;
-    }
+    write_zip(File::create(tmp)?, doc, media, &|source| {
+        Ok(Box::new(File::open(source)?))
+    })?;
     Ok(())
+}
+
+/// Opens a media file's source for [`write_zip`].
+type OpenMedia<'a> = dyn Fn(&Path) -> std::io::Result<Box<dyn Read>> + 'a;
+
+/// Writes the archive of a project to `out`.
+fn write_zip<W: Write + Seek>(
+    out: W,
+    doc: &ProjectDoc,
+    media: &[MediaFile],
+    open: &OpenMedia<'_>,
+) -> Result<W, ProjectError> {
+    let mut zip = ZipWriter::new(out);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // Audio barely compresses: store it as-is (also faster to save and load).
+    let stored = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .large_file(true);
+    let mut doc = doc.clone();
+    doc.format_version = FORMAT_VERSION;
+    let json = serde_json::to_vec_pretty(&doc).map_err(|e| ProjectError::Json(e.to_string()))?;
+    zip.start_file(PROJECT_JSON, deflated)?;
+    zip.write_all(&json)?;
+    for m in media {
+        if !is_media_path(&m.zip_path) {
+            return Err(ProjectError::Zip(format!("bad media path {}", m.zip_path)));
+        }
+        zip.start_file(m.zip_path.as_str(), stored)?;
+        std::io::copy(&mut open(&m.source)?, &mut zip)?;
+    }
+    Ok(zip.finish()?)
 }
 
 /// Reads `path`. Media files are extracted into `media_dir` (keeping their `media/…` names);
@@ -820,7 +1082,36 @@ fn load_with_limits(
     max_json: u64,
     max_media: u64,
 ) -> Result<ProjectDoc, ProjectError> {
-    let mut zip = ZipArchive::new(File::open(path)?)?;
+    let copied = read_zip(
+        File::open(path)?,
+        max_json,
+        max_media,
+        |rel, entry, limit| {
+            let out = media_dir.join(rel);
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            Ok(std::io::copy(
+                &mut entry.take(limit),
+                &mut File::create(&out)?,
+            )?)
+        },
+    );
+    if matches!(copied, Err(ProjectError::TooLarge(n)) if n == max_media) {
+        let _ = std::fs::remove_dir_all(media_dir);
+    }
+    copied
+}
+
+/// Reads an archive: the document, and each media entry handed to `media` with the most bytes it
+/// may copy (one more than are allowed, to tell that there are more); it returns how many it did.
+fn read_zip<R: Read + Seek>(
+    archive: R,
+    max_json: u64,
+    max_media: u64,
+    mut media: impl FnMut(&Path, &mut dyn Read, u64) -> Result<u64, ProjectError>,
+) -> Result<ProjectDoc, ProjectError> {
+    let mut zip = ZipArchive::new(archive)?;
     let doc: ProjectDoc = {
         let mut entry = zip
             .by_name(PROJECT_JSON)
@@ -849,15 +1140,8 @@ fn load_with_limits(
         if !rel.starts_with("media") {
             continue;
         }
-        let out = media_dir.join(&rel);
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut f = File::create(&out)?;
-        let copied = std::io::copy(&mut (&mut entry).take(budget + 1), &mut f)?;
+        let copied = media(&rel, &mut entry, budget + 1)?;
         if copied > budget {
-            drop(f);
-            let _ = std::fs::remove_dir_all(media_dir);
             return Err(ProjectError::TooLarge(max_media));
         }
         budget -= copied;
@@ -892,6 +1176,9 @@ mod tests {
                             len: 1.0,
                             pitch: 60,
                             vel: 90,
+                            art: 0,
+                            chan: 0,
+                            score: None,
                         }],
                         quantize: Some(0.25),
                         ..RegionDoc::default()

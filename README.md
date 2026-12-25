@@ -4,7 +4,7 @@
 
 <p align="center"><b>An open-source music production app in pure Rust, with the look and workflow of Logic Pro.</b></p>
 
-<p align="center">Tracks, MIDI and audio, a Piano Roll, a Mixer with real effects and automation, and a lock-free real-time engine. Drawn with egui, played through cpal: no Electron, no JUCE.</p>
+<p align="center">Tracks, MIDI and audio, a Piano Roll, a Mixer with real effects and automation, and a lock-free real-time engine. Drawn with GPUI, played through cpal: no Electron, no JUCE.</p>
 
 <p align="center">
   <a href="https://github.com/fabox-os/Pro-Wave/actions"><img src="https://img.shields.io/github/actions/workflow/status/fabox-os/Pro-Wave/ci.yml?branch=main&label=CI" alt="CI"></a>
@@ -57,8 +57,8 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 110 | 0 | 189 | 58.20% |
-| Roadmap items | 25 | 15 | 77 | 32.47% |
+| Menu entries | 238 | 0 | 238 | 100.00% |
+| Roadmap items | 63 | 8 | 76 | 82.89% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.
@@ -67,20 +67,20 @@ Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW:
 
 ## Features
 
-- **Real-time engine.** Sample-accurate transport with cycle, metronome, count-in and a tempo and signature map (any meter, including 6/8 and 7/8). A lock-free command queue between the UI and the audio thread, with no allocation, locks or disk access on the audio thread. 64-bit summing and plug-in delay compensation.
+- **Real-time engine.** Sample-accurate transport with cycle, metronome, count-in and a tempo and signature map (any meter, including 6/8 and 7/8). A lock-free command queue between the UI and the audio thread, with no allocation, locks or disk access on the audio thread. 64-bit summing and plug-in delay compensation. On Linux it plays through ALSA, or through JACK or PipeWire when their server runs.
 - **Tracks and regions.** Audio, Instrument, Drummer, Pattern, Aux, VCA, Folder and External MIDI tracks. Move, repeat, cut, copy, paste, split, join and delete regions with snapping; Paste Replace, Bounce in Place and Bounce and Join; undo with a jumpable history.
 - **Recording.** MIDI and audio recording with count-in, cycle and takes. Follow or send MIDI clock and MIDI Time Code; MIDI output with program, bank, pitch bend and SysEx.
 - **Piano Roll, Score and more editors.** Draw, select, move and resize notes; time and scale quantize with strength and swing; velocity lane, Event List, Step Sequencer and MIDI Transform. A Score view with clefs, key and time signatures, rests and ties, and **MusicXML export**.
 - **Mixer and automation.** Channel strips with sends, buses, groups, VCA, pan, faders and meters. Automation for faders, pan, send levels and every effect parameter, with Read, Touch, Latch and Write modes.
-- **Real effects.** Channel EQ, Multi-Band EQ, **Pult EQ** (Pultec-style tube EQ), **Kestrel EQ** (console-style EQ with an input transformer), **Mosaic Decimator** (bit and sample-rate reducer), **Dustbowl Lo-Fi** (worn tape and vinyl), Compressor, **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (Volume and Filter envelopes, X-Over, Output EQ, mastering presets), Tape Delay, Chorus, Phaser, Overdrive, Filter and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
-- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS, and CLAP/VST3 on Linux/X11), automation, state and delay compensation, and a Plugin Manager. Sliders are the portable default; Editor is opt-in. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
+- **Real effects.** Channel EQ, Multi-Band EQ, **Pult EQ** (Pultec-style tube EQ), **Kestrel EQ** (console-style EQ with an input transformer), **Mosaic Decimator** (bit and sample-rate reducer), **Dustbowl Lo-Fi** (worn tape and vinyl), **Compressor** (six models, side chain), **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (your own impulse responses, Volume and Filter envelopes, X-Over, Output EQ, mastering presets), **ChromaVerb**, Tape Delay, Echo, **Delay Designer**, Chorus, Ensemble, Flanger, Phaser, Tremolo, AutoFilter, Ringshifter, Overdrive, Distortion II, Bitcrusher, Filter, Exciter, SubBass, Voice Transformer, **Match EQ**, **Pedalboard** and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
+- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, and CLAP, VST3 and Audio Unit instruments in the instrument slot, with their own windows (macOS, Linux/X11, Windows), state, delay compensation and a Plugin Manager; effect parameters can be automated. Sliders are the portable default; Editor is opt-in. Each CLAP, VST3, Audio Unit and LV2 plug-in runs in a restricted process of its own: one that crashes while playing does not take Pro Wave down.
 - **Instruments and sounds.** A built-in subtractive synthesizer with drum-kit modes (48 voices), **SoundFont (.sf2)** instruments, a physically modelled **Electric Piano**, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
 - **Flex Time, Flex Pitch and Smart Tempo.** Warp and re-pitch audio, detect tempo, and make a project follow a recording.
 - **Audio regions.** WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk; region gain, fades, crossfades, reverse and normalize, never destructive.
 - **Bounce and export.** Bounce the project or a cycle section to a 32-bit WAV, export one track, and write the selection as a MIDI file.
 - **Open formats.** `.prowave` projects (a zip with `project.json` and the audio in `media/`), MIDI files (including SMPTE time and markers), audio files, and the audio of GarageBand projects.
-- **Light on resources.** A program of about 15 MB that starts in a few hundred milliseconds. See [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
-- **Command line.** `prowave --help`, `--play`, `--bench` and `--layout-shots`.
+- **Light on resources.** One native program, with targets for its size, startup time and memory: see [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
+- **Command line.** `prowave --help`, `--play`, `--piano` and `--bench`.
 - **Linux, macOS and Windows.** Releases for all three, as .deb, .rpm, AppImage, Flatpak, a macOS app and a Windows zip.
 
 ## Downloads
@@ -115,12 +115,11 @@ cargo run --release -p prowave-app -- song.prowave   # open a project
 cargo run --release -p prowave-app -- drums.wav      # new project, import audio files
 cargo run --release -p prowave-app -- --play         # start playing right away
 cargo run --release -p prowave-app -- --piano        # open the Piano Roll on start
-cargo run --release -p prowave-app -- --screenshot shot.png   # save one picture of the window, then exit
 cargo run -p prowave-engine --example beep           # 440 Hz test tone, reports output latency
 ```
 
 Linux uses Ctrl where macOS uses Cmd: Space plays and stops, Ctrl+N/O/S new, open and save,
-Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer.
+Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer. **Help > Logic-style Key Commands…** (Alt+K) lists every command and lets you change its keys.
 
 ## Building
 
@@ -132,38 +131,54 @@ Rust stable is required. On Linux, install the development files of ALSA and lil
 | Fedora, RHEL | `alsa-lib-devel lilv-devel pkgconf-pkg-config` |
 | Arch, Manjaro, EndeavourOS | `alsa-lib lilv pkgconf` |
 
+The interface (GPUI) also needs the development files of xkbcommon (with its X11 part), Wayland
+and fontconfig: `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev` on
+Debian and Ubuntu. On macOS the build needs Xcode's Metal compiler (the program runs on macOS
+12 or newer); on Windows the Windows SDK's `rc.exe` and `fxc.exe`.
+
 ```sh
 cargo build --release -p prowave-app   # the program is target/release/prowave
-cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny, wasm check
+cargo xtask check                      # fmt, clippy -D warnings, tests, no-alloc check, cargo-deny
 ```
+
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the speed measurements and how to repeat them,
+including against REAPER.
+
+### Web Remote
+
+**Help > Web Remote…** serves a page to a phone or tablet on your network, to drive the
+transport and the mixer: see [`docs/WEB-REMOTE.md`](docs/WEB-REMOTE.md).
 
 ### Wayland without X11
 
-The app normally builds with winit's X11 and Wayland backends. For a Wayland-only desktop (and
-as the starting point for issue #79's OpenBSD request), leave both X11 and the screen-reader
-feature out — `accesskit_winit`'s defaults pull the X11 backend in on Linux:
+The app normally builds with its X11 and Wayland backends. For a Wayland-only desktop (and as
+the starting point for issue #79's OpenBSD request), leave the `x11` feature out:
 
 ```sh
 cargo build --release -p prowave-app --no-default-features
 ```
 
-That build has no X11 dependency (`cargo tree --no-default-features -e features | grep x11`
-finds none) and uses the Wayland backend. It has not been tested on OpenBSD itself, which is
-not a Rust tier-1 target; a report from a build there is welcome.
+That build has not been tested on OpenBSD itself, which is not a Rust tier-1 target; a report
+from a build there is welcome.
 
 ## Workspace
 
 | Crate | What it is |
 |---|---|
 | [`crates/prowave-engine`](crates/prowave-engine) | Real-time audio engine: transport, tempo map, synth, mixer, disk streaming, cpal output |
-| [`crates/prowave-app`](crates/prowave-app) | The desktop app (egui): every view and editor |
+| [`crates/prowave-app`](crates/prowave-app) | The program: the GPUI shell with every view and editor |
+| [`crates/prowave-studio`](crates/prowave-studio) | Commands, menus, window state and session logic, without a user interface |
+| [`crates/prowave-document`](crates/prowave-document) | The project model, its edits, imports and translations |
+| [`crates/prowave-ui-kit`](crates/prowave-ui-kit) | The GPUI theme, controls, menus, text fields, lists and headless screenshots |
 | [`crates/prowave-project`](crates/prowave-project) | The `.prowave` project file format |
+| [`crates/prowave-instruments`](crates/prowave-instruments) | Software instruments (ES2, Vintage B3 and Clav, Retro Synth, Sculpture, Alchemy, Ultrabeat, Studio Strings and Horns): pure DSP, no UI |
 | [`crates/prowave-hydrogen-import`](crates/prowave-hydrogen-import) | Hydrogen `.h2song` session reading: kit, instruments, patterns and sequence |
 | [`crates/prowave-exs`](crates/prowave-exs) | EXS24 `.exs` sampler instrument reading: zones, groups, samples, loops and round-robin |
 | [`crates/prowave-sfz`](crates/prowave-sfz) | SFZ sampler instrument reading: regions, groups, sample paths and loops |
 | [`crates/prowave-plugin-host`](crates/prowave-plugin-host) | CLAP, VST3 and Audio Unit hosting: scanning, loading, parameters, state and the audio-thread processor |
 | [`crates/prowave-logicx-import`](crates/prowave-logicx-import) | Logic Pro `.logicx` bundles: save shapes, active alternative, metadata plists and the ProjectData envelope |
-| [`xtask`](xtask) | `cargo xtask check`, `wasm-check` and `rt-check` |
+| [`crates/prowave-remote`](crates/prowave-remote) | The Web Remote's server and page |
+| [`xtask`](xtask) | `cargo xtask check`, `rt-check`, `bench`, `shots`, `lines` and `status` |
 | [`dist/linux`](dist/linux) | Linux desktop entry, icon, MIME type, `install.sh` and the .deb, .rpm and Flatpak recipes |
 
 ## Documentation

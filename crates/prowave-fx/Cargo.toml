@@ -1,0 +1,11 @@
+[package]
+name = "prowave-fx"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave's audio effects: real-time safe, dependency free DSP"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+
+[dev-dependencies]
+assert_no_alloc = "1.1.2"

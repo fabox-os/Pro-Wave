@@ -2,86 +2,68 @@
 name = "prowave-app"
 version = "0.3.3"
 edition = "2021"
-description = "Pro Wave desktop app (egui) - clean-room DAW UI inspired by Logic Pro"
+description = "Pro Wave desktop app (GPUI) - clean-room DAW UI inspired by Logic Pro"
 license = "GPL-3.0-or-later"
+publish = false
 
 [[bin]]
 name = "prowave"
 path = "src/main.rs"
 
 [features]
-default = ["x11", "accessibility"]
-# X11 support through winit. Turn everything off (`--no-default-features`) for a pure Wayland
-# build, as an OpenBSD or Wayland-only Linux desktop wants (see issue #79).
-x11 = ["eframe/x11", "winit/x11"]
-# Screen-reader support. `accesskit_winit`'s defaults pull winit's X11 backend on Linux, so a
-# pure Wayland build leaves this off too.
-accessibility = ["eframe/accesskit"]
+default = ["x11"]
+# X11 support. `--no-default-features` builds for Wayland alone, as an OpenBSD or Wayland-only
+# Linux desktop wants (issue #79).
+x11 = ["gpui/x11", "gpui_platform_linux/x11"]
 
 [dependencies]
-assert_no_alloc = "1.1.2"
-# The defaults are listed one by one so that `x11` can stay optional: an eframe default build
-# always pulls winit's X11 backend.
-eframe = { version = "0.37.0", default-features = false, features = [
-    "clipboard",
-    "default_fonts",
-    "links",
-    "system_fonts",
-    "wayland",
-    "web_screen_reader",
-    "wgpu",
-] }
-# eframe re-exports winit's types but not its features. `rwh_06` and the Wayland features are
-# what winit's own defaults give on Linux; `x11` is added by this crate's default feature.
-winit = { version = "0.30.13", default-features = false, features = [
-    "rwh_06",
-    "wayland",
-    "wayland-dlopen",
-    "wayland-csd-adwaita",
-] }
-egui = "0.37"
-human-panic = "2.0.8"
-prowave-cantor = { version = "0.1.0", path = "../prowave-cantor" }
-prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
-prowave-garageband-import = { version = "0.1.0", path = "../prowave-garageband-import" }
-prowave-guitarpro = { version = "0.1.0", path = "../prowave-guitarpro" }
-prowave-hydrogen-import = { version = "0.1.0", path = "../prowave-hydrogen-import" }
-prowave-ladspa = { version = "0.1.0", path = "../prowave-ladspa" }
-prowave-logicx-import = { version = "0.1.0", path = "../prowave-logicx-import" }
-prowave-musicxml = { version = "0.1.0", path = "../prowave-musicxml" }
-prowave-mxl = { version = "0.1.0", path = "../prowave-mxl" }
-prowave-plugin-host = { version = "0.1.0", path = "../prowave-plugin-host" }
-prowave-rex = { version = "0.1.0", path = "../prowave-rex" }
-prowave-project = { version = "0.1.0", path = "../prowave-project" }
-prowave-sfz = { version = "0.1.0", path = "../prowave-sfz" }
-prowave-exs = { version = "0.1.0", path = "../prowave-exs" }
-prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Without the default `x11`, which the feature of this crate turns on.
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
+# The system's file dialogs.
 rfd = "0.17.2"
-rtrb = "0.4.0"
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+# The channel the session's waker reaches the window through; GPUI depends on it already.
+futures = { version = "0.3", default-features = false, features = ["std"] }
+prowave-document = { path = "../prowave-document" }
+prowave-engine = { path = "../prowave-engine" }
+# The indices of the effects crate's parameters that a face names.
+prowave-fx = { path = "../prowave-fx" }
+prowave-studio = { path = "../prowave-studio" }
+prowave-ui-kit = { path = "../prowave-ui-kit" }
+# A plug-in's own process is this program started again (see `main`).
+prowave-plugin-host = { path = "../prowave-plugin-host" }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-midir = "0.11.1"
-# Update check and install (src/updater.rs): HTTPS to GitHub, the checksum, the release zip.
-ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
-sha2 = "0.10"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-tar = { version = "0.4", default-features = false }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-rhai = { version = "1", features = ["no_module"] }
+# The pictures of the Movie track: GPUI takes them as this crate's frames. PNG for the icon of
+# an X11 window.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+# Debug builds abort if the audio callback allocates.
+assert_no_alloc = "1.1.2"
+# A crash report in the temp folder instead of a raw panic, in release builds.
+human-panic = "2.0.8"
 
-# The menus in the macOS system menu bar (see src/native_menu.rs).
+# The test platform, for the tests that drive the shell: no display and no renderer.
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+prowave-studio = { path = "../prowave-studio", features = ["test-support"] }
+# The test movie of the Movie track.
+tempfile = "3.27.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform_linux = { version = "0.3.0", default-features = false, features = ["wayland"] }
+
+# The screenshot tool (examples/shots.rs) and the tests that render, so that `test-support`
+# never reaches a build of the program.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+prowave-ui-kit = { path = "../prowave-ui-kit", features = ["headless"] }
+anyhow = "1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "=0.21.0", default-features = false }
-# `--screenshot` must not take the focus on macOS (see `event_loop_builder` in main.rs);
-# eframe re-exports winit's types but not the `platform::macos` extension trait.
-winit = "0.30.13"
+# `font-kit` is not a default, and without it GPUI draws no text on macOS.
+gpui_platform_macos = { version = "0.3.0", features = ["font-kit"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform_windows = "0.3.0"
+
+# Windows: the icon and product name in the program file.
 [build-dependencies]
 winresource = "0.1.34"
-
-[dev-dependencies]
-tempfile = "3.27.0"

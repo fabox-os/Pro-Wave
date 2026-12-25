@@ -978,7 +978,6 @@ fn write_wav(path: &str, x: &[f32], rate: u32) -> std::io::Result<()> {
 /// and plain resampling through a varying delay (no formant preservation, the classic
 /// "harmonizer"). A sung-like A3 is shifted up 4 semitones; each is measured for delay,
 /// CPU per 64-frame block, output pitch and how far its envelope moved.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "measurement"]
 fn plumbline_measured_delay() {

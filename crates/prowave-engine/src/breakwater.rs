@@ -22,6 +22,7 @@
 //! (the ringing of a flat-topped wave; a softer Knee overshoots less).
 //!
 //! Everything is allocation free after the effect is made and safe for any parameter value.
+use prowave_fx::dsp::kernels::{dot, fir_lanes};
 use std::f64::consts::PI;
 
 /// Parameter numbers.
@@ -107,8 +108,9 @@ fn clip(x: f32, t: f32) -> f32 {
 struct Side {
     /// The last `PHASE_TAPS` input samples, newest first.
     input: [f32; PHASE_TAPS],
-    /// The clipped samples at the fast rate.
-    clipped: [f32; RING],
+    /// The clipped samples at the fast rate, newest at the lowest index and written twice
+    /// (`i` and `i + RING`), so that the last `TAPS` of them are always in one run.
+    clipped: [f32; 2 * RING],
     /// The delayed dry sound (to mix with).
     dry: [f32; DELAY],
 }
@@ -117,7 +119,7 @@ impl Side {
     fn new() -> Self {
         Self {
             input: [0.0; PHASE_TAPS],
-            clipped: [0.0; RING],
+            clipped: [0.0; 2 * RING],
             dry: [0.0; DELAY],
         }
     }
@@ -127,6 +129,8 @@ impl Side {
 #[derive(Clone, Debug)]
 pub(crate) struct BreakwaterState {
     taps: [f32; TAPS],
+    /// The same taps by phase: phase `p` uses taps p, p + 4, ...
+    phases: [[f32; FACTOR]; PHASE_TAPS],
     sides: [Side; 2],
     /// Where the next clipped sample goes in the ring, and in the dry delay.
     at: usize,
@@ -141,8 +145,13 @@ pub(crate) struct BreakwaterState {
 
 impl BreakwaterState {
     pub(crate) fn new() -> Self {
+        let taps = filter();
+        let phases = std::array::from_fn(|k| {
+            std::array::from_fn(|p| taps.get(k * FACTOR + p).copied().unwrap_or(0.0))
+        });
         Self {
-            taps: filter(),
+            taps,
+            phases,
             sides: [Side::new(), Side::new()],
             at: 0,
             dry_at: 0,
@@ -187,27 +196,24 @@ impl BreakwaterState {
         let side = &mut self.sides[ch];
         side.input.copy_within(0..PHASE_TAPS - 1, 1);
         side.input[0] = x * drive / ceiling;
-        // The four fast-rate samples of this input sample: phase `p` uses taps p, p + 4, ...
-        for p in 0..FACTOR {
-            let mut sum = 0.0;
-            for (k, v) in side.input.iter().enumerate() {
-                let tap = k * FACTOR + p;
-                if tap < TAPS {
-                    sum += self.taps[tap] * v;
-                }
-            }
+        // The four fast-rate samples of this input sample, one for each phase. Only phase 0
+        // reaches the last tap.
+        let mut sums = [0.0; FACTOR];
+        let last = PHASE_TAPS - 1;
+        fir_lanes(&mut sums, &self.phases[..last], &side.input);
+        sums[0] += self.phases[last][0] * side.input[last];
+        for (p, sum) in sums.into_iter().enumerate() {
             // Zero-stuffing by FACTOR loses that much level; this puts it back.
-            let at = (self.at + p) & (RING - 1);
-            side.clipped[at] = clip(sum * FACTOR as f32, threshold);
+            let at = RING - 1 - ((self.at + p) & (RING - 1));
+            let y = clip(sum * FACTOR as f32, threshold);
+            side.clipped[at] = y;
+            side.clipped[at + RING] = y;
         }
         // Down to the project rate: the filter, once, over the last `TAPS` fast samples.
         // The output sample sits on the same grid as the input (the first of the four), so
         // the two filters delay it by exactly `DELAY` project samples.
-        let newest = self.at & (RING - 1);
-        let mut out = 0.0;
-        for (k, h) in self.taps.iter().enumerate() {
-            out += h * side.clipped[newest.wrapping_sub(k) & (RING - 1)];
-        }
+        let newest = RING - 1 - (self.at & (RING - 1));
+        let out = dot(&self.taps, &side.clipped[newest..newest + TAPS]);
         let dry = side.dry[self.dry_at];
         side.dry[self.dry_at] = x;
         (out * ceiling, dry)

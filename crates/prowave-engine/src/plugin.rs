@@ -89,9 +89,35 @@ pub trait BlockEffect: Send {
     /// Called on the audio thread: it must not allocate or block.
     fn set_param(&mut self, index: usize, norm: f32);
 
-    /// Processes `in_l.len()` frames (always [`PLUGIN_BLOCK`]; the four slices have equal
-    /// length). Called on the audio thread.
+    /// Whether the plug-in takes a move at a frame of its block
+    /// ([`BlockEffect::set_param_at`]). One that does not (the default) has its block played
+    /// in parts, with the parameter set between them.
+    fn sample_accurate(&self) -> bool {
+        false
+    }
+
+    /// Parameter `index` goes to `norm` at frame `offset` of the block `process` gets next.
+    /// Only a [sample-accurate](BlockEffect::sample_accurate) plug-in is asked. Called on the
+    /// audio thread.
+    fn set_param_at(&mut self, _offset: u32, index: usize, norm: f32) {
+        self.set_param(index, norm);
+    }
+
+    /// Processes `in_l.len()` frames (the four slices have equal length): [`PLUGIN_BLOCK`], or
+    /// less where an automated parameter moves inside a block, which is then played in parts
+    /// with the parameter set between them. Called on the audio thread.
     fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]);
+
+    /// Whether the plug-in has a side-chain input.
+    fn has_side_chain(&self) -> bool {
+        false
+    }
+
+    /// The side chain's signal, as long as the block [`BlockEffect::process`] is about to
+    /// get. Only a plug-in that [has the input](BlockEffect::has_side_chain) is asked, and only
+    /// when a bus feeds it; one that is not given it hears silence there. Called on the audio
+    /// thread.
+    fn set_side_chain(&mut self, _left: &[f32], _right: &[f32]) {}
 
     /// Where the song is at the first frame of the block [`BlockEffect::process`] is about to
     /// get: its tempo, position, time signature, bar, cycle and whether it plays. Called on the
@@ -127,6 +153,69 @@ pub trait BlockEffect: Send {
     fn set_offline(&mut self, _offline: bool) {}
 }
 
+/// The shortest part a block is split into where an automated parameter moves.
+const PLUGIN_STEP: usize = 32;
+/// The most parameter moves waiting inside one block, and parameters whose value is
+/// remembered; past them a move applies to the whole block.
+const MAX_MOVES: usize = 64;
+
+/// The values parameters take on inside the block being gathered, and the last value of each.
+#[derive(Clone, Copy)]
+pub(crate) struct Moves {
+    /// (frame of the block, parameter, value)
+    queue: [(u8, u16, f32); MAX_MOVES],
+    queued: usize,
+    last: [(u16, f32); MAX_MOVES],
+    known: usize,
+}
+
+impl Moves {
+    pub(crate) const NONE: Self = Self {
+        queue: [(0, 0, 0.0); MAX_MOVES],
+        queued: 0,
+        last: [(0, 0.0); MAX_MOVES],
+        known: 0,
+    };
+
+    /// Whether automation has to tell the plug-in that `param` goes to `value` at frame `at`
+    /// of its block: when that is new, and once at the start of a block either way (the
+    /// plug-in's own window may have moved it).
+    pub(crate) fn tell(&mut self, at: usize, param: u16, value: f32) -> bool {
+        self.moved(param, value) || at < PLUGIN_STEP
+    }
+
+    /// Remembers `value` for `param`; false when it already had it.
+    fn moved(&mut self, param: u16, value: f32) -> bool {
+        match self.last[..self.known].iter_mut().find(|l| l.0 == param) {
+            Some(l) => std::mem::replace(&mut l.1, value) != value,
+            None => {
+                if let Some(l) = self.last.get_mut(self.known) {
+                    *l = (param, value);
+                    self.known += 1;
+                }
+                true
+            }
+        }
+    }
+
+    /// Queues a move at frame `at`; false when there is no room.
+    fn push(&mut self, at: u8, param: u16, value: f32) -> bool {
+        let same = self.queue[..self.queued]
+            .iter_mut()
+            .find(|m| (m.0, m.1) == (at, param));
+        if let Some(m) = same {
+            m.2 = value;
+            return true;
+        }
+        let Some(m) = self.queue.get_mut(self.queued) else {
+            return false;
+        };
+        *m = (at, param, value);
+        self.queued += 1;
+        true
+    }
+}
+
 /// The audio thread's side of a hosted effect: the plug-in, and the block it is fed with.
 pub(crate) struct PluginSlot {
     plugin: Option<Box<dyn BlockEffect>>,
@@ -142,6 +231,26 @@ pub(crate) struct PluginSlot {
     since: u32,
     /// Where the song is at the first frame of the block being gathered.
     block_start: HostPosition,
+    moves: Moves,
+    /// The side chain gathered beside the input, for a plug-in that has one.
+    side: Option<Box<SideBlock>>,
+}
+
+/// The side chain's block being gathered.
+#[derive(Clone, Copy)]
+struct SideBlock {
+    left: [f32; PLUGIN_BLOCK],
+    right: [f32; PLUGIN_BLOCK],
+    /// A bus fed some frame of this block.
+    fed: bool,
+}
+
+impl SideBlock {
+    const SILENT: Self = Self {
+        left: [0.0; PLUGIN_BLOCK],
+        right: [0.0; PLUGIN_BLOCK],
+        fed: false,
+    };
 }
 
 impl PluginSlot {
@@ -159,6 +268,8 @@ impl PluginSlot {
             rate: 48_000.0,
             since: 0,
             block_start: HostPosition::default(),
+            moves: Moves::NONE,
+            side: None,
         }
     }
 
@@ -171,12 +282,18 @@ impl PluginSlot {
     }
 
     pub(crate) fn set_plugin(&mut self, plugin: Box<dyn BlockEffect>) {
+        self.side = plugin.has_side_chain().then(|| Box::new(SideBlock::SILENT));
         self.plugin = Some(plugin);
+        self.moves = Moves::NONE;
         self.clear();
     }
 
     pub(crate) fn has_plugin(&self) -> bool {
         self.plugin.is_some()
+    }
+
+    pub(crate) fn has_side_chain(&self) -> bool {
+        self.side.is_some()
     }
 
     /// The plug-in's own latency, in samples (not counting the block).
@@ -193,9 +310,68 @@ impl PluginSlot {
         }
     }
 
+    /// Moves a parameter from the frame being gathered on: at that frame for a plug-in that
+    /// takes moves so, else from the [`PLUGIN_STEP`] before it. Allocation free.
     pub(crate) fn set_param(&mut self, index: usize, norm: f32) {
-        if let Some(p) = self.plugin.as_mut() {
-            p.set_param(index, norm.clamp(0.0, 1.0));
+        let Some(p) = self.plugin.as_mut() else {
+            return;
+        };
+        let norm = norm.clamp(0.0, 1.0);
+        let param = u16::try_from(index).ok();
+        if p.sample_accurate() {
+            if param.is_none_or(|i| self.moves.tell(self.pos, i, norm)) {
+                p.set_param_at(self.pos as u32, index, norm);
+            }
+            return;
+        }
+        let at = self.pos - self.pos % PLUGIN_STEP;
+        let moved = param.is_none_or(|i| self.moves.moved(i, norm));
+        if at > 0 {
+            // A value it already has needs no split; `at` is below the block's 128 frames.
+            if !moved || param.is_some_and(|i| self.moves.push(at as u8, i, norm)) {
+                return;
+            }
+        }
+        p.set_param(index, norm);
+    }
+
+    /// Plays the gathered block through the plug-in, in parts where parameters move.
+    fn run(&mut self) {
+        let Some(p) = self.plugin.as_mut() else {
+            self.out_l = self.in_l;
+            self.out_r = self.in_r;
+            return;
+        };
+        let queue = &self.moves.queue[..self.moves.queued];
+        let mut start = 0;
+        loop {
+            let end = queue
+                .iter()
+                .map(|m| usize::from(m.0))
+                .filter(|&at| at > start)
+                .min()
+                .unwrap_or(PLUGIN_BLOCK);
+            p.set_position(&self.block_start.advanced(start as u32, self.rate));
+            if let Some(side) = self.side.as_ref().filter(|s| s.fed) {
+                p.set_side_chain(&side.left[start..end], &side.right[start..end]);
+            }
+            p.process(
+                &self.in_l[start..end],
+                &self.in_r[start..end],
+                &mut self.out_l[start..end],
+                &mut self.out_r[start..end],
+            );
+            if end >= PLUGIN_BLOCK {
+                break;
+            }
+            for &(_, index, value) in queue.iter().filter(|m| usize::from(m.0) == end) {
+                p.set_param(usize::from(index), value);
+            }
+            start = end;
+        }
+        self.moves.queued = 0;
+        if let Some(side) = self.side.as_mut() {
+            side.fed = false;
         }
     }
 
@@ -206,9 +382,16 @@ impl PluginSlot {
         }
     }
 
-    /// One frame in, one frame out ([`PLUGIN_BLOCK`] frames late).
+    /// One frame in, one frame out ([`PLUGIN_BLOCK`] frames late), with the side chain's
+    /// frame when a bus feeds it.
     #[inline]
-    pub(crate) fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+    pub(crate) fn tick(&mut self, l: f32, r: f32, key: Option<(f32, f32)>) -> (f32, f32) {
+        if let Some(side) = self.side.as_mut() {
+            let (left, right) = key.unwrap_or_default();
+            side.left[self.pos] = left;
+            side.right[self.pos] = right;
+            side.fed |= key.is_some();
+        }
         let out = (self.out_l[self.pos], self.out_r[self.pos]);
         if self.pos == 0 {
             // A new block starts here: this is where the plug-in will be told the song is.
@@ -220,16 +403,7 @@ impl PluginSlot {
         self.pos += 1;
         if self.pos == PLUGIN_BLOCK {
             self.pos = 0;
-            match self.plugin.as_mut() {
-                Some(p) => {
-                    p.set_position(&self.block_start);
-                    p.process(&self.in_l, &self.in_r, &mut self.out_l, &mut self.out_r);
-                }
-                None => {
-                    self.out_l = self.in_l;
-                    self.out_r = self.in_r;
-                }
-            }
+            self.run();
         }
         out
     }
@@ -240,6 +414,10 @@ impl PluginSlot {
         self.out_l.fill(0.0);
         self.out_r.fill(0.0);
         self.pos = 0;
+        self.moves.queued = 0;
+        if let Some(side) = self.side.as_mut() {
+            **side = SideBlock::SILENT;
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -256,6 +434,7 @@ impl Clone for PluginSlot {
     fn clone(&self) -> Self {
         let mut copy = Self::empty();
         copy.plugin = self.plugin.as_ref().and_then(|p| p.boxed_clone());
+        copy.side = copy.plugin.as_ref().and_then(|_| self.side.clone());
         copy
     }
 }
@@ -270,201 +449,6 @@ impl fmt::Debug for PluginSlot {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Doubles the sound and reports a latency; remembers parameter 0.
-    struct Doubler {
-        param: f32,
-    }
-
-    impl BlockEffect for Doubler {
-        fn set_param(&mut self, index: usize, norm: f32) {
-            if index == 0 {
-                self.param = norm;
-            }
-        }
-        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-            for i in 0..in_l.len() {
-                out_l[i] = in_l[i] * 2.0;
-                out_r[i] = in_r[i] * 2.0 * self.param;
-            }
-        }
-        fn latency_samples(&self) -> usize {
-            7
-        }
-        fn reset(&mut self) {}
-    }
-
-    #[test]
-    fn an_empty_slot_passes_the_sound_one_block_late() {
-        let mut slot = PluginSlot::empty();
-        let mut heard = Vec::new();
-        for i in 0..PLUGIN_BLOCK * 2 {
-            heard.push(slot.tick(i as f32, -(i as f32)).0);
-        }
-        assert!(heard[..PLUGIN_BLOCK].iter().all(|x| *x == 0.0));
-        for i in 0..PLUGIN_BLOCK {
-            assert_eq!(heard[PLUGIN_BLOCK + i], i as f32);
-        }
-        assert!(!slot.has_plugin());
-    }
-
-    #[test]
-    fn a_plugin_processes_whole_blocks_and_hears_its_parameters() {
-        let mut slot = PluginSlot::empty();
-        slot.set_plugin(Box::new(Doubler { param: 0.0 }));
-        slot.set_param(0, 0.5);
-        assert_eq!(slot.reported_latency(), 7);
-        let mut last = (0.0, 0.0);
-        for _ in 0..PLUGIN_BLOCK * 2 {
-            last = slot.tick(0.25, 0.25);
-        }
-        assert_eq!(last, (0.5, 0.25));
-        // A position outside 0..1 is put into range.
-        slot.set_param(0, 7.0);
-        for _ in 0..PLUGIN_BLOCK * 2 {
-            last = slot.tick(0.25, 0.25);
-        }
-        assert_eq!(last, (0.5, 0.5));
-    }
-
-    #[test]
-    fn a_copy_of_a_slot_has_no_plugin() {
-        let mut slot = PluginSlot::empty();
-        slot.set_plugin(Box::new(Doubler { param: 1.0 }));
-        assert!(!slot.clone().has_plugin());
-    }
-
-    #[test]
-    fn the_slot_does_not_allocate_while_it_runs() {
-        let mut slot = PluginSlot::empty();
-        slot.set_plugin(Box::new(Doubler { param: 1.0 }));
-        assert_no_alloc::assert_no_alloc(|| {
-            for i in 0..PLUGIN_BLOCK * 4 {
-                slot.set_param(0, 0.5);
-                slot.tick(i as f32 * 0.001, 0.0);
-            }
-            slot.reset();
-        });
-    }
-
-    /// Remembers every position it was told before a block.
-    struct Listener {
-        told: std::sync::Arc<std::sync::Mutex<Vec<HostPosition>>>,
-    }
-
-    impl BlockEffect for Listener {
-        fn set_param(&mut self, _index: usize, _norm: f32) {}
-        fn set_position(&mut self, pos: &HostPosition) {
-            if let Ok(mut told) = self.told.lock() {
-                told.push(*pos);
-            }
-        }
-        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-            out_l.copy_from_slice(in_l);
-            out_r.copy_from_slice(in_r);
-        }
-        fn reset(&mut self) {}
-    }
-
-    /// Playing at `beat` in 4/4: the bar it is in starts at the last multiple of four.
-    fn playing(beat: f64, tempo: f64) -> HostPosition {
-        let bar = (beat / 4.0).floor();
-        HostPosition {
-            playing: true,
-            beat,
-            seconds: beat * 60.0 / tempo,
-            tempo,
-            bar_start: bar * 4.0,
-            bar_number: bar as i32,
-            ..HostPosition::default()
-        }
-    }
-
-    #[test]
-    fn a_position_moves_on_with_the_tempo_while_playing() {
-        let p = playing(8.0, 120.0);
-        // 48000 frames at 48 kHz is a second: two beats at 120.
-        let later = p.advanced(48_000, 48_000.0);
-        assert_eq!((later.beat, later.seconds), (10.0, p.seconds + 1.0));
-        // The bar follows: 4/4, bar 2 started at 8, so beat 10 is still bar 2...
-        assert_eq!((later.bar_start, later.bar_number), (8.0, 2));
-        // ...and six beats later it is the next bar.
-        let next = p.advanced(48_000 * 3, 48_000.0);
-        assert_eq!(
-            (next.beat, next.bar_start, next.bar_number),
-            (14.0, 12.0, 3)
-        );
-        // 3/4: a bar is three beats, so six beats on is two bars on.
-        let waltz = HostPosition { sig_num: 3, ..p };
-        let next = waltz.advanced(48_000 * 3, 48_000.0);
-        assert_eq!((next.bar_start, next.bar_number), (14.0, 4));
-        // Stopped, or no time, it stays.
-        let stopped = HostPosition::default();
-        assert_eq!(stopped.advanced(48_000, 48_000.0), stopped);
-        assert_eq!(p.advanced(0, 48_000.0), p);
-    }
-
-    #[test]
-    fn a_plugin_is_told_the_song_at_the_first_frame_of_each_of_its_blocks() {
-        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut slot = PluginSlot::empty();
-        slot.set_plugin(Box::new(Listener { told: told.clone() }));
-        // The engine says where the song is at the start of a 512-frame buffer (four of the
-        // plug-in's blocks)...
-        slot.set_clock(&playing(8.0, 120.0), 48_000.0);
-        for _ in 0..PLUGIN_BLOCK * 4 {
-            slot.tick(0.0, 0.0);
-        }
-        // ...the next buffer starts 512 frames later, and says so again.
-        let moved = playing(8.0, 120.0).advanced(512, 48_000.0);
-        slot.set_clock(&moved, 48_000.0);
-        for _ in 0..PLUGIN_BLOCK {
-            slot.tick(0.0, 0.0);
-        }
-        let told = told.lock().map(|t| t.clone()).unwrap_or_default();
-        let beat_of = |block: u32| 8.0 + f64::from(block * 128) / 48_000.0 * 2.0;
-        assert_eq!(told.len(), 5);
-        for (i, pos) in told.iter().enumerate() {
-            assert!(
-                (pos.beat - beat_of(i as u32)).abs() < 1e-9,
-                "block {i}: {}",
-                pos.beat
-            );
-            assert!(pos.playing && pos.tempo == 120.0);
-        }
-    }
-
-    /// Keeps the last beat it was told, without allocating.
-    struct Tracker {
-        beat: f64,
-    }
-
-    impl BlockEffect for Tracker {
-        fn set_param(&mut self, _index: usize, _norm: f32) {}
-        fn set_position(&mut self, pos: &HostPosition) {
-            self.beat = pos.beat;
-        }
-        fn process(&mut self, in_l: &[f32], in_r: &[f32], out_l: &mut [f32], out_r: &mut [f32]) {
-            out_l.copy_from_slice(in_l);
-            out_r.copy_from_slice(in_r);
-        }
-        fn reset(&mut self) {}
-    }
-
-    #[test]
-    fn telling_a_slot_the_song_does_not_allocate() {
-        let mut slot = PluginSlot::empty();
-        slot.set_plugin(Box::new(Tracker { beat: 0.0 }));
-        assert_no_alloc::assert_no_alloc(|| {
-            let clock = playing(3.0, 100.0);
-            for _ in 0..4 {
-                slot.set_clock(&clock, 44_100.0);
-                for _ in 0..PLUGIN_BLOCK {
-                    slot.tick(0.1, 0.1);
-                }
-            }
-        });
-    }
-}
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "plugin_tests.rs"]
+mod tests;

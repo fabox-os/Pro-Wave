@@ -1,7 +1,7 @@
 //! cpal output: owns the stream, the command producer and the shared state.
 use crate::core::{
-    dsp_load, AudioClip, ClipEdit, Command, EngineCore, EngineState, Garbage, MidiOutEvent, Shared,
-    StateReader,
+    dsp_load, AudioClip, ClipEdit, Command, EngineCore, EngineState, Garbage, MidiOutEvent, Pool,
+    Shared, StateReader,
 };
 use crate::disk::{AudioError, AudioFile, DiskThread, FileSpan};
 use crate::mtc::MtcMessage;
@@ -183,10 +183,8 @@ fn device_label(d: &cpal::Device) -> String {
 /// cannot be asked; never panics.
 pub fn output_devices() -> Vec<OutputDevice> {
     let host = cpal::default_host();
-    let Ok(devices) = host.output_devices() else {
-        return Vec::new();
-    };
-    devices
+    let devices = host.output_devices().into_iter().flatten();
+    let found = devices
         .filter_map(|d| {
             let id = d.id().ok()?.to_string();
             if id.is_empty() || id.len() > MAX_DEVICE_ID_CHARS {
@@ -197,11 +195,15 @@ pub fn output_devices() -> Vec<OutputDevice> {
                 id,
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Linux: our own JACK and PipeWire clients, when their servers answer.
+    #[cfg(target_os = "linux")]
+    let found = [linux::devices(), found].concat();
+    found
 }
 
 /// The default audio system's output device with this id, if it is still there.
-fn find_output(id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_output(id: &str) -> Option<cpal::Device> {
     let host = cpal::default_host();
     host.output_devices()
         .ok()?
@@ -243,6 +245,27 @@ pub fn clamp_buffer(n: u32, range: Option<(u32, u32)>) -> u32 {
     }
 }
 
+/// The ids of the outputs and inputs that go through our own JACK and PipeWire clients (Linux),
+/// as the app keeps them.
+pub const JACK_DEVICE: &str = "native:jack";
+pub const PIPEWIRE_DEVICE: &str = "native:pipewire";
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(not(target_os = "linux"))]
+impl Engine {
+    /// Our own JACK and PipeWire clients are Linux's.
+    pub fn native_device(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Only an audio server can go away and come back (JACK and PipeWire, on Linux).
+    pub fn is_lost(&self) -> bool {
+        false
+    }
+}
+
 /// The running audio output. Dropping it stops the sound.
 enum Output {
     Cpal(#[allow(dead_code)] Stream),
@@ -256,6 +279,9 @@ enum Output {
         #[allow(dead_code)] crate::slipstream::Stream,
         Option<Box<crate::monitor::InputFeed>>,
     ),
+    /// Linux: our own JACK or PipeWire client, with the monitoring feed of a duplex one.
+    #[cfg(target_os = "linux")]
+    Native(linux::Running, Option<Box<crate::monitor::InputFeed>>),
     /// No device: the engine is driven by [`Engine::render_offline`].
     Offline,
 }
@@ -383,6 +409,10 @@ impl Engine {
 
     /// Whether this engine runs on Slipstream, which monitors the input of its own device.
     pub fn is_slipstream(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Output::Native(client, _) = &self._output {
+            return client.monitors();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         {
             matches!(self._output, Output::Slipstream(..))
@@ -398,6 +428,10 @@ impl Engine {
     pub fn take_slipstream_feed(&mut self) -> Option<Box<crate::monitor::InputFeed>> {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Output::Slipstream(_, feed) = &mut self._output {
+            return feed.take();
+        }
+        #[cfg(target_os = "linux")]
+        if let Output::Native(_, feed) = &mut self._output {
             return feed.take();
         }
         None
@@ -419,6 +453,10 @@ impl Engine {
         let Some(id) = device_id else {
             return Self::start_with(buffer_frames);
         };
+        #[cfg(target_os = "linux")]
+        if let Some(started) = linux::start(id, buffer_frames) {
+            return started;
+        }
         let device = find_output(id)
             .ok_or_else(|| EngineError::Backend(format!("output device {id} is not there")))?;
         Self::start_on_device(&device, buffer_frames).map(|mut engine| {
@@ -479,6 +517,10 @@ impl Engine {
     /// its audio as fast as the processor allows, with the same commands, streams and readers as
     /// a device engine. Nothing plays. It can be made on any thread, and needs no device.
     pub fn offline(sample_rate: u32) -> Result<Self, EngineError> {
+        Self::offline_with(sample_rate, DiskThread::spawn())
+    }
+
+    fn offline_with(sample_rate: u32, disk: DiskThread) -> Result<Self, EngineError> {
         let (tx, rx) = RingBuffer::<Command>::new(1024);
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
@@ -504,7 +546,7 @@ impl Engine {
             device_id: None,
             buffer_frames: None,
             _output: Output::Offline,
-            disk: DiskThread::spawn(),
+            disk,
             offline: Some(Box::new(core)),
         })
     }
@@ -519,9 +561,24 @@ impl Engine {
             .offline
             .as_mut()
             .ok_or_else(|| EngineError::Backend("this engine plays on a device".into()))?;
+        if self.disk.is_inline() && core.waits_for_disk() {
+            // The clips learn what to read from the commands, so those come first.
+            assert_no_alloc::assert_no_alloc(|| core.take_commands());
+            self.disk.read_all_ahead();
+        } else {
+            self.disk.service();
+        }
         core.set_device_info((out.len() / 2) as u32, 0);
         assert_no_alloc::assert_no_alloc(|| core.process(out));
         Ok(())
+    }
+
+    /// On an [`Engine::offline`] engine, the frames are no longer clipped at full scale, so
+    /// that a bounce can set its level afterwards. Does nothing on a device's engine.
+    pub fn keep_overs(&mut self) {
+        if let Some(core) = self.offline.as_mut() {
+            core.keep_overs();
+        }
     }
 
     /// Starts on the ASIO host (Windows builds with the `asio` feature only).
@@ -745,6 +802,15 @@ impl Engine {
         ok
     }
 
+    /// Mixes with `threads` processing threads from the next block (Logic: Processing
+    /// Threads), 1 being the audio thread alone; the mix is the same with any number. The
+    /// threads start here, not on the audio thread. `false` if the command queue had no room.
+    pub fn set_processing_threads(&mut self, threads: usize) -> bool {
+        let live = self.offline.is_none();
+        let realtime = live.then(|| (self.buffer_frames.unwrap_or(512), self.sample_rate));
+        self.send(Command::SetPool(Pool::new(threads, realtime)))
+    }
+
     /// The MIDI the engine sends to external instruments, once: the app plays it out on the
     /// tracks' ports. `None` after the first call.
     pub fn take_midi_out(&mut self) -> Option<rtrb::Consumer<MidiOutEvent>> {
@@ -879,6 +945,8 @@ where
         )
         .map_err(|e| EngineError::Backend(e.to_string()))
 }
+
+mod pulled;
 
 #[cfg(test)]
 mod offline_tests {

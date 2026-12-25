@@ -10,7 +10,7 @@ ProWave:
 - **RAM idle:** <150MB with 0 tracks (vs 1.5GB 【entity-Logic¦canonical_name=Logic】)
 - **Cold start:** <400ms (vs 3-4s) — lazy loading, no ObjC runtime, rkyv zero-copy
 - **Library:** <100MB essentials (IRs, wavetables), not 70GB. Optional: read from `/Library/Application Support/Logic/` if user has 【entity-Logic¦canonical_name=Logic】 installed
-- **Engine:** Same `prowave-engine` core for native and WASM, no duplication
+- **Engine:** `prowave-engine`, one core for every system
 
 ## 2. Linux — How to Make it Work
 
@@ -26,8 +26,8 @@ ProWave:
 - Build: `cargo build --release --target x86_64-unknown-linux-gnu`, `cargo build --target aarch64-unknown-linux-gnu` for ARM Linux
 
 ### UI
-- `winit` + `wgpu` with Vulkan (Linux) — not Metal
-- `egui` — immediate mode, works the same on Linux and macOS
+- GPUI: it opens the windows and draws with Vulkan or OpenGL (Linux), Metal (macOS) and
+  Direct3D (Windows)
 - No Finder bundle magic: `.logicx` is just a directory on Linux, `std::fs::read_dir`
 
 ### Linux Benchmarks
@@ -116,12 +116,11 @@ mod alsa_host;
   and memory under 300 MB
 
 CI runs it on macOS and Windows on every push (`.github/workflows/ci.yml`, job `bench`). On
-Windows the first run (2026-10-20, 4K display) gave 12.6 MB, 314 ms, 125 MB, 3.6 % and 125 MB.
-What made the difference was the graphics API: OpenGL alone instead of starting Vulkan,
-DirectX 12 and OpenGL together (`crates/prowave-app/src/graphics.rs`).
+Windows the first run (2026-10-20, 4K display, the egui interface of that time) gave 12.6 MB,
+314 ms, 125 MB, 3.6 % and 125 MB. The GPUI interface has not been measured.
 
-`prowave --layout-shots <folder>` saves pictures of the window at 1920x1080, 1470x920 (13-inch
-MacBook Air), 1280x800 and 1024x700, to check that nothing overlaps on small screens.
+`cargo xtask shots` draws the interface's scenes at four window sizes, a 13-inch MacBook Air's
+among them, to check that nothing overlaps on small screens.
 - Compare with Logic Pro: same 24-track project in Logic = 1.2GB RAM, ProWave = 300MB
 
 ---

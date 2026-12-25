@@ -1,0 +1,969 @@
+//! File > Bounce > Project or Section… and Export > Track as Audio File…: writes what the engine
+//! plays into an audio file. Its offline renders also make the files of the bounces in place.
+//!
+//! By default a bounce is **offline**, like Logic's Offline bounce: a copy of the project is played
+//! through an engine that has no sound card (`prowave_engine::Engine::offline`), as fast as the
+//! processor allows, on a background thread. The project and its transport are not touched while
+//! it runs, and the file is the same mix the real-time path writes. A four-minute song takes a few
+//! seconds, not four minutes.
+//!
+//! `PROWAVE_BOUNCE_REALTIME=1` brings back the real-time bounce: the live engine plays the song at
+//! playing speed and hands its finished master frames over (`Command::SetCapture`) to a collector
+//! thread, which writes them. It is the only path that needs the sound card.
+//!
+//! A bounce of one track keeps a copy of what it read and checks it against the project at the
+//! end: a track that was edited, moved, deleted or reordered meanwhile is not exported under a
+//! name that no longer matches it.
+pub use crate::bounce_output::Output;
+use crate::i18n::tr;
+use crate::model::Control;
+use crate::model::Note;
+pub use crate::model::Project;
+use crate::model::Region;
+use crate::model::RegionParams;
+use crate::model::Track;
+pub use master::capture_master;
+use prowave_engine::Engine;
+pub use render::offline_mix;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+pub mod master;
+
+pub mod offline;
+
+pub mod realtime;
+
+pub mod render;
+pub use offline::Offline;
+#[cfg(test)]
+use realtime::collect;
+pub use realtime::RealTime;
+
+/// Frames an offline bounce renders per call to the engine.
+const RENDER_BLOCK: usize = 512;
+/// How long an offline bounce waits for the engine to take every change before it gives up.
+const SETTLE_LIMIT: Duration = Duration::from_secs(120);
+/// How long to wait between two checks while the engine takes its changes.
+const SETTLE_STEP: Duration = Duration::from_millis(1);
+/// The sample rate of an offline bounce when there is no audio device to take one from.
+pub const OFFLINE_RATE: u32 = 48_000;
+
+/// The parts of a region that a bounce of it depends on.
+#[derive(Clone)]
+pub struct RegionContent {
+    name: String,
+    start_bar: f32,
+    len_bars: f32,
+    notes: Vec<Note>,
+    controls: Vec<Control>,
+    params: RegionParams,
+    /// The audio region's part of its file (start frame, length), if it is one.
+    audio: Option<(u64, Option<u64>)>,
+}
+
+impl RegionContent {
+    pub fn of(r: &Region) -> Self {
+        Self {
+            name: r.name.clone(),
+            start_bar: r.start_bar,
+            len_bars: r.len_bars,
+            notes: r.notes.clone(),
+            controls: r.controls.clone(),
+            params: r.params,
+            audio: r.audio.as_ref().map(|a| (a.start_frame, a.len_frames)),
+        }
+    }
+
+    /// Whether `r` still has this content.
+    pub fn matches(&self, r: &Region) -> bool {
+        self.name == r.name
+            && self.start_bar == r.start_bar
+            && self.len_bars == r.len_bars
+            && self.notes == r.notes
+            && self.controls == r.controls
+            && self.params == r.params
+            && self.audio == r.audio.as_ref().map(|a| (a.start_frame, a.len_frames))
+    }
+}
+
+/// What a bounce reads from the project, to check at its end.
+#[derive(Clone)]
+pub enum Target {
+    /// The whole mix: whatever is heard while it runs is in the file.
+    Project,
+    /// One track: its name and every region on it.
+    Track {
+        index: usize,
+        name: String,
+        regions: Vec<RegionContent>,
+    },
+}
+
+impl Target {
+    fn track(project: &Project, index: usize) -> Result<Self, String> {
+        let t = project.tracks.get(index).ok_or("no such track")?;
+        Ok(Self::Track {
+            index,
+            name: t.name.clone(),
+            regions: t.regions.iter().map(RegionContent::of).collect(),
+        })
+    }
+
+    /// Whether the project still holds what this bounce was made from.
+    pub fn still_there(&self, project: &Project) -> bool {
+        match self {
+            Self::Project => true,
+            Self::Track {
+                index,
+                name,
+                regions,
+            } => project.tracks.get(*index).is_some_and(|t| {
+                t.name == *name
+                    && t.regions.len() == regions.len()
+                    && t.regions.iter().zip(regions).all(|(r, c)| c.matches(r))
+            }),
+        }
+    }
+}
+
+/// How a bounce is made and written, beyond what it covers.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub output: Output,
+    /// Include Audio Tail (offline only).
+    pub tail: bool,
+    /// The sample rate of an offline bounce; `None`: the audio device's.
+    pub rate: Option<u32>,
+    pub realtime: bool,
+    /// Render in slices between frames and give the file as bytes (a browser, which has no
+    /// threads and no file system). Offline only.
+    pub in_frames: bool,
+}
+
+impl Settings {
+    /// The settings of a bounce nobody was asked about, written to `path`.
+    pub fn plain(path: &Path) -> Self {
+        Self {
+            output: Output::for_path(path),
+            tail: false,
+            rate: None,
+            realtime: realtime_requested(),
+            in_frames: false,
+        }
+    }
+}
+
+/// A finished bounce: the file.
+pub struct Finished {
+    pub path: PathBuf,
+    /// The files as names and bytes, when nothing was written to disk (see
+    /// [`Settings::in_frames`]).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl Finished {
+    /// A bounce written to `path`.
+    pub fn file(path: PathBuf) -> Self {
+        Self {
+            path,
+            files: Vec::new(),
+        }
+    }
+}
+
+/// A bounce in progress: offline (the default) or real-time (`PROWAVE_BOUNCE_REALTIME=1`).
+pub enum Bounce {
+    RealTime(RealTime),
+    Offline(Offline),
+}
+
+/// Whether `PROWAVE_BOUNCE_REALTIME=1` asks for the real-time bounce.
+pub fn realtime_requested() -> bool {
+    std::env::var_os("PROWAVE_BOUNCE_REALTIME").is_some_and(|v| v == "1")
+}
+
+impl Bounce {
+    /// Bounces `start_beat` to `end_beat` (the whole mix) into `path`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+    ) -> Result<Self, String> {
+        Self::begin(
+            engine,
+            project,
+            (start_beat, end_beat),
+            path.clone(),
+            Target::Project,
+            None,
+            Settings::plain(&path),
+        )
+    }
+
+    /// Bounces `start_beat` to `end_beat` as `settings` ask: the whole mix, or one track alone
+    /// (the File > Bounce and Export Track as Audio File windows).
+    pub fn start_as(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        track: Option<usize>,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let target = match track {
+            Some(track) => Target::track(project, track)?,
+            None => Target::Project,
+        };
+        Self::begin(
+            engine,
+            project,
+            (start_beat, end_beat),
+            path,
+            target,
+            track,
+            settings,
+        )
+    }
+
+    /// Bounces one track: the other tracks are soloed off for the bounce, so only this track —
+    /// with its effects, sends and their returns — reaches the master.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_track(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        track: usize,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+    ) -> Result<Self, String> {
+        let target = Target::track(project, track)?;
+        Self::begin(
+            engine,
+            project,
+            (start_beat, end_beat),
+            path.clone(),
+            target,
+            Some(track),
+            Settings::plain(&path),
+        )
+    }
+
+    /// An offline bounce of the whole mix of `project` (a copy prepared for it, e.g. with one
+    /// track soloed), whatever `PROWAVE_BOUNCE_REALTIME` says: for renders to several files.
+    pub fn start_offline(
+        sample_rate: u32,
+        project: &Project,
+        start_beat: f64,
+        end_beat: f64,
+        path: PathBuf,
+        output: Output,
+        tail: bool,
+    ) -> Result<Self, String> {
+        let settings = Settings {
+            output,
+            tail,
+            ..Settings::plain(&path)
+        };
+        Offline::begin(
+            sample_rate,
+            project,
+            (start_beat, end_beat),
+            path,
+            Target::Project,
+            None,
+            settings,
+        )
+        .map(Self::Offline)
+    }
+
+    /// The offline bounce needs no device: `engine` only gives its sample rate when there is one.
+    /// The real-time bounce needs the engine.
+    fn begin(
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        span: (f64, f64),
+        path: PathBuf,
+        target: Target,
+        solo: Option<usize>,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let (start_beat, end_beat) = span;
+        if settings.realtime {
+            let engine =
+                engine.ok_or_else(|| tr("cannot bounce: there is no audio output").to_string())?;
+            return RealTime::begin(engine, project, start_beat, end_beat, path, target, solo).map(
+                |mut running| {
+                    running.output = settings.output;
+                    Self::RealTime(running)
+                },
+            );
+        }
+        let sample_rate = settings
+            .rate
+            .unwrap_or_else(|| engine.map_or(OFFLINE_RATE, |e| e.sample_rate()));
+        Offline::begin(
+            sample_rate,
+            project,
+            (start_beat, end_beat),
+            path,
+            target,
+            solo,
+            settings,
+        )
+        .map(Self::Offline)
+    }
+
+    /// Whether this is the real-time bounce (the song plays through the sound card).
+    pub fn is_realtime(&self) -> bool {
+        matches!(self, Self::RealTime(_))
+    }
+
+    /// Works the bounce on, once a frame. Returns whether it still runs.
+    pub fn advance(&mut self, project: &Project) -> bool {
+        match self {
+            Self::RealTime(running) => running.poll(project),
+            Self::Offline(running) => running.advance(project),
+        }
+    }
+
+    /// The share of the bounce done, 0 to 1.
+    pub fn progress(&self, project: &Project) -> f32 {
+        match self {
+            Self::RealTime(running) => running.progress(project),
+            Self::Offline(running) => running.progress(),
+        }
+    }
+
+    /// The beat the bounce ends at.
+    pub fn end_beat(&self) -> f64 {
+        match self {
+            Self::RealTime(running) => running.end_beat,
+            Self::Offline(running) => running.end_beat,
+        }
+    }
+
+    /// Stops the bounce early. A real-time bounce stops the transport; an offline one stops
+    /// rendering at its next block. Either way [`Bounce::finish`] reports it cancelled.
+    pub fn cancel(&mut self, project: &mut Project) {
+        match self {
+            Self::RealTime(_) => project.playing = false,
+            Self::Offline(running) => running.cancel.store(true, Ordering::Release),
+        }
+    }
+
+    /// Ends a bounce that [`Bounce::advance`] reported finished. `Ok(None)`: it was cancelled.
+    /// `reached_end` is for the real-time bounce (the transport got to the end beat).
+    pub fn finish(
+        self,
+        engine: Option<&mut Engine>,
+        project: &mut Project,
+        reached_end: bool,
+    ) -> Result<Option<Finished>, String> {
+        match self {
+            Self::RealTime(running) => {
+                let engine = engine
+                    .ok_or_else(|| tr("cannot bounce: there is no audio output").to_string())?;
+                running.finish(engine, project, reached_end)
+            }
+            Self::Offline(running) => running.finish(),
+        }
+    }
+}
+
+/// Sets a copy of a project to play once through from `start_beat`: no cycle, no metronome, no
+/// count-in.
+fn play_once(copy: &mut Project, start_beat: f64) {
+    copy.cycle = false;
+    copy.metronome = false;
+    // Every plug-in is in the file, whatever Low Latency Mode bypasses while playing live.
+    copy.low_latency.on = false;
+    copy.recording = false;
+    copy.counting_in = false;
+    copy.playing = false;
+    copy.position_beats = start_beat;
+}
+
+/// The beats File > Bounce and the Mastering Assistant cover: the cycle when it is on, else from
+/// the start of the song to the end of its last region (loops included).
+pub fn song_span(p: &Project) -> (f64, f64) {
+    if p.cycle && p.cycle_end > p.cycle_start {
+        return (p.cycle_start, p.cycle_end);
+    }
+    let end = p
+        .tracks
+        .iter()
+        .flat_map(|t| &t.regions)
+        .map(|r| p.region_loop_end_beats(r))
+        .fold(0.0, f64::max);
+    (0.0, end)
+}
+
+/// How many frames the bounce from `start_beat` to `end_beat` is at `sample_rate`, by the tempo map
+/// of `project`.
+fn frames_between(project: &Project, start_beat: f64, end_beat: f64, sample_rate: u32) -> u64 {
+    let tempo = project.tempo_map();
+    let seconds = tempo.seconds_at(end_beat) - tempo.seconds_at(start_beat);
+    (seconds * f64::from(sample_rate)).round().max(0.0) as u64
+}
+
+/// Solos `track` and mutes the solo of every other track. Returns each track's name and solo
+/// state before, for [`restore_solos`].
+pub fn solo_only(tracks: &mut [Track], track: usize) -> Vec<(String, bool)> {
+    let before = tracks.iter().map(|t| (t.name.clone(), t.solo)).collect();
+    for (i, t) in tracks.iter_mut().enumerate() {
+        t.solo = i == track;
+    }
+    before
+}
+
+/// Puts back the solo states from [`solo_only`]. Each saved state goes to the track at the
+/// same position if it still has the same name, otherwise to the first track with that name;
+/// a track that was deleted meanwhile is skipped.
+pub fn restore_solos(tracks: &mut [Track], saved: &[(String, bool)]) {
+    for (position, (name, solo)) in saved.iter().enumerate() {
+        let by_position = tracks.get(position).filter(|t| t.name == *name).is_some();
+        let index = if by_position {
+            Some(position)
+        } else {
+            tracks.iter().position(|t| t.name == *name)
+        };
+        if let Some(t) = index.and_then(|i| tracks.get_mut(i)) {
+            t.solo = *solo;
+        }
+    }
+}
+
+/// Whether a bounce to `path` is a FLAC file (by its extension); anything else is a WAV file.
+pub fn is_flac(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+}
+
+/// `dir/stem.wav`, or `dir/stem 2.wav`, `stem 3.wav`… whichever is free. A bounce never
+/// overwrites a file an earlier bounce wrote, because undo can still point at it.
+pub fn free_path(dir: &Path, stem: &str) -> PathBuf {
+    let first = dir.join(format!("{stem}.wav"));
+    if !first.exists() {
+        return first;
+    }
+    let mut n = 2u32;
+    loop {
+        let path = dir.join(format!("{stem} {n}.wav"));
+        if !path.exists() {
+            return path;
+        }
+        n += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render::render;
+    use super::*;
+    use crate::model::TrackKind;
+    use rtrb::RingBuffer;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Instant;
+
+    /// A bounce with no engine behind it: its state maths is what the tests check.
+    fn bounced(start_beat: f64, end_beat: f64) -> RealTime {
+        RealTime {
+            collector: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            dropped: Arc::new(AtomicU64::new(0)),
+            target: Target::Project,
+            start_beat,
+            end_beat,
+            was_at: 0.0,
+            was_cycle: false,
+            was_metronome: false,
+            was_solos: Vec::new(),
+            path: PathBuf::from("bounce.wav"),
+            sample_rate: 48_000,
+            output: Output::for_path(Path::new("bounce.wav")),
+        }
+    }
+
+    fn region(name: &str, start_bar: f32, notes: Vec<Note>) -> Region {
+        Region {
+            name: name.into(),
+            start_bar,
+            len_bars: 2.0,
+            notes,
+            controls: Vec::new(),
+            folder: None,
+            audio: None,
+            params: RegionParams::default(),
+            generated: None,
+            aria: None,
+            ..Default::default()
+        }
+    }
+
+    fn note(pitch: u8) -> Note {
+        Note {
+            start: 0.0,
+            len: 1.0,
+            pitch,
+            vel: 100,
+            ..Default::default()
+        }
+    }
+
+    /// A project with one instrument track holding `regions`.
+    fn project_with(regions: Vec<Region>) -> Project {
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        p.tracks[0].regions = regions;
+        p
+    }
+
+    /// A Hydrogen kit as a real one is written: camel-case tags, a layer for each velocity,
+    /// samples next to the `drumkit.xml`.
+    fn write_kit(dir: &std::path::Path, note_tags: bool) {
+        // 16-bit stereo PCM, as most kits' samples are.
+        let tone = |hz: f32| -> Vec<u8> {
+            let mut data = Vec::new();
+            for i in 0..44_100 {
+                let v =
+                    ((i as f32 * hz * std::f32::consts::TAU / 44_100.0).sin() * 24_000.0) as i16;
+                data.extend_from_slice(&v.to_le_bytes());
+            }
+            let mut out = b"RIFF".to_vec();
+            out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+            out.extend_from_slice(b"WAVEfmt ");
+            out.extend_from_slice(&16u32.to_le_bytes());
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&44_100u32.to_le_bytes());
+            out.extend_from_slice(&(44_100u32 * 2).to_le_bytes());
+            out.extend_from_slice(&2u16.to_le_bytes());
+            out.extend_from_slice(&16u16.to_le_bytes());
+            out.extend_from_slice(b"data");
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&data);
+            out
+        };
+        std::fs::write(dir.join("Kick.wav"), tone(60.0)).unwrap();
+        std::fs::write(dir.join("Snare.wav"), tone(200.0)).unwrap();
+        let note = |n: u8| {
+            if note_tags {
+                format!("<midiOutChannel>-1</midiOutChannel><midiOutNote>{n}</midiOutNote>")
+            } else {
+                String::new()
+            }
+        };
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<drumkit_info>\n<name>TestKit</name>\n\
+             <author>x</author><info>x</info><license>x</license>\n<instrumentList>\n\
+             <instrument><id>0</id><name>Kick</name><volume>1</volume><isMuted>false</isMuted>\
+             {} <exclude>-1</exclude>\
+             <layer><filename>Kick.wav</filename><min>0</min><max>1</max><gain>1</gain><pitch>0</pitch></layer>\
+             </instrument>\n\
+             <instrument><id>1</id><name>Snare</name><volume>1</volume><isMuted>false</isMuted>\
+             {} <exclude>-1</exclude>\
+             <layer><filename>Snare.wav</filename><min>0</min><max>1</max><gain>1</gain><pitch>0</pitch></layer>\
+             </instrument>\n</instrumentList>\n</drumkit_info>\n",
+            note(36),
+            note(38)
+        );
+        std::fs::write(dir.join("drumkit.xml"), xml).unwrap();
+    }
+
+    /// The project of a user who chose the kit at `xml` for the instrument track, with `pitch`
+    /// played once.
+    fn kit_project(xml: &std::path::Path, pitch: u8) -> Project {
+        let path = xml.to_string_lossy().into_owned();
+        let bank = crate::soundfonts::load(&path).unwrap();
+        let first = bank
+            .presets()
+            .first()
+            .map(|pr| (pr.bank, pr.program))
+            .unwrap();
+        let mut p = project_with(vec![region("Kit", 1.0, vec![note(pitch)])]);
+        p.tracks[0].soundfont = Some(crate::model::SoundFontUse {
+            path,
+            bank: first.0,
+            program: first.1,
+        });
+        p
+    }
+
+    fn loudest(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0, |m, s| m.max(s.abs()))
+    }
+
+    #[test]
+    fn a_hydrogen_kit_plays_on_the_notes_of_its_instruments() {
+        for note_tags in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            write_kit(dir.path(), note_tags);
+            let xml = dir.path().join("drumkit.xml");
+            let kick = loudest(&render_of(&kit_project(&xml, 36), 2.0));
+            // A kit with no note tags numbers its instruments from C1: the snare is the next note.
+            let snare_note = if note_tags { 38 } else { 37 };
+            let snare = loudest(&render_of(&kit_project(&xml, snare_note), 2.0));
+            let off_the_kit = loudest(&render_of(&kit_project(&xml, 72), 2.0));
+            println!("note tags {note_tags}: kick {kick}, snare {snare}, note 72 {off_the_kit}");
+            assert!(kick > 0.05, "the kick is heard (note tags {note_tags})");
+            assert!(snare > 0.05, "the snare is heard (note tags {note_tags})");
+            assert!(off_the_kit < 1e-3, "a note outside the kit is silent");
+        }
+    }
+
+    #[test]
+    fn a_downloaded_h2drumkit_archive_plays_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let kit = dir.path().join("TestKit");
+        std::fs::create_dir_all(&kit).unwrap();
+        write_kit(&kit, true);
+        let archive = dir.path().join("TestKit.h2drumkit");
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut tar = tar::Builder::new(gz);
+        tar.append_dir_all("TestKit", &kit).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+        let xml = crate::hydrogen_archive::unpack(&archive, &dir.path().join("kits")).unwrap();
+        let kick = loudest(&render_of(&kit_project(&xml, 36), 2.0));
+        assert!(kick > 0.05, "the unpacked kit plays ({kick})");
+    }
+
+    #[test]
+    fn a_bounce_runs_from_its_start_to_its_end_beat() {
+        let running = bounced(4.0, 12.0);
+        let mut project = Project::empty();
+        project.playing = true;
+        project.position_beats = 4.0;
+        assert!(running.poll(&project), "just started");
+        assert_eq!(running.progress(&project), 0.0);
+        project.position_beats = 8.0;
+        assert!(running.poll(&project));
+        assert!((running.progress(&project) - 0.5).abs() < 1e-6);
+        project.position_beats = 12.0;
+        assert!(!running.poll(&project), "the end beat ends it");
+        assert_eq!(running.progress(&project), 1.0);
+    }
+
+    #[test]
+    fn stopping_the_transport_ends_a_bounce() {
+        let running = bounced(0.0, 16.0);
+        let mut project = Project::empty();
+        project.position_beats = 3.0;
+        project.playing = false;
+        assert!(!running.poll(&project));
+        assert!((running.progress(&project) - 3.0 / 16.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_bounce_silences_the_metronome_and_gives_the_transport_back() {
+        let mut running = bounced(4.0, 12.0);
+        running.was_at = 30.0;
+        running.was_cycle = true;
+        running.was_metronome = true;
+        let mut project = Project::empty();
+        project.cycle = true;
+        project.metronome = true;
+        running.take_transport(&mut project);
+        assert!(!project.cycle && !project.metronome, "the clicks stay out");
+        assert!(project.playing);
+        assert_eq!(project.position_beats, 4.0);
+        running.restore_transport(&mut project);
+        assert!(project.cycle && project.metronome);
+        assert!(!project.playing);
+        assert_eq!(project.position_beats, 30.0);
+    }
+
+    #[test]
+    fn solo_only_solos_one_track_and_restore_gives_the_solos_back() {
+        let mut project = Project::empty();
+        project.tracks.clear();
+        project.add_track(TrackKind::Instrument);
+        project.add_track(TrackKind::Instrument);
+        project.tracks[0].solo = false;
+        project.tracks[1].solo = true;
+        let saved = solo_only(&mut project.tracks, 0);
+        assert!(project.tracks[0].solo && !project.tracks[1].solo);
+        restore_solos(&mut project.tracks, &saved);
+        assert!(!project.tracks[0].solo && project.tracks[1].solo);
+    }
+
+    #[test]
+    fn restored_solos_follow_a_track_that_moved() {
+        let mut project = Project::empty();
+        project.tracks.clear();
+        project.add_track(TrackKind::Instrument);
+        project.add_track(TrackKind::Instrument);
+        let names: Vec<String> = project.tracks.iter().map(|t| t.name.clone()).collect();
+        project.tracks[1].solo = true;
+        let saved = solo_only(&mut project.tracks, 0);
+        // The second track is moved to the front while the bounce runs.
+        project.tracks.swap(0, 1);
+        restore_solos(&mut project.tracks, &saved);
+        let solo_name = project
+            .tracks
+            .iter()
+            .find(|t| t.solo)
+            .map(|t| t.name.clone());
+        assert_eq!(
+            solo_name,
+            Some(names[1].clone()),
+            "the solo stays with its track"
+        );
+        assert_eq!(project.tracks.iter().filter(|t| t.solo).count(), 1);
+    }
+
+    #[test]
+    fn a_region_that_was_not_changed_is_still_there() {
+        let project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
+        let target = Target::track(&project, 0).unwrap();
+        assert!(target.still_there(&project));
+    }
+
+    #[test]
+    fn a_region_moved_deleted_or_edited_is_not_still_there() {
+        let mut project = project_with(vec![
+            region("Lead", 1.0, vec![note(60)]),
+            region("Bass", 3.0, vec![note(36)]),
+        ]);
+        let target = Target::track(&project, 0).unwrap();
+
+        // An edited note.
+        project.tracks[0].regions[0].notes[0].pitch = 61;
+        assert!(!target.still_there(&project), "the notes changed");
+        project.tracks[0].regions[0].notes[0].pitch = 60;
+        assert!(target.still_there(&project), "changed back, same again");
+
+        // A moved region.
+        project.tracks[0].regions[0].start_bar = 2.0;
+        assert!(!target.still_there(&project), "moved");
+        project.tracks[0].regions[0].start_bar = 1.0;
+
+        // The region at that index is another one (the first was deleted).
+        project.tracks[0].regions.remove(0);
+        assert!(
+            !target.still_there(&project),
+            "another region now sits there"
+        );
+    }
+
+    #[test]
+    fn a_track_renamed_or_reordered_is_not_still_there() {
+        let mut project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
+        project.add_track(TrackKind::Instrument);
+        let target = Target::track(&project, 0).unwrap();
+        project.tracks.swap(0, 1);
+        assert!(!target.still_there(&project), "the track moved");
+        project.tracks.swap(0, 1);
+        project.tracks[0].name = "Renamed".into();
+        assert!(!target.still_there(&project), "the track was renamed");
+    }
+
+    #[test]
+    fn a_track_target_notices_a_region_added_or_removed() {
+        let mut project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
+        let target = Target::track(&project, 0).unwrap();
+        assert!(target.still_there(&project));
+        project.tracks[0]
+            .regions
+            .push(region("Extra", 5.0, vec![note(62)]));
+        assert!(!target.still_there(&project));
+    }
+
+    #[test]
+    fn a_track_target_that_no_longer_exists_is_not_still_there() {
+        let mut project = project_with(vec![region("Lead", 1.0, vec![note(60)])]);
+        let target = Target::track(&project, 0).unwrap();
+        project.tracks.clear();
+        assert!(!target.still_there(&project));
+    }
+
+    #[test]
+    fn only_a_flac_extension_makes_a_flac_bounce() {
+        assert!(is_flac(Path::new("mix.flac")));
+        assert!(is_flac(Path::new("/a/b/MIX.FLAC")));
+        assert!(!is_flac(Path::new("mix.wav")));
+        assert!(!is_flac(Path::new("flac")));
+        assert!(!is_flac(Path::new("mix.flac.wav")));
+    }
+
+    #[test]
+    fn free_path_never_returns_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("prowave-free-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = free_path(&dir, "Lead 1.000");
+        assert_eq!(first, dir.join("Lead 1.000.wav"));
+        std::fs::write(&first, b"x").unwrap();
+        let second = free_path(&dir, "Lead 1.000");
+        assert_eq!(second, dir.join("Lead 1.000 2.wav"));
+        std::fs::write(&second, b"x").unwrap();
+        assert_eq!(free_path(&dir, "Lead 1.000"), dir.join("Lead 1.000 3.wav"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_collector_keeps_every_frame_written_while_it_runs() {
+        let (mut frames, received) = RingBuffer::<[f32; 2]>::new(64);
+        let stop = Arc::new(AtomicBool::new(false));
+        let collector = {
+            let stop = stop.clone();
+            thread::spawn(move || collect(received, &stop))
+        };
+        // Far more frames than the ring holds, so the collector must keep emptying it.
+        for i in 0..20_000 {
+            let frame = [i as f32, -(i as f32)];
+            while frames.push(frame).is_err() {
+                thread::yield_now();
+            }
+        }
+        stop.store(true, Ordering::Release);
+        let samples = collector.join().unwrap();
+        assert_eq!(samples.len(), 20_000 * 2);
+        assert_eq!(samples[2 * 19_999], 19_999.0);
+        assert_eq!(samples[2 * 19_999 + 1], -19_999.0);
+    }
+
+    /// Renders `p` from beat 0 to `end_beat` offline, as a bounce does, and returns its frames.
+    fn render_of(p: &Project, end_beat: f64) -> Vec<f32> {
+        let total = frames_between(p, 0.0, end_beat, OFFLINE_RATE);
+        let copy = p.clone();
+        let cancel = AtomicBool::new(false);
+        let rendered = AtomicU64::new(0);
+        render(copy, OFFLINE_RATE, total, false, &rendered, &cancel)
+            .expect("the render works")
+            .expect("it was not cancelled")
+    }
+
+    /// A project with one region of an A4 note at its start.
+    fn one_note_project() -> Project {
+        project_with(vec![region("Lead", 1.0, vec![note(69)])])
+    }
+
+    #[test]
+    fn two_bars_at_the_default_tempo_are_four_seconds_of_frames() {
+        let p = one_note_project();
+        assert_eq!(
+            frames_between(&p, 0.0, 8.0, 48_000),
+            192_000,
+            "8 beats at 120 BPM"
+        );
+        assert_eq!(frames_between(&p, 4.0, 4.0, 48_000), 0, "an empty span");
+    }
+
+    #[test]
+    fn an_offline_render_plays_the_notes_and_repeats_bit_for_bit() {
+        let p = one_note_project();
+        let a = render_of(&p, 2.0);
+        let b = render_of(&p, 2.0);
+        assert_eq!(
+            a.len(),
+            frames_between(&p, 0.0, 2.0, OFFLINE_RATE) as usize * 2
+        );
+        assert!(a.iter().any(|s| s.abs() > 1e-3), "the note is heard");
+        assert!(
+            a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "two offline renders are identical"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_offline_render_gives_no_frames() {
+        let p = one_note_project();
+        let total = frames_between(&p, 0.0, 2.0, OFFLINE_RATE);
+        let cancel = AtomicBool::new(true);
+        let rendered = AtomicU64::new(0);
+        let out = render(p.clone(), OFFLINE_RATE, total, false, &rendered, &cancel);
+        assert!(matches!(out, Ok(None)), "cancelled before any frame");
+        assert_eq!(rendered.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_offline_bounce_writes_its_span_and_leaves_the_project_alone() {
+        let mut p = one_note_project();
+        p.position_beats = 0.5;
+        p.cycle = true;
+        p.metronome = true;
+        let before = (p.playing, p.position_beats, p.cycle, p.metronome);
+        let dir =
+            std::env::temp_dir().join(format!("prowave-offline-bounce-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder for the test");
+        let path = dir.join("bounce.wav");
+
+        let mut running = Bounce::start(None, &mut p, 0.0, 2.0, path.clone()).expect("it starts");
+        assert!(!running.is_realtime(), "offline by default");
+        assert_eq!(
+            (p.playing, p.position_beats, p.cycle, p.metronome),
+            before,
+            "the transport is not touched"
+        );
+        let mut polls = 0u32;
+        while running.advance(&p) {
+            polls += 1;
+            assert!(polls < 10_000, "the bounce ends");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let done = running
+            .finish(None, &mut p, true)
+            .expect("it finishes")
+            .expect("it was not cancelled");
+        assert_eq!(done.path, path);
+        let frames = frames_between(&p, 0.0, 2.0, OFFLINE_RATE);
+        let len = std::fs::metadata(&path).expect("the file exists").len();
+        assert_eq!(
+            len,
+            44 + frames * 8,
+            "a 32-bit float stereo WAV of the span"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_offline_track_bounce_solos_nothing_in_the_project() {
+        let mut p = one_note_project();
+        p.add_track(TrackKind::Instrument);
+        p.tracks[1].solo = true;
+        let dir = std::env::temp_dir().join(format!("prowave-offline-solo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder for the test");
+        let running =
+            Bounce::start_track(None, &mut p, 0, 0.0, 2.0, dir.join("solo.wav")).expect("starts");
+        let solos: Vec<bool> = p.tracks.iter().map(|t| t.solo).collect();
+        assert_eq!(solos, [false, true], "the track is soloed only in the copy");
+        drop(running);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// How much faster than real time an offline bounce of the demo song renders. Run with
+    /// `cargo test --release -p prowave-app offline_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn offline_speed() {
+        let p = Project::demo();
+        let end = p
+            .tracks
+            .iter()
+            .flat_map(|t| t.regions.iter())
+            .map(|r| p.region_end_beats(r))
+            .fold(0.0, f64::max);
+        let secs = p.tempo_map().seconds_at(end);
+        let started = Instant::now();
+        let frames = render_of(&p, end);
+        let took = started.elapsed().as_secs_f64();
+        println!(
+            "offline: {secs:.1} s of song in {took:.2} s = {:.1}x real time ({} frames)",
+            secs / took,
+            frames.len() / 2
+        );
+    }
+}

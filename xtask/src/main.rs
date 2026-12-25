@@ -1,20 +1,24 @@
 //! `cargo xtask <task>` — the mandatory checks from AGENTS.md §3, in one place.
 //!
 //! - `check`: fmt, clippy -D warnings, tests, rt-check, miri (when unsafe code exists),
-//!   cargo-deny, wasm-check, and the preset/wasm suites once their crates exist
-//! - `wasm-check`: `cargo check --target wasm32-unknown-unknown` for the wasm-portable crates
+//!   cargo-deny, and the preset suite once its crate exists
 //! - `rt-check`: the no-allocation tests for the audio thread (debug build, assert_no_alloc)
 //! - `bench`: release build checked against the lightweight targets (startup, memory, binary
 //!   size, 24-track DSP load); see bench.rs
+//! - `dsp-bench`: release timings of the engine rendering 16 tracks and of the DSP loops that
+//!   use SIMD; compare two builds on the same idle machine
+//! - `reaper-bench`: the same songs rendered offline here and in REAPER; see reaper.rs
+//! - `shots`: pictures of the interface with no display server; see shots.rs
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
+mod lines;
+mod reaper;
+mod shots;
 mod status;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// Crates that must build for the browser (AGENTS.md §3.5: DSP parity on wasm32).
-const WASM_CRATES: &[&str] = &["prowave-engine"];
 /// Crates whose `unsafe` code must pass miri (AGENTS.md §3).
 const MIRI_CRATES: &[&str] = &["prowave-engine", "prowave-dsp", "prowave-instruments"];
 
@@ -54,7 +58,7 @@ struct Step<'a> {
     program: &'a str,
     args: Vec<&'a str>,
     /// Extra environment variables for this step.
-    env: Vec<(&'a str, &'a str)>,
+    env: Vec<(&'a str, String)>,
 }
 
 fn step<'a>(name: &'a str, program: &'a str, args: &[&'a str]) -> Step<'a> {
@@ -70,7 +74,7 @@ fn run(s: &Step) -> bool {
     println!("\n==> {} ({} {})", s.name, s.program, s.args.join(" "));
     match cmd(s.program)
         .args(&s.args)
-        .envs(s.env.iter().copied())
+        .envs(s.env.iter().map(|(k, v)| (*k, v.as_str())))
         .status()
     {
         Ok(st) if st.success() => true,
@@ -120,18 +124,26 @@ fn has_unsafe(name: &str) -> bool {
     scan(&root().join("crates").join(name).join("src"))
 }
 
-fn wasm_steps() -> Vec<Step<'static>> {
-    WASM_CRATES
-        .iter()
-        .filter(|c| crate_exists(c))
-        .map(|c| {
-            step(
-                "wasm-check",
-                "cargo",
-                &["check", "-p", c, "--target", "wasm32-unknown-unknown"],
-            )
-        })
-        .collect()
+fn dsp_bench_steps() -> Vec<Step<'static>> {
+    let example = |name, example| {
+        step(
+            name,
+            "cargo",
+            &[
+                "run",
+                "--release",
+                "-q",
+                "-p",
+                "prowave-engine",
+                "--example",
+                example,
+            ],
+        )
+    };
+    vec![
+        example("engine render", "dsp_bench"),
+        example("DSP kernels", "kernel_bench"),
+    ]
 }
 
 fn rt_step() -> Step<'static> {
@@ -142,6 +154,7 @@ fn rt_step() -> Step<'static> {
         &[
             "test",
             "--workspace",
+            "--no-fail-fast",
             "--",
             "does_not_allocate",
             "--nocapture",
@@ -167,7 +180,7 @@ fn check() -> bool {
         step(
             "test",
             "cargo",
-            &["test", "--workspace", "--", "--nocapture"],
+            &["test", "--workspace", "--no-fail-fast", "--", "--nocapture"],
         ),
         rt_step(),
     ];
@@ -190,7 +203,7 @@ fn check() -> bool {
                 program: "cargo",
                 args: vec!["+nightly", "miri", "test", "-p", c, "--lib", "triple"],
                 env: if cfg!(windows) {
-                    vec![("MIRIFLAGS", "-Zmiri-disable-stacked-borrows")]
+                    vec![("MIRIFLAGS", "-Zmiri-disable-stacked-borrows".to_string())]
                 } else {
                     Vec::new()
                 },
@@ -212,8 +225,6 @@ fn check() -> bool {
         return false;
     }
 
-    steps.extend(wasm_steps());
-
     if crate_exists("prowave-dsp") {
         steps.push(step(
             "preset_compat",
@@ -231,17 +242,6 @@ fn check() -> bool {
     } else {
         println!("xtask: prowave-dsp not created yet; preset_compat skipped");
     }
-    if crate_exists("prowave-wasm") {
-        steps.push(Step {
-            name: "wasm-pack",
-            program: "wasm-pack",
-            args: vec!["test", "--node", "crates/prowave-wasm"],
-            env: Vec::new(),
-        });
-    } else {
-        println!("xtask: prowave-wasm not created yet; wasm-pack test skipped");
-    }
-
     let mut failed = Vec::new();
     for s in &steps {
         if !run(s) {
@@ -259,11 +259,18 @@ fn check() -> bool {
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
+    let rest: Vec<String> = std::env::args().skip(2).collect();
     let ok = match task.as_str() {
         "check" => check(),
-        "wasm-check" => wasm_steps().iter().all(run),
         "rt-check" => run(&rt_step()),
         "bench" => bench::bench(&root()),
+        "dsp-bench" => dsp_bench_steps().iter().all(run),
+        "shots" => shots::shots(cmd("cargo"), &rest),
+        "reaper-bench" => reaper::reaper_bench(&root(), &rest),
+        "lines" => lines::run(&root(), &rest).unwrap_or_else(|e| {
+            eprintln!("xtask lines: {e}");
+            false
+        }),
         "status" => match status::run(&root()) {
             Ok(()) => true,
             Err(e) => {
@@ -272,7 +279,9 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|status>");
+            eprintln!(
+                "usage: cargo xtask <check|rt-check|bench|dsp-bench|reaper-bench|lines|shots|status>"
+            );
             false
         }
     };

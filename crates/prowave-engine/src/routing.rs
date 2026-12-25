@@ -3,6 +3,8 @@
 //!
 //! Plain data, made on the UI thread and handed to the audio thread by [`crate::Command`]s.
 
+use crate::curve::{curve_shape, Handles};
+
 /// Sends in one channel strip.
 pub const MAX_SENDS: usize = 8;
 /// Buses a send can feed (Logic's Bus 1..256); an Aux track listens to one of them.
@@ -17,6 +19,32 @@ pub struct SendSpec {
     pub level: f32,
     /// Taken before the fader and pan (the eye in Logic) instead of after.
     pub pre: bool,
+    pub tap: SendTap,
+}
+
+/// Where a send is panned, and how much of the strip's pan it follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SendTap {
+    /// Logic's Post Fader: after the fader but before the strip's pan. Otherwise a send that
+    /// is not pre-fader is after both (Post Pan).
+    pub before_pan: bool,
+    /// Logic's Independent Pan: the send's own position, -1 (left) to 1 (right), in place of
+    /// the strip's pan.
+    pub pan: Option<f32>,
+}
+
+impl SendTap {
+    /// The same with the position in range; one that is no number is the centre.
+    pub fn sanitized(mut self) -> Self {
+        self.pan = self.pan.map(|p| {
+            if p.is_finite() {
+                p.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        self
+    }
 }
 
 /// Linear gain of a send knob at `level` (0..=1): silent at 0, about -6 dB at one half,
@@ -35,6 +63,10 @@ pub fn send_gain(level: f32) -> f32 {
 pub struct Route {
     /// The bus an Aux strip takes as its input (1..=[`MAX_BUSES`]); 0 for every other strip.
     pub bus_in: u16,
+    /// The bus an audio track hears while it monitors, instead of a device input (Logic's bus
+    /// input); 0 for none. Such a strip runs after the strips with effects and sends, so the
+    /// bus is full when it is read.
+    pub input_bus: u16,
     /// The bus the strip plays into instead of Stereo Out (Logic: the Output slot); 0 is
     /// Stereo Out.
     pub output: u16,
@@ -46,7 +78,7 @@ impl Route {
     /// up to the highest one in use, not all [`MAX_BUSES`] at every sample.
     pub fn top_bus(&self) -> usize {
         let sends = self.sends.iter().map(|s| s.bus).max().unwrap_or(0);
-        usize::from(self.bus_in.max(self.output).max(sends)).min(MAX_BUSES)
+        usize::from(self.bus_in.max(self.input_bus).max(self.output).max(sends)).min(MAX_BUSES)
     }
 
     /// The same route with every bus number put into range.
@@ -54,6 +86,9 @@ impl Route {
         let ok = |b: u16| b as usize <= MAX_BUSES;
         if !ok(self.bus_in) {
             self.bus_in = 0;
+        }
+        if !ok(self.input_bus) {
+            self.input_bus = 0;
         }
         // An Aux strip runs after the strips that feed the buses, so it cannot feed one.
         if !ok(self.output) || self.bus_in > 0 {
@@ -68,6 +103,7 @@ impl Route {
             } else {
                 0.0
             };
+            s.tap = s.tap.sanitized();
         }
         self
     }
@@ -92,16 +128,32 @@ pub enum AutoTarget {
     /// The level knob of send slot `slot` (0..[`MAX_SENDS`]), as a position 0..=1 (see
     /// [`send_gain`]).
     Send { slot: u8 },
+    /// Parameter `param` of the strip's hosted instrument plug-in, as a position 0..=1 along
+    /// the parameter's range.
+    Instrument { param: u8 },
+    /// Where the strip is in the Atmos room: axis 0 (x), 1 (y) or 2 (elevation), in the
+    /// room's units (see `prowave_spatial::axis_range`).
+    Position { axis: u8 },
+}
+
+impl AutoTarget {
+    /// Whether the lane moves the strip's fader or pan knob (the rest move an effect, a send
+    /// or the instrument).
+    pub fn moves_fader(self) -> bool {
+        matches!(self, AutoTarget::Volume | AutoTarget::Pan)
+    }
 }
 
 /// One point of an automation lane. `curve` bends the stretch from this point to the next:
 /// 0 is a straight line, above 0 it stays near this point's value and then moves (slow
-/// start), below 0 it moves first and then settles (fast start); -1..=1.
+/// start), below 0 it moves first and then settles (fast start); -1..=1. `handles`, when set,
+/// shape the stretch instead: two Bezier handles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AutoPoint {
     pub beat: f64,
     pub value: f32,
     pub curve: f32,
+    pub handles: Option<Handles>,
 }
 
 impl AutoPoint {
@@ -111,24 +163,16 @@ impl AutoPoint {
             beat,
             value,
             curve: 0.0,
+            handles: None,
         }
     }
-}
 
-/// How far along a bent stretch the value is when a straight one would be at `t` (0..=1).
-pub fn curve_shape(t: f32, curve: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let c = if curve.is_finite() {
-        curve.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    if c > 0.0 {
-        t.powf(1.0 + 4.0 * c)
-    } else if c < 0.0 {
-        1.0 - (1.0 - t).powf(1.0 - 4.0 * c)
-    } else {
-        t
+    /// The share of the way to the next point's value at share `t` of the time to it.
+    pub fn shape(&self, t: f32) -> f32 {
+        match self.handles {
+            Some(h) => h.shape(t),
+            None => curve_shape(t, self.curve),
+        }
     }
 }
 
@@ -141,8 +185,9 @@ pub struct AutoLane {
     /// The strip plays the lane (Read, or Touch and Latch while the fader is let go); else its
     /// own fader or knob rules.
     pub follow: bool,
-    /// Added to a Volume lane's value, in dB (the level of the strip's VCA).
-    pub offset_db: f32,
+    /// Added to the lane's value: dB for Volume (the level of the strip's VCA, or a Trim
+    /// pass), the knob's own units for the others (a Trim pass).
+    pub offset: f32,
     pub points: Vec<AutoPoint>,
 }
 
@@ -158,7 +203,10 @@ impl AutoLane {
         let (lo, hi) = match self.target {
             AutoTarget::Volume => (-96.0, 6.0),
             AutoTarget::Pan => (-1.0, 1.0),
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => (0.0, 1.0),
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                (0.0, 1.0)
+            }
+            AutoTarget::Position { axis } => prowave_spatial::axis_range(usize::from(axis)),
         };
         self.points
             .retain(|p| p.beat.is_finite() && p.beat >= 0.0 && p.value.is_finite());
@@ -169,11 +217,12 @@ impl AutoLane {
             } else {
                 0.0
             };
+            p.handles = p.handles.map(Handles::sanitized);
         }
         self.points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         self.points.truncate(MAX_AUTO_POINTS);
-        if !self.offset_db.is_finite() {
-            self.offset_db = 0.0;
+        if !self.offset.is_finite() {
+            self.offset = 0.0;
         }
         self
     }
@@ -196,7 +245,7 @@ pub fn lane_value(pts: &[AutoPoint], beat: f64) -> Option<f32> {
     if span <= 0.0 {
         return Some(b.value);
     }
-    let t = curve_shape(((beat - a.beat) / span) as f32, a.curve);
+    let t = a.shape(((beat - a.beat) / span) as f32);
     Some(a.value + (b.value - a.value) * t)
 }
 
@@ -207,12 +256,32 @@ pub const MAX_AUTO_POINTS: usize = 20_000;
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_bus_number_past_the_last_bus_is_no_bus() {
+        let route = Route {
+            bus_in: MAX_BUSES as u16 + 1,
+            input_bus: MAX_BUSES as u16 + 1,
+            ..Route::default()
+        }
+        .sanitized();
+        assert_eq!((route.bus_in, route.input_bus), (0, 0));
+        let fed = Route {
+            input_bus: MAX_BUSES as u16,
+            ..Route::default()
+        };
+        assert_eq!(
+            fed.top_bus(),
+            MAX_BUSES,
+            "the last bus is cleared with the others"
+        );
+    }
+
     fn lane(points: &[(f64, f32)]) -> AutoLane {
         AutoLane {
             track: 0,
             target: AutoTarget::Volume,
             follow: true,
-            offset_db: 0.0,
+            offset: 0.0,
             points: points.iter().map(|p| AutoPoint::new(p.0, p.1)).collect(),
         }
     }
@@ -285,14 +354,17 @@ mod tests {
             bus: MAX_BUSES as u16 + 1,
             level: f32::NAN,
             pre: true,
+            tap: SendTap::default(),
         };
         sends[1] = SendSpec {
             bus: 3,
             level: 5.0,
             pre: false,
+            tap: SendTap::default(),
         };
         let r = Route {
             bus_in: 2000,
+            input_bus: 0,
             output: 0,
             sends,
         }
@@ -311,6 +383,7 @@ mod tests {
         }
         let route = Route {
             bus_in: 0,
+            input_bus: 0,
             output: 0,
             sends,
         }

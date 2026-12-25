@@ -1,0 +1,41 @@
+[package]
+name = "prowave-studio"
+version = "0.1.0"
+edition = "2021"
+description = "Pro Wave's commands, menus, window state and session logic, without a user interface"
+license = "GPL-3.0-or-later"
+
+[features]
+# For the tests of the crates that build on this one: nothing is read from or written to the
+# user's folder.
+test-support = ["prowave-document/test-support"]
+
+[dependencies]
+prowave-document = { version = "0.1.0", path = "../prowave-document" }
+prowave-engine = { version = "0.1.0", path = "../prowave-engine" }
+prowave-export = { version = "0.1.0", path = "../prowave-export" }
+prowave-fx = { version = "0.1.0", path = "../prowave-fx" }
+prowave-instruments = { version = "0.1.0", path = "../prowave-instruments" }
+prowave-midi = { version = "0.1.0", path = "../prowave-midi" }
+prowave-project = { version = "0.1.0", path = "../prowave-project" }
+prowave-vamp = { version = "0.1.0", path = "../prowave-vamp" }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+midir = "0.11.1"
+rtrb = "0.4.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tar = { version = "0.4", default-features = false }
+tracing = "0.1.44"
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+prowave-remote = { version = "0.1.0", path = "../prowave-remote" }
+# The updater: HTTPS to GitHub, the checksum, and waiting for the program to close.
+sha2 = "0.10"
+sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[dev-dependencies]
+prowave-document = { path = "../prowave-document", features = ["test-support"] }
+tempfile = "3.27.0"
+# The test plug-in of the hosted plug-in tests.
+prowave-plugin-host = { path = "../prowave-plugin-host" }

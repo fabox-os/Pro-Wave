@@ -237,12 +237,12 @@ impl ParseState {
         } else {
             let mut nb =
                 (self.ch_mask[..last].iter().filter(|b| **b).count() + n) as isize - last as isize;
-            for j in 0..n {
+            for (out, &masked) in tmp.iter_mut().zip(&self.ch_mask).take(n) {
                 if nb <= 0 {
                     break;
                 }
-                if self.ch_mask[j] {
-                    tmp[j] = true;
+                if masked {
+                    *out = true;
                     nb -= 1;
                 }
             }

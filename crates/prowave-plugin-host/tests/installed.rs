@@ -67,6 +67,57 @@ fn installed_plugins_load_and_process() {
     }
 }
 
+/// Holds a note on every installed instrument, each in its own process, and hears it.
+#[test]
+#[ignore = "needs instrument plug-ins installed on this computer"]
+fn installed_instruments_play_a_note() {
+    let only = std::env::var("PROWAVE_TEST_PLUGINS").unwrap_or_default();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
+    let mut silent = Vec::new();
+    let mut heard = 0;
+    for format in [Format::Clap, Format::Vst3] {
+        for path in installed(format) {
+            if !path.to_string_lossy().contains(&only) {
+                continue;
+            }
+            let found = scan_file(format, &path).unwrap_or_default();
+            for info in found.iter().filter(|info| info.instrument) {
+                let instance =
+                    match prowave_plugin_host::load_sandboxed(info, 48_000.0, 128, program) {
+                        Ok(instance) => instance,
+                        Err(error) => {
+                            println!("{format:?} {}: {error}", info.name);
+                            continue;
+                        }
+                    };
+                let mut processor = instance.processor();
+                processor.send_midi(prowave_plugin_host::MidiEvent::note_on(0, 0, 57, 110));
+                let mut peak = 0.0f32;
+                for _ in 0..200 {
+                    let (mut l, mut r) = ([0.0f32; 128], [0.0f32; 128]);
+                    processor.process(&mut l, &mut r);
+                    peak = l.iter().chain(&r).fold(peak, |p, s| p.max(s.abs()));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                println!(
+                    "{format:?} {}: peak {peak:.3}, {} params, editor {}, crashed {}",
+                    info.name,
+                    instance.params().len(),
+                    instance.has_editor(),
+                    instance.crashed()
+                );
+                if peak > 1e-3 && !instance.crashed() {
+                    heard += 1;
+                } else {
+                    silent.push(format!("{format:?} {}", info.name));
+                }
+            }
+        }
+    }
+    assert!(heard > 0, "no instrument was heard");
+    assert!(silent.is_empty(), "silent: {silent:?}");
+}
+
 /// Opens the own window of every installed plug-in whose name contains `PROWAVE_TEST_PLUGINS`,
 /// each in its own process, and keeps them on screen for `PROWAVE_TEST_SECONDS` (default 5).
 #[cfg(unix)]

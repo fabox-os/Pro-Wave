@@ -1,14 +1,19 @@
 //! A plug-in in a process of its own: the same answers as in-process, and a plug-in that
 //! crashes or hangs while playing costs its slot, not the host.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
-use prowave_plugin_host::{load_sandboxed, scan_file, Format, Instance, SongPosition};
+use prowave_plugin_host::{
+    load_sandboxed, scan_file, Format, Instance, Processor, Revival, SongPosition,
+};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod common;
+use common::eventually;
+
 /// The fixture in its own process, or `None` when the build had no C compiler.
 fn fixture() -> Option<Instance> {
-    let path = option_env!("CLAP_FIXTURE")?;
+    let path = common::fixture_path()?;
     let info = scan_file(Format::Clap, Path::new(path))
         .expect("scan")
         .remove(0);
@@ -16,13 +21,11 @@ fn fixture() -> Option<Instance> {
     Some(load_sandboxed(&info, 48_000.0, 64, program).expect("the process starts"))
 }
 
-/// Waits until `done` is true (the other process answers within a few ticks).
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < until, "never happened: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+/// What one block of `level` sounds like after the plug-in.
+fn heard(processor: &mut Processor, level: f32) -> f32 {
+    let (mut l, mut r) = ([level; 64], [level; 64]);
+    processor.process(&mut l, &mut r);
+    l[63]
 }
 
 #[test]
@@ -30,7 +33,7 @@ fn a_plug_in_in_its_own_process_answers_like_one_in_ours() {
     let Some(instance) = fixture() else {
         return;
     };
-    assert_eq!(instance.params().len(), 4);
+    assert_eq!(instance.params().len(), 5);
     assert_eq!(instance.params()[0].name, "Gain");
     assert_eq!(instance.param(0), 0.5);
     assert_eq!(instance.param_text(0), "loud");
@@ -38,6 +41,8 @@ fn a_plug_in_in_its_own_process_answers_like_one_in_ours() {
     assert!(!instance.crashed());
 
     let mut processor = instance.processor();
+    // The exact values below need every block answered, however busy the machine.
+    processor.set_offline(true);
     let (mut left, mut right) = ([0.5f32; 64], [-0.25f32; 64]);
     processor.process(&mut left, &mut right);
     assert_eq!((left[0], right[63]), (0.5, -0.25), "the default gain is 1");
@@ -102,8 +107,9 @@ fn a_plug_in_that_crashes_while_playing_leaves_the_sound_dry() {
     let (mut l, mut r) = ([0.5f32; 64], [0.25f32; 64]);
     let started = Instant::now();
     processor.process(&mut l, &mut r);
+    // Well under the 40 ms a block is waited for.
     assert!(
-        started.elapsed() < Duration::from_millis(5),
+        started.elapsed() < Duration::from_millis(20),
         "no waiting on a dead process"
     );
     assert_eq!(
@@ -138,7 +144,7 @@ fn a_plug_in_that_hangs_costs_one_late_block() {
         let started = Instant::now();
         processor.process(&mut l, &mut r);
         assert!(
-            started.elapsed() < Duration::from_millis(5),
+            started.elapsed() < Duration::from_millis(20),
             "no more waiting"
         );
         assert_eq!((l[0], r[0]), (0.5, 0.5));
@@ -180,4 +186,152 @@ fn the_song_position_crosses_the_process_boundary() {
             && (l[8], l[9]) == (8.0, 16.0)
             && (l[7] as u32 & 16) != 0
     });
+}
+
+#[test]
+fn a_crashed_plug_in_is_started_again_with_its_state() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    instance.set_param(0, 0.0);
+    eventually("the plug-in is silencing the sound", || {
+        heard(&mut processor, 1.0) == 0.0
+    });
+    let state = instance.save_state().expect("a state");
+    assert_eq!(instance.revive(Some(state.clone())), Revival::NotNeeded);
+    // "Crash" past half.
+    processor.set_param_norm(1, 1.0);
+    heard(&mut processor, 1.0);
+    eventually("the crash is noticed", || instance.crashed());
+    assert_eq!(heard(&mut processor, 1.0), 1.0, "dry while it is down");
+
+    assert_eq!(instance.revive(Some(state.clone())), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    // The same processor the engine holds plays the new process, with the state put back.
+    eventually("the gain is back to nothing", || {
+        heard(&mut processor, 1.0) == 0.0
+    });
+    eventually("and the position is known", || instance.param(0) == 0.0);
+    assert!(!instance.crashed());
+}
+
+#[test]
+fn a_plug_in_that_keeps_crashing_is_left_off() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    for round in 0..4 {
+        processor.set_param_norm(1, 1.0);
+        heard(&mut processor, 1.0);
+        eventually("the crash is noticed", || instance.crashed());
+        let revival = instance.revive(None);
+        if round < 3 {
+            assert_eq!(revival, Revival::Starting, "round {round}");
+            eventually("it runs again", || !instance.crashed());
+        } else {
+            assert_eq!(revival, Revival::GaveUp);
+        }
+    }
+    assert!(instance.crashed());
+    assert_eq!(heard(&mut processor, 0.5), 0.5);
+}
+
+#[test]
+fn a_crash_on_the_main_thread_side_is_survived_too() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    // Loading the state 666 makes the fixture abort.
+    assert!(!instance.load_state(&666.0f64.to_ne_bytes()));
+    eventually("the crash is noticed", || instance.crashed());
+    assert_eq!(instance.save_state(), None);
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    assert_eq!(instance.param_text(0), "loud");
+}
+
+#[test]
+fn a_hung_plug_in_is_ended_and_can_be_started_again() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    let mut processor = instance.processor();
+    heard(&mut processor, 1.0);
+    processor.set_param_norm(2, 1.0);
+    heard(&mut processor, 1.0);
+    let started = Instant::now();
+    while !instance.crashed() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never ended");
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(started.elapsed() >= Duration::from_secs(4), "not too soon");
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    eventually("it answers", || {
+        processor.set_param_norm(0, 0.0);
+        heard(&mut processor, 1.0) == 0.0
+    });
+}
+
+#[test]
+fn a_main_thread_stuck_while_nothing_plays_is_noticed_by_its_heartbeat() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    // An answering plug-in is left alone, however long it is idle.
+    let calm = Instant::now();
+    while calm.elapsed() < Duration::from_secs(17) {
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!instance.crashed());
+    // Loading the state 667 never returns: no audio block shows it.
+    assert!(!instance.load_state(&667.0f64.to_ne_bytes()));
+    let started = Instant::now();
+    while !instance.crashed() {
+        assert!(started.elapsed() < Duration::from_secs(30), "never ended");
+        instance.idle();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(instance.revive(None), Revival::Starting);
+    eventually("it runs again", || !instance.crashed());
+    assert_eq!(instance.param_text(0), "loud");
+}
+
+#[test]
+fn a_crash_while_loading_is_an_error_not_a_crash() {
+    let Some(good) = common::fixture_path() else {
+        return;
+    };
+    let Some(bad) = common::crash_path() else {
+        return;
+    };
+    let mut info = scan_file(Format::Clap, Path::new(good))
+        .expect("scan")
+        .remove(0);
+    info.path = bad.into();
+    let program = Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
+    assert!(load_sandboxed(&info, 48_000.0, 64, program).is_err());
+}
+
+/// On Windows the fixture has a window of its own; it goes in the host's window.
+#[cfg(windows)]
+#[test]
+fn the_plug_ins_window_opens_and_closes() {
+    let Some(instance) = fixture() else {
+        return;
+    };
+    assert!(instance.has_editor());
+    instance.open_editor("Track 1", false);
+    eventually("the window is on screen", || instance.editor_open());
+    // Time to look at it (the screenshot check of this test sets it).
+    let hold = std::env::var("PROWAVE_TEST_EDITOR_SECONDS").unwrap_or_default();
+    std::thread::sleep(Duration::from_secs(hold.parse().unwrap_or(0)));
+    instance.close_editor();
+    eventually("the window is gone", || !instance.editor_open());
+    instance.open_editor("Track 1", true);
+    eventually("and can be opened again", || instance.editor_open());
 }

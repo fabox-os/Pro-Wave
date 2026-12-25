@@ -7,4 +7,3 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 libloading = "0.8"
-

@@ -17,9 +17,11 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+
+mod inline;
 
 pub const BLOCK_FRAMES: usize = 1024;
 /// Fewest prefetch blocks per clip: ~170 ms at 48 kHz (~64 KiB of stereo samples).
@@ -266,11 +268,9 @@ impl AudioFile {
 enum Kind {
     Decoded(Decoded),
     /// A PCM file read straight from a memory map (see `mapped.rs`).
-    #[cfg(not(target_arch = "wasm32"))]
     Mapped(crate::mapped::Mapped),
     /// A mapped file whose map was let go while nothing was read from it (see
     /// [`Source::release`]); the next read maps it again at `pos`.
-    #[cfg(not(target_arch = "wasm32"))]
     Released {
         path: PathBuf,
         pos: u64,
@@ -299,7 +299,6 @@ struct Decoded {
 
 impl Source {
     fn open(path: &Path) -> Result<Self, AudioError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(src) = Self::map(path) {
             return Ok(src);
         }
@@ -313,8 +312,11 @@ impl Source {
 
     /// Opens the decoder. `frames` is 0 when the file does not state its length.
     fn probe(path: &Path) -> Result<Self, AudioError> {
-        let file = File::open(path)?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let media: Box<dyn MediaSource> = match crate::memfs::get(path) {
+            Some(bytes) => Box::new(std::io::Cursor::new(bytes)),
+            None => Box::new(File::open(path)?),
+        };
+        let mss = MediaSourceStream::new(media, Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -350,7 +352,6 @@ impl Source {
     }
 
     /// The file through a memory map, if it is plain PCM in a layout `mapped.rs` reads.
-    #[cfg(not(target_arch = "wasm32"))]
     fn map(path: &Path) -> Option<Self> {
         let m = crate::mapped::Mapped::open(path)?;
         validate_format(m.sample_rate, m.channels).ok()?;
@@ -365,26 +366,16 @@ impl Source {
     /// Whether a mapped file's map has been let go of.
     #[cfg(test)]
     fn is_released(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             matches!(self.kind, Kind::Released { .. })
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
         }
     }
 
     /// Whether the samples come from a memory map.
     #[cfg(test)]
     fn is_mapped(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             matches!(self.kind, Kind::Mapped(_))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
         }
     }
 
@@ -393,9 +384,7 @@ impl Source {
         self.reacquire();
         match &mut self.kind {
             Kind::Decoded(d) => d.next_stereo(out),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Mapped(m) => Ok(m.next_stereo(out)),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Released { .. } => Ok(false),
         }
     }
@@ -405,16 +394,13 @@ impl Source {
         self.reacquire();
         match &mut self.kind {
             Kind::Decoded(d) => d.seek(ts),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Mapped(m) => Ok(m.seek(ts)),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Released { .. } => Ok(ts.min(self.frames)),
         }
     }
 
     /// Seeks so that the next samples are those of frame `ts` exactly, for a reader that goes
     /// on counting from there.
-    #[cfg(not(target_arch = "wasm32"))]
     fn seek_exact(&mut self, ts: u64) -> Result<(), AudioError> {
         let actual = self.seek(ts)?;
         if let Kind::Decoded(d) = &mut self.kind {
@@ -427,7 +413,6 @@ impl Source {
     /// deleted by other programs on Windows, so a project does not hold its audio files that
     /// way while it sits still.
     fn release(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &self.kind {
             self.kind = Kind::Released {
                 path: m.path().to_path_buf(),
@@ -439,7 +424,6 @@ impl Source {
     /// Maps a released file again where it was left (or reads it with the decoder if it can
     /// no longer be mapped).
     fn reacquire(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Released { path, pos } = &self.kind {
             let (path, pos) = (path.clone(), *pos);
             let again = match crate::mapped::Mapped::open(&path) {
@@ -462,7 +446,6 @@ impl Source {
     /// A mapped file that has got shorter is not read any more: the decoder takes over where
     /// the map left off (and if that cannot be, the clip falls silent).
     fn revalidate(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &mut self.kind {
             if m.still_whole() {
                 return;
@@ -737,9 +720,12 @@ impl Stream {
             self.idle_since = None;
             Progress::Worked
         } else {
-            let since = *self.idle_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= RELEASE_AFTER {
-                self.src.release();
+            // Only memory maps are let go of.
+            {
+                let since = *self.idle_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= RELEASE_AFTER {
+                    self.src.release();
+                }
             }
             Progress::Idle
         }
@@ -752,6 +738,8 @@ pub struct DiskThread {
     handle: Option<JoinHandle<()>>,
     /// How busy the thread is (the app's HD meter).
     load: Arc<DiskLoad>,
+    /// The work of a [`DiskThread::inline`], done by [`DiskThread::service`].
+    inline: Option<(mpsc::Receiver<Msg>, Vec<Stream>)>,
 }
 
 /// How busy the streaming thread is, for the app's HD meter (Logic Pro shows the same as HD):
@@ -790,7 +778,12 @@ impl DiskThread {
             .spawn(move || run(rx, thread_load))
             .map_err(|e| tracing::error!("cannot spawn disk thread: {e}"))
             .ok();
-        Self { tx, handle, load }
+        Self {
+            tx,
+            handle,
+            load,
+            inline: None,
+        }
     }
 
     /// How busy the streaming thread has been lately, 0 to 1 (the app's HD meter). Zero when

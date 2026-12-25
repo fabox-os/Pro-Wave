@@ -2,7 +2,7 @@
 
 _Last updated: 2026-11-03 · version 0.2.1 plus the Amp Designer (unreleased)_
 
-Pro Wave is a pure-Rust (egui + cpal) DAW whose look and workflow follow Apple Logic Pro.
+Pro Wave is a pure-Rust (GPUI + cpal) DAW whose look and workflow follow Apple Logic Pro.
 It runs on Windows, Linux and macOS. Everything is drawn from scratch (vector shapes, own patch
 names); no Apple artwork or code is copied.
 
@@ -16,7 +16,7 @@ names); no Apple artwork or code is copied.
 | **3 — Flex & Smart Tempo** | **Mostly done.** Smart Tempo detection and editor, Adapt Project Tempo, Flex Time modes, Flex Pitch (correct to key, make a MIDI track), Groove Track. Missing: dragging Flex markers, per-note Flex Pitch (drift, vibrato, formant), a non-steady tempo grid in the editor |
 | **4 — Mixer & channel strip DSP** | **Mostly done.** Thirteen effects, buses and sends, automation, mix groups, 64-bit summing, delay compensation. Missing: automation of the Output slot, two-handle Bezier curves, plug-in and instrument latency in the PDC |
 | **5–6 — Instruments & effects** | **Started.** The built-in synth with acoustic and electronic drum kits, and the **Amp Designer** (2026-11-03). Missing: Sampler/Quick Sampler, Drum Machine Designer, ES2, the vintage keyboards, the reverb/delay suites, Pedalboard, Mastering Assistant |
-| **7–9** | **Not started:** plug-in hosting, Live Loops and the rest of the UI polish, the WASM build and the rest of Bounce/Export (a real-time Bounce Project or Section and MIDI export exist) |
+| **7–9** | **Not started:** plug-in hosting, Live Loops and the rest of the UI polish, the rest of Bounce/Export (a real-time Bounce Project or Section and MIDI export exist) |
 
 ## How to run
 
@@ -29,9 +29,8 @@ cargo xtask check                                   # all quality checks (see be
 cargo run -p prowave-engine --example beep          # latency test
 ```
 
-`cargo run --release -p prowave-app -- --layout-shots <folder>` opens the demo song and saves a
-picture of the window at four sizes (down to 1024 x 700), which is how the layout is checked on
-a build server.
+`cargo xtask shots` (Linux) draws the interface's scenes with no display at four window sizes,
+which is how the layout is checked on a build server.
 
 ## Builds for other systems
 
@@ -39,7 +38,7 @@ a build server.
 |---|---|
 | **Windows** x86_64 | ✅ `cargo build --release -p prowave-app` (tested daily) |
 | **Linux** x86_64 | ✅ Built and tested: `dist/prowave-linux-x86_64.tar.gz` (glibc 2.31+), and as `.deb`, `.rpm`, AppImage and Flatpak (release workflow, v0.1.1). **Launches under a virtual display on GitHub's runner; not yet run on real Linux hardware** |
-| **macOS** (Apple Silicon + Intel) | ✅ The release workflow builds a universal `Pro Wave.app` (ad-hoc signed, not notarized) on GitHub's macOS runner. **Launched on a Mac on 2026-11-03** (`--layout-shots`: the window drew on Metal and the audio device opened); sound, the system menu bar, Cmd shortcuts and recording have not been clicked through by hand |
+| **macOS** (Apple Silicon + Intel) | ✅ The release workflow builds a universal `Pro Wave.app` (ad-hoc signed, not notarized) on GitHub's macOS runner. **Launched on a Mac on 2026-11-03** (the egui app's `--layout-shots`: the window drew on Metal and the audio device opened); sound, the system menu bar, Cmd shortcuts and recording have not been clicked through by hand |
 
 How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed):
 - Tools: Zig (`pip install ziglang`) + `cargo install cargo-zigbuild`.
@@ -56,12 +55,7 @@ How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed
   output device, then every other available audio system, retries with the default buffer size
   if the requested one is refused, and accepts i8/u8/i16/u16/i32/u32/f32/f64 samples; "No sound"
   is shown in the menu bar if all fail. The "save changes?" prompt is an in-app modal.
-  When OpenGL cannot draw to the window, Pro Wave tries Vulkan, then X11 under Wayland, then
-  software OpenGL before giving up.
-- Checked: only `libasound.so.2` + libc/libm/libpthread/libdl are linked (windowing, GPU,
-  fonts, dialogs are loaded at run time); every UI glyph is in egui's bundled fonts (no
-  dependence on Windows system fonts); clippy `-D warnings` and test compilation pass for
-  `x86_64-unknown-linux-gnu`.
+  When the window cannot be drawn under Wayland, Pro Wave starts again on X11.
 - Not done for Linux: native PipeWire/JACK back-ends (audio is ALSA, which PipeWire and
   PulseAudio emulate), a Linux test run. The tarball has `install.sh` (user install: menu
   entry, SVG icon, `.prowave` file type) — never run on Linux yet.
@@ -73,9 +67,10 @@ How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed
 | Crate | What it is |
 |---|---|
 | `crates/prowave-engine` | Real-time audio engine: transport, synth, disk streaming, effects, routing, cpal output |
-| `crates/prowave-app` | Desktop app (egui): all the UI |
+| `crates/prowave-app` | The program: the GPUI interface |
+| `crates/prowave-studio` | Commands, menus, window state and session logic, without a UI |
 | `crates/prowave-project` | `.prowave` project file format (zip with `project.json` + `media/`) |
-| `xtask` | `cargo xtask check / wasm-check / rt-check / bench / status` |
+| `xtask` | `cargo xtask check / rt-check / bench / shots / lines / status` |
 
 ---
 
@@ -121,7 +116,6 @@ How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed
   Windows (about 12 ms on the test PC) with a fallback when the driver cannot do it.
 - **1000 tracks** (1000 streamed audio tracks tested over 20 s without dropouts) and 24 tracks
   of 48 kHz / 24-bit audio without dropouts.
-- Builds for `wasm32-unknown-unknown` (`cargo xtask wasm-check`).
 - About 540 automated tests across the workspace.
 
 ### App UI (`prowave-app`), styled after Logic Pro
@@ -168,9 +162,9 @@ How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed
 
 ### Tooling (roadmap Phase 0)
 - `cargo xtask check`: fmt, clippy `-D warnings`, tests, no-alloc check, miri on the engine's
-  `unsafe` code, cargo-deny (licences/advisories), wasm32 build.
-- GitHub Actions CI for Windows / macOS / Linux / wasm (`.github/workflows/ci.yml`), plus the
-  lightweight targets (`cargo xtask bench`) and layout screenshots on macOS and Windows.
+  `unsafe` code, cargo-deny (licences/advisories).
+- GitHub Actions CI for Windows / macOS / Linux (`.github/workflows/ci.yml`), plus the
+  lightweight targets (`cargo xtask bench`) on macOS and Windows.
 - Release workflow (`.github/workflows/release.yml`): Linux tarball, `.deb`, `.rpm`, AppImage and
   Flatpak, and a universal macOS `Pro Wave.app`. Ran on GitHub for v0.1.1.
 
@@ -252,8 +246,7 @@ arrangement (48 busy voices, filtered saw/square + vibrato, drums, metronome, te
 - Cut/Copy/Paste of regions and many menu items are still shown **disabled** (not implemented).
 - Score: no beams, voices, chord symbols, printing or MusicXML import (MusicXML export is in File > Export). MIDI files: no lyrics, MPE, pitch bend or SysEx beyond what the Event list shows
   (SMPTE-timed files import at the project's tempo, program changes are kept, and markers travel with the file both ways).
-- Cargo-deny ignores 4 "unmaintained" advisories (transitive via winit/egui on Linux, no fix
-  available); documented in `deny.toml`.
+- Cargo-deny ignores 4 "unmaintained" advisories (transitive via GPUI, no fix available); documented in `deny.toml`.
 
 ---
 
@@ -315,10 +308,10 @@ arrangement (48 busy voices, filtered saw/square + vibrato, drums, metronome, te
 
 ### Phases 5–9 (later)
 
-- **Phase 5–6:** built-in synth and drum kits ✅; **Amp Designer** ✅ (2026-11-03). Missing: Sampler, Quick Sampler, Drum Machine Designer, Drum Kit Designer, ES2, Vintage B3/Clav/E-Piano, Retro Synth, Sculpture, Alchemy-Lite, Ultrabeat, Studio Strings/Horns, the full FX suite, Pedalboard, Mastering Assistant.
+- **Phase 5–6:** built-in synth and drum kits ✅; **Amp Designer** ✅ (2026-11-03). ES2, Vintage B3/Clav/E-Piano, Retro Synth, Sculpture, Alchemy-Lite, Ultrabeat and Studio Strings/Horns ✅ (2026-12-22, `crates/prowave-instruments`). Missing: Sampler, Quick Sampler, Drum Machine Designer, Drum Kit Designer, the full FX suite, Pedalboard, Mastering Assistant.
 - **Phase 7:** CLAP/VST3/AU hosting and the out-of-process sandbox — not started.
 - **Phase 8:** Smart Controls, the full Key Commands window, Live Loops, Video track — not started (Quick Help, Toolbar, Note Pad, Loop Browser and All Files exist).
-- **Phase 9:** WASM/AudioWorklet build; Bounce Project or Section ✅, Export Track as Audio File ✅, Bounce in Place ✅ and Edit > Bounce and Join ✅ (real time, to a WAV); MusicXML export ✅; Export All Tracks, AAF/ADM BWF — not started (MIDI export exists).
+- **Phase 9:** Bounce Project or Section ✅, Export Track as Audio File ✅, Bounce in Place ✅ and Edit > Bounce and Join ✅ (real time, to a WAV); MusicXML export ✅; Export All Tracks, AAF/ADM BWF — not started (MIDI export exists).
 - **`.logicx` import** (`prowave-logicx-import` per `LOGICX-FORMAT-SPEC.md`) — not started.
 - **GarageBand import:** **File > Import > Other Projects…** reads a `.band` bundle through the new `prowave-garageband-import` crate (bundle detection, `MetaData.plist`, media list) and imports its audio files as tracks; MIDI regions, region positions and the iOS zip are still to come (`GARAGEBAND-FORMAT-SPEC.md`).
 
