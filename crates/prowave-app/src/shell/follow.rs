@@ -12,7 +12,7 @@ use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
 use prowave_studio::track_dialogs::TrackDialog;
-use prowave_ui_kit::{dp, set_ui_scale, tooltip, Metrics, PanelSpec, Theme};
+use prowave_ui_kit::{dp, tooltip, Metrics, PanelSpec, Theme};
 
 use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
@@ -66,7 +66,7 @@ impl Shell {
         self.follow_media(window, cx);
         self.follow_chartroom(window, cx);
         self.follow_menus(cx);
-        self.follow_scale(window);
+        self.follow_scale(window, cx);
         self.follow_menu_look(cx);
         self.follow_tracks(window, cx);
         self.follow_global(window, cx);
@@ -258,16 +258,6 @@ impl Shell {
                 system_bar::set(&menus, cx);
                 self.system_menus = Some(menus);
             }
-        }
-    }
-
-    /// View > Bigger and Smaller Interface Size. Only a change is applied: the window may have
-    /// been given a scale of its own.
-    fn follow_scale(&mut self, window: &mut Window) {
-        let scale = self.session.ui.ui_scale;
-        if scale != self.scale {
-            self.scale = scale;
-            set_ui_scale(window, scale);
         }
     }
 

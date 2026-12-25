@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     div, px, size, AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
 };
 
 use super::{above, Build, PanelSpec, Panels, Shown};
@@ -100,6 +100,17 @@ impl Render for PanelRoot {
             .child(div().flex_1().min_h_0().child(self.view.clone()))
             .children(chrome::resize_edges(window, cx))
     }
+}
+
+pub(super) fn rescale(handle: AnyWindowHandle, rem: Pixels, cx: &mut App) {
+    // Later: the owner's window is the one being updated.
+    cx.defer(move |cx| {
+        // The window may be gone.
+        let _ = handle.update(cx, |_, window, _| {
+            window.set_rem_size(rem);
+            window.refresh();
+        });
+    });
 }
 
 /// Tab and Shift-Tab between the controls of a panel.
