@@ -8,10 +8,6 @@ use egui::{
     Ui,
 };
 use prowave_engine::tidegauge::{Reading, Tidegauge as Gauge, FLOOR};
-use prowave_engine::{CaptureSink, Command};
-use rtrb::RingBuffer;
-use std::sync::atomic::AtomicU64;
-use std::sync::Arc;
 use std::time::Duration;
 
 const WELL: Color32 = Color32::from_rgb(0x08, 0x0b, 0x10);
@@ -22,79 +18,35 @@ const AMBER: Color32 = Color32::from_rgb(0xf5, 0xb0, 0x42);
 const RED: Color32 = Color32::from_rgb(0xef, 0x4b, 0x4b);
 const GREEN: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
 
-/// The K-System scales: where the zero of the bars sits, in dB under full scale.
-const K_SCALES: [u32; 3] = [12, 14, 20];
-
-const TARGETS: [f32; 2] = [-23.0, -14.0];
-/// How long a second of audio the tap's ring can hold up.
-const RING_SECONDS: u32 = 1;
-/// A true peak above this is over the usual streaming ceiling.
-const CEILING: f32 = -1.0;
-
-/// The colour of a K bar at `level`: green up to the zero, amber to 4 dB over it, red above.
-fn k_colour(level: f32, scale: u32) -> Color32 {
-    let over = level + scale as f32;
-    if over > 4.0 {
-        RED
-    } else if over > 0.0 {
-        AMBER
-    } else {
-        GREEN
+/// The colour of a K zone: green up to the zero, amber to 4 dB over it, red above.
+fn zone_colour(zone: Zone) -> Color32 {
+    match zone {
+        Zone::Under => GREEN,
+        Zone::Over => AMBER,
+        Zone::Hot => RED,
     }
 }
 
-/// Opens the engine's tap, or drops it. `true` when the engine took the command.
-fn listen(sync: &mut EngineSync, on: bool) -> Option<Listening> {
-    if !on {
-        sync.engine.send(Command::SetTidegaugeTap(None));
-        return None;
-    }
-    let rate = sync.engine.sample_rate();
-    let (frames, received) = RingBuffer::<[f32; 2]>::new((rate * RING_SECONDS) as usize);
-    let sink = CaptureSink {
-        frames,
-        dropped: Arc::new(AtomicU64::new(0)),
-    };
-    sync.engine
-        .send(Command::SetTidegaugeTap(Some(sink)))
-        .then(|| Listening {
-            gauge: Gauge::new(rate),
-            frames: received,
-            rate,
-        })
+fn k_colour(level: f32, scale: u32) -> Color32 {
+    zone_colour(k_zone(level, scale))
 }
 
 pub fn show(ctx: &egui::Context, t: &mut Tidegauge, sync: Option<&mut EngineSync>) {
-    let Some(sync) = sync else {
-        t.listening = None;
-        if t.open {
-            egui::Window::new(tr("Tidegauge"))
-                .open(&mut t.open)
-                .show(ctx, |ui| ui.label(RichText::new(tr("Nothing yet")).weak()));
-        }
-        return;
-    };
+    let engine = sync.is_some();
+    follow(t, sync);
     if !t.open {
-        if t.listening.take().is_some() {
-            listen(sync, false);
-        }
         return;
     }
-    // A new audio device means a new engine (and another rate): listen to that one.
-    let rate = sync.engine.sample_rate();
-    if t.listening.as_ref().is_some_and(|l| l.rate != rate) {
-        t.listening = None;
-    }
-    if t.listening.is_none() {
-        t.listening = listen(sync, true);
+    if !engine {
+        egui::Window::new(tr("Tidegauge"))
+            .open(&mut t.open)
+            .show(ctx, |ui| ui.label(RichText::new(tr("Nothing yet")).weak()));
+        return;
     }
     let Some(l) = t.listening.as_mut() else {
         ctx.request_repaint_after(Duration::from_millis(200));
         return;
     };
-    while let Ok([left, right]) = l.frames.pop() {
-        l.gauge.push(left, right);
-    }
     let mut open = true;
     egui::Window::new(tr("Tidegauge"))
         .open(&mut open)
@@ -234,15 +186,11 @@ fn k_bars(ui: &mut Ui, r: &Reading, scale: u32) {
         let x0 = rect.left() + 5.0 + i as f32 * 18.0;
         if *rms > FLOOR {
             // Bands of colour, so a bar through the zero shows green under amber under red.
-            for (from, to, colour) in [
-                (-(scale as f32) - K_BELOW, -(scale as f32), GREEN),
-                (-(scale as f32), -(scale as f32) + 4.0, AMBER),
-                (-(scale as f32) + 4.0, K_ABOVE - scale as f32, RED),
-            ] {
-                let (lo, hi) = (from.max(-(scale as f32) - K_BELOW), rms.min(to));
-                if hi > lo {
-                    let bar = Rect::from_min_max(pos2(x0, y_of(hi)), pos2(x0 + 14.0, y_of(lo)));
-                    painter.rect_filled(bar, CornerRadius::same(1), colour);
+            for (from, to, zone) in k_bands(scale) {
+                let hi = rms.min(to);
+                if hi > from {
+                    let bar = Rect::from_min_max(pos2(x0, y_of(hi)), pos2(x0 + 14.0, y_of(from)));
+                    painter.rect_filled(bar, CornerRadius::same(1), zone_colour(zone));
                 }
             }
         }

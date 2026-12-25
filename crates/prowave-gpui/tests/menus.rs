@@ -226,7 +226,7 @@ fn a_command_from_the_system_menu_bar_runs(cx: &mut TestAppContext) {
     assert_eq!(read(&shell, cx, |s| s.project.tracks.len()), 2);
     // Without a bar, the status line lies over the foot of the window.
     cx.dispatch_action(MenuCommand {
-        id: "Undo History…".into(),
+        id: "Show Live Loops".into(),
     });
     cx.run_until_parked();
     assert!(drawn(cx, "status"));

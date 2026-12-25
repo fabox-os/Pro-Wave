@@ -16,8 +16,8 @@ use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
     atmos, audio, automation_editor, chord_editor, dialogs, editors, groups, media, midi_fx, mixer,
-    piano, plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, DialogKind,
-    Look, PanelWindow, Scrolls, Shell,
+    piano, plugins, score, special, step_lanes, steps, sysex, tempo, tool_windows, transform,
+    DialogKind, Look, PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -55,6 +55,8 @@ pub enum PanelKind {
     SysEx,
     /// Project Settings, Key Commands and the windows about tracks.
     Dialog(DialogKind),
+    /// A special tool window (`shell::special`).
+    Tool(special::Tool),
 }
 
 impl PanelKind {
@@ -94,6 +96,12 @@ impl PanelKind {
         PanelKind::Dialog(DialogKind::Colors),
     ];
 
+    /// Those of [`PanelKind::ALL`] and the special tool windows.
+    pub(super) fn every() -> impl Iterator<Item = PanelKind> {
+        let tools = special::Tool::ALL.map(PanelKind::Tool);
+        Self::ALL.into_iter().chain(tools)
+    }
+
     /// What the panel is known by.
     pub fn id(self) -> SharedString {
         match self {
@@ -124,6 +132,7 @@ impl PanelKind {
             PanelKind::MidiFx => "midi-fx".into(),
             PanelKind::SysEx => "sysex".into(),
             PanelKind::Dialog(kind) => kind.id().into(),
+            PanelKind::Tool(tool) => tool.id().into(),
         }
     }
 
@@ -209,6 +218,7 @@ impl PanelKind {
             }
             PanelKind::SysEx => s.sysex_entry.as_ref().map(|_| tr("Add SysEx").to_string()),
             PanelKind::Dialog(kind) => kind.wanted(s),
+            PanelKind::Tool(tool) => tool.wanted(s),
         }
     }
 
@@ -250,6 +260,7 @@ impl PanelKind {
             PanelKind::MidiFx => s.show_midi_fx = false,
             PanelKind::SysEx => s.sysex_entry = None,
             PanelKind::Dialog(kind) => kind.closed(s),
+            PanelKind::Tool(tool) => tool.closed(s),
         }
     }
 
@@ -284,6 +295,7 @@ impl PanelKind {
             PanelKind::MidiFx => ((470.0, 460.0), (360.0, 160.0)),
             PanelKind::SysEx => ((340.0, 160.0), (300.0, 160.0)),
             PanelKind::Dialog(kind) => kind.size(),
+            PanelKind::Tool(tool) => tool.size(),
         }
     }
 }
@@ -463,6 +475,7 @@ impl Render for ShellPanel {
             PanelKind::Dialog(kind) => {
                 dialogs::content(&look, kind, shell.typing_figure.as_ref(), self)
             }
+            PanelKind::Tool(tool) => special::content(&look, tool, self, (width, height), cx),
         };
         let root = div()
             .flex()

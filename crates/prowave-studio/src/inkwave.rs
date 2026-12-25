@@ -4,17 +4,17 @@
 //! the sound is worked out on a worker thread (`prowave_engine::ink`, fast Griffin–Lim),
 //! saved as a WAV file next to the recent projects and added as a new audio track at the
 //! playhead, and the Spectrogram window (Lookout) opens on it so the picture can be seen.
+use crate::file_dialog::{FileDialogSpec, Picker};
+use crate::i18n::{tr, trf};
+use crate::model::Project;
 use crate::picture::Picture;
-use prowave_engine::Canvas;
-use prowave_engine::InkSettings;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
+use crate::waker::Waker;
+use crate::ViewState;
+use prowave_engine::{Canvas, InkSettings, MAX_INK_SECONDS};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
-
-use crate::i18n::trf;
-use std::path::Path;
 /// Paint Image to Audio: the dialog and the paintings running.
 #[derive(Default)]
 pub struct InkwaveState {
@@ -51,6 +51,32 @@ impl InkwaveState {
     pub fn running(&self) -> bool {
         !self.jobs.is_empty()
     }
+}
+
+/// The side of the preview in the dialog, in points.
+pub const PREVIEW: f32 = 220.0;
+/// The picture file types offered.
+pub const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+
+/// Where the painting of picture `name` is saved.
+fn out_path(name: &str) -> PathBuf {
+    let stamp = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    crate::recent_files::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("inkwave")
+        .join(format!("{safe}-{stamp}.wav"))
 }
 
 /// The picture at `path` as brightness (transparent pixels count as black), at most
@@ -111,6 +137,182 @@ pub fn render(
 /// The longest side a picture is read at: larger ones are scaled down first (the sound has
 /// fewer frames and frequency bins than that anyway).
 const MAX_SIDE: u32 = 2048;
+
+/// Starts painting the dialog's picture on a worker thread.
+pub fn start(s: &mut ViewState, d: &Dialog) {
+    let progress = Arc::new(AtomicU32::new(0));
+    let (tx, result) = channel();
+    let (picture, settings, path) = (d.picture.clone(), d.settings, out_path(&d.name));
+    let job_progress = progress.clone();
+    let spawned = std::thread::Builder::new()
+        .name("prowave-ink".into())
+        .spawn(move || {
+            let done = render(&picture, &settings, &path, &job_progress).map(|()| path);
+            let _ = tx.send(done);
+        });
+    match spawned {
+        Ok(_) => s.inkwave.jobs.push(Job {
+            name: d.name.clone(),
+            progress,
+            result,
+        }),
+        Err(e) => s.status = Some(trf("Paint Image to Audio failed: {}", &[&e])),
+    }
+}
+
+/// Finished paintings become audio tracks at the playhead. Returns whether a track was added.
+pub fn poll(waker: &Waker, p: &mut Project, s: &mut ViewState) -> bool {
+    if s.inkwave.jobs.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    waker.wake_after(std::time::Duration::from_millis(100));
+    let mut i = 0;
+    while i < s.inkwave.jobs.len() {
+        let done = match s.inkwave.jobs[i].result.try_recv() {
+            Ok(done) => done,
+            Err(TryRecvError::Empty) => {
+                i += 1;
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => Err("the painting stopped".into()),
+        };
+        let job = s.inkwave.jobs.remove(i);
+        let added = done.and_then(|path| {
+            crate::import::import_audio(p, &path, waker).map_err(|e| e.to_string())
+        });
+        match added {
+            Ok(()) => {
+                changed = true;
+                let t = p.tracks.len() - 1;
+                if let Some(track) = p.tracks.get_mut(t) {
+                    track.name = job.name.clone();
+                    if let Some(r) = track.regions.first_mut() {
+                        r.name = job.name.clone();
+                    }
+                }
+                s.status = Some(trf("painted {} into a new audio track", &[&job.name]));
+                crate::lookout_ui::open(p, s, t, 0);
+            }
+            Err(e) => s.status = Some(trf("Paint Image to Audio failed: {}", &[&e])),
+        }
+    }
+    if let Some(progress) = s.inkwave.progress() {
+        s.status = Some(progress);
+    }
+    changed
+}
+
+/// The dialog that asks for the picture.
+pub fn dialog() -> FileDialogSpec {
+    FileDialogSpec::new(Picker::OpenFile)
+        .filter(tr("Image"), &EXTENSIONS)
+        .title(tr("Paint Image to Audio"))
+}
+
+/// Opens the options dialog for the picture at `path`.
+pub fn picked(s: &mut ViewState, path: &Path) {
+    match load_picture(path) {
+        Ok((picture, size)) => {
+            let name = path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Image")
+                .to_string();
+            let settings = InkSettings {
+                seconds: default_seconds(picture.width, picture.height),
+                ..InkSettings::default()
+            };
+            s.inkwave.dialog = Some(Dialog {
+                name,
+                picture: Arc::new(picture),
+                size,
+                preview: None,
+                settings,
+            });
+        }
+        Err(e) => s.status = Some(trf("cannot read the image {}: {}", &[&path.display(), &e])),
+    }
+}
+
+/// A grey picture of `pic` for the dialog, at most `side` pixels on a side: its size and its
+/// pixels, row after row.
+pub fn preview_grey(pic: &Canvas, side: usize) -> ([usize; 2], Vec<u8>) {
+    let scale = (side as f32 / pic.width.max(pic.height).max(1) as f32).min(1.0);
+    let w = ((pic.width as f32 * scale).round() as usize).max(1);
+    let h = ((pic.height as f32 * scale).round() as usize).max(1);
+    let mut grey = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let sx = (x * pic.width / w).min(pic.width.saturating_sub(1));
+            let sy = (y * pic.height / h).min(pic.height.saturating_sub(1));
+            let l = pic.luma.get(sy * pic.width + sx).copied().unwrap_or(0.0);
+            grey.push((l.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+    ([w, h], grey)
+}
+
+/// A figure of the options dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    Seconds,
+    Low,
+    High,
+    Gamma,
+    Range,
+    Level,
+    Rounds,
+}
+
+impl Figure {
+    pub fn range(self, st: &InkSettings) -> (f32, f32) {
+        let nyquist = st.sample_rate as f32 / 2.0;
+        match self {
+            Figure::Seconds => (0.25, MAX_INK_SECONDS),
+            Figure::Low => (1.0, nyquist * 0.5),
+            Figure::High => (100.0, nyquist * 0.995),
+            Figure::Gamma => (0.2, 3.0),
+            Figure::Range => (20.0, 100.0),
+            Figure::Level => (-24.0, 0.0),
+            Figure::Rounds => (0.0, 100.0),
+        }
+    }
+
+    pub fn get(self, st: &InkSettings) -> f32 {
+        match self {
+            Figure::Seconds => st.seconds,
+            Figure::Low => st.low_hz,
+            Figure::High => st.high_hz,
+            Figure::Gamma => st.gamma,
+            Figure::Range => st.range_db,
+            Figure::Level => st.level_db,
+            Figure::Rounds => st.iterations as f32,
+        }
+    }
+
+    pub fn set(self, st: &mut InkSettings, v: f32) {
+        let (min, max) = self.range(st);
+        let v = v.clamp(min, max);
+        match self {
+            Figure::Seconds => st.seconds = v,
+            Figure::Low => st.low_hz = v,
+            Figure::High => st.high_hz = v,
+            Figure::Gamma => st.gamma = v,
+            Figure::Range => st.range_db = v,
+            Figure::Level => st.level_db = v,
+            Figure::Rounds => st.iterations = v.round() as _,
+        }
+        keep_band(st);
+    }
+}
+
+/// Keeps the lowest frequency under the highest.
+pub fn keep_band(st: &mut InkSettings) {
+    if st.low_hz >= st.high_hz * 0.9 {
+        st.low_hz = st.high_hz * 0.5;
+    }
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

@@ -7,12 +7,12 @@
 //! off (and drag to clear more); turn the mouse wheel over a lit step for its velocity. The
 //! region is the selected plain MIDI region of the track, or else its first one; a track with
 //! none gets one at bar 1 when the first step is switched on.
+use crate::drum_kit::DrumsUse;
 use crate::model::Note;
 pub use crate::model::Project;
-#[cfg(test)]
 pub use crate::model::TrackKind;
 use crate::ViewState;
-use prowave_engine::drum_machine::FIRST_KEY;
+use prowave_engine::drum_machine::{BANK, FIRST_KEY, PADS};
 
 /// The Ripplegrid window.
 pub struct RippleState {
@@ -123,6 +123,124 @@ pub fn step_x(k: usize) -> f32 {
 
 pub fn steps_width(steps: usize) -> f32 {
     step_x(steps.saturating_sub(1)) + CELL_W
+}
+
+/// The step counts the grid can show.
+pub const STEP_COUNTS: [usize; 3] = [16, 32, 64];
+/// The height of a row, and the width of the pads' names.
+pub const CELL_H: f32 = 22.0;
+pub const LABEL_W: f32 = 96.0;
+
+/// The banks of pads, as the buttons name them.
+pub fn banks() -> Vec<String> {
+    (0..PADS / BANK)
+        .map(|bank| format!("{}–{}", bank * BANK + 1, (bank + 1) * BANK))
+        .collect()
+}
+
+/// The first pad of the bank shown, and the number of steps.
+pub fn shown(ripple: &RippleState) -> (usize, usize) {
+    let first = ripple.bank.min(PADS / BANK - 1) * BANK;
+    (first, ripple.steps.clamp(16, 64))
+}
+
+/// Whether the selected track can be given a Drum Machine.
+pub fn can_make_drums(p: &Project) -> bool {
+    p.tracks
+        .get(p.selected_track)
+        .is_some_and(|t| t.kind == TrackKind::Instrument)
+}
+
+/// The Drum Machine button of a track that has none.
+pub fn make_drums(p: &mut Project) {
+    let ti = p.selected_track;
+    if let Some(t) = p.tracks.get_mut(ti) {
+        crate::instruments::clear(t);
+        t.drums = Some(DrumsUse::new());
+    }
+}
+
+/// The notes of the region the grid shows.
+pub fn notes<'a>(p: &'a Project, selected: Option<(usize, usize)>) -> &'a [Note] {
+    let ti = p.selected_track;
+    find_region(p, ti, selected)
+        .and_then(|ri| p.tracks[ti].regions.get(ri))
+        .map_or(&[], |r| r.notes.as_slice())
+}
+
+/// The playhead, as a step of the region shown.
+pub fn playing_step(p: &Project, selected: Option<(usize, usize)>, steps: usize) -> Option<usize> {
+    let ti = p.selected_track;
+    let ri = find_region(p, ti, selected).filter(|_| p.playing)?;
+    let r = p.tracks[ti].regions.get(ri)?;
+    let at = (p.position_beats - p.region_start_beats(r)) as f32 / STEP;
+    (at >= 0.0 && at < steps as f32).then_some(at as usize)
+}
+
+/// A press on the step `cell` (pad and step): it is switched, and dragging paints the same way.
+pub fn press(p: &mut Project, s: &mut ViewState, cell: (usize, usize)) {
+    let lit = note_at(notes(p, s.tracks.selected), cell.0, cell.1).is_some();
+    s.ripple.paint = Some((!lit, (usize::MAX, usize::MAX)));
+    paint(p, s, cell);
+}
+
+/// The pointer, held down since a [`press`], is over `cell`.
+pub fn paint(p: &mut Project, s: &mut ViewState, cell: (usize, usize)) {
+    let Some((on, last)) = s.ripple.paint else {
+        return;
+    };
+    if last == cell {
+        return;
+    }
+    s.ripple.paint = Some((on, cell));
+    let steps = shown(&s.ripple).1;
+    edit(p, s, steps, cell, on);
+}
+
+/// The pointer is up: the engine's song is rebuilt if a note changed.
+pub fn release(p: &mut Project, s: &mut ViewState) {
+    if s.ripple.dirty {
+        s.ripple.dirty = false;
+        p.song_rev += 1;
+    }
+    s.ripple.paint = None;
+}
+
+/// The wheel, turned by `by` points over `cell`, changes the velocity of a lit step.
+pub fn wheel(p: &mut Project, s: &mut ViewState, (pad, k): (usize, usize), by: f32) {
+    let ti = p.selected_track;
+    let Some(ri) = find_region(p, ti, s.tracks.selected) else {
+        return;
+    };
+    let Some(r) = p.tracks[ti].regions.get_mut(ri) else {
+        return;
+    };
+    if let Some(i) = note_at(&r.notes, pad, k) {
+        let v = i32::from(r.notes[i].vel) + (by / 4.0).round() as i32;
+        r.notes[i].vel = v.clamp(1, 127) as u8;
+        s.ripple.dirty = true;
+    }
+}
+
+/// Switches a step on or off, making the region first when the track has none.
+fn edit(p: &mut Project, s: &mut ViewState, steps: usize, (pad, k): (usize, usize), on: bool) {
+    let ti = p.selected_track;
+    let ri = match find_region(p, ti, s.tracks.selected) {
+        Some(ri) => ri,
+        None if on => match p.add_empty_region(ti, 1.0) {
+            Some(ri) => ri,
+            None => return,
+        },
+        None => return,
+    };
+    if on {
+        fit_region(p, ti, ri, steps);
+    }
+    if let Some(r) = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri)) {
+        if set_step(&mut r.notes, pad, k, on) {
+            s.ripple.dirty = true;
+        }
+    }
 }
 
 /// One step, in quarter notes (a sixteenth note).

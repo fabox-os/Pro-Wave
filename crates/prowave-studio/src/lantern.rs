@@ -11,12 +11,17 @@
 //!
 //! The senders and receivers call [`record`] from their own threads; the window reads a copy.
 //! Nothing here runs on the audio thread.
-use web_time::Instant;
-
+use crate::i18n::tr;
+use crate::model::Project;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::OnceLock;
+use std::time::Duration;
+use web_time::Instant;
+
+/// How often the window asks the system for its ports again.
+const PORT_REFRESH: Duration = Duration::from_secs(3);
 /// Which way a message went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dir {
@@ -94,6 +99,166 @@ pub fn record(dir: Dir, port: &str, bytes: &[u8]) {
 #[cfg(test)]
 pub fn recent() -> Vec<Entry> {
     log().snapshot(now_secs()).0
+}
+
+/// Lists the ports again when the last list is old (or the window has just opened).
+pub fn refresh_if_due(state: &mut Lantern) {
+    if state.refreshed.is_some_and(|t| t.elapsed() < PORT_REFRESH) {
+        return;
+    }
+    state.out_ports = crate::midi_out::ports();
+    state.in_ports = input_ports();
+    state.refreshed = Some(Instant::now());
+    if state
+        .test_port
+        .as_ref()
+        .is_none_or(|t| !state.out_ports.contains(t))
+    {
+        state.test_port = state.out_ports.first().cloned();
+    }
+}
+
+/// The activity and clock readings the window shows: those of the moment it was paused, else
+/// those of now.
+pub fn shown(state: &Lantern) -> (Vec<Entry>, Vec<ClockReading>) {
+    match (&state.frozen, state.paused) {
+        (Some(frozen), true) => frozen.clone(),
+        _ => log().snapshot(now_secs()),
+    }
+}
+
+/// The Pause and Resume button; `shown` is what the window shows now.
+pub fn toggle_pause(state: &mut Lantern, shown: (Vec<Entry>, Vec<ClockReading>)) {
+    state.paused = !state.paused;
+    state.frozen = state.paused.then_some(shown);
+}
+
+/// The Clear button.
+pub fn clear_all(state: &mut Lantern) {
+    clear();
+    state.frozen = None;
+    state.paused = false;
+}
+
+/// Empties the activity list (the clock readings go on).
+pub fn clear() {
+    log().entries.clear();
+}
+
+/// The tracks of `p` that send to `port`, by name.
+pub fn tracks_sending_to(p: &Project, port: &str) -> Vec<String> {
+    crate::midi_out::routes_of(p)
+        .iter()
+        .zip(&p.tracks)
+        .filter(|(r, _)| r.port.as_deref() == Some(port))
+        .map(|(_, t)| t.name.clone())
+        .collect()
+}
+
+/// A port's name cut to fit a column.
+pub fn short(name: &str, width: usize) -> String {
+    if name.chars().count() <= width {
+        name.to_string()
+    } else {
+        let head: String = name.chars().take(width.saturating_sub(1)).collect();
+        format!("{head}…")
+    }
+}
+
+/// A port's name with what the project sends to it or takes from it.
+fn badged(port: &str, badges: &[String]) -> String {
+    if badges.is_empty() {
+        short(port, 40)
+    } else {
+        format!("{}  ({})", short(port, 30), badges.join(", "))
+    }
+}
+
+/// The rows of the output ports, with what the project sends to each.
+pub fn output_rows(p: &Project, state: &Lantern) -> Vec<String> {
+    let row = |port: &String| {
+        let mut badges: Vec<String> = Vec::new();
+        if p.midi_clock_out.as_deref() == Some(port.as_str()) {
+            badges.push(tr("Clock").to_string());
+        }
+        if p.mtc_out.as_deref() == Some(port.as_str()) {
+            badges.push("MTC".to_string());
+        }
+        badges.extend(tracks_sending_to(p, port));
+        badged(port, &badges)
+    };
+    state.out_ports.iter().map(row).collect()
+}
+
+/// The rows of the input ports.
+pub fn input_rows(p: &Project, state: &Lantern) -> Vec<String> {
+    let row = |port: &String| {
+        let mut badges: Vec<String> = Vec::new();
+        if p.midi_clock_in.as_deref() == Some(port.as_str()) {
+            badges.push(tr("Clock").to_string());
+        }
+        badged(port, &badges)
+    };
+    state.in_ports.iter().map(row).collect()
+}
+
+/// One port's clock reading as a line.
+pub fn clock_line(c: &ClockReading) -> String {
+    let arrow = if c.dir == Dir::Out { "→" } else { "←" };
+    format!(
+        "{arrow} {}   {:.1} BPM   ±{:.2} ms",
+        short(&c.port, 32),
+        c.bpm,
+        c.jitter_ms
+    )
+}
+
+/// One message of the activity list as a line.
+pub fn entry_line(e: &Entry) -> String {
+    let arrow = if e.dir == Dir::Out { "→" } else { "←" };
+    format!(
+        "{:9.3}  {arrow} {:<26} {}",
+        e.at,
+        short(&e.port, 26),
+        describe(&e.bytes, e.len)
+    )
+}
+
+/// Fills the list with a short, made-up session (for the layout pictures): a track's notes
+/// going out, a keyboard coming in, and two clocks running.
+pub fn demo() {
+    // Times from a few seconds in, so none is before the start.
+    let now = now_secs().max(6.0);
+    let mut log = log();
+    let rows: [(f64, Dir, &str, &[u8]); 9] = [
+        (4.2, Dir::Out, "IAC Driver Bus 1", &[0xc0, 4]),
+        (3.9, Dir::Out, "IAC Driver Bus 1", &[0xb0, 7, 100]),
+        (3.5, Dir::In, "Keystation 49", &[0x90, 60, 96]),
+        (3.4, Dir::Out, "IAC Driver Bus 1", &[0x90, 64, 90]),
+        (3.1, Dir::In, "Keystation 49", &[0xb0, 64, 127]),
+        (2.6, Dir::In, "Keystation 49", &[0xe0, 0, 72]),
+        (2.0, Dir::Out, "IAC Driver Bus 1", &[0x80, 64, 0]),
+        (
+            1.2,
+            Dir::Out,
+            "IAC Driver Bus 1",
+            &[0xf0, 0x7e, 0x7f, 6, 1, 0xf7],
+        ),
+        (0.4, Dir::In, "Keystation 49", &[0x80, 60, 40]),
+    ];
+    for (ago, dir, port, bytes) in rows {
+        log.add(dir, port, bytes, now - ago);
+    }
+    for k in 0..40 {
+        let t = now - 1.0 + f64::from(k) * 0.020_833;
+        log.add(
+            Dir::Out,
+            "IAC Driver Bus 1",
+            &[0xf8],
+            t + 0.000_08 * f64::from(k % 3),
+        );
+        log.add(Dir::In, "Keystation 49", &[0xf8], t + 0.0004);
+    }
 }
 
 /// The names of the MIDI input ports on this computer.
