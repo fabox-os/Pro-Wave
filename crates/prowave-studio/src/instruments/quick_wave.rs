@@ -2,7 +2,11 @@
 //! pressed on it.
 use super::quick::QuickDef;
 use super::quick::QuickMode;
-use super::waveform::Wave;
+use super::quick::MAX_SLICES;
+use super::waveform::{Span, Wave};
+
+/// How close, in points, the pointer has to be to take hold of a handle.
+pub const REACH: f32 = 7.0;
 
 /// A handle on the waveform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,4 +75,55 @@ pub fn trim_silence(q: &mut QuickDef, wave: &Wave) {
         .map_or(frames.len(), |l| l + 1);
     q.start = first.min(u32::MAX as usize) as u32;
     q.end = if last >= frames.len() { 0 } else { last as u32 };
+}
+
+/// Which handle is within reach of `x`, the nearest one.
+pub fn handle_at(q: &QuickDef, wave: &Wave, span: &Span, x: f32) -> Option<Handle> {
+    handles(q, wave)
+        .into_iter()
+        .map(|(h, frame)| (h, (span.x(frame) - x).abs()))
+        .filter(|(_, d)| *d <= REACH)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(h, _)| h)
+}
+
+/// The key a press at `frame` plays: the slice there, or the sound on its root key. `None`
+/// before the first slice.
+pub fn key_at(q: &QuickDef, frame: u32) -> Option<u8> {
+    match q.mode {
+        QuickMode::Slice => {
+            let at = q.slice_points().iter().rposition(|&p| p <= frame)?;
+            Some((usize::from(q.slice_key) + at).min(127) as u8)
+        }
+        _ => Some(q.root),
+    }
+}
+
+/// The key of slice `i`.
+pub fn slice_key(q: &QuickDef, i: usize) -> u8 {
+    (usize::from(q.slice_key) + i).min(127) as u8
+}
+
+/// A double click in Slice mode cuts at `frame`.
+pub fn cut(q: &mut QuickDef, frame: u32) {
+    if q.mode == QuickMode::Slice && q.slices.len() < MAX_SLICES - 1 {
+        q.slices.push(frame);
+        order_slices(q);
+    }
+}
+
+/// A right click on a cut removes it.
+pub fn remove_cut(q: &mut QuickDef, wave: &Wave, span: &Span, x: f32) {
+    if q.mode != QuickMode::Slice {
+        return;
+    }
+    if let Some(Handle::Slice(i)) = handle_at(q, wave, span, x) {
+        q.slices.remove(i);
+    }
+}
+
+/// Slices are kept in order once a drag is over.
+pub fn order_slices(q: &mut QuickDef) {
+    q.slices.sort_unstable();
+    q.slices.dedup();
 }

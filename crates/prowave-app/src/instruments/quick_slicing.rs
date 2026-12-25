@@ -2,9 +2,9 @@
 pub(crate) use prowave_studio::instruments::quick_slicing::*;
 
 use super::common::hold_key;
+use super::quick::QuickDef;
 #[cfg(test)]
 use super::quick::QuickMode;
-use super::quick::{slice_at_beats, slice_at_transients, QuickDef};
 use super::quick_window::Host;
 use super::waveform::Wave;
 #[cfg(test)]
@@ -37,35 +37,22 @@ pub(super) fn controls(
     wave: &Wave,
 ) -> bool {
     let view = host.view()(s);
-    let mut slice = false;
+    let mut cut = false;
     ui.horizontal(|ui| {
         ui.selectable_value(&mut view.by_beat, false, tr("Transient"));
         ui.selectable_value(&mut view.by_beat, true, tr("Beat"));
         if view.by_beat {
-            for (beats, name) in [
-                (4.0, "1/1"),
-                (2.0, "1/2"),
-                (1.0, "1/4"),
-                (0.5, "1/8"),
-                (0.25, "1/16"),
-            ] {
+            for (beats, name) in super::quick_window::BEATS {
                 ui.selectable_value(&mut view.beats, beats, name);
             }
         } else {
             ui.label(tr("Sensitivity"));
             ui.add(egui::Slider::new(&mut view.sensitivity, 0.0..=1.0).show_value(false));
         }
-        slice = ui.button(tr("Slice")).clicked();
+        cut = ui.button(tr("Slice")).clicked();
     });
-    if slice {
-        let rate = wave.sample.sample_rate;
-        let end = if q.end == 0 { wave.frames() } else { q.end };
-        q.slices = if view.by_beat {
-            let bpm = f64::from(p.tempo_at(p.position_beats));
-            slice_at_beats(rate, q.start, end, bpm, view.beats)
-        } else {
-            slice_at_transients(&wave.sample.frames, rate, q.start, q.end, view.sensitivity)
-        };
+    if cut {
+        slice(p, q, wave, view);
     }
     let count = q.slice_points().len();
     ui.horizontal(|ui| {
@@ -82,7 +69,7 @@ pub(super) fn controls(
     });
     ui.horizontal_wrapped(|ui| {
         for i in 0..count {
-            let key = (usize::from(q.slice_key) + i).min(127) as u8;
+            let key = super::quick_wave::slice_key(q, i);
             let button = ui.add(egui::Button::new(key_name(key)).min_size(vec2(36.0, 24.0)));
             if button.is_pointer_button_down_on() {
                 hold_key(s, play, key, 100);

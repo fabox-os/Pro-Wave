@@ -16,16 +16,6 @@ use egui::{Color32, Ui};
 
 pub(super) const WAVE_SIZE: egui::Vec2 = egui::vec2(640.0, 150.0);
 
-/// Ends the recording, if one is running, and loads it.
-pub(super) fn finish_recording(p: &mut Project, s: &mut UiState, host: Host) {
-    if let Some(recording) = host.view()(s).recording.take() {
-        match recording.stop() {
-            Ok(path) => host.load(p, s, &path),
-            Err(e) => s.instruments.error = Some(e),
-        }
-    }
-}
-
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(ti) = s.instruments.quick else {
         return;
@@ -148,8 +138,7 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, host: Host) {
         match &mut host.view()(s).recording {
             None => {
                 if record_button(ui) {
-                    let recording = begin_recording(s);
-                    host.view()(s).recording = recording;
+                    record(s, host);
                 }
             }
             Some(recording) => {
@@ -164,21 +153,6 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, host: Host) {
 /// The Record button; whether it was pressed.
 pub(super) fn record_button(ui: &mut Ui) -> bool {
     ui.button(format!("⏺ {}", tr("Record"))).clicked()
-}
-
-/// Starts recording the input chosen for the program; says why when it cannot.
-pub(super) fn begin_recording(s: &mut UiState) -> Option<Recording> {
-    let device = s.mixer.inputs.effective();
-    match Recording::start(device, s.instruments.open_input.as_deref_mut()) {
-        Ok(recording) => {
-            s.instruments.error = None;
-            Some(recording)
-        }
-        Err(e) => {
-            s.instruments.error = Some(e);
-            None
-        }
-    }
 }
 
 /// The Stop button and the level of a running recording; whether Stop was pressed.
@@ -207,10 +181,9 @@ fn root_key(ui: &mut Ui, q: &mut QuickDef) {
 
 fn classic(ui: &mut Ui, q: &mut QuickDef, wave: &Wave) {
     root_key(ui, q);
-    if ui.checkbox(&mut q.looped, tr("Loop")).changed() && q.looped && q.loop_end == 0 {
-        let end = if q.end == 0 { wave.frames() } else { q.end };
-        // A new loop covers the second half of what plays.
-        q.loop_start = q.start + end.saturating_sub(q.start) / 2;
+    let mut looped = q.looped;
+    if ui.checkbox(&mut looped, tr("Loop")).changed() {
+        set_looped(q, looped, wave);
     }
 }
 

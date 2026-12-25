@@ -18,10 +18,9 @@ use crate::model::SamplerUse;
 #[cfg(test)]
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
-pub(crate) use prowave_document::instruments::{import, mapping, patch, quick};
-use std::path::Path;
+pub(crate) use prowave_document::instruments::{mapping, patch, quick};
 #[cfg(test)]
-pub use zone_ui::LOOP_NAMES;
+pub use prowave_studio::instruments::zone_view::LOOP_NAMES;
 
 /// Draws the open windows and lets go of held keys.
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -50,47 +49,6 @@ pub fn take_drops(
         .into_iter()
         .filter(|path| !drop_file(p, s, path))
         .collect()
-}
-
-/// A file dropped on the program while an instrument window is open goes into that
-/// instrument. Returns whether it was taken (otherwise it is imported as usual).
-pub fn drop_file(p: &mut Project, s: &mut UiState, path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    if ext == patch::EXTENSION {
-        let ti = s.instruments.sampler.unwrap_or(p.selected_track);
-        let midi = p
-            .tracks
-            .get(ti)
-            .is_some_and(|t| t.kind == crate::model::TrackKind::Instrument);
-        if midi {
-            match patch::load(path) {
-                Ok(sampler) => {
-                    set_sampler(p, ti, sampler);
-                    open_sampler(p, s, ti);
-                }
-                Err(e) => s.status = Some(e),
-            }
-        }
-        return midi;
-    }
-    if let Some((ti, pad)) = s.instruments.pad_quick.filter(|_| common::is_audio(path)) {
-        pad_quick::load(p, s, ti, pad, path);
-        return true;
-    }
-    if let Some(ti) = s.instruments.quick.filter(|_| common::is_audio(path)) {
-        quick_window::load(p, s, ti, path);
-        return true;
-    }
-    if let Some(ti) = s.instruments.sampler {
-        return sampler_window::drop_file(p, s, ti, path, &ext);
-    }
-    if let Some(ti) = s.show_drum_machine.filter(|_| common::is_audio(path)) {
-        return crate::drum_machine_ui::drop_sample(p, s, ti, path);
-    }
-    false
 }
 
 #[cfg(test)]

@@ -1,51 +1,47 @@
 //! What each instrument window shows: the settings in their sections, and the views some
 //! instruments draw themselves (drawbars, pads, router). `synth_views_more.rs` has Alchemy,
 //! Ultrabeat and the orchestra.
+use crate::egui_edge::ToColor32;
 use crate::i18n::tr;
 use crate::synth_use::SynthUse;
 use crate::synth_widgets as w;
-use egui::{Color32, Ui};
-use prowave_instruments::{es2, organ, retro, sculpture, Kind, ParamKind, ParamSpec};
+use egui::Ui;
+use prowave_instruments::{es2, organ, sculpture, Kind, ParamKind, ParamSpec};
+use prowave_studio::synth_window::dials;
 use std::ops::Range;
 
-/// The widest a row of sections gets.
-const ROW_WIDTH: f32 = 1_000.0;
 /// The width of a list and its caption.
-const LIST_WIDTH: f32 = 112.0;
+const LIST_WIDTH: f32 = dials::LIST_WIDTH;
 
 /// The whole window's content. `beat` is the playhead while the song plays.
 pub(crate) fn show(ui: &mut Ui, s: &mut SynthUse, beat: Option<f64>) {
     let all = 0..prowave_instruments::params(s.kind).len();
+    let kept = s.clone();
+    let keep = |spec: &ParamSpec| dials::shown(&kept, spec);
     match s.kind {
         Kind::Organ => {
             drawbars(ui, s);
-            sections(ui, s, all, |spec| spec.section != "Drawbars");
+            sections(ui, s, all, keep);
         }
         Kind::Es2 => {
-            sections(ui, s, all, |_| true);
+            sections(ui, s, all, keep);
             ui.horizontal_top(|ui| {
                 vector(ui, s);
                 router(ui, s);
-            });
-        }
-        Kind::RetroSynth => {
-            let shown = retro::engine_section(s.get(retro::ENGINE) as usize);
-            sections(ui, s, all, |spec| {
-                !spec.section.ends_with(" Engine") || spec.section == shown
             });
         }
         Kind::Sculpture => {
             ui.horizontal_top(|ui| {
                 material(ui, s);
                 ui.vertical(|ui| {
-                    sections(ui, s, all, |_| true);
+                    sections(ui, s, all, keep);
                 });
             });
         }
         Kind::Alchemy => crate::synth_views_more::alchemy_view(ui, s),
         Kind::Ultrabeat => crate::synth_views_more::ultrabeat_view(ui, s, beat),
         Kind::Strings | Kind::Horns => crate::synth_views_more::orchestra_view(ui, s),
-        Kind::Clav => sections(ui, s, all, |_| true),
+        Kind::RetroSynth | Kind::Clav => sections(ui, s, all, keep),
     }
 }
 
@@ -94,14 +90,6 @@ pub(crate) fn control(ui: &mut Ui, s: &mut SynthUse, index: usize) {
     }
 }
 
-/// The width a setting takes in its section.
-fn width_of(spec: &ParamSpec) -> f32 {
-    match spec.kind {
-        ParamKind::Choice(_) => LIST_WIDTH,
-        _ => w::KNOB_SIZE.x,
-    }
-}
-
 /// A column `width` wide and as high as a knob.
 fn labelled<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
     let size = egui::vec2(width, w::KNOB_SIZE.y);
@@ -134,40 +122,10 @@ pub(crate) fn sections(
     range: Range<usize>,
     keep: impl Fn(&ParamSpec) -> bool,
 ) {
-    let specs = prowave_instruments::params(s.kind);
-    let mut groups: Vec<(&'static str, Vec<usize>)> = Vec::new();
-    for i in range {
-        let Some(spec) = specs.get(i) else {
-            break;
-        };
-        if spec.kind == ParamKind::Hidden || spec.section.is_empty() || !keep(spec) {
-            continue;
-        }
-        match groups.iter_mut().find(|g| g.0 == spec.section) {
-            Some(g) => g.1.push(i),
-            None => groups.push((spec.section, vec![i])),
-        }
-    }
     let gap = ui.spacing().item_spacing.x;
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut used = ROW_WIDTH;
-    for (g, (_, list)) in groups.iter().enumerate() {
-        let width = list.iter().map(|&i| width_of(&specs[i]) + gap).sum::<f32>() + 22.0;
-        match rows.last_mut() {
-            Some(row) if used + width <= ROW_WIDTH => {
-                row.push(g);
-                used += width;
-            }
-            _ => {
-                rows.push(vec![g]);
-                used = width;
-            }
-        }
-    }
-    for row in rows {
+    for row in dials::section_rows(s, range, keep, gap) {
         ui.horizontal_top(|ui| {
-            for g in row {
-                let (title, list) = &groups[g];
+            for (title, list) in &row {
                 ui.push_id(title, |ui| {
                     panel(ui, tr(title), |ui| {
                         ui.horizontal_top(|ui| {
@@ -184,15 +142,10 @@ pub(crate) fn sections(
 
 /// The nine drawbars of the organ, coloured as on the console.
 fn drawbars(ui: &mut Ui, s: &mut SynthUse) {
-    const BROWN: Color32 = Color32::from_rgb(0x7a, 0x45, 0x2a);
-    const WHITE: Color32 = Color32::from_rgb(0xee, 0xec, 0xe4);
-    const BLACK: Color32 = Color32::from_rgb(0x20, 0x20, 0x22);
-    const COLORS: [Color32; organ::DRAWBARS] = [
-        BROWN, BROWN, WHITE, WHITE, BLACK, WHITE, BLACK, BLACK, WHITE,
-    ];
     panel(ui, tr("Drawbars"), |ui| {
         ui.horizontal(|ui| {
-            for (i, (footage, color)) in organ::FOOTAGES.iter().zip(COLORS).enumerate() {
+            let colours = dials::DRAWBARS.map(ToColor32::color32);
+            for (i, (footage, color)) in organ::FOOTAGES.iter().zip(colours).enumerate() {
                 let index = organ::BAR1 + i;
                 if let Some(v) = w::drawbar(ui, footage, color, s.get(index)) {
                     s.set(index, v);

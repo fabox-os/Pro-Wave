@@ -1,7 +1,8 @@
 //! The Quick Sampler's Slice mode: cutting the sound at transients or beats, playing the slices
 //! and spreading them over Drum Machine pads.
-use super::quick::QuickMode;
-use super::quick_window::Host;
+use super::quick::{slice_at_beats, slice_at_transients, QuickDef, QuickMode};
+use super::quick_window::{Host, View};
+use super::waveform::Wave;
 use crate::drum_kit::DrumsUse;
 use crate::i18n::tr;
 pub use crate::model::Project;
@@ -12,6 +13,18 @@ use crate::ViewState;
 use prowave_engine::drum_machine::key_of;
 use prowave_engine::drum_machine::PadKind;
 use prowave_engine::drum_machine::PADS;
+
+/// The Slice button: cuts at the transients or the beats of the song's tempo, as `view` asks.
+pub fn slice(p: &Project, q: &mut QuickDef, wave: &Wave, view: &View) {
+    let rate = wave.sample.sample_rate;
+    let end = if q.end == 0 { wave.frames() } else { q.end };
+    q.slices = if view.by_beat {
+        let bpm = f64::from(p.tempo_at(p.position_beats));
+        slice_at_beats(rate, q.start, end, bpm, view.beats)
+    } else {
+        slice_at_transients(&wave.sample.frames, rate, q.start, q.end, view.sensitivity)
+    };
+}
 
 /// Puts the slices of `sampler`, whose file has `len` frames, on drum pads: from a pad's window
 /// onto that pad and the ones after it, else onto the first pads of a new Drum Machine track.

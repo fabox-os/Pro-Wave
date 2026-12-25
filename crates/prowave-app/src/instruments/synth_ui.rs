@@ -3,11 +3,12 @@
 
 use egui::Ui;
 use prowave_engine::sampler::{
-    dial, EnvSettings, FilterMode, FilterSettings, LfoShape, ModDest, ModSource, SamplerSettings,
-    PARAMS, VOICES,
+    EnvSettings, FilterMode, FilterSettings, LfoShape, ModDest, ModSource, SamplerSettings, PARAMS,
+    VOICES,
 };
 
 use super::common::slider;
+use super::sound_rows::{DIALS, ENVELOPE, FILTER, LFO};
 use crate::i18n::tr;
 
 fn grid(id: &str) -> egui::Grid {
@@ -17,13 +18,9 @@ fn grid(id: &str) -> egui::Grid {
 /// Level, Attack and Release.
 pub fn dials(ui: &mut Ui, params: &mut [f32; PARAMS]) {
     grid("sampler_dials").show(ui, |ui| {
-        for (i, label, suffix) in [
-            (dial::LEVEL, tr("Level"), " dB"),
-            (dial::ATTACK, tr("Attack"), " ms"),
-            (dial::RELEASE, tr("Release"), " ms"),
-        ] {
+        for (i, label, suffix) in DIALS {
             let d = prowave_engine::sampler::DIALS[i];
-            slider(ui, label, &mut params[i], d.min..=d.max, suffix, false);
+            slider(ui, tr(label), &mut params[i], d.min..=d.max, suffix, false);
         }
     });
 }
@@ -41,23 +38,17 @@ pub fn filter(ui: &mut Ui, f: &mut FilterSettings) {
                 ui.checkbox(&mut f.four_pole, "24 dB/oct");
             });
             ui.end_row();
-            slider(
-                ui,
-                tr("Cutoff"),
-                &mut f.cutoff_hz,
-                20.0..=20_000.0,
-                " Hz",
-                true,
-            );
-            slider(ui, tr("Resonance"), &mut f.resonance, 0.0..=1.0, "", false);
-            slider(
-                ui,
-                tr("Key Tracking"),
-                &mut f.key_track,
-                0.0..=1.0,
-                "",
-                false,
-            );
+            for row in &FILTER {
+                let value = (row.at)(f);
+                slider(
+                    ui,
+                    tr(row.name),
+                    value,
+                    row.min..=row.max,
+                    row.unit,
+                    row.log,
+                );
+            }
         });
     });
 }
@@ -81,9 +72,17 @@ pub fn generators(ui: &mut Ui, s: &mut SamplerSettings) {
                         }
                     });
                 ui.end_row();
-                slider(ui, tr("Rate"), &mut lfo.rate_hz, 0.01..=40.0, " Hz", true);
-                slider(ui, tr("Delay"), &mut lfo.delay, 0.0..=10.0, " s", false);
-                slider(ui, tr("Fade"), &mut lfo.fade, 0.0..=10.0, " s", false);
+                for row in &LFO {
+                    let value = (row.at)(lfo);
+                    slider(
+                        ui,
+                        tr(row.name),
+                        value,
+                        row.min..=row.max,
+                        row.unit,
+                        row.log,
+                    );
+                }
                 ui.label(tr("Key Sync"));
                 ui.checkbox(&mut lfo.key_sync, "");
                 ui.end_row();
@@ -105,11 +104,17 @@ pub fn generators(ui: &mut Ui, s: &mut SamplerSettings) {
 fn envelope(ui: &mut Ui, title: &str, id: &str, e: &mut EnvSettings) {
     ui.strong(tr(title));
     grid(id).show(ui, |ui| {
-        slider(ui, tr("Attack"), &mut e.attack, 0.0..=10.0, " s", false);
-        slider(ui, tr("Hold"), &mut e.hold, 0.0..=10.0, " s", false);
-        slider(ui, tr("Decay"), &mut e.decay, 0.0..=10.0, " s", false);
-        slider(ui, tr("Sustain"), &mut e.sustain, 0.0..=1.0, "", false);
-        slider(ui, tr("Release"), &mut e.release, 0.0..=10.0, " s", false);
+        for row in &ENVELOPE {
+            let value = (row.at)(e);
+            slider(
+                ui,
+                tr(row.name),
+                value,
+                row.min..=row.max,
+                row.unit,
+                row.log,
+            );
+        }
     });
 }
 

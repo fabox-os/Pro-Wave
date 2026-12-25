@@ -89,3 +89,39 @@ impl Cache {
         self.0.remove(path);
     }
 }
+
+/// Where the frames of a sound are across a picture of it that starts at `left` and is `width`
+/// wide.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub left: f32,
+    pub width: f32,
+    pub frames: u32,
+}
+
+impl Span {
+    pub fn x(&self, frame: u32) -> f32 {
+        let at = f64::from(frame.min(self.frames)) / f64::from(self.frames.max(1));
+        self.left + (at as f32) * self.width
+    }
+
+    pub fn frame(&self, x: f32) -> u32 {
+        let at = ((x - self.left) / self.width.max(1.0)).clamp(0.0, 1.0);
+        (f64::from(at) * f64::from(self.frames)).round() as u32
+    }
+}
+
+impl Wave {
+    /// The lowest and highest value of column `column` of a picture `columns` wide; `None` for
+    /// a sound with nothing in it.
+    pub fn column(&self, column: usize, columns: usize) -> Option<(f32, f32)> {
+        let kept = self.peaks.len();
+        if kept == 0 || columns == 0 {
+            return None;
+        }
+        let from = (column * kept / columns).min(kept - 1);
+        let to = ((column + 1) * kept / columns).clamp(from + 1, kept);
+        let peaks = self.peaks[from..to].iter();
+        Some(peaks.fold((0.0f32, 0.0f32), |(lo, hi), p| (lo.min(p.0), hi.max(p.1))))
+    }
+}

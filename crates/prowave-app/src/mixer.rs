@@ -1061,7 +1061,9 @@ pub fn channel_strip(
         match (kind, key) {
             // A software instrument's slot names its instrument and opens the Instrument menu.
             (Some(TrackKind::Instrument | TrackKind::Drummer), StripKey::Track(i)) => {
-                instrument_slot(ui, g, input_r, p, i, slot_id(key), inactive);
+                if instrument_slot(ui, g, input_r, p, i, slot_id(key), inactive) {
+                    v.instrument_asked = Some(i);
+                }
             }
             // An aux strip's input is the bus it listens to, and its menu is the Bus menu.
             (Some(TrackKind::Aux), StripKey::Track(i)) => {
@@ -1485,7 +1487,7 @@ fn instrument_slot(
     i: usize,
     id: egui::Id,
     inactive: bool,
-) {
+) -> bool {
     let instrument = crate::instrument_slot::label(&p.tracks[i]);
     let (fill, color) = match (instrument, inactive) {
         (None, _) => (SLOT_EMPTY, TEXT),
@@ -1499,10 +1501,9 @@ fn instrument_slot(
     if let Some(choice) = choice {
         crate::instrument_slot::pick(&mut p.tracks[i], choice);
         // As in Logic, choosing an instrument opens its window.
-        if crate::instrument_slot::has_window(crate::instrument_slot::current(&p.tracks[i])) {
-            crate::synth_window::open(ui.ctx(), i);
-        }
+        return crate::instrument_slot::has_window(crate::instrument_slot::current(&p.tracks[i]));
     }
+    false
 }
 
 /// An Aux strip's Input slot: the bus it listens to ("Bus N"). Picking a bus makes it listen to
@@ -1924,6 +1925,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         let name = NameStyle::Coloured;
         channel_strip(ui, &gs, strip, key, p, v, meters, &r, "mixer", name);
         pad_stack::disclosure(ui, &gs, strip, key, p, &r);
+    }
+    if let Some(ti) = s.mixer.instrument_asked.take() {
+        crate::synth_window::open(s, ti);
     }
     if std::mem::take(&mut s.mixer.midi_fx_asked) {
         s.show_midi_fx = true;

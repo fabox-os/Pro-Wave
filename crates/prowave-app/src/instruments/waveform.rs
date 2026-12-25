@@ -11,14 +11,21 @@ pub struct Axis {
 }
 
 impl Axis {
+    /// The same along the picture's width alone.
+    pub fn span(&self) -> Span {
+        Span {
+            left: self.rect.left(),
+            width: self.rect.width(),
+            frames: self.frames,
+        }
+    }
+
     pub fn x(&self, frame: u32) -> f32 {
-        let at = f64::from(frame.min(self.frames)) / f64::from(self.frames.max(1));
-        self.rect.left() + (at as f32) * self.rect.width()
+        self.span().x(frame)
     }
 
     pub fn frame(&self, x: f32) -> u32 {
-        let at = ((x - self.rect.left()) / self.rect.width().max(1.0)).clamp(0.0, 1.0);
-        (f64::from(at) * f64::from(self.frames)).round() as u32
+        self.span().frame(x)
     }
 }
 
@@ -35,17 +42,11 @@ pub fn draw(ui: &mut Ui, wave: &Wave, size: egui::Vec2, start: u32, end: u32) ->
     let end = if end == 0 { wave.frames() } else { end };
     let middle = rect.center().y;
     let half = rect.height() * 0.48;
-    let columns = wave.peaks.len();
     let pixels = rect.width().floor().max(1.0) as usize;
     for px in 0..pixels {
-        if columns == 0 {
+        let Some((lo, hi)) = wave.column(px, pixels) else {
             break;
-        }
-        let from = px * columns / pixels;
-        let to = ((px + 1) * columns / pixels).clamp(from + 1, columns);
-        let (lo, hi) = wave.peaks[from..to]
-            .iter()
-            .fold((0.0f32, 0.0f32), |(lo, hi), p| (lo.min(p.0), hi.max(p.1)));
+        };
         let x = rect.left() + px as f32 + 0.5;
         let inside = x >= axis.x(start) && x <= axis.x(end);
         let color = if inside {

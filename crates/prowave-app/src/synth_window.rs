@@ -2,34 +2,12 @@
 
 mod hosted;
 use crate::i18n::tr;
-use crate::instrument_slot::{current, has_window, Instrument};
+use crate::instrument_slot::{current, Instrument};
 use crate::model::{EPianoUse, Project, Track};
 use crate::UiState;
 use egui::{Context, Id, Ui};
 use prowave_instruments::ParamSpec;
-
-fn open_id() -> Id {
-    Id::unique("instrument-windows")
-}
-
-/// The tracks whose window is open.
-fn opened(ctx: &Context) -> Vec<usize> {
-    ctx.data(|d| d.get_temp(open_id())).unwrap_or_default()
-}
-
-pub(crate) fn open(ctx: &Context, ti: usize) {
-    let mut list = opened(ctx);
-    if !list.contains(&ti) {
-        list.push(ti);
-        ctx.data_mut(|d| d.insert_temp(open_id(), list));
-    }
-}
-
-fn close(ctx: &Context, ti: usize) {
-    let mut list = opened(ctx);
-    list.retain(|t| *t != ti);
-    ctx.data_mut(|d| d.insert_temp(open_id(), list));
-}
+pub(crate) use prowave_studio::synth_window::{close, follow, open, title};
 
 /// The Electric Piano's dials as knobs. The dials are the Inspector's.
 pub(crate) fn electric_piano(ui: &mut Ui, piano: &mut EPianoUse) {
@@ -77,29 +55,13 @@ pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
 
 pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     let beat = p.playing.then_some(p.position_beats);
-    for ti in opened(ctx) {
+    follow(p, s);
+    for ti in s.instruments.windows.clone() {
         let Some(t) = p.tracks.get_mut(ti) else {
-            close(ctx, ti);
             continue;
         };
         let now = current(t);
-        if now == Instrument::Pad {
-            // A pad's instrument window is its drum's, in the Drum Machine above.
-            crate::drum_machine_ui::open_pad(p, s, ti);
-            close(ctx, ti);
-            continue;
-        }
-        if now == Instrument::QuickSampler {
-            crate::instruments::open_quick(p, s, ti);
-            close(ctx, ti);
-            continue;
-        }
-        if !has_window(now) {
-            close(ctx, ti);
-            continue;
-        }
-        let name = crate::instrument_slot::label(t).unwrap_or_default();
-        let title = format!("{name} · {}", t.name);
+        let title = title(t);
         let mut open = true;
         let most = ctx.content_rect().size() - egui::vec2(40.0, 90.0);
         let sliders = matches!(now, Instrument::Hosted(_));
@@ -124,35 +86,33 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
                 }
             });
         if !open {
-            close(ctx, ti);
-            hosted::close_editor(t.hosted_instrument);
+            close(p, s, ti);
         }
-        crate::plugin_outputs_ui::make_audible(p, ti, &outputs);
+        prowave_studio::plugin_outputs::make_audible(p, ti, &outputs);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instrument_slot::pick;
+    use crate::instrument_slot::{has_window, pick};
     use crate::model::TrackKind;
     use prowave_instruments::Kind;
     use prowave_studio::inspector::instrument::shown;
 
     #[test]
     fn a_window_opens_once_and_closes_when_the_track_loses_its_instrument() {
-        let ctx = Context::default();
-        open(&ctx, 1);
-        open(&ctx, 1);
-        assert_eq!(opened(&ctx), vec![1]);
-        let mut p = Project::demo();
+        let (mut p, mut s) = (Project::demo(), UiState::new());
+        open(&mut s, 1);
+        open(&mut s, 1);
+        assert_eq!(s.instruments.windows, vec![1]);
         p.tracks[1] = Track::new("Keys", TrackKind::Instrument);
         pick(&mut p.tracks[1], Instrument::Plugin(Kind::Organ));
         assert_eq!(shown(&p.tracks[1]), "Vintage B3");
         pick(&mut p.tracks[1], Instrument::Synth);
         assert_eq!(shown(&p.tracks[1]), tr("None"));
-        close(&ctx, 1);
-        assert!(opened(&ctx).is_empty());
+        close(&p, &mut s, 1);
+        assert!(s.instruments.windows.is_empty());
     }
 
     #[test]
@@ -162,18 +122,18 @@ mod tests {
         p.tracks[1] = Track::new("Keys", TrackKind::Instrument);
         pick(&mut p.tracks[1], Instrument::QuickSampler);
         assert!(has_window(current(&p.tracks[1])));
-        open(&ctx, 1);
+        open(&mut s, 1);
         show(&ctx, &mut p, &mut s);
         assert_eq!(s.instruments.quick, Some(1));
-        assert!(opened(&ctx).is_empty());
+        assert!(s.instruments.windows.is_empty());
 
         p.tracks[0] = Track::new("Beats", TrackKind::Instrument);
         pick(&mut p.tracks[0], Instrument::DrumMachine);
         p.sync_pad_tracks();
         let kick = p.pad_track(0, 0).expect("a pad track");
-        open(&ctx, kick);
+        open(&mut s, kick);
         show(&ctx, &mut p, &mut s);
         assert_eq!((s.show_drum_machine, s.drum_pad), (Some(0), 0));
-        assert!(opened(&ctx).is_empty());
+        assert!(s.instruments.windows.is_empty());
     }
 }

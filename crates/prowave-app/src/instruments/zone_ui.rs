@@ -3,28 +3,19 @@
 //! robin takes.
 
 use egui::{Color32, Ui};
-use prowave_engine::sampler::{CcRange, LoopMode};
 
 use super::common::{pick_audio, pick_audio_files, slider};
 use super::map_view;
-use super::mapping::{Group, Mapping, ZoneDef, MAX_GROUPS};
+use super::mapping::{Mapping, ZoneDef};
+use super::sound_rows::GROUP;
 use super::zone_ops::{Edit, ACTIONS};
+use super::zone_view::{
+    add_group, can_add_group, loop_name, remove_group, replace_sample, set_controller, summary,
+    tidy, LOOP_MODES,
+};
 use crate::drum_machine_ui::key_name;
 use crate::i18n::tr;
 use crate::UiState;
-
-fn loop_name(mode: LoopMode) -> &'static str {
-    match mode {
-        LoopMode::NoLoop => "No Loop",
-        LoopMode::OneShot => "One Shot",
-        LoopMode::Continuous => "Continuous Loop",
-        LoopMode::Sustain => "Loop While Held",
-    }
-}
-
-/// The names [`loop_name`] can show (for the translations' test).
-#[cfg(test)]
-pub const LOOP_NAMES: [&str; 4] = ["No Loop", "One Shot", "Continuous Loop", "Loop While Held"];
 
 pub fn show(ui: &mut Ui, mapping: &mut Mapping, s: &mut UiState, track: usize) {
     edit_menu(ui, mapping, s);
@@ -98,16 +89,13 @@ fn groups(ui: &mut Ui, mapping: &mut Mapping, group: &mut usize) {
             }
         });
     ui.horizontal(|ui| {
-        let room = mapping.groups.len() < MAX_GROUPS;
+        let room = can_add_group(mapping);
         if ui.add_enabled(room, egui::Button::new("+")).clicked() {
-            let name = format!("{} {}", tr("Group"), mapping.groups.len() + 1);
-            mapping.groups.push(Group::new(&name));
-            *group = mapping.groups.len() - 1;
+            add_group(mapping, group);
         }
         let spare = mapping.groups.len() > 1;
         if ui.add_enabled(spare, egui::Button::new("−")).clicked() {
-            mapping.remove_group(*group);
-            *group = group.saturating_sub(1);
+            remove_group(mapping, group);
         }
     });
     let Some(g) = mapping.groups.get_mut(*group) else {
@@ -117,31 +105,17 @@ fn groups(ui: &mut Ui, mapping: &mut Mapping, group: &mut usize) {
     egui::Grid::new("sampler_group")
         .num_columns(2)
         .show(ui, |ui| {
-            slider(
-                ui,
-                tr("Volume"),
-                &mut g.volume_db,
-                -60.0..=12.0,
-                " dB",
-                false,
-            );
-            slider(ui, tr("Pan"), &mut g.pan, -1.0..=1.0, "", false);
-            slider(
-                ui,
-                tr("Tune"),
-                &mut g.tune_cents,
-                -1200.0..=1200.0,
-                " ct",
-                false,
-            );
-            slider(
-                ui,
-                tr("Cutoff Offset"),
-                &mut g.cutoff_oct,
-                -5.0..=5.0,
-                " oct",
-                false,
-            );
+            for row in &GROUP {
+                let value = (row.at)(g);
+                slider(
+                    ui,
+                    tr(row.name),
+                    value,
+                    row.min..=row.max,
+                    row.unit,
+                    row.log,
+                );
+            }
             ui.label(tr("Mute"));
             ui.checkbox(&mut g.mute, "");
             ui.end_row();
@@ -175,22 +149,6 @@ fn list(ui: &mut Ui, mapping: &mut Mapping, group: usize, zone: &mut Option<usiz
         });
 }
 
-/// A zone in one line: file, keys, velocities and its turn in the round robin.
-fn summary(z: &ZoneDef) -> String {
-    let mut text = format!(
-        "{}  {}–{}  v{}–{}",
-        z.name(),
-        key_name(z.key_low),
-        key_name(z.key_high),
-        z.vel_low,
-        z.vel_high
-    );
-    if z.seq_length > 1 {
-        text.push_str(&format!("  RR {}/{}", z.seq_position, z.seq_length));
-    }
-    text
-}
-
 fn key_value(ui: &mut Ui, label: &str, key: &mut u8) {
     ui.label(label);
     ui.add(
@@ -217,9 +175,7 @@ fn detail(ui: &mut Ui, mapping: &mut Mapping, zone: &mut Option<usize>) {
     ui.horizontal(|ui| {
         if ui.button(tr("Replace Sample…")).clicked() {
             if let Some(path) = pick_audio() {
-                let z = &mut mapping.zones[i];
-                z.path = path;
-                (z.start, z.end, z.loop_start, z.loop_end) = (0, 0, 0, 0);
+                replace_sample(&mut mapping.zones[i], path);
             }
         }
         if ui.button(tr("Add Round Robin Take…")).clicked() {
@@ -246,13 +202,7 @@ fn detail(ui: &mut Ui, mapping: &mut Mapping, zone: &mut Option<usize>) {
         playback(&mut columns[1], z);
         envelope(&mut columns[2], z);
     });
-    if z.key_high < z.key_low {
-        z.key_high = z.key_low;
-    }
-    if z.vel_high < z.vel_low {
-        z.vel_high = z.vel_low;
-    }
-    z.seq_position = z.seq_position.clamp(1, z.seq_length.max(1));
+    tidy(z);
 }
 
 fn keys_and_level(ui: &mut Ui, z: &mut ZoneDef, groups: &[String]) {
@@ -321,12 +271,7 @@ fn playback(ui: &mut Ui, z: &mut ZoneDef) {
             egui::ComboBox::from_id_salt("sampler_zone_loop")
                 .selected_text(tr(loop_name(z.loop_mode)))
                 .show_ui(ui, |ui| {
-                    for mode in [
-                        LoopMode::NoLoop,
-                        LoopMode::OneShot,
-                        LoopMode::Continuous,
-                        LoopMode::Sustain,
-                    ] {
+                    for mode in LOOP_MODES {
                         ui.selectable_value(&mut z.loop_mode, mode, tr(loop_name(mode)));
                     }
                 });
@@ -379,11 +324,7 @@ fn envelope(ui: &mut Ui, z: &mut ZoneDef) {
 fn controller(ui: &mut Ui, z: &mut ZoneDef) {
     let mut on = z.cc.is_some();
     if ui.checkbox(&mut on, "").changed() {
-        z.cc = on.then_some(CcRange {
-            number: 64,
-            low: 64,
-            high: 127,
-        });
+        set_controller(z, on);
     }
     let Some(cc) = &mut z.cc else {
         return;

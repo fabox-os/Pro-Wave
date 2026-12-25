@@ -6,6 +6,7 @@ use crate::synth_views::{number, panel, sections};
 use crate::synth_widgets as w;
 use egui::{vec2, Ui};
 use prowave_instruments::{alchemy, orchestra, ultrabeat, Kind};
+use prowave_studio::synth_window::dials;
 
 pub(crate) fn alchemy_view(ui: &mut Ui, s: &mut SynthUse) {
     ui.horizontal(|ui| {
@@ -106,13 +107,8 @@ pub(crate) fn ultrabeat_view(ui: &mut Ui, s: &mut SynthUse, beat: Option<f64>) {
         .unwrap_or(0)
         .min(ultrabeat::VOICE_COUNT - 1);
     sections(ui, s, 0..ultrabeat::voice_param(0, 0), |_| true);
-    let length = (s.get(ultrabeat::SEQ_LENGTH) as usize).clamp(1, ultrabeat::STEPS);
-    let playing = beat
-        .filter(|_| s.get(ultrabeat::SEQ_ON) >= 0.5)
-        .map(|beat| {
-            let rate = (s.get(ultrabeat::SEQ_RATE) as usize).min(2);
-            (beat.max(0.0) / ultrabeat::RATE_BEATS[rate]) as usize % length
-        });
+    let length = dials::pattern_length(s);
+    let playing = dials::playing_step(s, beat, length);
     ui.horizontal_top(|ui| {
         voice = step_grid(ui, s, voice, length, playing);
         voice_editor(ui, s, voice, length);
@@ -191,11 +187,7 @@ fn voice_editor(ui: &mut Ui, s: &mut SynthUse, voice: usize, length: usize) {
             });
         }
         if ui.button(tr("Clear Pattern")).clicked() {
-            for v in 0..ultrabeat::VOICE_COUNT {
-                for step in 0..ultrabeat::STEPS {
-                    s.set(ultrabeat::step_param(v, step), 0.0);
-                }
-            }
+            dials::clear_pattern(s);
         }
     });
 }

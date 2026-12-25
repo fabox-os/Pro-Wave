@@ -1,7 +1,8 @@
 //! The Plug-in Manager's section on the scan of the hosted plug-ins: how long one file may
 //! take, the blocked list and the files that did not scan.
-use crate::hosted_plugins::{self, Failure, Reason};
+use crate::hosted_plugins;
 use crate::i18n::{tr, trf};
+use prowave_studio::plugin_list::why;
 
 fn draft_id() -> egui::Id {
     egui::Id::unique("plugin_manager_block_draft")
@@ -34,21 +35,6 @@ fn blocked(ui: &mut egui::Ui) {
     ui.data_mut(|d| d.insert_temp(draft_id(), draft));
     if let Some(file) = file {
         ui.weak(trf("The list is kept in {}", &[&file.display()]));
-    }
-}
-
-fn why(failure: &Failure) -> String {
-    let reason = match failure.reason {
-        Reason::Failed => tr("Crashed or could not be read"),
-        Reason::TimedOut => tr("Took too long"),
-    };
-    if failure.quarantined() {
-        format!(
-            "{reason}. {}",
-            tr("Left alone after failing more than three times")
-        )
-    } else {
-        reason.to_string()
     }
 }
 

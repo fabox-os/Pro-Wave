@@ -130,6 +130,77 @@ pub fn action_of(key: Key) -> Option<Action> {
     })
 }
 
+/// The name of the C that is `octave` (Logic's numbering: middle C is C3).
+pub fn octave_name(octave: i8) -> String {
+    format!("C{octave}")
+}
+
+/// The label a key shows (its letter).
+pub fn key_label(key: Key) -> &'static str {
+    match key {
+        Key::Semicolon => ";",
+        Key::Quote => "'",
+        Key::Tab => "tab",
+        Key::Num1 => "1",
+        Key::Num2 => "2",
+        Key::Num3 => "3",
+        Key::Num4 => "4",
+        Key::Num5 => "5",
+        Key::Num6 => "6",
+        Key::Num7 => "7",
+        Key::Num8 => "8",
+        other => other.name(),
+    }
+}
+
+/// The white keys of the window's piano and the semitone of each.
+pub const WHITE_KEYS: [(Key, u8); 11] = [
+    (Key::A, 0),
+    (Key::S, 2),
+    (Key::D, 4),
+    (Key::F, 5),
+    (Key::G, 7),
+    (Key::H, 9),
+    (Key::J, 11),
+    (Key::K, 12),
+    (Key::L, 14),
+    (Key::Semicolon, 16),
+    (Key::Quote, 17),
+];
+
+/// The black keys, their semitones and the white key each sits after.
+pub const BLACK_KEYS: [(Key, u8, usize); 7] = [
+    (Key::W, 1, 0),
+    (Key::E, 3, 1),
+    (Key::T, 6, 3),
+    (Key::Y, 8, 4),
+    (Key::U, 10, 5),
+    (Key::O, 13, 7),
+    (Key::P, 15, 8),
+];
+
+/// The colour groups of the small keys: Logic's blue, purple, gold, orange and green.
+pub const BEND_KEYS: [(Key, &str, Action); 2] = [
+    (Key::Num1, "-", Action::BendDown),
+    (Key::Num2, "+", Action::BendUp),
+];
+pub const MODULATION_KEYS: [(Key, &str, Action); 6] = [
+    (Key::Num3, "off", Action::Modulation(0)),
+    (Key::Num4, "", Action::Modulation(1)),
+    (Key::Num5, "", Action::Modulation(2)),
+    (Key::Num6, "", Action::Modulation(3)),
+    (Key::Num7, "", Action::Modulation(4)),
+    (Key::Num8, "max", Action::Modulation(5)),
+];
+pub const OCTAVE_KEYS: [(Key, &str, Action); 2] = [
+    (Key::Z, "-", Action::OctaveDown),
+    (Key::X, "+", Action::OctaveUp),
+];
+pub const VELOCITY_KEYS: [(Key, &str, Action); 2] = [
+    (Key::C, "-", Action::VelocityDown),
+    (Key::V, "+", Action::VelocityUp),
+];
+
 /// The state of Musical Typing.
 #[derive(Debug)]
 pub struct MusicalTyping {
@@ -218,6 +289,25 @@ impl MusicalTyping {
     /// Whether the note `semi` above the lowest C is held (for the window to light the key).
     pub fn is_down(&self, action: Action) -> bool {
         self.down.iter().any(|d| d.action == action)
+    }
+
+    /// Whether the small key of `action` is lit: held, or for the modulation and the pedal,
+    /// what is set.
+    pub fn lit(&self, action: Action) -> bool {
+        match action {
+            Action::Modulation(step) => MODULATION.get(usize::from(step)) == Some(&self.modulation),
+            Action::Sustain => self.sustain,
+            _ => self.is_down(action),
+        }
+    }
+
+    /// The pitch bend as the window says it.
+    pub fn bend_sign(&self) -> &'static str {
+        match self.bend() {
+            BEND_MAX => "+",
+            1 => "-",
+            _ => "0",
+        }
     }
 
     /// Plays what the keys did since the last tick; nothing while the window is closed (a key

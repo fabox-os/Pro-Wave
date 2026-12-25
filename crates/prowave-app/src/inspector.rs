@@ -130,15 +130,15 @@ fn instrument_menu(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize) {
     }
     picked = lines(ui, &menu.tail).or(picked);
     if let Some(pick) = picked {
-        pick_instrument(ui, p, s, ti, pick);
+        pick_instrument(p, s, ti, pick);
     }
 }
 
 /// Carries out a choice of the instrument menu, asking for the file it needs.
-fn pick_instrument(ui: &Ui, p: &mut Project, s: &mut UiState, ti: usize, pick: InstrumentPick) {
+fn pick_instrument(p: &mut Project, s: &mut UiState, ti: usize, pick: InstrumentPick) {
     match instrument::apply(p, s, ti, pick) {
         Then::Nothing => {}
-        Then::Window => crate::synth_window::open(ui.ctx(), ti),
+        Then::Window => crate::synth_window::open(s, ti),
         Then::File(wanted) => {
             let path = rfd::FileDialog::new()
                 .add_filter(wanted.name, wanted.extensions)
@@ -558,6 +558,9 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 "inspector",
                 NameStyle::Plain,
             );
+        }
+        if let Some(ti) = s.mixer.instrument_asked.take() {
+            crate::synth_window::open(s, ti);
         }
         // A MIDI FX slot clicked in a strip opens the MIDI FX window, as the Mixer's does.
         if std::mem::take(&mut s.mixer.midi_fx_asked) {

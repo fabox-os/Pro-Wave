@@ -2,7 +2,9 @@
 //! points of an envelope.
 use egui::epaint::PathStroke;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Ui};
-use prowave_instruments::{ParamKind, ParamSpec};
+use prowave_instruments::ParamSpec;
+use prowave_studio::synth_window::dials;
+pub(crate) use prowave_studio::synth_window::dials::{position, text, value_at};
 
 pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x5c, 0xb8, 0xff);
 const BODY: Color32 = Color32::from_rgb(0x3a, 0x3c, 0x41);
@@ -10,53 +12,7 @@ const RIM: Color32 = Color32::from_rgb(0x77, 0x7a, 0x82);
 const FIELD: Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22);
 const TEXT: Color32 = Color32::from_rgb(0xe0, 0xe1, 0xe4);
 
-pub(crate) const KNOB_SIZE: egui::Vec2 = vec2(74.0, 68.0);
-
-/// Where `value` sits along the range, 0 to 1.
-pub(crate) fn position(spec: &ParamSpec, value: f32) -> f32 {
-    let span = spec.max - spec.min;
-    let t = match spec.kind {
-        ParamKind::Log(_) if spec.min > 0.0 => (value / spec.min).ln() / (spec.max / spec.min).ln(),
-        _ if span > 0.0 => (value - spec.min) / span,
-        _ => 0.0,
-    };
-    if t.is_finite() {
-        t.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
-/// The value at `t` along the range.
-pub(crate) fn value_at(spec: &ParamSpec, t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    let v = match spec.kind {
-        ParamKind::Log(_) if spec.min > 0.0 => spec.min * (spec.max / spec.min).powf(t),
-        _ => spec.min + (spec.max - spec.min) * t,
-    };
-    spec.clamp(v)
-}
-
-/// The value as the knob shows it.
-pub(crate) fn text(spec: &ParamSpec, v: f32) -> String {
-    let unit = match spec.kind {
-        ParamKind::Knob(u) | ParamKind::Log(u) | ParamKind::Int(u) => u,
-        _ => "",
-    };
-    match unit {
-        "dB" => format!("{v:+.1} dB"),
-        "Hz" if v >= 1_000.0 => format!("{:.2} kHz", v / 1_000.0),
-        "Hz" => format!("{v:.2} Hz"),
-        "s" if v < 1.0 => format!("{:.0} ms", v * 1_000.0),
-        "s" => format!("{v:.2} s"),
-        "ms" => format!("{v:.0} ms"),
-        "st" => format!("{v:+.0} st"),
-        "ct" => format!("{v:.0} ct"),
-        _ if matches!(spec.kind, ParamKind::Int(_)) => format!("{v:.0}"),
-        _ if spec.max <= 1.0 && spec.min >= -1.0 => format!("{:.0} %", v * 100.0),
-        _ => format!("{v:.2}"),
-    }
-}
+pub(crate) const KNOB_SIZE: egui::Vec2 = vec2(dials::KNOB_SIZE.0, dials::KNOB_SIZE.1);
 
 /// One line of text centred in `width`, cut short with "…" when it does not fit.
 fn line(g: &Painter, at: Pos2, width: f32, s: &str, size: f32, color: Color32) {
@@ -261,26 +217,6 @@ pub(crate) fn xy_pad(
     (resp, next)
 }
 
-/// Where the points of a multi-stage envelope sit: `(time from the point before, level)` with
-/// levels from `low` to `high`, drawn across `rect`.
-pub(crate) fn envelope_points(
-    rect: Rect,
-    points: &[(f32, f32)],
-    (low, high): (f32, f32),
-) -> Vec<Pos2> {
-    let total: f32 = points.iter().map(|p| p.0).sum::<f32>().max(1.0);
-    let mut at = 0.0;
-    points
-        .iter()
-        .map(|(time, level)| {
-            at += time;
-            let x = rect.left() + rect.width() * at / total;
-            let y = rect.bottom() - rect.height() * ((level - low) / (high - low)).clamp(0.0, 1.0);
-            pos2(x, y)
-        })
-        .collect()
-}
-
 /// A multi-stage envelope: drag a point sideways to change its time and up or down for its
 /// level. `sustain` is the number (from 1) of the point held while the key is down. Returns the
 /// moved point as `(index, time, level)`.
@@ -292,31 +228,23 @@ pub(crate) fn envelope(
 ) -> Option<(usize, f32, f32)> {
     let (outer, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let rect = outer.shrink(7.0);
-    let at = envelope_points(rect, points, (0.0, 1.0));
+    let area = [rect.left(), rect.top(), rect.width(), rect.height()];
+    let placed = dials::envelope_points(area, points);
+    let at: Vec<Pos2> = placed.iter().map(|&(x, y)| pos2(x, y)).collect();
     let id = resp.id;
     if resp.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());
-        let nearest = origin.and_then(|p| {
-            at.iter()
-                .enumerate()
-                .map(|(i, q)| (i, q.distance(p)))
-                .filter(|(_, d)| *d < 14.0)
-                // The last of the points that share a place, so it can be pulled away.
-                .min_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-                .map(|(i, _)| i)
-        });
+        let nearest = origin.and_then(|p| dials::envelope_grab(&placed, (p.x, p.y)));
         ui.data_mut(|d| d.insert_temp(id, nearest));
     }
     let held = ui
         .data(|d| d.get_temp::<Option<usize>>(id))
         .flatten()
         .filter(|_| resp.dragged());
-    let total: f32 = points.iter().map(|p| p.0).sum::<f32>().max(1.0);
     let moved = held.and_then(|i| {
-        let (time, level) = *points.get(i)?;
         let d = resp.drag_delta();
-        let time = (time + d.x / rect.width() * total).clamp(0.0, 10.0);
-        let level = (level - d.y / rect.height()).clamp(0.0, 1.0);
+        let box_size = (rect.width(), rect.height());
+        let (time, level) = dials::envelope_move(points, i, (d.x, d.y), box_size)?;
         (d != egui::Vec2::ZERO).then_some((i, time, level))
     });
     let g = ui.painter();

@@ -5,18 +5,11 @@ use std::path::PathBuf;
 
 use egui::Ui;
 
-use crate::piano_roll::Audition;
 use crate::UiState;
 
-/// The audio files the samplers read.
+/// The audio files the samplers read, and what the windows' keys do.
 pub use prowave_studio::inspector::instrument::AUDIO_TYPES;
-
-/// Whether `path` names a file the samplers can decode, by its extension.
-pub fn is_audio(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| AUDIO_TYPES.iter().any(|a| a.eq_ignore_ascii_case(e)))
-}
+pub use prowave_studio::instruments::{hold_key, stop_key};
 
 pub fn pick_audio() -> Option<PathBuf> {
     rfd::FileDialog::new()
@@ -29,27 +22,6 @@ pub fn pick_audio_files() -> Vec<PathBuf> {
         .add_filter("Audio", AUDIO_TYPES)
         .pick_files()
         .unwrap_or_default()
-}
-
-/// Plays `key` on track `track` until the mouse button comes up (see [`release_keys`]).
-pub fn hold_key(s: &mut UiState, track: usize, key: u8, vel: u8) {
-    if s.instruments.held == Some(key) {
-        return;
-    }
-    stop_key(s);
-    s.instruments.held = Some(key);
-    s.audition.push(Audition::On {
-        pitch: key,
-        vel,
-        track: track.min(usize::from(u16::MAX)) as u16,
-    });
-}
-
-/// Ends the key being held, if any.
-pub fn stop_key(s: &mut UiState) {
-    if let Some(key) = s.instruments.held.take() {
-        s.audition.push(Audition::Off { pitch: key });
-    }
 }
 
 /// Lets go of the held key when the mouse button is up.

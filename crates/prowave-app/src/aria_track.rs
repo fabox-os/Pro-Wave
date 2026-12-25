@@ -5,6 +5,7 @@ use crate::aria_voice;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
+use prowave_studio::aria_window::{state_text, VOICE_ROWS};
 
 /// Window > Aria: the words and the voice of the selected region.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -51,27 +52,14 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 .num_columns(2)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    let row = |ui: &mut egui::Ui, name: &str, x: &mut f32, lo: f32, hi: f32, unit: &str| {
-                        ui.label(name);
-                        ui.add(egui::Slider::new(x, lo..=hi).suffix(unit));
+                    for (name, at, lo, hi, unit) in VOICE_ROWS {
+                        ui.label(tr(name));
+                        ui.add(egui::Slider::new(at(v), lo..=hi).suffix(unit));
                         ui.end_row();
-                    };
-                    row(ui, tr("Female"), &mut v.female, 0.0, 100.0, " %");
-                    row(ui, tr("Child"), &mut v.child, 0.0, 100.0, " %");
-                    row(ui, tr("Vibrato Depth"), &mut v.vibrato_depth, 0.0, 100.0, " cents");
-                    row(ui, tr("Vibrato Rate"), &mut v.vibrato_rate, 3.0, 9.0, " Hz");
-                    row(ui, tr("Breathiness"), &mut v.breathiness, 0.0, 100.0, " %");
-                    row(ui, tr("Brightness"), &mut v.brightness, 0.0, 100.0, " %");
-                    row(ui, tr("Ring"), &mut v.ring, 0.0, 100.0, " %");
+                    }
                 });
             ui.add_space(4.0);
-            let text = if busy {
-                tr("Singing…")
-            } else if notes == 0 {
-                tr("No notes yet: draw some in the Piano Roll.")
-            } else {
-                tr("Ready")
-            };
+            let text = state_text(busy, notes);
             ui.label(egui::RichText::new(text).weak());
             if *a != before {
                 p.song_rev += 1;

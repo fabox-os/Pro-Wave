@@ -2,79 +2,23 @@
 pub(crate) use prowave_studio::instruments::map_view::*;
 
 use super::common::hold_key;
-use super::mapping::{Mapping, ZoneDef};
+use super::mapping::Mapping;
+#[cfg(test)]
+use super::mapping::ZoneDef;
 use crate::drum_machine_ui::key_name;
 use crate::UiState;
-use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
-
-const KEY_W: f32 = 6.0;
-const MAP_H: f32 = 160.0;
-const KEYBOARD_H: f32 = 34.0;
-/// How close, in points, a press has to be to an edge to drag it.
-const EDGE: f32 = 4.0;
-
-/// Where keys and velocities are on screen.
-struct Axis(Rect);
-
-impl Axis {
-    fn x(&self, key: u8) -> f32 {
-        self.0.left() + f32::from(key) * KEY_W
-    }
-
-    fn y(&self, velocity: u8) -> f32 {
-        self.0.bottom() - f32::from(velocity) / 128.0 * self.0.height()
-    }
-
-    fn zone(&self, z: &ZoneDef) -> Rect {
-        Rect::from_min_max(
-            pos2(self.x(z.key_low), self.y(z.vel_high.saturating_add(1))),
-            pos2(self.x(z.key_high.saturating_add(1)), self.y(z.vel_low)),
-        )
-    }
-
-    fn at(&self, p: Pos2) -> (i32, i32) {
-        let key = ((p.x - self.0.left()) / KEY_W).floor() as i32;
-        let velocity = ((self.0.bottom() - p.y) / self.0.height() * 128.0).floor() as i32;
-        (key.clamp(0, 127), velocity.clamp(0, 127))
-    }
-}
+#[cfg(test)]
+use egui::Pos2;
+use egui::{pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 
 /// Which part of a zone drawn in `r` a press at `p` takes hold of.
+#[cfg(test)]
 pub fn part_at(r: Rect, p: Pos2) -> Part {
-    let wide = r.width() > 3.0 * EDGE;
-    let tall = r.height() > 3.0 * EDGE;
-    if wide && p.x - r.left() < EDGE {
-        Part::LowKey
-    } else if wide && r.right() - p.x < EDGE {
-        Part::HighKey
-    } else if tall && p.y - r.top() < EDGE {
-        Part::HighVelocity
-    } else if tall && r.bottom() - p.y < EDGE {
-        Part::LowVelocity
-    } else {
-        Part::Middle
-    }
+    part_of([r.left(), r.top(), r.right(), r.bottom()], (p.x, p.y))
 }
 
-/// Moves the dragged zone to follow the pointer at key and velocity `to`.
-pub fn apply(z: &mut ZoneDef, drag: &Drag, to: (i32, i32)) {
-    let [low, high, soft, loud, root] = drag.was.map(i32::from);
-    let (dk, dv) = (to.0 - drag.from.0, to.1 - drag.from.1);
-    let key = |k: i32| k.clamp(0, 127) as u8;
-    match drag.part {
-        Part::Middle => {
-            // The whole zone, with its root, stays on the keyboard and in range.
-            let dk = dk.clamp(-low, 127 - high);
-            let dv = dv.clamp(-soft, 127 - loud);
-            (z.key_low, z.key_high) = (key(low + dk), key(high + dk));
-            z.root_key = key(root + dk);
-            (z.vel_low, z.vel_high) = (key(soft + dv), key(loud + dv));
-        }
-        Part::LowKey => z.key_low = key((low + dk).min(high)),
-        Part::HighKey => z.key_high = key((high + dk).max(low)),
-        Part::HighVelocity => z.vel_high = key((loud + dv).max(soft)),
-        Part::LowVelocity => z.vel_low = key((soft + dv).min(loud)),
-    }
+fn rect_of([left, top, right, bottom]: [f32; 4]) -> Rect {
+    Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
 /// Draws the map of `mapping`, the zones of group `group` bright, and edits the zone picked.
@@ -87,33 +31,20 @@ pub fn show(
 ) {
     let (rect, response) =
         ui.allocate_exact_size(vec2(128.0 * KEY_W, MAP_H), Sense::click_and_drag());
-    let axis = Axis(rect);
+    let axis = Axis {
+        left: rect.left(),
+        top: rect.top(),
+        height: rect.height(),
+    };
     let pressed = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
     if let Some(pos) = response.interact_pointer_pos() {
         if pressed {
-            // The picked zone first, then the group's, then any.
-            let hit = |i: &usize| axis.zone(&mapping.zones[*i]).contains(pos);
-            let in_group = |i: &usize| mapping.zones[*i].group == group;
-            let all = 0..mapping.zones.len();
-            let found = zone
-                .filter(|i| *i < mapping.zones.len() && hit(i))
-                .or_else(|| all.clone().rev().find(|i| hit(i) && in_group(i)))
-                .or_else(|| all.clone().rev().find(hit));
-            *zone = found;
-            *drag = found.map(|i| {
-                let z = &mapping.zones[i];
-                Drag {
-                    zone: i,
-                    part: part_at(axis.zone(z), pos),
-                    from: axis.at(pos),
-                    was: [z.key_low, z.key_high, z.vel_low, z.vel_high, z.root_key],
-                }
-            });
+            *drag = press(mapping, group, zone, &axis, (pos.x, pos.y));
         }
         if response.dragged() {
             if let Some(d) = drag {
                 if let Some(z) = mapping.zones.get_mut(d.zone) {
-                    apply(z, d, axis.at(pos));
+                    apply(z, d, axis.at((pos.x, pos.y)));
                 }
             }
         }
@@ -138,7 +69,7 @@ pub fn show(
         );
     }
     for (i, z) in mapping.zones.iter().enumerate() {
-        let r = axis.zone(z);
+        let r = rect_of(axis.zone(z));
         let picked = *zone == Some(i);
         let fill = if picked {
             Color32::from_rgba_unmultiplied(0xff, 0x9f, 0x40, 110)
@@ -161,11 +92,6 @@ pub fn show(
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
         );
     }
-}
-
-/// Whether `key` is a black one.
-fn black(key: u8) -> bool {
-    matches!(key % 12, 1 | 3 | 6 | 8 | 10)
 }
 
 /// The keyboard under the map: pressing a key plays it on track `track`.

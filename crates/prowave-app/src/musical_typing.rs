@@ -7,11 +7,6 @@ use crate::keys::Key;
 use crate::recorder::LiveNote;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
-/// The name of the C that is `octave` (Logic's numbering: middle C is C3).
-pub fn octave_name(octave: i8) -> String {
-    format!("C{octave}")
-}
-
 /// This frame's keys as Musical Typing hears them: where each is on the keyboard, not what it
 /// prints.
 pub fn typed(ctx: &egui::Context) -> Typed {
@@ -62,24 +57,6 @@ const LIT: Color32 = Color32::from_rgb(0x4d, 0x9f, 0xff);
 const KEY_W: f32 = 46.0;
 const KEY_H: f32 = 118.0;
 const PAD: f32 = 14.0;
-
-/// The label a key shows (its letter).
-fn key_label(key: Key) -> &'static str {
-    match key {
-        Key::Semicolon => ";",
-        Key::Quote => "'",
-        Key::Tab => "tab",
-        Key::Num1 => "1",
-        Key::Num2 => "2",
-        Key::Num3 => "3",
-        Key::Num4 => "4",
-        Key::Num5 => "5",
-        Key::Num6 => "6",
-        Key::Num7 => "7",
-        Key::Num8 => "8",
-        other => other.name(),
-    }
-}
 
 /// The window, while Musical Typing is open. `track_name` is the instrument that is played.
 pub fn show(ctx: &egui::Context, typing: &mut MusicalTyping, track_name: Option<&str>) {
@@ -155,20 +132,7 @@ fn mouse(typing: &mut MusicalTyping, resp: &egui::Response, action: Action) {
 
 fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
     let top = ui.min_rect().min + egui::vec2(PAD, PAD);
-    let whites = [
-        Key::A,
-        Key::S,
-        Key::D,
-        Key::F,
-        Key::G,
-        Key::H,
-        Key::J,
-        Key::K,
-        Key::L,
-        Key::Semicolon,
-        Key::Quote,
-    ];
-    let width = whites.len() as f32 * KEY_W + 2.0 * PAD + 96.0;
+    let width = WHITE_KEYS.len() as f32 * KEY_W + 2.0 * PAD + 96.0;
     let height = 34.0 + 50.0 + KEY_H + 20.0 + 56.0 + PAD * 2.0;
     let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let origin = area.min;
@@ -188,25 +152,14 @@ fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
     label(
         ui,
         Pos2::new(origin.x + PAD, row1 + 14.0),
-        format!(
-            "{}: {}",
-            crate::i18n::tr("Pitch Bend"),
-            match typing.bend() {
-                BEND_MAX => "+".to_string(),
-                1 => "-".to_string(),
-                _ => "0".to_string(),
-            }
-        ),
+        format!("{}: {}", crate::i18n::tr("Pitch Bend"), typing.bend_sign()),
     );
     let small = egui::vec2(48.0, 42.0);
     let blue = Color32::from_rgb(0x1e, 0x6f, 0xc8);
     let purple = Color32::from_rgb(0x8a, 0x2b, 0xc2);
     let mut x = origin.x + 96.0 + PAD;
-    for (key, caption, action) in [
-        (Key::Num1, "-", Action::BendDown),
-        (Key::Num2, "+", Action::BendUp),
-    ] {
-        let lit = typing.is_down(action);
+    for (key, caption, action) in BEND_KEYS {
+        let lit = typing.lit(action);
         small_key(
             ui,
             typing,
@@ -220,24 +173,8 @@ fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
         x += small.x + 2.0;
     }
     x += 10.0;
-    for (n, key) in [
-        Key::Num3,
-        Key::Num4,
-        Key::Num5,
-        Key::Num6,
-        Key::Num7,
-        Key::Num8,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let caption = match n {
-            0 => "off",
-            5 => "max",
-            _ => "",
-        };
-        let action = Action::Modulation(n as u8);
-        let lit = typing.modulation() == MODULATION[n];
+    for (key, caption, action) in MODULATION_KEYS {
+        let lit = typing.lit(action);
         small_key(
             ui,
             typing,
@@ -278,25 +215,15 @@ fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
     }
     let piano_x = origin.x + 96.0 + PAD;
     // White keys first, then the black keys on top.
-    let white_semis = [0u8, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17];
-    for (i, key) in whites.iter().enumerate() {
+    for (i, (key, semi)) in WHITE_KEYS.iter().enumerate() {
         let rect = Rect::from_min_size(
             Pos2::new(piano_x + i as f32 * KEY_W, piano_y),
             egui::vec2(KEY_W - 1.0, KEY_H),
         );
-        piano_key(ui, typing, rect, *key, white_semis[i], false);
+        piano_key(ui, typing, rect, *key, *semi, false);
     }
     // Black keys sit between white ones: after C, D, F, G, A, C, D.
-    let blacks = [
-        (Key::W, 1u8, 0usize),
-        (Key::E, 3, 1),
-        (Key::T, 6, 3),
-        (Key::Y, 8, 4),
-        (Key::U, 10, 5),
-        (Key::O, 13, 7),
-        (Key::P, 15, 8),
-    ];
-    for (key, semi, after) in blacks {
+    for (key, semi, after) in BLACK_KEYS {
         let rect = Rect::from_min_size(
             Pos2::new(
                 piano_x + (after as f32 + 1.0) * KEY_W - KEY_W * 0.3,
@@ -321,11 +248,8 @@ fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
         ),
     );
     let mut x = origin.x + 96.0 + PAD;
-    for (key, caption, action) in [
-        (Key::Z, "-", Action::OctaveDown),
-        (Key::X, "+", Action::OctaveUp),
-    ] {
-        let lit = typing.is_down(action);
+    for (key, caption, action) in OCTAVE_KEYS {
+        let lit = typing.lit(action);
         small_key(
             ui,
             typing,
@@ -339,11 +263,8 @@ fn draw(ui: &mut Ui, typing: &mut MusicalTyping) {
         x += small.x + 2.0;
     }
     x += 14.0;
-    for (key, caption, action) in [
-        (Key::C, "-", Action::VelocityDown),
-        (Key::V, "+", Action::VelocityUp),
-    ] {
-        let lit = typing.is_down(action);
+    for (key, caption, action) in VELOCITY_KEYS {
+        let lit = typing.lit(action);
         small_key(
             ui,
             typing,
