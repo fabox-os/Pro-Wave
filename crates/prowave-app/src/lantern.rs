@@ -6,90 +6,13 @@ use crate::midi_out::MidiOut;
 use crate::model::Project;
 use egui::{Color32, RichText, ScrollArea};
 use std::time::Duration;
-use web_time::Instant;
-
-/// How often the window asks the system for its ports again.
-const PORT_REFRESH: Duration = Duration::from_secs(3);
-
-/// Fills the list with a short, made-up session (for the layout pictures): a track's notes
-/// going out, a keyboard coming in, and two clocks running.
-pub fn demo() {
-    // Times from a few seconds in, so none is before the start.
-    let now = now_secs().max(6.0);
-    let mut log = log();
-    let rows: [(f64, Dir, &str, &[u8]); 9] = [
-        (4.2, Dir::Out, "IAC Driver Bus 1", &[0xc0, 4]),
-        (3.9, Dir::Out, "IAC Driver Bus 1", &[0xb0, 7, 100]),
-        (3.5, Dir::In, "Keystation 49", &[0x90, 60, 96]),
-        (3.4, Dir::Out, "IAC Driver Bus 1", &[0x90, 64, 90]),
-        (3.1, Dir::In, "Keystation 49", &[0xb0, 64, 127]),
-        (2.6, Dir::In, "Keystation 49", &[0xe0, 0, 72]),
-        (2.0, Dir::Out, "IAC Driver Bus 1", &[0x80, 64, 0]),
-        (
-            1.2,
-            Dir::Out,
-            "IAC Driver Bus 1",
-            &[0xf0, 0x7e, 0x7f, 6, 1, 0xf7],
-        ),
-        (0.4, Dir::In, "Keystation 49", &[0x80, 60, 40]),
-    ];
-    for (ago, dir, port, bytes) in rows {
-        log.add(dir, port, bytes, now - ago);
-    }
-    for k in 0..40 {
-        let t = now - 1.0 + f64::from(k) * 0.020_833;
-        log.add(
-            Dir::Out,
-            "IAC Driver Bus 1",
-            &[0xf8],
-            t + 0.000_08 * f64::from(k % 3),
-        );
-        log.add(Dir::In, "Keystation 49", &[0xf8], t + 0.0004);
-    }
-}
-
-/// Empties the activity list (the clock readings go on).
-pub fn clear() {
-    log().entries.clear();
-}
-
-/// The tracks of `p` that send to `port`, by name.
-fn tracks_sending_to(p: &Project, port: &str) -> Vec<String> {
-    crate::midi_out::routes_of(p)
-        .iter()
-        .zip(&p.tracks)
-        .filter(|(r, _)| r.port.as_deref() == Some(port))
-        .map(|(_, t)| t.name.clone())
-        .collect()
-}
-
-/// A port's name cut to fit a column.
-fn short(name: &str, width: usize) -> String {
-    if name.chars().count() <= width {
-        name.to_string()
-    } else {
-        let head: String = name.chars().take(width.saturating_sub(1)).collect();
-        format!("{head}…")
-    }
-}
 
 /// Draws the window while it is open.
 pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&MidiOut>) {
     if !state.open {
         return;
     }
-    if state.refreshed.is_none_or(|t| t.elapsed() >= PORT_REFRESH) {
-        state.out_ports = crate::midi_out::ports();
-        state.in_ports = input_ports();
-        state.refreshed = Some(Instant::now());
-        if state
-            .test_port
-            .as_ref()
-            .is_none_or(|t| !state.out_ports.contains(t))
-        {
-            state.test_port = state.out_ports.first().cloned();
-        }
-    }
+    refresh_if_due(state);
     let mut open = true;
     egui::Window::new(tr("Lantern"))
         .open(&mut open)
@@ -97,22 +20,13 @@ pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&
         .show(ctx, |ui| {
             ports_section(ui, p, state);
             ui.separator();
-            let (entries, clocks) = match (&state.frozen, state.paused) {
-                (Some(frozen), true) => frozen.clone(),
-                _ => log().snapshot(now_secs()),
-            };
+            let (entries, clocks) = shown(state);
             ui.label(RichText::new(tr("Clock")).strong());
             if clocks.is_empty() {
                 ui.label(RichText::new(tr("Nothing yet")).weak());
             }
             for c in &clocks {
-                let arrow = if c.dir == Dir::Out { "→" } else { "←" };
-                ui.monospace(format!(
-                    "{arrow} {}   {:.1} BPM   ±{:.2} ms",
-                    short(&c.port, 32),
-                    c.bpm,
-                    c.jitter_ms
-                ));
+                ui.monospace(clock_line(c));
             }
             ui.separator();
             tools_section(ui, state, out);
@@ -125,13 +39,10 @@ pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&
                     tr("Pause")
                 };
                 if ui.button(label).clicked() {
-                    state.paused = !state.paused;
-                    state.frozen = state.paused.then(|| (entries.clone(), clocks.clone()));
+                    toggle_pause(state, (entries.clone(), clocks.clone()));
                 }
                 if ui.button(tr("Clear")).clicked() {
-                    clear();
-                    state.frozen = None;
-                    state.paused = false;
+                    clear_all(state);
                 }
             });
             if entries.is_empty() {
@@ -139,19 +50,11 @@ pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&
             }
             ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 for e in &entries {
-                    let (arrow, colour) = match e.dir {
-                        Dir::Out => ("→", Color32::from_rgb(0xe8, 0xb4, 0x5a)),
-                        Dir::In => ("←", Color32::from_rgb(0x6f, 0xb2, 0xff)),
+                    let colour = match e.dir {
+                        Dir::Out => Color32::from_rgb(0xe8, 0xb4, 0x5a),
+                        Dir::In => Color32::from_rgb(0x6f, 0xb2, 0xff),
                     };
-                    ui.monospace(
-                        RichText::new(format!(
-                            "{:9.3}  {arrow} {:<26} {}",
-                            e.at,
-                            short(&e.port, 26),
-                            describe(&e.bytes, e.len)
-                        ))
-                        .color(colour),
-                    );
+                    ui.monospace(RichText::new(entry_line(e)).color(colour));
                 }
             });
         });
@@ -162,41 +65,17 @@ pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&
 /// The output and input ports, with what the project sends to each.
 fn ports_section(ui: &mut egui::Ui, p: &Project, state: &Lantern) {
     ui.columns(2, |cols| {
-        cols[0].label(RichText::new(tr("Output")).strong());
-        if state.out_ports.is_empty() {
-            cols[0].label(RichText::new(tr("No ports")).weak());
-        }
-        for port in &state.out_ports {
-            let mut badges: Vec<String> = Vec::new();
-            if p.midi_clock_out.as_deref() == Some(port.as_str()) {
-                badges.push(tr("Clock").to_string());
+        for (col, title, rows) in [
+            (0, "Output", output_rows(p, state)),
+            (1, "Input", input_rows(p, state)),
+        ] {
+            cols[col].label(RichText::new(tr(title)).strong());
+            if rows.is_empty() {
+                cols[col].label(RichText::new(tr("No ports")).weak());
             }
-            if p.mtc_out.as_deref() == Some(port.as_str()) {
-                badges.push("MTC".to_string());
+            for text in rows {
+                cols[col].label(text);
             }
-            badges.extend(tracks_sending_to(p, port));
-            let text = if badges.is_empty() {
-                short(port, 40)
-            } else {
-                format!("{}  ({})", short(port, 30), badges.join(", "))
-            };
-            cols[0].label(text);
-        }
-        cols[1].label(RichText::new(tr("Input")).strong());
-        if state.in_ports.is_empty() {
-            cols[1].label(RichText::new(tr("No ports")).weak());
-        }
-        for port in &state.in_ports {
-            let mut badges: Vec<String> = Vec::new();
-            if p.midi_clock_in.as_deref() == Some(port.as_str()) {
-                badges.push(tr("Clock").to_string());
-            }
-            let text = if badges.is_empty() {
-                short(port, 40)
-            } else {
-                format!("{}  ({})", short(port, 30), badges.join(", "))
-            };
-            cols[1].label(text);
         }
     });
 }
