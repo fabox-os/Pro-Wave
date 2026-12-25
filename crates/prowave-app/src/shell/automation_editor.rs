@@ -285,11 +285,14 @@ pub(super) fn content(look: &Look) -> Div {
     };
     let step =
         |id: &'static str, text: &'static str, label: &'static str, run: fn(&mut AutoEditor)| {
-            Button::new(id)
-                .text(text)
-                .label(say(label))
-                .width(24.0)
-                .on_click(look.act(move |s| run(&mut s.ui.mixer.auto_editor)))
+            let button = Button::new(id).text(text).label(say(label)).width(24.0);
+            let zooms = matches!(id, "auto-zoom-in" | "auto-zoom-out");
+            let button = if zooms {
+                button.tooltip(say(label))
+            } else {
+                button
+            };
+            button.on_click(look.act(move |s| run(&mut s.ui.mixer.auto_editor)))
         };
     let clear = Button::new("auto-clear")
         .text(tr("Clear Lane"))

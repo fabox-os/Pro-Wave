@@ -19,6 +19,7 @@ mod drive;
 mod editors;
 mod file_menu;
 mod files;
+mod fit;
 mod follow;
 mod groups;
 mod inspector;
@@ -154,6 +155,8 @@ pub struct Shell {
     editor_h: Option<f32>,
     /// The interface size last given to the window.
     scale: f32,
+    /// Set where the interface shrinks to fit a narrow window.
+    fit: Option<fit::Fit>,
     /// The menus are the light ones now.
     light_menus: bool,
     panels: Entity<Panels>,
@@ -255,6 +258,7 @@ impl Shell {
             editor: automation_editor::State::default(),
             editor_h: None,
             scale: 1.0,
+            fit: None,
             light_menus: false,
             panels,
             plugins: Default::default(),
@@ -459,7 +463,9 @@ impl Shell {
     /// The shell in a window of the desktop, with the keyboard focus.
     pub fn open(session: Session, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let shell = Self::new(session, cx).native_panels(cx);
+            let shell = Self::new(session, cx)
+                .native_panels(cx)
+                .fit_narrow_windows();
             shell.focus(window, cx);
             shell
         })

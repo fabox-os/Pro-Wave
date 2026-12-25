@@ -1380,12 +1380,38 @@ every letter (the glyph test of `i18n.rs` asks egui's). No native speaker has re
   bounce in slices (`bounce::Settings::in_frames`). Some tests use them.
 - CI and the packages follow the list in "What lot P built". None of it has run.
 
-Features of the egui app that the port does not have, found when their texts lost their last use:
+Lot Z found three things the egui app had and the port did not: the warning past 1024 tracks, some hover
+texts, and the interface shrinking in a narrow window. All three are back (next section).
 
-- no warning when a project has more tracks than the engine plays (1024);
-- the dot on an automated effect parameter has no "Automated" hover, and there is no hint for the cone picture
-  of a cabinet, for a click in Project Alternatives, or for editing beats in the Smart Tempo editor;
-- the interface does not shrink by itself to fit a narrow window (`ui_scale::zoom_for` has no caller).
+## What the last pass did (run, test, restore)
+
+The lots from V11b to Z had only been compiled. Running them found these faults, now fixed:
+
+- **Keys with a resting pointer.** GPUI takes the pointer for gone once a key is pressed, until it moves.
+  The Piano Roll, Score and Step editors asked its hover state, so with the pointer resting on one only the
+  first key reached it. Their hover listeners now ignore the kind of the last input. A pinch on the roll was
+  dropped the same way.
+- Two tests mistranslated from egui (Zoom tool, Save), the Smart Tempo editor's hint without its
+  translations, and the Live Loops grid sharing its selector with the button that opens it.
+
+Restored:
+
+- Past the engine's 1024 tracks, a warning stands after the menus, with its hover text.
+- The interface shrinks to fit a window narrower than 1480 points (`shell/fit.rs`, `ui_scale::zoom_for`), in
+  steps of 5 % and once the window has stopped changing size, as in egui. So the sizes in "What lot V1 built"
+  and `layout.rs` are of the interface after that scale. Panel windows follow the main window's size. Tests
+  and screenshots keep the size they are given.
+- The hover texts of an automated parameter's dot, the Amp Designer's Mic slider, an inactive track
+  alternative, the Automation editor's zoom buttons, the global tracks' add buttons, Show Global Tracks and
+  the synth knobs.
+- The egui tests of the drawing of the Hornet, Vortex Pulse, Plumbline and the control bar's layout
+  (`tests/faces_drawn.rs`, `tests/control_bar.rs`).
+
+Still without a test: Plumbline's pitch graph with a voice moving (a test cannot feed the meters).
+
+Over its target: the Linux release program is 51.2 MB, and `cargo xtask bench` asks for under 50. The CI job
+that runs it is macOS and Windows only; neither size was measured. `opt-level = "s"` for `prowave-app` alone
+makes it bigger (54.6 MB). The other targets pass under Xvfb with a software renderer.
 
 ## What N3 did differently from the plan
 

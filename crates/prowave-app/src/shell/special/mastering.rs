@@ -73,7 +73,7 @@ pub(super) fn content(look: &Look) -> Div {
     };
     let result = m.result.as_ref().map(|result| match result {
         Ok(done) => {
-            let settings = done.settings.clone();
+            let settings = done.settings;
             let apply = button(look, "mastering-apply", "Apply", true, move |shell| {
                 mastering::put_on_master(&mut shell.session.project, &settings);
             });

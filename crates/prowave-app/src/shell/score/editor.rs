@@ -2,8 +2,8 @@
 //! the docked pane of View > Show Score Editor.
 
 use gpui::{
-    canvas, div, Context, Div, HitboxBehavior, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Stateful, StatefulInteractiveElement, Styled,
+    canvas, div, Context, Div, HitboxBehavior, HoverListenerMode, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Stateful, StatefulInteractiveElement, Styled,
 };
 use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::Area;
@@ -42,6 +42,8 @@ pub(in crate::shell) fn editor(
         .flex_col()
         .flex_1()
         .min_h_0()
+        // GPUI takes the pointer for gone after a key press; the keys stay with what it is on.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |over, _, cx| {
             let over = *over;
             hovered.update(cx, |shell, cx| shell.score_hover(surface, over, cx));

@@ -273,6 +273,15 @@ impl Panels {
         cx.notify();
     }
 
+    /// Gives the panels' own windows the interface scale, `rem` being their owner's.
+    pub fn rescale(&mut self, rem: Pixels, cx: &mut Context<Self>) {
+        for panel in &self.open {
+            if let Shown::Window(Some(handle)) = panel.shown {
+                window::rescale(handle, rem, cx);
+            }
+        }
+    }
+
     /// Brings an open panel to the front.
     pub fn front_of(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(at) = self.find(id) {

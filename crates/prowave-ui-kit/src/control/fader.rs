@@ -260,6 +260,7 @@ pub struct Slider {
     width: f32,
     height: f32,
     meter: Option<([f32; 2], Taper)>,
+    tooltip: Option<SharedString>,
 }
 
 impl Slider {
@@ -270,6 +271,7 @@ impl Slider {
             width: 60.0,
             height: 12.0,
             meter: None,
+            tooltip: None,
         }
     }
 
@@ -289,6 +291,12 @@ impl Slider {
     /// Stereo level bars inside a pill: the levels in dB and the law that places them.
     pub fn meter(mut self, levels: [f32; 2], taper: Taper) -> Self {
         self.meter = Some((levels, taper));
+        self
+    }
+
+    /// What it says while the pointer rests on it.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -353,10 +361,15 @@ impl RenderOnce for Slider {
             },
         )
         .size_full();
-        self.common
+        let control = self
+            .common
             .finish(picture, Motion::Along { inset }, window, cx)
             .flex_shrink_0()
             .w(dp(width))
-            .h(dp(height))
+            .h(dp(height));
+        match self.tooltip {
+            Some(text) => control.tooltip(crate::tooltip(text)),
+            None => control,
+        }
     }
 }

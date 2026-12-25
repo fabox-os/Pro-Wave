@@ -9,9 +9,10 @@
 
 use gpui::{
     div, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Rgba,
-    SharedString, Styled, Window,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use prowave_document::fx_banks;
+use prowave_document::i18n::tr;
 use prowave_document::model::Insert;
 use prowave_engine::{FxKind, ParamInfo, AMP_CABS, AMP_MODELS};
 use prowave_studio::fx_curves::{Analyzer, FILTER_MODES};
@@ -19,7 +20,7 @@ use prowave_studio::fx_tap::Tap;
 use prowave_studio::fx_ui::{self, Family};
 use prowave_studio::fxp_common::{choices, name_of, sections, Values};
 use prowave_ui_kit::{
-    dp, Button, ButtonLook, DragValue, Edit, Knob, MenuButton, Taper, TextField, Theme,
+    dp, tooltip, Button, ButtonLook, DragValue, Edit, Knob, MenuButton, Taper, TextField, Theme,
 };
 
 use super::memory::Memory;
@@ -238,7 +239,24 @@ impl Face<'_> {
                 .size(dp(5.0))
                 .rounded(dp(2.5))
                 .bg(self.accent)
+                .tooltip(tooltip(tr("Automated")))
         });
+        // The dot is small: the name says it too.
+        let heading = div()
+            .id(self.id(format!("name{param}")))
+            .debug_selector({
+                let name = self.id(format!("name{param}"));
+                move || name.to_string()
+            })
+            .h(dp(16.0))
+            .text_size(dp(10.0))
+            .text_color(self.theme.text_dim)
+            .whitespace_nowrap()
+            .child(name);
+        let heading = match dot {
+            Some(_) => heading.tooltip(tooltip(tr("Automated"))),
+            None => heading,
+        };
         div()
             .relative()
             .flex()
@@ -247,14 +265,7 @@ impl Face<'_> {
             .items_center()
             .w(dp(CELL_W))
             .h(dp(CELL_H))
-            .child(
-                div()
-                    .h(dp(16.0))
-                    .text_size(dp(10.0))
-                    .text_color(self.theme.text_dim)
-                    .whitespace_nowrap()
-                    .child(name),
-            )
+            .child(heading)
             .child(control)
             .child(
                 div()

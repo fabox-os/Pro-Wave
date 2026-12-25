@@ -436,9 +436,12 @@ fn playback(look: &Look, track: usize, i: usize, z: &ZoneDef) -> gpui::Div {
         ))
 }
 
+/// A stage of a zone's envelope: its name, value, most, and where it is written.
+type Stage = (&'static str, f32, f32, fn(&mut ZoneDef, f32));
+
 fn envelope(look: &Look, track: usize, i: usize, z: &ZoneDef) -> gpui::Div {
     let f = Fields { look, track, i };
-    let rows: [(&str, f32, f32, fn(&mut ZoneDef, f32)); 5] = [
+    let rows: [Stage; 5] = [
         ("Attack", z.attack, 10.0, |z, v| z.attack = v),
         ("Hold", z.hold, 10.0, |z, v| z.hold = v),
         ("Decay", z.decay, 30.0, |z, v| z.decay = v),

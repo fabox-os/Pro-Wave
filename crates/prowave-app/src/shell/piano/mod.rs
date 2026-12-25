@@ -16,8 +16,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, App, Bounds, Context, Div, InteractiveElement, ParentElement, Pixels, Point, Stateful,
-    StatefulInteractiveElement, Styled,
+    div, App, Bounds, Context, Div, HoverListenerMode, InteractiveElement, ParentElement, Pixels,
+    Point, Stateful, StatefulInteractiveElement, Styled,
 };
 use prowave_studio::piano_extras::FxNote;
 use prowave_studio::piano_roll::content::{self, Shown};
@@ -352,6 +352,8 @@ pub(super) fn editor(look: &Look, surface: Surface, height: f32) -> Stateful<Div
         .flex_shrink_0()
         .h(dp(height))
         .bg(t.mixer_bg)
+        // GPUI takes the pointer for gone after a key press; the keys stay with what it is on.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |over, _, cx| {
             let over = *over;
             hovered.update(cx, |shell, cx| shell.piano_hover(surface, over, cx));

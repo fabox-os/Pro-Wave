@@ -2,12 +2,13 @@
 //! Length, Size, X-Over, Lo and Hi Spread, and the Dry and Wet faders.
 
 use gpui::{
-    canvas, div, Bounds, Div, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
+    canvas, div, Bounds, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled,
 };
 use prowave_document::i18n::tr;
 use prowave_engine::{sd, ParamInfo};
 use prowave_studio::space_designer_ui::{db_to_pos, pos_to_db, readout_text};
-use prowave_ui_kit::{dp, hex, Edit, Knob, Pad, PadEvent, Painter, Taper};
+use prowave_ui_kit::{dp, hex, tooltip, Edit, Knob, Pad, PadEvent, Painter, Taper};
 
 use super::{at, label, Face, INK, ORANGE, PANEL, TEXT_DIM};
 use crate::shell::canvas::alpha;
@@ -49,6 +50,7 @@ fn heading(face: &Face, k: f32, row: Div, param: usize, x: f32, name: &'static s
             .size(dp(5.0 * k))
             .rounded(dp(2.5 * k))
             .bg(hex(ORANGE))
+            .tooltip(tooltip(tr("Automated")))
     });
     row.child(centred(k, x, 18.0, 12.0, INK, tr(name)))
         .child(centred(k, x, 36.0, 12.0, ORANGE, value))

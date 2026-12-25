@@ -14,7 +14,7 @@ use super::place::{Anchoring, Target};
 use super::popup::{MenuEvent, MenuSpec, PopupMenu};
 use super::MenuEntry;
 use crate::control::point_of;
-use crate::{chrome, dp, Metrics, Theme, FONT_FAMILY};
+use crate::{chrome, dp, tooltip, Metrics, Theme, FONT_FAMILY};
 
 /// Makes the entries of the menu at an index, when it is opened.
 type Build = Rc<dyn Fn(usize, &App) -> Vec<MenuEntry>>;
@@ -39,6 +39,8 @@ pub struct MenuBar {
     build: Build,
     open: Option<Open>,
     status: Option<SharedString>,
+    /// A lasting warning and what it says under the pointer.
+    notice: Option<(SharedString, SharedString)>,
     /// The free part of the bar is held: a movement moves the window.
     grabbed: Rc<Cell<bool>>,
 }
@@ -58,6 +60,7 @@ impl MenuBar {
             build: Rc::new(build),
             open: None,
             status: None,
+            notice: None,
             grabbed: Rc::default(),
         }
     }
@@ -76,6 +79,22 @@ impl MenuBar {
 
     pub fn status(&self) -> Option<&SharedString> {
         self.status.as_ref()
+    }
+
+    /// A warning that stays after the status line, with the hover text that explains it.
+    pub fn set_notice(
+        &mut self,
+        notice: Option<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notice != notice {
+            self.notice = notice;
+            cx.notify();
+        }
+    }
+
+    pub fn notice(&self) -> Option<&(SharedString, SharedString)> {
+        self.notice.as_ref()
     }
 
     /// The index of the open menu.
@@ -168,7 +187,17 @@ impl Render for MenuBar {
                 .text_color(t.status)
                 .child(status)
         });
-        let (status, free) = match chrome {
+        let notice = self.notice.clone().map(|(text, hover)| {
+            div()
+                .id("menubar-notice")
+                .debug_selector(|| "menubar-notice".to_string())
+                .flex_shrink_0()
+                .pl(dp(14.0))
+                .text_color(t.status)
+                .child(text)
+                .tooltip(tooltip(hover))
+        });
+        let (status, (notice, free)) = match chrome {
             Some(_) => {
                 let area = div()
                     .id("menubar-free")
@@ -177,10 +206,14 @@ impl Render for MenuBar {
                     .min_w_0()
                     .h_full()
                     .items_center()
-                    .children(status);
-                (None, Some(chrome::drag_area(area, &self.grabbed, window)))
+                    .children(status)
+                    .children(notice);
+                (
+                    None,
+                    (None, Some(chrome::drag_area(area, &self.grabbed, window))),
+                )
             }
-            None => (status, None),
+            None => (status, (notice, None)),
         };
         let buttons = chrome.map(|chrome| {
             let bar = cx.weak_entity();
@@ -273,6 +306,7 @@ impl Render for MenuBar {
             )
             .children(titles)
             .children(status)
+            .children(notice)
             .children(free)
             .children(buttons.into_iter().flatten())
             .children(self.menu().cloned())

@@ -173,7 +173,8 @@ pub(super) fn listen(
     });
     let entity = shell.clone();
     window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+        // As for the wheel: a pinch after a key press still counts.
+        if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
             return;
         }
         cx.stop_propagation();

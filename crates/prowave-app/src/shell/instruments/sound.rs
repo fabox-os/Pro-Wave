@@ -288,9 +288,11 @@ pub(super) fn matrix(look: &Look, host: Host, sampler: &SamplerUse) -> gpui::Div
             change(session, host, |s| s.matrix[i].amount = v);
         }));
         let (scale, unit) = slot.dest.scale();
-        let value = (slot.dest != ModDest::None)
-            .then(|| format!("{:+.1} {unit}", slot.amount * scale))
-            .unwrap_or_default();
+        let value = if slot.dest == ModDest::None {
+            String::new()
+        } else {
+            format!("{:+.1} {unit}", slot.amount * scale)
+        };
         line()
             .child(cell(22.0).child((i + 1).to_string()))
             .child(cell(124.0).child(source("source", slot.source, false)))

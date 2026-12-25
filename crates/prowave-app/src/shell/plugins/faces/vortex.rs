@@ -76,7 +76,8 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
     over.extend(vca_picks(face, later, vca_free));
     let foot = GRID.span(143.0, 653.0, 402.0, 832.0);
     let run = face.act(Act::Bypass);
-    let bypass = hit(face, "foot", foot, tr("Bypass"), true, run);
+    // Not "foot": the window's footer is called that.
+    let bypass = hit(face, "footswitch", foot, tr("Bypass"), true, run);
     over.push(bypass.into_any_element());
     let pedal = graph::graph(face.id("pedal"), GRID.size(), paint, over);
     // The window is wider than the pedal.

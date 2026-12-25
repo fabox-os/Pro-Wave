@@ -51,6 +51,7 @@ pub(crate) fn draw(face: &Face) -> AnyElement {
     .default_value(face.info(MIC).default)
     .disabled(!face.values.free(MIC))
     .label(tr("Mic"))
+    .tooltip(tr("From the edge of the cone to its centre"))
     .on_edit(face.edit(MIC));
     let amount = format!("{:.0} %", face.values.value(MIC) * 100.0);
     let distance = face.info(idx::MIC_DISTANCE);

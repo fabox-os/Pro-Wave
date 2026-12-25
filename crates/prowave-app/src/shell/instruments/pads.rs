@@ -240,7 +240,7 @@ pub(super) fn envelope(
         }
     };
     // The point taken hold of, and where the pointer last was.
-    let held: Rc<Cell<Option<(usize, (f32, f32))>>> = Rc::default();
+    let held = Rc::new(Cell::new(None::<(usize, (f32, f32))>));
     let shell = look.shell.clone();
     let on = move |event: &PadEvent, window: &mut Window, cx: &mut App| {
         // The figures at the last draw, which each move redraws.

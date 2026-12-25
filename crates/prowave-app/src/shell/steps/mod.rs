@@ -10,7 +10,7 @@ mod grid;
 mod pointer;
 
 use gpui::{
-    div, Div, InteractiveElement, ParentElement, SharedString, Stateful,
+    div, Div, HoverListenerMode, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled,
 };
 use prowave_document::model::{Generator, Project, Region};
@@ -140,6 +140,8 @@ pub(in crate::shell) fn editor(look: &Look, surface: Surface) -> Stateful<Div> {
         .min_h_0()
         .min_w_0()
         .bg(look.theme.step_bg)
+        // GPUI takes the pointer for gone after a key press; the keys stay with what it is on.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |over, _, cx| {
             let over = *over;
             hovered.update(cx, |shell, cx| shell.editor_hover(surface, over, cx));

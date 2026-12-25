@@ -119,6 +119,7 @@ impl Shell {
         if cfg!(target_os = "macos") {
             self.listen_to_system_menus(cx);
         }
+        self.watch_width(window, cx);
         cx.defer_in(window, |shell, window, cx| shell.tick(window, cx));
     }
 
