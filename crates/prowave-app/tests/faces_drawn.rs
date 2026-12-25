@@ -211,13 +211,9 @@ fn every_knob_of_the_vortex_turns_its_own_pot_between_zero_and_ten(cx: &mut Test
         reset_to(&shell, cx, fresh);
         drag_up(cx, &knob(pot), 60.0);
         assert!(param(&shell, cx, pot) > fresh.params[pot], "{pot} turned");
-        for other in 0..idx::COUNT {
+        for (other, value) in fresh.params.iter().enumerate().take(idx::COUNT) {
             if other != pot {
-                assert_eq!(
-                    param(&shell, cx, other),
-                    fresh.params[other],
-                    "{pot} moved {other}"
-                );
+                assert_eq!(param(&shell, cx, other), *value, "{pot} moved {other}");
             }
         }
     }
