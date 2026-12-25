@@ -228,6 +228,8 @@ pub struct ViewState {
     pub goto: Option<goto_position::GotoDialog>,
     /// Help > About Pro Wave.
     pub show_about: bool,
+    /// The window of Help > Check for Updates… is up (the GPUI interface).
+    pub show_update: bool,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -368,6 +370,7 @@ impl ViewState {
             window_command: None,
             goto: None,
             show_about: false,
+            show_update: false,
 
             drum_pad: 0,
             drum_held: None,

@@ -279,17 +279,17 @@ pub(super) fn body() -> Div {
     div().flex().flex_col().gap(dp(8.0)).p(dp(12.0))
 }
 
-pub(super) fn line() -> Div {
+pub(in crate::shell) fn line() -> Div {
     div().flex().items_center().gap(dp(8.0)).min_h(dp(22.0))
 }
 
 /// A row: its label right-aligned, as in Logic's Settings, and its controls.
-pub(super) fn row(label: &str) -> Div {
+pub(in crate::shell) fn row(label: &str) -> Div {
     row_of(say(label))
 }
 
 /// [`row`] with a label that is translated already.
-pub(super) fn row_of(label: impl IntoElement) -> Div {
+pub(in crate::shell) fn row_of(label: impl IntoElement) -> Div {
     line().child(
         div()
             .flex()
@@ -301,7 +301,7 @@ pub(super) fn row_of(label: impl IntoElement) -> Div {
 }
 
 /// A row without a label, under the controls of the others.
-pub(super) fn indented() -> Div {
+pub(in crate::shell) fn indented() -> Div {
     line().child(div().flex_shrink_0().w(dp(LABEL_W)))
 }
 
@@ -310,7 +310,7 @@ pub(super) fn button(id: &'static str, text: &str) -> Button {
 }
 
 /// A box with its text beside it.
-pub(super) fn check(
+pub(in crate::shell) fn check(
     look: &Look,
     id: impl Into<SharedString>,
     text: SharedString,
@@ -346,7 +346,7 @@ pub(super) fn hinted(id: &'static str, hint: &str, control: impl IntoElement) ->
 }
 
 /// A pop-up button that shows `value` and offers `items`, read as it opens.
-pub(super) fn pop_up<A: Clone + 'static>(
+pub(in crate::shell) fn pop_up<A: Clone + 'static>(
     look: &Look,
     id: impl Into<SharedString>,
     value: String,

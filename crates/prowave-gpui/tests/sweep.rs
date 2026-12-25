@@ -31,6 +31,7 @@ const SETTINGS: &[&str] = &[
     "MPE Input",
     "Autopunch",
     "Pre-Fader Metering",
+    "Check for Updates Automatically",
 ];
 
 /// Entries this test leaves alone: they write the user's settings or start another program,
@@ -43,6 +44,8 @@ fn skipped(id: &str) -> bool {
         "Allow Control by Other Programs",
         "Bigger Interface Size",
         "Smaller Interface Size",
+        // It asks the network, and says what it found when the answer is there.
+        "Check for Updates…",
     ];
     // A language entry changes the texts of every test running beside this one.
     SKIPPED.contains(&id) || Lang::from_native_name(id).is_some()
@@ -60,7 +63,7 @@ fn song() -> Session {
 
 /// What can be seen of the application after an entry was picked.
 fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> String {
-    let prompt = drawn(cx, "prompt");
+    let prompt = drawn(cx, "prompt") || drawn(cx, "file-sheet");
     let (panel, renaming, menu) = shell.read_with(cx, |shell, cx| {
         (
             shell.panels().read(cx).ids(),

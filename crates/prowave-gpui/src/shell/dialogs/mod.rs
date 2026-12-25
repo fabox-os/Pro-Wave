@@ -7,7 +7,7 @@ mod keys;
 mod settings;
 mod sheets;
 mod tracks;
-mod widgets;
+pub(in crate::shell) mod widgets;
 
 use gpui::{AppContext, Context, Div, KeyDownEvent, Window};
 use prowave_document::i18n::tr;

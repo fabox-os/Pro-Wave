@@ -7,14 +7,13 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use gpui::{App, Context, ExternalPaths, Task, Window};
-use prowave_document::i18n::{tr, trf};
 use prowave_document::model::Project;
 use prowave_studio::file_commands::FileCmd;
 use prowave_studio::file_dialog::{FileAsk, FileDialogSpec, Picker};
 use prowave_studio::session::Requests;
 use prowave_studio::tidemark::Tidemark;
 
-use super::Shell;
+use super::{file_menu, Shell};
 
 /// Puts up a file dialog; the task ends with the path chosen, `None` if cancelled.
 pub type PickFile = Rc<dyn Fn(FileDialogSpec, &mut Window, &mut App) -> Task<Option<PathBuf>>>;
@@ -66,10 +65,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if requests.check_updates {
-            self.session.ui.status = Some(trf(
-                "{} is not available in this version yet",
-                &[&tr("Check for Updates…")],
-            ));
+            self.check_for_updates();
         }
         if let Some(command) = requests.file {
             self.run_file_cmd(command, window, cx);
@@ -209,13 +205,16 @@ impl Shell {
             || ui.file_menu.page.dialog.is_some()
             || ui.key_commands.memory.naming.is_some()
             || !self.session.tidemark.offers.is_empty()
+            || file_menu::current(ui).is_some()
     }
 
     /// Escape on a question: the same as Cancel, where there is one.
     pub(super) fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.ui.key_commands.memory.naming.is_some() {
             self.answer_naming(false, window, cx);
-        } else if !self.cancel_print(window, cx) {
+        } else if !self.cancel_print(window, cx)
+            && (self.session.ui.ask_save.is_some() || !self.cancel_file_sheet(window, cx))
+        {
             self.answer(Answer::Cancel, window, cx);
         }
     }
@@ -279,7 +278,7 @@ impl Shell {
     }
 
     /// Lets go of the devices, and of the recovery copies of a run that ends well.
-    fn shut_down(&mut self) {
+    pub(super) fn shut_down(&mut self) {
         self.session.sync = None;
         self.session.midi_out = None;
         self.session.midi = None;

@@ -8,6 +8,7 @@ use prowave_project::signature;
 use prowave_project::signature::Fault;
 use prowave_project::signature::Identity;
 use prowave_project::signature::Status;
+pub use prowave_project::signature::MAX_SIGNER_CHARS;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;

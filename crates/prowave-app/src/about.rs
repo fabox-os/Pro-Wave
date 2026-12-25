@@ -4,8 +4,7 @@ pub(crate) use prowave_studio::about::*;
 
 use crate::i18n::{tr, trf};
 use crate::UiState;
-
-const HOME: &str = "https://github.com/fabox-os/Pro-Wave";
+use prowave_studio::about::HOME;
 
 /// The projects Pro Wave stands on, and what each is for.
 const CREDITS: &[(&str, &str)] = &[

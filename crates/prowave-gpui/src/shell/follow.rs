@@ -38,6 +38,7 @@ impl Shell {
         self.window_command(window);
         self.follow_plugin_manager(window, cx);
         self.follow_automation_editor(window, cx);
+        self.follow_file_menu(window, cx);
         self.follow_panels(window, cx);
         self.follow_plugins(window, cx);
         self.follow_mapping_name(window, cx);

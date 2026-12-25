@@ -1,7 +1,8 @@
 //! What the update window of either interface shows and does: the check, the download and the
 //! choices offered. The interface draws [`Stage`] and calls back.
 use super::helper::{
-    due_for_automatic_check, launch_helper, skip_version, skipped_version, take_helper_error,
+    auto_enabled, due_for_automatic_check, launch_helper, skip_version, skipped_version,
+    take_helper_error,
 };
 use super::install::{stage, Plan, Progress, Staged};
 use super::release::{fetch_latest, set_version, Release};
@@ -69,26 +70,14 @@ impl Updater {
     }
 
     /// At startup: say what went wrong if the last update could not be installed, otherwise
-    /// do the automatic check.
+    /// do the automatic check. A program that no release file replaces does neither.
     pub fn check_at_startup(&mut self) {
-        if !self.report_failed_install() && super::helper::auto_enabled() {
-            self.check_if_due();
+        if !self.installs {
+            return;
         }
-    }
-
-    /// Says what went wrong if the last update could not be installed. Returns whether it did.
-    pub fn report_failed_install(&mut self) -> bool {
-        let error = take_helper_error();
-        let failed = error.is_some();
-        if let Some(error) = error {
+        if let Some(error) = take_helper_error() {
             self.stage = Stage::Failed(error);
-        }
-        failed
-    }
-
-    /// The automatic check, unless one was made a short while ago.
-    fn check_if_due(&mut self) {
-        if due_for_automatic_check() {
+        } else if auto_enabled() && due_for_automatic_check() {
             self.start_check(false);
         }
     }

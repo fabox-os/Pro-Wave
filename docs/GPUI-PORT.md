@@ -1200,6 +1200,23 @@ Not tried: the program itself and any test (the lots are tested once assembled),
 that is also a system menu equivalent may not reach Learn. The Add SysEx window belongs to the Event List and is
 not part of this lot.
 
+## What lot V15 built (Bounce, exports, the questions, the updater)
+
+`shell/file_menu/` draws what the File and Help menus open. The sheets are over the main window:
+Bounce and Export Track, All Tracks, AAF, ADM BWF, Share, Bounce in Place (tracks and regions),
+Consolidate, Delete Unused Files, Save as Template, Rename Project, the Alternatives questions,
+Project Signature, and the progress of each job. The floating windows are Project Alternatives,
+About, the Logic Pro import report and Update. The "save changes?", revert and recovery questions
+were lot S's. Undo History and the Web Remote are lot V12's.
+
+What these windows do is in `prowave-studio` (the copying of Consolidate in
+`prowave-document`), so the egui app runs the same code and keeps only its drawing. The updater
+moved there too; it reads the same releases.
+
+The releases hold the egui app under the name `prowave`. A program under another name
+(`prowave-gpui` today) checks only when asked, offers the download page and replaces nothing.
+Built as `prowave`, it installs updates and checks at startup as the egui app does.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

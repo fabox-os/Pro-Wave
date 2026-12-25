@@ -10,7 +10,7 @@ use prowave_document::{hosted_plugins, i18n, plugins, project_io};
 use prowave_gpui::shell::Shell;
 use prowave_studio::launch::Launch;
 use prowave_studio::session::Session;
-use prowave_studio::{tidemark, vamp};
+use prowave_studio::{tidemark, updater, vamp};
 use prowave_ui_kit::Assets;
 
 // Debug builds abort if the audio callback allocates (see `prowave-engine` output.rs).
@@ -100,10 +100,21 @@ fn new_session() -> Session {
     session
 }
 
+/// Whether a release file may replace this program. The releases hold the egui app, under the
+/// name `prowave`: under another name this program only says that a newer one is out.
+const INSTALLS_UPDATES: bool = matches!(env!("CARGO_BIN_NAME").as_bytes(), b"prowave");
+
 fn main() {
+    // Started by an update that is waiting for the program to close: put the update in place.
+    if updater::run_helper_if_requested() {
+        return;
+    }
     let args: Vec<OsString> = std::env::args_os().collect();
     if let Some(code) = without_window(&args) {
         std::process::exit(code);
+    }
+    if INSTALLS_UPDATES {
+        updater::clean_up_after_update();
     }
     init_logging();
     i18n::init();
@@ -116,7 +127,8 @@ fn main() {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             prowave_ui_kit::init(cx);
-            let session = new_session();
+            let mut session = new_session();
+            session.ui.update_auto = updater::auto_enabled();
             if cfg!(target_os = "macos") {
                 prowave_gpui::shell::install_system_menus(&session, cx);
             }
@@ -144,7 +156,10 @@ fn main() {
             };
             let opened = cx.open_window(options, move |window, cx| {
                 let shell = Shell::open(session, window, cx);
-                shell.update(cx, |shell, cx| shell.start(&launch, window, cx));
+                shell.update(cx, |shell, cx| {
+                    shell.start(&launch, window, cx);
+                    shell.start_updates(INSTALLS_UPDATES, window, cx);
+                });
                 // The panel windows do not keep the program running by themselves.
                 cx.observe_release(&shell, |_, cx| cx.quit()).detach();
                 shell

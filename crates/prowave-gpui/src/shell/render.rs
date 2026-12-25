@@ -24,9 +24,9 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    audio, control_bar, dialogs, editors, inspector, lists, mixer, naming, panes, performers,
-    piano, plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane,
-    Scrolls, Shell, SlotKind, StripKey,
+    audio, control_bar, dialogs, editors, file_menu, inspector, lists, mixer, naming, panes,
+    performers, piano, plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row,
+    tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
 };
 
 /// What every part of the shell draws with: the look, the session and the way back to the shell.
@@ -289,7 +289,8 @@ impl Render for Shell {
         let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking, name)
             .or_else(|| print::overlay(&look))
             .or_else(|| naming::overlay(&look, self.naming.as_ref()))
-            .or_else(|| dialogs::sheet(&look, self.typing_figure.as_ref()));
+            .or_else(|| dialogs::sheet(&look, self.typing_figure.as_ref()))
+            .or_else(|| file_menu::overlay(&look, &self.file));
         let root = div()
             .size_full()
             .flex()
