@@ -279,7 +279,7 @@ impl Shell {
 
     /// A loop or a file dragged from a browser onto the cell under the pointer.
     fn drop_on_cell(&mut self, dragged: &BrowserDrag, window: &mut Window, cx: &mut Context<Self>) {
-        self.drop_files(&[dragged.path.clone()], window, cx);
+        self.drop_files(std::slice::from_ref(&dragged.path), window, cx);
     }
 
     /// Files dropped on the grid: the first goes to the cell under the pointer and each of the
