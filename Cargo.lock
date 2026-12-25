@@ -6033,6 +6033,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "winresource",
 ]
 
 [[package]]
@@ -6194,9 +6195,11 @@ name = "prowave-ui-kit"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "futures",
  "gpui",
  "gpui_renderer_wgpu",
  "image",
+ "muda",
  "prowave-ui-kit",
  "raw-window-handle",
  "unicode-segmentation",

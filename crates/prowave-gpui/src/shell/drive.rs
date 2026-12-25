@@ -116,6 +116,9 @@ impl Shell {
                 .update(cx, |shell, cx| shell.may_close(window, cx))
                 .unwrap_or(true)
         });
+        if cfg!(target_os = "macos") {
+            self.listen_to_system_menus(cx);
+        }
         cx.defer_in(window, |shell, window, cx| shell.tick(window, cx));
     }
 

@@ -9,6 +9,8 @@ mod above;
 mod overlay;
 mod window;
 
+pub use window::window_app_id;
+
 use gpui::{
     AnyView, AnyWindowHandle, App, Context, EventEmitter, FocusHandle, Pixels, Point, SharedString,
     Window,

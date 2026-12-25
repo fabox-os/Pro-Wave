@@ -26,8 +26,13 @@ impl MenuHost {
         cx: &mut Context<Self>,
     ) {
         self.close(window, cx);
+        let on_pick: Rc<dyn Fn(SharedString, &mut Window, &mut App)> = Rc::new(on_pick);
+        // macOS shows it with a menu of its own, when the program asks for that.
+        #[cfg(target_os = "macos")]
+        if super::system::show(&spec, on_pick.clone(), window, cx) {
+            return;
+        }
         let menu = cx.new(|cx| PopupMenu::open(spec, window, cx));
-        let on_pick = Rc::new(on_pick);
         let subscription = cx.subscribe_in(&menu, window, move |host, _, event, window, cx| {
             match event {
                 MenuEvent::Picked(id) => {

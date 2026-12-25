@@ -11,8 +11,8 @@ use prowave_studio::file_browser::Tab;
 use prowave_studio::session::Session;
 use prowave_studio::{Bottom, ViewState};
 use prowave_ui_kit::{
-    dp, Button, Edit, Grow, MenuButton, MenuCommand, Metrics, SlotEvent, Splitter, Target, Theme,
-    FONT_FAMILY,
+    dp, resize_edges, Button, Edit, Grow, MenuButton, MenuCommand, Metrics, SlotEvent, Splitter,
+    Target, Theme, FONT_FAMILY,
 };
 
 use super::browse;
@@ -324,7 +324,8 @@ impl Render for Shell {
                 .child(self.panels.clone())
                 .child(self.host.clone())
                 .children(chartroom)
-                .children(prompt);
+                .children(prompt)
+                .children(resize_edges(window, cx));
         }
         root.child(control_bar::control_bar(&look))
             .children(ui.show_toolbar.then(|| toolbar_row::toolbar_row(&look, cx)))
@@ -370,5 +371,6 @@ impl Render for Shell {
             .child(self.host.clone())
             .children(chartroom)
             .children(prompt)
+            .children(resize_edges(window, cx))
     }
 }

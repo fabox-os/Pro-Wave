@@ -9,12 +9,12 @@ use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
 use prowave_studio::track_dialogs::TrackDialog;
-use prowave_ui_kit::{dp, set_ui_scale, system_menus, Metrics, PanelSpec, Theme};
+use prowave_ui_kit::{dp, set_ui_scale, Metrics, PanelSpec, Theme};
 
 use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
-    menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel,
-    StripKey, Tool,
+    menubar, mixer, plugin_manager, system_bar, unported, PanelKind, PluginManager, Shell,
+    ShellPanel, StripKey, Tool,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -247,7 +247,7 @@ impl Shell {
         if cfg!(target_os = "macos") {
             let menus = menubar::system_tree(&self.session);
             if self.system_menus.as_ref() != Some(&menus) {
-                cx.set_menus(system_menus(&menus));
+                system_bar::set(&menus, cx);
                 self.system_menus = Some(menus);
             }
         }
