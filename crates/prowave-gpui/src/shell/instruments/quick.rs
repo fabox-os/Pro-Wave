@@ -2,7 +2,7 @@
 //! trimmed on its waveform and played Classic, One Shot or cut into Slices. The window of a
 //! Drum Machine pad is the same one on the pad's Quick Sampler, with the pad's Tune.
 
-use gpui::{div, IntoElement, ParentElement, Styled};
+use gpui::{div, ParentElement, Styled};
 use prowave_document::i18n::{tr, trf};
 use prowave_document::model::SamplerUse;
 use prowave_document::sampler_load::SamplerSource;
@@ -364,6 +364,10 @@ fn slicing(look: &Look, host: Host, q: &QuickDef, wave: std::sync::Arc<Wave>) ->
         Host::Track(_) => tr("Copy Slices to Drum Pads"),
         Host::Pad { .. } => tr("Slice to Pads"),
     };
+    let tip = match host {
+        Host::Track(_) => None,
+        Host::Pad { .. } => Some(tr("The slices go onto this pad and the ones after it.")),
+    };
     let frames = wave.frames();
     let spread = parts::push(look, key(host, "to-pads"), text, move |session| {
         let mut sampler = None;
@@ -386,5 +390,8 @@ fn slicing(look: &Look, host: Host, q: &QuickDef, wave: std::sync::Arc<Wave>) ->
         .child(choose_by)
         .child(counts)
         .child(keys)
-        .child(line().child(spread.into_any_element()))
+        .child(line().child(match tip {
+            Some(tip) => spread.tooltip(tip),
+            None => spread,
+        }))
 }

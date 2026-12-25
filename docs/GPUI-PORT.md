@@ -487,7 +487,7 @@ Option to copy it; a strip's name takes two lines; the row labels' column widens
 | Mapping: name, Learn, Add Mapping, Clear, Automatic Mapping, Min, Max, Invert, remove | there |
 | Dolby Atmos window and 3D Object Panner: every switch, menu, view and slider | there |
 | Edit Groups: name, Volume, Pan, Mute, Solo, delete, New Group | there |
-| Plug-in, instrument and MIDI FX windows | effect windows: lot V10; instrument and MIDI FX: V13 and V8, the slot says so |
+| Plug-in, instrument and MIDI FX windows | there: lots V10, V13 and V8 |
 
 The egui app's colours that no Logic picture gave are in the theme marked "estimated".
 
@@ -584,7 +584,7 @@ Piano Roll's ruler.
 ## What lot V10 built (the plug-in windows)
 
 A slot of an effect opens its window: in the Mixer and the inspector strip (the floating Mixer draws the same
-slots; not tried there), and from the slot menu's Open entry (and Controls, for a hosted plug-in). Instrument and MIDI FX windows are not part of this lot (V13, V8).
+slots; not tried there), and from the slot menu's Open entry (and Controls, for a hosted plug-in). Instrument and MIDI FX windows are lots V13 and V8.
 
 **The frame** (`crates/prowave-gpui/src/shell/plugins.rs` and `plugins/`). Each window is a panel of the kit
 (a window of the desktop; a box over the main window in tests and screenshots), titled with the strip's name.
@@ -704,7 +704,7 @@ and stepped to, its crash and Reload). The egui app was compared on the same pro
 | Hosted: power, name and maker, Editor and Controls buttons | there (View pop-up; maker at the foot) |
 | Hosted: Previous and Next Setting, Settings list, Reset Parameters, Save As… and name field, Delete, errors | there |
 | Hosted: Side Chain, Search, parameter rows, "No plug-ins match", "Loading…", crash message and Reload | there |
-| Hosted instrument's window, outputs | V13 |
+| Hosted instrument's window, outputs | there (V13) |
 
 ## What lot V11a built (faces for what is kept in a bank, and Space Designer)
 
@@ -862,7 +862,7 @@ sound packs, and Project Audio's Info column and waveforms.
 
 - With the Library or a browser open, the inspector stays while the Tracks area keeps 440 points.
 - A loop's category is in its hover text, not on its row (egui: on a second line).
-- Loading a kit from the Drum Vault does not open the Drum Machine (V13): the Vault's note says what was done.
+- Loading a kit from the Drum Vault opens the Drum Machine (lot V13).
 - The Vault reads the samples' lengths, and Install Drum Kit unpacks, off the interface's thread.
 - The Chartroom brings the main window forward, so that what is typed does not reach the song from a
   floating window.
@@ -1085,7 +1085,7 @@ pictures).
 | Scripter: the code editor, the script's check, Start Over | there |
 | Code editor: Tab, Shift-Tab, Escape, selection, clipboard, undo, wrapping, 20 000 characters | there; see below |
 | Value boxes: drag, or click and type | there for Transform and MIDI FX |
-| View > Show Performers: the rows, choosing one, New Drummer Region | there; choosing a singer selects the region, and Aria then says it is not available |
+| View > Show Performers: the rows, choosing one, New Drummer Region | there; choosing a singer selects the region and opens Aria (lot V13) |
 | The collapse triangle of egui's windows | not there: the panel frame has none (no lot's windows do) |
 
 **Scripter's editor** is the kit's multi-line `TextField` with `code()`. It has what egui's has: Tab types a
@@ -1133,6 +1133,35 @@ audio device and a real pointer. Nothing was listened to.
 `cargo test --workspace` passed (3277, 36 ignored) before two last small changes in the lists (a double click
 on any cell of a marker renames it; the list keys are off while the Project Chooser covers the window). Those
 two were only compiled. `cargo xtask shots --check` was stopped part way.
+
+## What lot V13 built (the instrument windows, the Plugin Manager, Musical Typing)
+
+Every built-in instrument's window and the hosted instrument's view, Sampler, Quick Sampler (a track's and a
+drum pad's), Drum Kit Designer, Drum Machine with its pad strip, Deepwater, Aria and Musical Typing are panels
+of the kit (`crates/prowave-gpui/src/shell/instruments/`). The strip's and Inspector's instrument slot opens
+them, the Drum Vault's Load Kit opens the Drum Machine, and files dropped while a window is open go into its
+instrument. The Plugin Manager gains Sliders or Editor, Retry Failed Plug-ins and the three sections on the
+scans.
+
+**Shared logic** moved to `prowave-studio`, and the egui app calls it: which instrument windows are open (now
+`instruments::State::windows`, not egui memory), the knob, drawbar and envelope figures (`synth_window::dials`),
+the slider ranges (`instruments::sound_rows`), the Sampler's zone view and load buttons, the Quick Sampler's
+handles, recording and slices, the Drum Machine's pads (`drum_kit::window`), the Deepwater dials, the plug-in
+outputs, and dropped files.
+
+**Judgment calls.**
+
+- Musical Typing hears the letter a key prints, not its place: GPUI 0.3 tells no physical key. On an AZERTY
+  keyboard the piano is not on the home row. egui used the place.
+- A key held in Musical Typing comes up on its key-up, or when the window it was pressed in loses the
+  keyboard.
+- Add Samples… asks for several files with `rfd` directly, past the test's file dialog.
+- A hosted instrument's automated slider shows the value at the playhead, also while stopped (egui: at the
+  start of the song).
+- Ripplegrid is a step tool, not an instrument: still "not available" (lot V12).
+
+Nothing was run or listened to: on the user's instruction, tests and checks wait until all the lots are
+assembled. `cargo check`, `cargo fmt` and `cargo xtask lines` pass.
 
 ## What N3 did differently from the plan
 

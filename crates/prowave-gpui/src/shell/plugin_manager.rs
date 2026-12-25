@@ -439,6 +439,14 @@ impl Render for PluginManager {
             .flex_col()
             .child(head)
             .child(middle)
+            .children(
+                (self.shown.is_empty() && !plugin_list::scanning()).then(|| {
+                    div()
+                        .px(dp(6.0))
+                        .text_color(theme.text_dim)
+                        .child(tr("No plug-ins match"))
+                }),
+            )
             .child(self.scans(theme, cx))
             .children(missing)
             .child(
