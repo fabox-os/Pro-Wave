@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::gesture::{self, Drive, Motion, OnReset};
+use super::typing;
 use super::{focus_ring, hovered, shows_focus, Edit, OnEdit, Preview, Taper};
 use crate::{dp, Metrics, Theme};
 
@@ -37,6 +38,7 @@ pub struct DragValue {
     format: Option<Format>,
     on_edit: Option<OnEdit>,
     on_reset: Option<OnReset>,
+    typed: bool,
 }
 
 impl DragValue {
@@ -64,6 +66,7 @@ impl DragValue {
             format: None,
             on_edit: None,
             on_reset: None,
+            typed: false,
         }
     }
 
@@ -146,6 +149,13 @@ impl DragValue {
         self
     }
 
+    /// A click that is no drag, or Return, opens a field over it to type the figure. Return,
+    /// Tab and a press elsewhere take it, Escape leaves the value.
+    pub fn typed(mut self) -> Self {
+        self.typed = true;
+        self
+    }
+
     pub fn on_edit(mut self, on_edit: impl Fn(&Edit, &mut Window, &mut App) + 'static) -> Self {
         self.on_edit = Some(Rc::new(on_edit));
         self
@@ -156,6 +166,31 @@ impl RenderOnce for DragValue {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.global::<Theme>();
         let m = *cx.global::<Metrics>();
+        let typing = (self.typed && !self.disabled).then(|| typing::state(&self.id, window, cx));
+        let field = typing
+            .as_ref()
+            .and_then(|t| typing::open_field(t, window, cx));
+        if let Some(field) = field {
+            return div()
+                .flex_shrink_0()
+                .w(dp(self.width))
+                .h(dp(self.height.unwrap_or(m.slot_h + 2.0)))
+                .flex()
+                .items_center()
+                .child(field)
+                .into_any_element();
+        }
+        let click = typing.map(|state| {
+            typing::opener(typing::Spec {
+                state,
+                id: self.id.clone(),
+                value: self.value,
+                min: self.min,
+                max: self.max,
+                step: self.step,
+                on_edit: self.on_edit.clone(),
+            })
+        });
         let state = gesture::state(self.id.clone(), window, cx);
         let grabbed = state.read(cx).grabbed() || self.preview == Preview::Dragging;
         let focused = !self.disabled && shows_focus(state.read(cx).focus(), window)
@@ -225,7 +260,8 @@ impl RenderOnce for DragValue {
             disabled: self.disabled,
             on_edit: self.on_edit,
             reset: self.on_reset,
+            click,
         };
-        gesture::drive(control, &state, drive, cx)
+        gesture::drive(control, &state, drive, cx).into_any_element()
     }
 }

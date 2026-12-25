@@ -45,7 +45,6 @@ macro_rules! gap {
 
 const GAPS: &[Gap] = &[
     flag!("Key Commands", key_commands.open),
-    flag!("MIDI FX", show_midi_fx),
     option!("Project Settings", settings_tab),
     flag!("Colors", show_colors),
     flag!("Undo History", show_undo_history),
@@ -62,8 +61,6 @@ const GAPS: &[Gap] = &[
         s.typing.release_all();
     }),
     flag!("Ripplegrid", ripple.open),
-    flag!("MIDI Transform", transform.open),
-    option!("SysEx", sysex_entry),
     flag!("Aria", aria.open),
     gap!(
         "Project Alternatives",
@@ -124,6 +121,7 @@ pub(super) fn report(s: &mut ViewState) {
             | Pane::Score
             | Pane::Steps
             | Pane::Session
+            | Pane::Performers
             | Pane::SmartTempo
             | Pane::AudioEditor,
         )

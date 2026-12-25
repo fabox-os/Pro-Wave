@@ -3,11 +3,12 @@
 use std::ops::Range;
 
 use gpui::{
-    div, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, AnyElement, App, Context, CursorStyle, Entity, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window,
 };
 
-use super::{Table, MAX_COLUMN};
+use super::{drag, Table, TableEvent, MAX_COLUMN};
 use crate::list::list_scroll;
 use crate::{
     dp, icon, scrollbar, DpStyled, Edit, Grow, Icon, Metrics, ScrollAxis, Splitter, Theme,
@@ -128,21 +129,41 @@ impl Table {
                         return cell.child(edit.field.clone()).into_any_element();
                     }
                     let pressed = table.clone();
+                    let (asked, held) = (table.clone(), self.held.is_some());
                     cell.px(dp(5.0))
+                        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let at = event.position;
+                            asked.update(cx, |_, cx| cx.emit(TableEvent::Menu { row, at }));
+                        })
+                        .when(held, |cell| cell.cursor(CursorStyle::ResizeUpDown))
                         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
                             let held = (event.modifiers.secondary(cx), event.modifiers.shift);
+                            let at = event.position.y;
                             pressed.update(cx, |table, cx| {
                                 table.press((row, column), event.click_count, held, window, cx);
+                                table.held_at(at);
                             });
                         })
                         .child((self.cell)(row, column, window, cx))
                         .into_any_element()
                 });
+                let under = row + 1 == self.count;
+                let line = self.line.and_then(|(at, color)| {
+                    let edge = div().absolute().left_0().right_0().h(dp(1.5)).bg(color);
+                    if at == row {
+                        Some(edge.top_0())
+                    } else {
+                        (under && at == self.count).then(|| edge.bottom_0())
+                    }
+                });
                 div()
                     .id((name, row))
                     .debug_selector(move || format!("{name}:{row}"))
+                    .relative()
                     .flex()
                     .w_full()
                     .h(dp(m.row_h))
@@ -150,6 +171,7 @@ impl Table {
                     .role(Role::Row)
                     .aria_selected(selected)
                     .children(cells)
+                    .children(line.map(|line| line.debug_selector(move || format!("{name}:line"))))
                     .into_any_element()
             })
             .collect()
@@ -222,6 +244,7 @@ impl Render for Table {
             .aria_row_count(self.count)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .children(self.held.is_some().then(|| drag::listeners(&table)))
             .child(across)
             .child(down)
             .child(scrollbar(

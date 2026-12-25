@@ -26,12 +26,14 @@ mod lists;
 mod media;
 mod menubar;
 mod meters;
+mod midi_fx;
 mod mixer;
 mod naming;
 mod open;
 mod panel_view;
 mod panes;
 mod parts;
+mod performers;
 mod piano;
 mod plugin_manager;
 mod plugins;
@@ -45,12 +47,14 @@ mod step_lanes;
 mod steps;
 mod strip;
 mod strip_menus;
+mod sysex;
 mod tempo;
 mod texts;
 mod tool_windows;
 mod toolbar_row;
 mod toolbars;
 mod tracks;
+mod transform;
 mod unported;
 
 use std::rc::Rc;
@@ -95,6 +99,7 @@ pub enum Pane {
     Score,
     Steps,
     Session,
+    Performers,
     SmartTempo,
     AudioEditor,
 }
@@ -334,6 +339,7 @@ impl Shell {
             Bottom::Pane(prowave_studio::editor_pane::Pane::Score) => Pane::Score,
             Bottom::Pane(prowave_studio::editor_pane::Pane::Steps) => Pane::Steps,
             Bottom::Pane(prowave_studio::editor_pane::Pane::Session) => Pane::Session,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::Performers) => Pane::Performers,
             Bottom::Pane(prowave_studio::editor_pane::Pane::SmartTempo) => Pane::SmartTempo,
             Bottom::Pane(prowave_studio::editor_pane::Pane::AudioEditor) => Pane::AudioEditor,
             _ => Pane::Mixer,

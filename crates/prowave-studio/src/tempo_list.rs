@@ -4,6 +4,7 @@
 pub use crate::model::Project;
 
 use crate::event_type::parse_position;
+use crate::list_text::position_text;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Cell {
     Position,
@@ -32,6 +33,29 @@ pub fn signature(p: &Project, i: usize) -> Option<(u32, u8, u8)> {
         None => Some((1, p.sig.0, p.sig.1)),
         Some(i) => p.sig_changes.get(i).map(|c| (c.bar, c.num, c.den)),
     }
+}
+
+/// Where row `i` starts, in beats, and its value as shown.
+pub fn row(p: &Project, kind: Kind, i: usize) -> Option<(f64, String)> {
+    match kind {
+        Kind::Tempo => {
+            let t = *p.tempo_points().get(i)?;
+            Some((t.beat, format!("{:.4}", t.bpm)))
+        }
+        Kind::Signature => {
+            let (bar, num, den) = signature(p, i)?;
+            Some((p.bar_to_beats(f64::from(bar - 1)), format!("{num}/{den}")))
+        }
+    }
+}
+
+/// The text of a cell of row `i`, as it is shown and as typing into it starts.
+pub fn text(p: &Project, kind: Kind, i: usize, cell: Cell) -> Option<String> {
+    let (beats, value) = row(p, kind, i)?;
+    Some(match cell {
+        Cell::Position => position_text(p, beats),
+        Cell::Value => value,
+    })
 }
 
 pub fn count(p: &Project, kind: Kind) -> usize {

@@ -93,6 +93,7 @@ impl Common {
             disabled: self.disabled,
             on_edit: self.on_edit,
             reset: None,
+            click: None,
         };
         gesture::drive(control, &state, drive, cx)
     }

@@ -6,11 +6,13 @@
 //!
 //! Click a row to select it, drag a value up or down to change it, press Del to delete it, and
 //! the + adds a note at the playhead (see `event_edit`).
+use crate::event_edit;
 use crate::event_edit::At;
 use crate::event_edit::Column;
 use crate::event_edit::Filter;
 use crate::event_edit::Source;
 use crate::event_type::Typing;
+use crate::i18n::tr;
 pub use crate::model::Project;
 pub use crate::model::TrackKind;
 use crate::model::SYSEX_BYTE;
@@ -205,6 +207,54 @@ pub fn shown_events(p: &Project, s: &ViewState) -> Vec<Event> {
 pub fn rows(p: &Project, s: &ViewState) -> Vec<At> {
     let shown = shown_events(p, s);
     shown.iter().filter(|e| !e.dim).map(|e| e.at).collect()
+}
+
+/// Index of the first event the playhead has not reached yet: the line goes above it.
+pub fn playhead_row(events: &[Event], position: f64) -> usize {
+    events.partition_point(|e| e.beats <= position + 1e-9)
+}
+
+/// The scroll that follows the playhead: it stays where it is while the line is in view and
+/// pages along (line near the top) when the line reaches the bottom or leaves at the top.
+pub fn followed_scroll(scroll: f32, line_y: f32, view_h: f32, max_scroll: f32) -> f32 {
+    let rel = line_y - scroll;
+    let new = if rel > view_h * 0.85 || rel < 0.0 {
+        line_y - view_h * 0.15
+    } else {
+        scroll
+    };
+    new.clamp(0.0, max_scroll.max(0.0))
+}
+
+/// A drag of a value: `steps` up (or down, when negative) on every selected event. Returns
+/// whether anything changed.
+pub fn nudge_selected(p: &mut Project, s: &ViewState, column: Column, steps: i32) -> bool {
+    let mut changed = false;
+    for &((ti, ri), source) in &s.lists.selected {
+        let region = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri));
+        if region.is_some_and(|r| event_edit::nudge(r, source, column, steps)) {
+            p.song_rev += 1;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The + of the list: a note at the playhead, in the selected region or the track's region
+/// under it.
+pub fn add_at_playhead(p: &mut Project, s: &mut ViewState) {
+    let Some((ti, ri)) = crate::sysex::target(p, s.tracks.selected) else {
+        s.status = Some(tr("Select a MIDI region first").to_string());
+        return;
+    };
+    let position = p.position_beats;
+    let Some(region) = p.tracks.get(ti).and_then(|t| t.regions.get(ri)) else {
+        return;
+    };
+    let at = (position - p.region_start_beats(region)).max(0.0) as f32;
+    let source = event_edit::add_note(&mut p.tracks[ti].regions[ri], at);
+    s.lists.selected = vec![((ti, ri), source)];
+    p.song_rev += 1;
 }
 
 impl ListView {

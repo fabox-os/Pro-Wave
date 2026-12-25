@@ -313,3 +313,60 @@ fn a_drag_value_steps_every_four_points_however_slowly(cx: &mut TestAppContext) 
     key(cx, "up");
     assert_one_gesture(&edits(&owner, cx), 51.0);
 }
+
+/// [`whole`] that a click opens a field on.
+fn typed(owner: &mut Owner, cx: &mut Context<Owner>) -> AnyElement {
+    DragValue::new("typed", owner.value, 0.0, 100.0, 0.25)
+        .step(1.0)
+        .typed()
+        .on_edit(Owner::edit(cx))
+        .into_any_element()
+}
+
+#[gpui::test]
+fn a_click_on_a_typed_value_takes_a_figure(cx: &mut TestAppContext) {
+    let (owner, cx) = open(cx, 40.0, typed);
+    cx.update(|window, _| window.activate_window());
+    let at = center(cx, "typed");
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(edits(&owner, cx), [], "a click alone changes nothing");
+    cx.run_until_parked();
+    // The field is there with the figure selected: typing replaces it.
+    cx.simulate_input("72.4");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        edits(&owner, cx),
+        [Edit::Begin, Edit::Change(72.0), Edit::End]
+    );
+    assert!(cx.debug_bounds("typed").is_some(), "the box is back");
+
+    // Kept within the range, and Escape or what is no number changes nothing.
+    for (text, keys, want) in [
+        ("900", "enter", Some(100.0)),
+        ("12", "escape", None),
+        ("abc", "enter", None),
+    ] {
+        let at = center(cx, "typed");
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_input(text);
+        cx.simulate_keystrokes(keys);
+        let changes: Vec<f32> = edits(&owner, cx)
+            .into_iter()
+            .filter_map(|edit| match edit {
+                Edit::Change(to) => Some(to),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changes, want.into_iter().collect::<Vec<_>>(), "{text}");
+    }
+
+    // A drag is still a drag, and opens nothing.
+    let at = center(cx, "typed");
+    down(cx, at);
+    move_to(cx, off(at, 0.0, 24.0));
+    up(cx, off(at, 0.0, 24.0));
+    assert!(edits(&owner, cx).contains(&Edit::Begin));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("typed").is_some());
+}

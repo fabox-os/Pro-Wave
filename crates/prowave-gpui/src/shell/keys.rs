@@ -153,7 +153,10 @@ impl Shell {
             }
             self.driver.escape = true;
         }
-        if !self.focused_elsewhere(window, cx) || !for_a_control(key) {
+        // The Event list's arrows, Home and End are key commands: the table that has the
+        // keyboard after a click leaves them theirs.
+        let listed = self.event_table_focused(window, cx);
+        if listed || !self.focused_elsewhere(window, cx) || !for_a_control(key) {
             self.run_key(event, window, cx);
         }
     }
@@ -237,6 +240,12 @@ impl Shell {
         }
         // A score under the pointer deletes its selected note, not what else Delete does.
         if !typing && self.score_key(press, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return true;
+        }
+        // As Delete on a list under the pointer, and the Event list's clipboard.
+        if !typing && self.list_key(&press, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return true;

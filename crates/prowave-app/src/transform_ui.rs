@@ -1,35 +1,15 @@
 //! The interface of [`prowave_studio::transform_ui`].
 pub(crate) use prowave_studio::transform_ui::*;
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::model::Project;
 #[cfg(test)]
-use crate::transform::Transform;
-use crate::transform::{apply, ChannelOp, LengthOp, PitchOp, PositionOp, Preset, VelocityOp};
+use crate::transform::{ChannelOp, LengthOp, PitchOp, PositionOp, VelocityOp};
+use crate::transform::{Preset, Transform};
 use crate::transform_presets::MOST_NAME;
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
-
-pub fn preset_name(p: Preset) -> &'static str {
-    match p {
-        Preset::Transpose => tr("Transpose"),
-        Preset::FixedVelocity => tr("Fixed Velocity"),
-        Preset::Legato => tr("Legato"),
-        Preset::Humanize => tr("Humanize"),
-        Preset::Quantize => tr("Quantize"),
-        Preset::Crescendo => tr("Crescendo"),
-        Preset::VelocityLimiter => tr("Velocity Limiter"),
-        Preset::RandomVelocity => tr("Random Velocity"),
-        Preset::RandomPitch => tr("Random Pitch"),
-        Preset::ReversePitch => tr("Reverse Pitch"),
-        Preset::ReversePosition => tr("Reverse Position"),
-        Preset::DoubleSpeed => tr("Double Speed"),
-        Preset::HalfSpeed => tr("Half Speed"),
-        Preset::FixedLength => tr("Fixed Note Length"),
-        Preset::MaximumLength => tr("Maximum Note Length"),
-        Preset::MinimumLength => tr("Minimum Note Length"),
-    }
-}
+use prowave_studio::transform_fields::{Field, Figure};
 
 /// A box of `names` that picks one; returns the index when it changed.
 fn pick(ui: &mut Ui, id: &str, names: &[&str], current: usize) -> Option<usize> {
@@ -47,247 +27,77 @@ fn pick(ui: &mut Ui, id: &str, names: &[&str], current: usize) -> Option<usize> 
     picked
 }
 
-fn pitch_row(ui: &mut Ui, op: &mut PitchOp) {
+/// The box of one figure of an operation; returns its new value.
+fn figure_box(ui: &mut Ui, figure: &Figure) -> Option<f32> {
+    let (min, max) = (figure.min, figure.max);
+    let suffix = figure.suffix.clone();
+    if figure.whole {
+        let mut v = figure.value as i32;
+        let drag = DragValue::new(&mut v).range(min as i32..=max as i32);
+        ui.add(drag.suffix(suffix)).changed().then_some(v as f32)
+    } else {
+        let mut v = figure.value;
+        let drag = DragValue::new(&mut v)
+            .range(min..=max)
+            .speed(figure.speed)
+            .suffix(suffix);
+        ui.add(drag).changed().then_some(v)
+    }
+}
+
+/// What is done to one field of the notes: the operation and its figures.
+fn operation_row(ui: &mut Ui, t: &mut Transform, field: Field) {
     ui.horizontal(|ui| {
-        ui.label(tr("Pitch:"));
-        let names = [
-            tr("Keep"),
-            tr("Add"),
-            tr("Set"),
-            tr("Reverse"),
-            tr("Randomize"),
-        ];
-        let current = match op {
-            PitchOp::Keep => 0,
-            PitchOp::Add(_) => 1,
-            PitchOp::Set(_) => 2,
-            PitchOp::Flip => 3,
-            PitchOp::Randomize(_) => 4,
-        };
-        match pick(ui, "tf_pitch", &names, current) {
-            Some(0) => *op = PitchOp::Keep,
-            Some(1) => *op = PitchOp::Add(12),
-            Some(2) => *op = PitchOp::Set(60),
-            Some(3) => *op = PitchOp::Flip,
-            Some(_) => *op = PitchOp::Randomize(12),
-            None => {}
+        ui.label(field.label());
+        let id = format!("tf_{field:?}");
+        if let Some(i) = pick(ui, &id, &field.operations(), field.operation(t)) {
+            field.choose(t, i);
         }
-        match op {
-            PitchOp::Add(d) => {
-                ui.add(
-                    DragValue::new(d)
-                        .range(-48..=48)
-                        .suffix(format!(" {}", tr("semitones"))),
-                );
+        for (i, figure) in field.figures(t).iter().enumerate() {
+            if let Some(words) = figure.before {
+                ui.label(words);
             }
-            PitchOp::Set(p) => {
-                ui.add(DragValue::new(p).range(0..=127));
+            if let Some(value) = figure_box(ui, figure) {
+                field.set_figure(t, i, value);
             }
-            PitchOp::Randomize(most) => {
-                ui.add(
-                    DragValue::new(most)
-                        .range(0..=48)
-                        .suffix(format!(" {}", tr("semitones"))),
-                );
-            }
-            PitchOp::Keep | PitchOp::Flip => {}
         }
     });
 }
 
-fn velocity_row(ui: &mut Ui, op: &mut VelocityOp) {
+/// The two ends of the range a note must be in.
+fn range_row(ui: &mut Ui, t: &mut Transform, field: Field) {
+    let (lo, hi) = field.range(t);
+    let (min, max) = field.bounds();
     ui.horizontal(|ui| {
-        ui.label(tr("Velocity:"));
-        let names = [
-            tr("Keep"),
-            tr("Add"),
-            tr("Set"),
-            tr("Scale"),
-            tr("Randomize"),
-            tr("Limit"),
-            tr("Crescendo"),
-        ];
-        let current = match op {
-            VelocityOp::Keep => 0,
-            VelocityOp::Add(_) => 1,
-            VelocityOp::Set(_) => 2,
-            VelocityOp::Scale(_) => 3,
-            VelocityOp::Randomize(_) => 4,
-            VelocityOp::Limit(..) => 5,
-            VelocityOp::Ramp(..) => 6,
-        };
-        match pick(ui, "tf_velocity", &names, current) {
-            Some(0) => *op = VelocityOp::Keep,
-            Some(1) => *op = VelocityOp::Add(10),
-            Some(2) => *op = VelocityOp::Set(100),
-            Some(3) => *op = VelocityOp::Scale(120),
-            Some(4) => *op = VelocityOp::Randomize(8),
-            Some(5) => *op = VelocityOp::Limit(1, 100),
-            Some(_) => *op = VelocityOp::Ramp(40, 120),
-            None => {}
-        }
-        match op {
-            VelocityOp::Add(d) => {
-                ui.add(DragValue::new(d).range(-127..=127));
-            }
-            VelocityOp::Set(v) => {
-                ui.add(DragValue::new(v).range(1..=127));
-            }
-            VelocityOp::Scale(p) => {
-                ui.add(DragValue::new(p).range(10..=400).suffix(" %"));
-            }
-            VelocityOp::Randomize(a) => {
-                ui.add(DragValue::new(a).range(0..=127));
-            }
-            VelocityOp::Limit(low, high) => {
-                ui.add(DragValue::new(low).range(1..=127));
+        ui.label(field.label());
+        for (upper, value) in [(false, lo), (true, hi)] {
+            if upper {
                 ui.label(tr("to"));
-                ui.add(DragValue::new(high).range(1..=127));
-                *high = (*high).max(*low);
             }
-            VelocityOp::Ramp(from, to) => {
-                ui.add(DragValue::new(from).range(1..=127));
-                ui.label(tr("to"));
-                ui.add(DragValue::new(to).range(1..=127));
+            let figure = Figure {
+                value,
+                min,
+                max,
+                speed: 1.0,
+                whole: field.whole_range(),
+                suffix: String::new(),
+                before: None,
+            };
+            if let Some(value) = figure_box(ui, &figure) {
+                field.set_range(t, upper, value);
             }
-            VelocityOp::Keep => {}
         }
     });
 }
 
-fn length_row(ui: &mut Ui, op: &mut LengthOp) {
-    ui.horizontal(|ui| {
-        ui.label(tr("Length:"));
-        let names = [
-            tr("Keep"),
-            tr("Set"),
-            tr("Scale"),
-            tr("Legato"),
-            tr("At least"),
-            tr("At most"),
-        ];
-        let current = match op {
-            LengthOp::Keep => 0,
-            LengthOp::Set(_) => 1,
-            LengthOp::Scale(_) => 2,
-            LengthOp::Legato => 3,
-            LengthOp::AtLeast(_) => 4,
-            LengthOp::AtMost(_) => 5,
-        };
-        match pick(ui, "tf_length", &names, current) {
-            Some(0) => *op = LengthOp::Keep,
-            Some(1) => *op = LengthOp::Set(0.5),
-            Some(2) => *op = LengthOp::Scale(50),
-            Some(3) => *op = LengthOp::Legato,
-            Some(4) => *op = LengthOp::AtLeast(0.25),
-            Some(_) => *op = LengthOp::AtMost(0.5),
-            None => {}
-        }
-        match op {
-            LengthOp::Set(l) | LengthOp::AtLeast(l) | LengthOp::AtMost(l) => {
-                ui.add(
-                    DragValue::new(l)
-                        .range(0.01..=64.0)
-                        .speed(0.05)
-                        .suffix(format!(" {}", tr("beats"))),
-                );
-            }
-            LengthOp::Scale(p) => {
-                ui.add(DragValue::new(p).range(10..=400).suffix(" %"));
-            }
-            LengthOp::Keep | LengthOp::Legato => {}
-        }
-    });
-}
-
-fn position_row(ui: &mut Ui, op: &mut PositionOp) {
-    ui.horizontal(|ui| {
-        ui.label(tr("Position:"));
-        let names = [
-            tr("Keep"),
-            tr("Shift"),
-            tr("Quantize"),
-            tr("Randomize"),
-            tr("Scale"),
-            tr("Reverse"),
-        ];
-        let current = match op {
-            PositionOp::Keep => 0,
-            PositionOp::Shift(_) => 1,
-            PositionOp::Quantize { .. } => 2,
-            PositionOp::Randomize(_) => 3,
-            PositionOp::Scale(_) => 4,
-            PositionOp::Reverse => 5,
-        };
-        match pick(ui, "tf_position", &names, current) {
-            Some(0) => *op = PositionOp::Keep,
-            Some(1) => *op = PositionOp::Shift(0.25),
-            Some(2) => {
-                *op = PositionOp::Quantize {
-                    grid: 0.25,
-                    strength: 100,
-                }
-            }
-            Some(3) => *op = PositionOp::Randomize(0.03),
-            Some(4) => *op = PositionOp::Scale(200),
-            Some(_) => *op = PositionOp::Reverse,
-            None => {}
-        }
-        match op {
-            PositionOp::Shift(d) => {
-                ui.add(
-                    DragValue::new(d)
-                        .range(-64.0..=64.0)
-                        .speed(0.01)
-                        .suffix(format!(" {}", tr("beats"))),
-                );
-            }
-            PositionOp::Quantize { grid, strength } => {
-                ui.add(
-                    DragValue::new(grid)
-                        .range(0.01..=4.0)
-                        .speed(0.01)
-                        .suffix(format!(" {}", tr("beats"))),
-                );
-                ui.label(tr("Strength:"));
-                ui.add(DragValue::new(strength).range(0..=100).suffix(" %"));
-            }
-            PositionOp::Randomize(a) => {
-                ui.add(
-                    DragValue::new(a)
-                        .range(0.0..=1.0)
-                        .speed(0.005)
-                        .suffix(format!(" {}", tr("beats"))),
-                );
-            }
-            PositionOp::Scale(pct) => {
-                ui.add(DragValue::new(pct).range(10..=400).suffix(" %"));
-            }
-            PositionOp::Keep | PositionOp::Reverse => {}
-        }
-    });
-}
-
-fn channel_row(ui: &mut Ui, op: &mut ChannelOp) {
-    ui.horizontal(|ui| {
-        ui.label(tr("Channel:"));
-        let names = [tr("Keep"), tr("Set")];
-        let current = match op {
-            ChannelOp::Keep => 0,
-            ChannelOp::Set(_) => 1,
-        };
-        match pick(ui, "tf_channel", &names, current) {
-            Some(0) => *op = ChannelOp::Keep,
-            Some(_) => *op = ChannelOp::Set(0),
-            None => {}
-        }
-        if let ChannelOp::Set(c) = op {
-            let mut shown = *c + 1;
-            ui.add(DragValue::new(&mut shown).range(1..=16));
-            *c = shown.clamp(1, 16) - 1;
-        }
-    });
-}
+/// The egui window's rows, in its order.
+const ROWS: [Field; 5] = [
+    Field::Pitch,
+    Field::Velocity,
+    Field::Length,
+    Field::Position,
+    Field::Channel,
+];
 
 /// Your own presets: press one to use it, save the settings shown under a name.
 fn own_presets(ui: &mut Ui, view: &mut TransformView) {
@@ -320,79 +130,22 @@ fn own_presets(ui: &mut Ui, view: &mut TransformView) {
     });
 }
 
-/// The two ends of a range, kept in order.
-fn range_row<T: egui::emath::Numeric>(
-    ui: &mut Ui,
-    label: &str,
-    (lo, hi): &mut (T, T),
-    min: T,
-    max: T,
-) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(DragValue::new(lo).range(min..=max));
-        ui.label(tr("to"));
-        ui.add(DragValue::new(hi).range(min..=max));
-    });
-    if lo.to_f64() > hi.to_f64() {
-        std::mem::swap(lo, hi);
-    }
-}
-
-/// Applies the window's transform to the region: the selected notes, or all of them.
-pub fn apply_to(p: &mut Project, s: &mut UiState, ti: usize, ri: usize) {
-    let t = s.transform.t;
-    let seed = s.transform.seed;
-    s.transform.seed = seed.wrapping_add(1);
-    let which: Option<Vec<usize>> =
-        (!s.piano.selected.is_empty()).then(|| s.piano.selected.clone());
-    let len = p.region_len_beats(&p.tracks[ti].regions[ri]) as f32;
-    let notes = &mut p.tracks[ti].regions[ri].notes;
-    let changed = apply(&t, notes, which.as_deref(), len, seed);
-    if changed > 0 {
-        lengthen(p, ti, ri);
-        p.song_rev += 1;
-    }
-    s.status = Some(trf("{} notes changed", &[&changed]));
-}
-
-/// Makes the region long enough for notes that were stretched past its end.
-fn lengthen(p: &mut Project, ti: usize, ri: usize) {
-    let r = &p.tracks[ti].regions[ri];
-    let end = r
-        .notes
-        .iter()
-        .map(|n| n.start + n.len)
-        .fold(0.0f32, f32::max);
-    if f64::from(end) <= p.region_len_beats(r) + 1e-3 {
-        return;
-    }
-    let last = p.region_start_beats(r) + f64::from(end);
-    let bars = (p.beats_to_bar(last - 1e-6) - f64::from(r.start_bar - 1.0)).ceil() as f32;
-    let r = &mut p.tracks[ti].regions[ri];
-    r.len_bars = r.len_bars.max(bars);
-}
-
 /// Draws the window when it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.transform.open {
         return;
     }
-    let target = crate::piano_roll::target_region(p, s).filter(|&(t, r)| {
-        let region = &p.tracks[t].regions[r];
-        region.generated.is_none() && region.folder.is_none()
-    });
+    let target = target(p, s);
     let (mut open, mut run) = (true, false);
     egui::Window::new(tr("MIDI Transform"))
         .id(egui::Id::unique("transform_window"))
         .open(&mut open)
         .resizable(false)
         .show(ctx, |ui| {
-            let Some((ti, ri)) = target else {
+            if target.is_none() {
                 ui.label(tr("Select an ordinary MIDI region to transform its notes"));
                 return;
-            };
-            let selected = s.piano.selected.len();
+            }
             ui.horizontal(|ui| {
                 ui.label(tr("Presets:"));
                 let shown = Preset::ALL
@@ -414,37 +167,19 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             own_presets(ui, &mut s.transform);
             ui.separator();
             ui.strong(tr("Notes that match"));
-            let t = &mut s.transform.t;
-            range_row(ui, tr("Pitch:"), &mut t.pitch, 0, 127);
-            range_row(ui, tr("Velocity:"), &mut t.velocity, 1, 127);
-            let mut len = (t.length.0, t.length.1.min(64.0));
-            range_row(ui, tr("Length:"), &mut len, 0.0, 64.0);
-            t.length = (len.0, if len.1 >= 64.0 { f32::MAX } else { len.1 });
-            let most = 1024.0;
-            let mut at = (t.position.0, t.position.1.min(most));
-            range_row(ui, tr("Position:"), &mut at, 0.0, most);
-            t.position = (at.0, if at.1 >= most { f32::MAX } else { at.1 });
-            let mut channel = (t.channel.0 + 1, t.channel.1.min(15) + 1);
-            range_row(ui, tr("Channel:"), &mut channel, 1, 16);
-            t.channel = (channel.0.max(1) - 1, channel.1.max(1) - 1);
+            for field in ROWS {
+                range_row(ui, &mut s.transform.t, field);
+            }
             ui.separator();
             ui.strong(tr("What is done to them"));
-            pitch_row(ui, &mut t.pitch_op);
-            velocity_row(ui, &mut t.velocity_op);
-            length_row(ui, &mut t.length_op);
-            position_row(ui, &mut t.position_op);
-            channel_row(ui, &mut t.channel_op);
+            for field in ROWS {
+                operation_row(ui, &mut s.transform.t, field);
+            }
             ui.separator();
-            let which = if selected > 0 {
-                trf("{} selected notes", &[&selected])
-            } else {
-                tr("All notes of the region").to_string()
-            };
-            ui.label(which);
+            ui.label(scope_text(s));
             if ui.button(tr("Apply")).clicked() {
                 run = true;
             }
-            let _ = (ti, ri);
         });
     if run {
         if let Some((ti, ri)) = target {

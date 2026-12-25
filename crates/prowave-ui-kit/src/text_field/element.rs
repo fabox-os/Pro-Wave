@@ -5,7 +5,7 @@ use gpui::{
     fill, point, px, relative, size, App, AvailableSpace, Bounds, DispatchPhase, Element,
     ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla, InspectorElementId, LayoutId,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, SharedString, Size, Style, TextAlign, TextRun,
-    UnderlineStyle, Window, WrappedLine,
+    TextStyle, UnderlineStyle, Window, WrappedLine,
 };
 
 use super::layout::Shaped;
@@ -34,9 +34,9 @@ fn shape(
     marked: Option<std::ops::Range<usize>>,
     color: Hsla,
     wrap: Option<Pixels>,
+    style: &TextStyle,
     window: &mut Window,
 ) -> Vec<WrappedLine> {
-    let style = window.text_style();
     let run = TextRun {
         len: text.len(),
         font: style.font(),
@@ -110,14 +110,15 @@ impl Element for TextElement {
         }
         let text: SharedString = field.model.text().to_string().into();
         let line_height = window.line_height();
+        // The measuring runs later, outside what the field's own box says about the text.
+        let written = window.text_style();
         let id = window.request_measured_layout(style, move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let color = window.text_style().color;
             let wrap = width.map(|width| wrap_at(width, window));
-            let lines = shape(text.clone(), None, color, wrap, window);
+            let lines = shape(text.clone(), None, written.color, wrap, &written, window);
             let shaped = Shaped::new(text.clone(), lines, line_height);
             Size {
                 width: width.unwrap_or_else(|| shaped.text_width()),
@@ -151,7 +152,14 @@ impl Element for TextElement {
         let line_height = window.line_height();
         let color = window.text_style().color;
         let wrap = multiline.then(|| wrap_at(bounds.size.width, window));
-        let lines = shape(text.clone(), marked, color, wrap, window);
+        let lines = shape(
+            text.clone(),
+            marked,
+            color,
+            wrap,
+            &window.text_style(),
+            window,
+        );
         let mut shaped = Shaped::new(text.clone(), lines, line_height);
         let caret = shaped.position(head);
         let caret_w = px(CARET * point_of(window));
@@ -213,7 +221,17 @@ impl Element for TextElement {
             fill(Bounds::new(at, size(caret_w, line_height)), theme.caret)
         });
         let placeholder = (text.is_empty() && !placeholder.is_empty())
-            .then(|| shape(placeholder, None, theme.text_dim.into(), None, window))
+            .then(|| {
+                let style = window.text_style();
+                shape(
+                    placeholder,
+                    None,
+                    theme.text_dim.into(),
+                    None,
+                    &style,
+                    window,
+                )
+            })
             .and_then(|lines| lines.into_iter().next());
 
         self.field.update(cx, |field, _| {

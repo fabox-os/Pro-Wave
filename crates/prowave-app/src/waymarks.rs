@@ -11,6 +11,7 @@ use crate::model::Project;
 use crate::widgets::{BLUE, TEXT, TEXT_DIM};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Ui};
 use prowave_studio::list_text::{length_text, marker_length, position_text};
+use prowave_studio::marker_track;
 
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
 const ROW_ALT: Color32 = Color32::from_rgb(38, 38, 38);
@@ -131,7 +132,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, area: Rect, top: f32) {
         renaming = Some((i, p.markers[i].name.clone()));
     }
     if let Some(i) = delete {
-        p.markers.remove(i);
+        marker_track::run(p, marker_track::Action::Delete(i));
         renaming = None;
     }
     // The name being edited: a text field over the row.
@@ -156,10 +157,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, area: Rect, top: f32) {
                 )
             });
             if enter || (edit.lost_focus() && !escape) {
-                let name = text.trim();
-                if !name.is_empty() {
-                    p.markers[i].name = name.to_string();
-                }
+                marker_track::rename(p, i, &text);
             } else if !escape {
                 renaming = Some((i, text));
             }

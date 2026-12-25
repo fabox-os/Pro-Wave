@@ -1,5 +1,5 @@
 //! The shell's floating windows (the Mixer, the 3D Object Panner, Dolby Atmos, Edit Groups, the
-//! Piano Roll, the Step Input Keyboard, the chord editor and the Automation editor):
+//! editors, MIDI Transform, MIDI FX and the small windows):
 //! one view that draws its part of the shell's session, with its own menus and keyboard.
 
 use gpui::{
@@ -15,8 +15,9 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, audio, automation_editor, chord_editor, editors, groups, media, mixer, piano, plugins,
-    score, step_lanes, steps, tempo, tool_windows, Look, PanelWindow, Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, editors, groups, media, midi_fx, mixer, piano,
+    plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, Look, PanelWindow,
+    Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -47,10 +48,15 @@ pub enum PanelKind {
     Skimmer,
     DrumVault,
     SoundLibrary,
+    Transform,
+    /// The MIDI FX of the selected track.
+    MidiFx,
+    /// Add SysEx, of the Event list.
+    SysEx,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 22] = [
+    pub const ALL: [PanelKind; 25] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -73,6 +79,9 @@ impl PanelKind {
         PanelKind::Skimmer,
         PanelKind::DrumVault,
         PanelKind::SoundLibrary,
+        PanelKind::Transform,
+        PanelKind::MidiFx,
+        PanelKind::SysEx,
     ];
 
     /// What the panel is known by.
@@ -101,6 +110,9 @@ impl PanelKind {
             PanelKind::Skimmer => "skimmer".into(),
             PanelKind::DrumVault => "drum-vault".into(),
             PanelKind::SoundLibrary => "sound-library".into(),
+            PanelKind::Transform => "midi-transform".into(),
+            PanelKind::MidiFx => "midi-fx".into(),
+            PanelKind::SysEx => "sysex".into(),
         }
     }
 
@@ -179,6 +191,12 @@ impl PanelKind {
                 .library
                 .is_open()
                 .then(|| tr("Sound Library Manager").to_string()),
+            PanelKind::Transform => s.transform.open.then(|| tr("MIDI Transform").to_string()),
+            PanelKind::MidiFx => {
+                let t = p.tracks.get(p.selected_track)?;
+                s.show_midi_fx.then(|| midi_fx::title(&t.name))
+            }
+            PanelKind::SysEx => s.sysex_entry.as_ref().map(|_| tr("Add SysEx").to_string()),
         }
     }
 
@@ -216,6 +234,9 @@ impl PanelKind {
             PanelKind::Skimmer => s.skimmer.open = false,
             PanelKind::DrumVault => s.shelf.open = false,
             PanelKind::SoundLibrary => s.file_menu.library.close(),
+            PanelKind::Transform => s.transform.open = false,
+            PanelKind::MidiFx => s.show_midi_fx = false,
+            PanelKind::SysEx => s.sysex_entry = None,
         }
     }
 
@@ -246,6 +267,9 @@ impl PanelKind {
             PanelKind::Skimmer => ((360.0, 260.0), (340.0, 250.0)),
             PanelKind::DrumVault => ((760.0, 640.0), (560.0, 420.0)),
             PanelKind::SoundLibrary => ((520.0, 400.0), (420.0, 240.0)),
+            PanelKind::Transform => ((652.0, 440.0), (480.0, 260.0)),
+            PanelKind::MidiFx => ((470.0, 460.0), (360.0, 160.0)),
+            PanelKind::SysEx => ((340.0, 160.0), (300.0, 160.0)),
         }
     }
 }
@@ -259,8 +283,11 @@ pub struct ShellPanel {
     scrolls: Scrolls,
     choice_targets: [Target; Choice::ALL.len()],
     toolbar_targets: [Target; Toolbar::ALL.len()],
-    /// The name fields of Edit Groups, or the one of the chord editor.
+    /// The name fields of Edit Groups, or the one of the chord editor, the MIDI Transform
+    /// window or Add SysEx.
     pub(super) fields: Vec<(Entity<TextField>, Subscription)>,
+    /// The code editors of the MIDI FX window.
+    pub(super) scripts: Vec<midi_fx::Script>,
     /// Whether a plug-in window's name field was showing, so that it takes the focus once.
     pub(super) naming: bool,
     /// The figure of a tap that is being typed, so that its field takes the focus once.
@@ -281,6 +308,7 @@ impl ShellPanel {
             choice_targets: Default::default(),
             toolbar_targets: Default::default(),
             fields: Vec::new(),
+            scripts: Vec::new(),
             naming: false,
             typing: None,
             rows: UniformListScrollHandle::new(),
@@ -333,6 +361,9 @@ impl Render for ShellPanel {
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
             PanelKind::GoToPosition => self.follow_goto(window, cx),
+            PanelKind::Transform => self.follow_transform(window, cx),
+            PanelKind::MidiFx => self.follow_midi_fx(window, cx),
+            PanelKind::SysEx => self.follow_sysex(window, cx),
             _ => {}
         }
         let shell = self.shell.read(cx);
@@ -411,6 +442,9 @@ impl Render for ShellPanel {
             PanelKind::Skimmer => media::skimmer(&look),
             PanelKind::DrumVault => media::vault(&look, self),
             PanelKind::SoundLibrary => media::sounds(&look, self),
+            PanelKind::Transform => transform::content(&look, self, cx),
+            PanelKind::MidiFx => midi_fx::content(&look, self, cx),
+            PanelKind::SysEx => sysex::content(&look, self),
         };
         let root = div()
             .flex()

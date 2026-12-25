@@ -3,7 +3,7 @@ pub(crate) use prowave_studio::event_list::*;
 
 #[cfg(test)]
 use crate::event_edit::Source;
-use crate::event_edit::{self, At, Column, Filter};
+use crate::event_edit::{At, Column, Filter};
 use crate::event_menus::{self, Command};
 use crate::event_type::{self, Typing};
 use crate::i18n::tr;
@@ -29,23 +29,6 @@ const FILTER_BG: Color32 = Color32::from_rgb(66, 66, 66);
 const FILTER_BLUE: Color32 = Color32::from_rgb(29, 74, 134);
 const FILTER_TEXT: Color32 = Color32::from_rgb(190, 214, 245);
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
-
-/// Index of the first event the playhead has not reached yet: the line goes above it.
-fn playhead_row(events: &[Event], position: f64) -> usize {
-    events.partition_point(|e| e.beats <= position + 1e-9)
-}
-
-/// The scroll that follows the playhead: it stays where it is while the line is in view and
-/// pages along (line near the top) when the line reaches the bottom or leaves at the top.
-fn followed_scroll(scroll: f32, line_y: f32, view_h: f32, max_scroll: f32) -> f32 {
-    let rel = line_y - scroll;
-    let new = if rel > view_h * 0.85 || rel < 0.0 {
-        line_y - view_h * 0.15
-    } else {
-        scroll
-    };
-    new.clamp(0.0, max_scroll.max(0.0))
-}
 
 pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     crate::sysex::window(ui.ctx(), p, s);
@@ -448,12 +431,8 @@ fn edit_rows(
         *rest -= resp.drag_delta().y;
         let steps = (*rest / DRAG_PX).trunc();
         *rest -= steps * DRAG_PX;
-        for &((ti, ri), source) in &s.lists.selected {
-            let region = p.tracks.get_mut(ti).and_then(|t| t.regions.get_mut(ri));
-            if region.is_some_and(|r| event_edit::nudge(r, source, *column, steps as i32)) {
-                p.song_rev += 1;
-            }
-        }
+        let column = *column;
+        nudge_selected(p, s, column, steps as i32);
         return;
     }
     if !resp.contains_pointer() || ui.ctx().egui_wants_keyboard_input() {
@@ -486,22 +465,6 @@ fn edit_rows(
         }
         event_menus::run(p, s, command, &rows);
     }
-}
-
-/// Adds a note at the playhead to the selected region, or the track's region under it.
-fn add_at_playhead(p: &mut Project, s: &mut UiState) {
-    let Some((ti, ri)) = crate::sysex::target(p, s.tracks.selected) else {
-        s.status = Some(tr("Select a MIDI region first").to_string());
-        return;
-    };
-    let position = p.position_beats;
-    let Some(region) = p.tracks.get(ti).and_then(|t| t.regions.get(ri)) else {
-        return;
-    };
-    let at = (position - p.region_start_beats(region)).max(0.0) as f32;
-    let source = event_edit::add_note(&mut p.tracks[ti].regions[ri], at);
-    s.lists.selected = vec![((ti, ri), source)];
-    p.song_rev += 1;
 }
 
 #[cfg(test)]

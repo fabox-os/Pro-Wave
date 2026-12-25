@@ -17,6 +17,7 @@ mod ime;
 pub(crate) mod keys;
 mod layout;
 pub(crate) mod model;
+mod mono;
 mod render;
 
 use std::ops::Range;
@@ -101,6 +102,8 @@ pub struct TextField {
     placeholder: SharedString,
     disabled: bool,
     bare: bool,
+    /// A code editor: a fixed-width font, and Tab indents instead of leaving.
+    code: bool,
     /// How far a single line is scrolled.
     scroll_x: Pixels,
     /// The scroll of several lines.
@@ -148,6 +151,7 @@ impl TextField {
             placeholder: SharedString::default(),
             disabled: false,
             bare: false,
+            code: false,
             scroll_x: Pixels::ZERO,
             scroll: ScrollHandle::new(),
             reveal: false,
@@ -168,6 +172,14 @@ impl TextField {
     /// Several lines, wrapped and scrolled, filling the height of its parent. Return then
     /// types a line break.
     pub fn multiline(mut self) -> Self {
+        self.model.set_multiline(true);
+        self
+    }
+
+    /// A code editor: several lines in a fixed-width font, where Tab types a tab and Shift-Tab
+    /// takes a level of indentation from the line. Escape leaves it.
+    pub fn code(mut self) -> Self {
+        self.code = true;
         self.model.set_multiline(true);
         self
     }
@@ -426,6 +438,13 @@ impl TextField {
                 self.finish(None, cx);
                 self.give_back(window, cx);
                 return;
+            }
+            Command::Tab(back) if self.code => {
+                if back {
+                    self.model.outdent();
+                } else {
+                    self.model.replace(None, "\t");
+                }
             }
             Command::Tab(back) => {
                 self.finish(Some(CommitBy::Tab), cx);

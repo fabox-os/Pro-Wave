@@ -352,15 +352,16 @@ impl Shell {
         };
         self.session.project.selected_track = i;
         let Some(items) = items else {
-            self.unavailable("MIDI FX", window, cx);
+            self.session.ui.show_midi_fx = true;
+            self.acted(window, cx);
             return;
         };
         self.show_at(
             choices::studio_menu(items),
             at,
-            move |shell, action, window, cx| {
+            move |shell, action, _, _| {
                 if midi_fx_slot::apply(&mut shell.session.project, i, action) {
-                    shell.unavailable("MIDI FX", window, cx);
+                    shell.session.ui.show_midi_fx = true;
                 }
             },
             window,

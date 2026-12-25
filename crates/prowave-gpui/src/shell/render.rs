@@ -24,9 +24,9 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    audio, control_bar, editors, inspector, lists, mixer, naming, panes, piano, plugins, print,
-    prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane, Scrolls, Shell,
-    SlotKind, StripKey,
+    audio, control_bar, editors, inspector, lists, mixer, naming, panes, performers, piano,
+    plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane,
+    Scrolls, Shell, SlotKind, StripKey,
 };
 
 /// What every part of the shell draws with: the look, the session and the way back to the shell.
@@ -211,6 +211,7 @@ impl Render for Shell {
             Bottom::Pane(EditorPane::Score) => Some(Pane::Score),
             Bottom::Pane(EditorPane::Steps) => Some(Pane::Steps),
             Bottom::Pane(EditorPane::Session) => Some(Pane::Session),
+            Bottom::Pane(EditorPane::Performers) => Some(Pane::Performers),
             Bottom::Pane(EditorPane::SmartTempo) => Some(Pane::SmartTempo),
             Bottom::Pane(EditorPane::AudioEditor) => Some(Pane::AudioEditor),
             _ => ui.show_mixer.then_some(Pane::Mixer),
@@ -276,6 +277,9 @@ impl Render for Shell {
                 EditorPane::Session,
                 steps::editor(&look, editors::Surface::Dock),
             ),
+            Pane::Performers => {
+                editors::pane(&look, EditorPane::Performers, performers::body(&look, cx))
+            }
             Pane::SmartTempo => tempo::pane(&look),
             Pane::AudioEditor => audio::pane(&look),
         });

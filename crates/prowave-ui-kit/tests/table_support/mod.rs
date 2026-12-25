@@ -45,10 +45,27 @@ impl Render for Owner {
     }
 }
 
+fn columns() -> Vec<Column> {
+    vec![
+        Column::new("Name", 100.0).min_width(40.0).sortable(),
+        Column::new("Value", 90.0).stretch().end(),
+    ]
+}
+
+/// A table with these columns.
+pub fn open_columns(
+    cx: &mut TestAppContext,
+    rows: usize,
+    columns: Vec<Column>,
+) -> (Entity<Owner>, &mut VisualTestContext) {
+    open_with(cx, rows, false, columns)
+}
+
 fn open_with(
     cx: &mut TestAppContext,
     rows: usize,
     single: bool,
+    columns: Vec<Column>,
 ) -> (Entity<Owner>, &mut VisualTestContext) {
     cx.update(prowave_ui_kit::init);
     let (owner, cx) = cx.add_window_view(|window, cx| {
@@ -57,10 +74,6 @@ fn open_with(
         let built = Rc::new(RefCell::new(Vec::new()));
         let seen = built.clone();
         let table = cx.new(|cx| {
-            let columns = vec![
-                Column::new("Name", 100.0).min_width(40.0).sortable(),
-                Column::new("Value", 90.0).stretch().end(),
-            ];
             let table = Table::new(
                 "t",
                 columns,
@@ -110,14 +123,14 @@ fn open_with(
 }
 
 pub fn open(cx: &mut TestAppContext, rows: usize) -> (Entity<Owner>, &mut VisualTestContext) {
-    open_with(cx, rows, false)
+    open_with(cx, rows, false, columns())
 }
 
 pub fn open_single(
     cx: &mut TestAppContext,
     rows: usize,
 ) -> (Entity<Owner>, &mut VisualTestContext) {
-    open_with(cx, rows, true)
+    open_with(cx, rows, true, columns())
 }
 
 pub fn table(owner: &Entity<Owner>, cx: &mut VisualTestContext) -> Entity<Table> {

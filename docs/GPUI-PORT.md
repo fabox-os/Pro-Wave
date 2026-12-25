@@ -1043,6 +1043,97 @@ Scenes: `step-sequencer`, `step-sequencer-heavy`, `step-sequencer-window`, `drum
 openbox, a null audio device and a real pointer. The null device plays faster than real time, so nothing about
 timing or sound was checked there.
 
+## What lot V8 built (the List Editors, MIDI Transform, MIDI FX, Scripter, Performers)
+
+`shell/lists.rs` and `shell/lists/` (the Event, Marker, Tempo and Signature tabs and their keys),
+`shell/transform.rs`, `shell/midi_fx.rs` (with Scripter), `shell/sysex.rs` and `shell/performers.rs`. MIDI
+Transform, MIDI FX and Add SysEx are windows of their own (desktop windows in the program, boxes in tests and
+pictures).
+
+- **Logic moved to `prowave-studio`** for both apps: the Event list's playhead row, catching scroll, value
+  drag and + button; the Tempo and Signature lists' rows and cell texts; Performers; MIDI Transform's target,
+  scope line and Apply, and its fields and operations (`transform_fields`); the MIDI FX settings and their
+  choices (`midi_fx_fields`); Add SysEx's Insert. `prowave-document`'s `drummers::is_drummer` is public.
+- **Added to the UI kit:** table columns that are dragged (`TableEvent::Drag`, `DragEnd`), a right-click event
+  (`Menu`), a line across the table (`set_line`); `TextField::code()`; `DragValue::typed()`;
+  `Button::fitted` (text cut with "…"). A multi-line field now measures its text in its own font (it used the
+  window's).
+- **Only what is in view** is painted: the four tables are virtual lists.
+
+| egui control | GPUI |
+|---|---|
+| View > Show List Editors, its key, the control bar button; the four tabs | there |
+| Event: the back button (always off), Edit, Functions and View menus, Catch Playhead `>T<` | there |
+| Event: the eight type buttons | there |
+| Event: +, the Notes title, SysEx…, the Quantize pop-up and Q | there |
+| Event: columns L, ID, Position, Status, Ch, Num, Val, Length/Info; other regions' events in grey | there |
+| Event: click, Shift and Command click, a drag on a value (every selected event follows), double-click to type | there |
+| Event: Delete and Backspace, Command-A, C, X, V with the pointer over the rows | there |
+| Event: the list's key commands (arrows, Shift-arrows, Shift-Home and End, Shift-D, Q, Alt-D, `\`, Shift-V) | there |
+| Event: the playhead line, red while recording; the list pages along while playing | there |
+| Marker: colour, position, name, length; the marker at the playhead selected; click to go there | there |
+| Marker: double-click to rename, right-click Rename Marker and Delete Marker | there; Delete on the selected row also deletes (GPUI had this before) |
+| Tempo and Signature: +, rows, drag a value, double-click a position or value, Delete | there |
+| Tempo: the Step or Ramp button of every point but the last | there |
+| Add SysEx: the hex field, both messages, Insert, Cancel | there |
+| MIDI Transform (Edit menu, the Event list's Functions menu, their key commands): Presets, My Presets, the name field, Save Preset, × | there |
+| Transform: the range of Pitch, Velocity, Length, Position, Channel; the five operations and their figures | there; laid out as Logic's (a column per field: Position, Channel, Pitch, Velocity, Length), not egui's rows |
+| Transform: the scope line, Apply, the message for no MIDI region | there |
+| Track > MIDI FX…, the strip's MIDI FX slot and its menus | there; the slot opens the window instead of saying it is not available |
+| MIDI FX: the title with the track's name, the on box, ×, ↓, ↑, Add MIDI FX, settings off when bypassed | there; the window follows the selected track |
+| MIDI FX: every list and figure of the nine effects, Major and Minor, New Variation, the note | there |
+| Scripter: the code editor, the script's check, Start Over | there |
+| Code editor: Tab, Shift-Tab, Escape, selection, clipboard, undo, wrapping, 20 000 characters | there; see below |
+| Value boxes: drag, or click and type | there for Transform and MIDI FX |
+| View > Show Performers: the rows, choosing one, New Drummer Region | there; choosing a singer selects the region, and Aria then says it is not available |
+| The collapse triangle of egui's windows | not there: the panel frame has none (no lot's windows do) |
+
+**Scripter's editor** is the kit's multi-line `TextField` with `code()`. It has what egui's has: Tab types a
+tab, Shift-Tab takes one level (a tab or four spaces) off the line, no automatic indent. The font is the
+system's fixed-width one (Menlo, SF Mono, Consolas, DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Hack);
+the program bundles none, so a system with none of these, and the headless pictures, show it in Inter. Neither
+app has line numbers, highlighting or completion, which Logic's Script Editor has.
+
+**Different from egui.**
+
+- The Event list is in the interface's font, not a fixed-width one, with the parts of a position set apart.
+- The list has a scrollbar.
+- The script is checked when it changes, not on every frame.
+
+**Neither app has** the Event list's arrangement level (the regions, behind the back button), the Marker
+list's text area, key signatures in the Signature list, or the Script Editor's console.
+
+**Frame cost.** `cargo run --release -p prowave-gpui --example frames -- lists` (release without LTO, layout
+and paint on the processor, 4 cores, no graphics card), 1470x920, the whole window, 90 frames a case, one run.
+The first two rows are controls, run with temporary cases that are not in the example. Measured before the
+parts of a position were set apart (a few more elements per row) and not measured again.
+
+| The window with | Window drawn again: median (95th) | Playing, one tick: median (95th) |
+|---|---|---|
+| no list, the 5 000 note song (control) | 8.5 ms (9.1) | 8.7 ms (9.5) |
+| the Event list with 20 notes (control) | 11.0 ms (11.7) | 11.2 ms (12.1) |
+| the Event list with 5 000 notes in the region | 13.0 ms (13.9) | 14.2 ms (15.6) |
+| the Tempo list with 2 000 changes | 10.9 ms (11.8) | 11.1 ms (12.0) |
+
+**Measured and estimated.** Looked at, from the pictures of Apple's Logic Pro user guide: the layout of the
+Event list (tabs, menus, type buttons, header and columns) and of the MIDI Transform window, and the colours of
+the list for the studio's choices. Taken from the egui app: column widths, row contents, steps per drag, the
+texts and their order. Estimated: the sizes of the Transform and MIDI FX windows and their boxes, the code
+editor's line height and its most lines (24) before it scrolls.
+
+**Tests.** `tests/lists.rs` and `tests/midi_windows.rs`, with the egui tests of the Event list, the Transform
+window, the MIDI FX window and Performers under their names where they drive the interface;
+`tests/panes.rs` now reads the Tempo and Signature tables where it read the "not available" hint, and the Val
+column at its new place. Kit: `tests/table_drag.rs`, `tests/code_field.rs`, and cases in `tests/table.rs` and
+`tests/gestures.rs`. Scenes: `event-list`, `event-list-heavy`, `marker-list`, `tempo-list`, `signature-list`,
+`midi-transform`, `midi-fx`, `sysex` and `performers`. The program was tried under Xvfb with openbox, a null
+audio device and a real pointer. Nothing was listened to.
+
+**Not run at the end.** On the user's instruction, tests and checks wait until all the lots are assembled.
+`cargo test --workspace` passed (3277, 36 ignored) before two last small changes in the lists (a double click
+on any cell of a marker renames it; the list keys are off while the Project Chooser covers the window). Those
+two were only compiled. `cargo xtask shots --check` was stopped part way.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

@@ -271,3 +271,29 @@ fn a_single_selection_table_takes_one_row(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-down secondary-a");
     assert_eq!(selected(&owner, cx), [5]);
 }
+
+#[gpui::test]
+fn a_right_click_asks_for_a_menu_and_a_line_is_drawn(cx: &mut TestAppContext) {
+    let (owner, cx) = open(cx, 4);
+    let at = bounds(cx, "t:2:0").center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    assert!(matches!(
+        events(&owner, cx)[..],
+        [TableEvent::Menu { row: 2, at: to }] if to == at
+    ));
+    assert_eq!(selected(&owner, cx), [] as [usize; 0]);
+
+    let table = table(&owner, cx);
+    let red = gpui::rgb(0xff0000);
+    assert!(cx.debug_bounds("t:line").is_none());
+    table.update(cx, |table, cx| table.set_line(Some((1, red)), cx));
+    cx.run_until_parked();
+    let line = bounds(cx, "t:line");
+    assert!((line.top() - bounds(cx, "t:1").top()).abs() < px(1.0));
+    // Under the last row when every row is passed.
+    table.update(cx, |table, cx| table.set_line(Some((4, red)), cx));
+    cx.run_until_parked();
+    let line = bounds(cx, "t:line");
+    assert!((line.bottom() - bounds(cx, "t:3").bottom()).abs() < px(1.0));
+}

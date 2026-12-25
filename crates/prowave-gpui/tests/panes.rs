@@ -154,14 +154,14 @@ fn the_list_editors_edit_the_project_in_their_cells(cx: &mut TestAppContext) {
     let before = read(&shell, cx, events);
     assert!(before.len() > 4);
 
-    double_click(cx, "events:1:4");
+    double_click(cx, "events:1:6");
     assert!(typing(cx));
     cx.simulate_input("12");
     cx.simulate_keystrokes("enter");
     assert_eq!(read(&shell, cx, events)[1].2, 12);
     assert_eq!(undo_steps(&shell, cx), 1);
     // What does not read as a velocity changes nothing.
-    double_click(cx, "events:1:4");
+    double_click(cx, "events:1:6");
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter");
     assert_eq!(read(&shell, cx, events)[1].2, 12);
@@ -189,11 +189,13 @@ fn the_list_editors_edit_the_project_in_their_cells(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("delete");
     assert_eq!(read(&shell, cx, names).len(), 2);
 
-    // The tabs that are not here say so.
+    // Tempo and Signature have their tables.
     click(cx, "list-tempo");
-    assert!(drawn(cx, "list-hint"));
+    assert!(drawn(cx, "tempo:0:1") && !drawn(cx, "markers:0:0"));
+    click(cx, "list-signature");
+    assert!(drawn(cx, "signature:0:1") && !drawn(cx, "tempo:0:1"));
     click(cx, "lists");
-    assert!(!drawn(cx, "list-hint"));
+    assert!(!drawn(cx, "signature:0:1"));
 }
 
 #[gpui::test]

@@ -43,12 +43,7 @@ pub(crate) fn window(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .clicked()
                 {
                     if let (Ok(bytes), Some((t, r))) = (&parsed, target) {
-                        if insert(p, t, r, bytes) {
-                            s.status = Some(crate::i18n::trf(
-                                "Added a SysEx message of {} bytes",
-                                &[&bytes.len()],
-                            ));
-                        }
+                        insert_typed(p, s, t, r, bytes);
                     }
                     done = true;
                 }

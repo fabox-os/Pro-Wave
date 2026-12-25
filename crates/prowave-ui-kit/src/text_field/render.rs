@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::element::TextElement;
+use super::mono;
 use super::{typing_in_field, CommitBy, Drag, TextField, TEXT_CONTEXT};
 use crate::{dp, scrollbar, DpStyled, Metrics, ScrollAxis, Theme};
 
@@ -161,6 +162,9 @@ impl Render for TextField {
             theme.button_line
         };
         field = field.bg(theme.field);
+        if self.code {
+            field = field.font_family(mono::family(cx));
+        }
         if !self.bare || focused {
             field = field
                 .rounded(dp(m.radius - 1.0))
