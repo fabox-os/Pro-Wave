@@ -5,3 +5,5 @@ pub use prowave_document::drum_kit::*;
 mod tests;
 
 pub mod ops;
+
+pub mod window;

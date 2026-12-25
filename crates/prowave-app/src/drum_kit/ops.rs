@@ -1,5 +1,6 @@
 //! What the Drum Machine's key commands do with the selected pad.
-pub(crate) use prowave_studio::drum_kit::ops::*;
+#[cfg(test)]
+use prowave_studio::drum_kit::ops::*;
 
 #[cfg(test)]
 use super::DrumsUse;
@@ -17,16 +18,10 @@ use prowave_engine::drum_machine::PADS;
 
 /// Lets go of the previewed pad once it has sounded long enough.
 pub(crate) fn end_preview(ctx: &egui::Context, s: &mut UiState) {
-    let Some((pitch, until)) = s.key_commands.memory.pad_preview else {
-        return;
-    };
     let now = ctx.input(|i| i.time);
-    match until {
-        None => s.key_commands.memory.pad_preview = Some((pitch, Some(now + PREVIEW_SECONDS))),
-        Some(until) if now >= until => stop_preview(s),
-        Some(_) => {}
+    if prowave_studio::drum_kit::ops::end_preview(s, now) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
-    ctx.request_repaint_after(std::time::Duration::from_millis(50));
 }
 
 #[cfg(test)]

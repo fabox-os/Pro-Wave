@@ -16,6 +16,9 @@ use prowave_document::{
     waker,
 };
 
+/// The software instruments' settings tables, which the interfaces draw.
+pub use prowave_instruments;
+
 pub mod aaf_export;
 pub mod aaf_mix;
 pub mod about;
@@ -56,6 +59,7 @@ pub mod control_bar;
 pub mod count_in;
 pub mod crest;
 pub mod customize_toolbar;
+pub mod deepwater_window;
 pub mod drum_kit;
 pub mod ebbtide;
 pub mod editor_pane;
@@ -137,6 +141,7 @@ pub mod piano_roll;
 pub mod picture;
 pub mod plugin_history;
 pub mod plugin_list;
+pub mod plugin_outputs;
 pub mod plugin_picker;
 pub mod plugin_settings;
 pub mod plugin_ui_prefs;

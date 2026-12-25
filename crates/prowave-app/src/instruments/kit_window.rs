@@ -1,49 +1,23 @@
 //! The interface of [`prowave_studio::instruments::kit_window`].
 
 use super::common::{hold_key, slider};
+use super::sound_rows::{MICS, PIECE, ROOM};
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
-use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Sense, Shape, Stroke, Ui};
+use egui::{vec2, Align2, Color32, FontId, Sense, Shape, Stroke, Ui};
 use prowave_engine::drumkit::{model_names, KitPreset, KitSettings, Piece, PIECES};
+pub(crate) use prowave_studio::instruments::kit_window::*;
 
-const VIEW: egui::Vec2 = vec2(520.0, 250.0);
-
-/// Where a piece stands in the picture, how large, and whether it is a cymbal.
-fn place(piece: Piece) -> (Pos2, f32, bool) {
-    match piece {
-        Piece::Kick => (pos2(262.0, 176.0), 58.0, false),
-        Piece::Snare => (pos2(168.0, 186.0), 34.0, false),
-        Piece::HiHat => (pos2(78.0, 160.0), 36.0, true),
-        Piece::HighTom => (pos2(212.0, 88.0), 32.0, false),
-        Piece::MidTom => (pos2(304.0, 88.0), 35.0, false),
-        Piece::FloorTom => (pos2(380.0, 184.0), 44.0, false),
-        Piece::Crash => (pos2(112.0, 56.0), 46.0, true),
-        Piece::Ride => (pos2(424.0, 78.0), 54.0, true),
-    }
-}
-
-/// The piece under `p`, a position within the picture; the smallest when they overlap.
-pub fn piece_at(p: Pos2) -> Option<Piece> {
-    Piece::ALL
-        .into_iter()
-        .filter(|&piece| {
-            let (at, r, _) = place(piece);
-            at.distance(p) <= r
-        })
-        .min_by(|&a, &b| place(a).1.total_cmp(&place(b).1))
-}
+const SIZE: egui::Vec2 = vec2(VIEW.0, VIEW.1);
 
 fn picture(ui: &mut Ui, s: &mut UiState, ti: usize, kit: &KitSettings) {
-    let (rect, response) = ui.allocate_exact_size(VIEW, Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(SIZE, Sense::click_and_drag());
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 8.0, Color32::from_rgb(0x24, 0x21, 0x20));
-    // Far pieces first.
-    let mut order = Piece::ALL;
-    order.sort_by(|&a, &b| place(a).0.y.total_cmp(&place(b).0.y));
-    for piece in order {
-        let (at, r, cymbal) = place(piece);
-        let center = rect.min + at.to_vec2();
+    for piece in drawing_order() {
+        let ((x, y), r, cymbal) = place(piece);
+        let center = rect.min + vec2(x, y);
         let picked = s.instruments.kit_view.piece == piece;
         let down = s.instruments.held == Some(piece.key());
         let muted = kit.pieces[piece.index()].mute;
@@ -96,7 +70,8 @@ fn picture(ui: &mut Ui, s: &mut UiState, ti: usize, kit: &KitSettings) {
     }
     if response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
         if let Some(pos) = response.interact_pointer_pos() {
-            if let Some(piece) = piece_at((pos - rect.min).to_pos2()) {
+            let at = pos - rect.min;
+            if let Some(piece) = piece_under((at.x, at.y)) {
                 s.instruments.kit_view.piece = piece;
                 hold_key(s, ti, piece.key(), 100);
             }
@@ -120,10 +95,17 @@ fn piece_settings(ui: &mut Ui, kit: &mut KitSettings, piece: Piece) {
                 }
             });
         ui.end_row();
-        slider(ui, tr("Level"), &mut p.level_db, -60.0..=6.0, " dB", false);
-        slider(ui, tr("Pan"), &mut p.pan, -1.0..=1.0, "", false);
-        slider(ui, tr("Tune"), &mut p.tune, -6.0..=6.0, " st", false);
-        slider(ui, tr("Damping"), &mut p.damping, 0.0..=1.0, "", false);
+        for row in &PIECE {
+            let value = (row.at)(p);
+            slider(
+                ui,
+                tr(row.name),
+                value,
+                row.min..=row.max,
+                row.unit,
+                row.log,
+            );
+        }
         ui.label(tr("Mute"));
         ui.checkbox(&mut p.mute, "");
         ui.end_row();
@@ -135,33 +117,31 @@ fn mics(ui: &mut Ui, kit: &mut KitSettings) {
     let m = &mut kit.mics;
     ui.strong(tr("Microphones"));
     ui.horizontal(|ui| {
-        for (label, db) in [
-            (tr("Close"), &mut m.close_db),
-            (tr("Overheads"), &mut m.overhead_db),
-            (tr("Room"), &mut m.room_db),
-            (tr("Bleed"), &mut m.bleed_db),
-        ] {
+        for row in &MICS {
+            let db = (row.at)(m);
             ui.vertical(|ui| {
                 ui.add(
-                    egui::Slider::new(db, -60.0..=6.0)
+                    egui::Slider::new(db, row.min..=row.max)
                         .vertical()
                         .show_value(false),
                 );
-                ui.label(label);
+                ui.label(tr(row.name));
                 ui.small(format!("{db:.0} dB"));
             });
         }
     });
     egui::Grid::new("kit_room").num_columns(2).show(ui, |ui| {
-        slider(ui, tr("Room Size"), &mut m.room_size, 0.0..=1.0, "", false);
-        slider(
-            ui,
-            tr("Overhead Height"),
-            &mut m.overhead_height,
-            0.0..=1.0,
-            "",
-            false,
-        );
+        for row in &ROOM {
+            let value = (row.at)(m);
+            slider(
+                ui,
+                tr(row.name),
+                value,
+                row.min..=row.max,
+                row.unit,
+                row.log,
+            );
+        }
     });
 }
 

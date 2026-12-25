@@ -8,18 +8,7 @@
 use crate::i18n::tr;
 use crate::model::{DeepwaterUse, Project};
 use crate::UiState;
-use prowave_engine::deepwater::{
-    DEEPWATER_DECAY, DEEPWATER_GLIDE, DEEPWATER_HIGH_PASS, DEEPWATER_PARAMS, DEEPWATER_RELEASE,
-    DEEPWATER_SUSTAIN,
-};
-
-/// Parameters that read better on a logarithmic slider.
-fn logarithmic(index: usize) -> bool {
-    matches!(
-        index,
-        DEEPWATER_DECAY | DEEPWATER_RELEASE | DEEPWATER_HIGH_PASS
-    )
-}
+use prowave_studio::deepwater_window::{dials, logarithmic, source_name, whole, SAMPLE_TYPES};
 
 /// The window, while `UiState::show_deepwater` names a track that has Deepwater.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
@@ -51,18 +40,10 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 /// The rows: the sound (synthesized or a one-shot), then every dial.
 fn edit(ui: &mut egui::Ui, deep: &mut DeepwaterUse) {
     ui.horizontal(|ui| {
-        let name = deep
-            .sample
-            .as_deref()
-            .and_then(|f| std::path::Path::new(f).file_name())
-            .map_or_else(
-                || tr("Synthesizer").to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-        ui.strong(name);
+        ui.strong(source_name(deep));
         if ui.button(tr("Choose One-Shot…")).clicked() {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg"])
+                .add_filter("Audio", SAMPLE_TYPES)
                 .pick_file()
             {
                 deep.sample = Some(path.to_string_lossy().into_owned());
@@ -77,11 +58,8 @@ fn edit(ui: &mut egui::Ui, deep: &mut DeepwaterUse) {
         .num_columns(2)
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
-            for (i, info) in DEEPWATER_PARAMS.iter().enumerate() {
-                if i == DEEPWATER_SUSTAIN && deep.sample.is_none() {
-                    // Sustain holds a one-shot's tail: nothing to hold without one.
-                    continue;
-                }
+            let shown: Vec<_> = dials(deep).collect();
+            for (i, info) in shown {
                 ui.label(info.name);
                 let value = &mut deep.params[i];
                 if info.stepped {
@@ -96,7 +74,7 @@ fn edit(ui: &mut egui::Ui, deep: &mut DeepwaterUse) {
                     if !info.unit.is_empty() {
                         slider = slider.suffix(format!(" {}", info.unit));
                     }
-                    if i == DEEPWATER_GLIDE {
+                    if whole(i) {
                         slider = slider.integer();
                     }
                     ui.add(slider);

@@ -248,14 +248,13 @@ impl Shell {
                 self.show_at(
                     choices::studio_menu(instrument_slot::items(now)),
                     at,
-                    move |shell, choice, window, cx| {
+                    move |shell, choice, _, _| {
                         let Some(t) = shell.session.project.tracks.get_mut(i) else {
                             return;
                         };
                         instrument_slot::pick(t, choice);
-                        // The egui app opens the instrument's window here.
                         if instrument_slot::has_window(instrument_slot::current(t)) {
-                            shell.unavailable("Instrument window", window, cx);
+                            prowave_studio::synth_window::open(&mut shell.session.ui, i);
                         }
                     },
                     window,

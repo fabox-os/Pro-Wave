@@ -48,6 +48,20 @@ pub fn select_step(p: &mut Project, s: &mut ViewState, forward: bool) {
     s.show_drum_machine = Some(ti);
 }
 
+/// Ends the preview of a pad once it has sounded long enough, `now` in seconds. Returns
+/// whether one still sounds, to be looked at again soon.
+pub fn end_preview(s: &mut ViewState, now: f64) -> bool {
+    let Some((pitch, until)) = s.key_commands.memory.pad_preview else {
+        return false;
+    };
+    match until {
+        None => s.key_commands.memory.pad_preview = Some((pitch, Some(now + PREVIEW_SECONDS))),
+        Some(until) if now >= until => stop_preview(s),
+        Some(_) => {}
+    }
+    true
+}
+
 pub fn preview(p: &mut Project, s: &mut ViewState) {
     let Some(ti) = target(p, s) else { return };
     stop_preview(s);

@@ -22,7 +22,7 @@ use crate::plugin_ui_prefs::PluginUiMode;
 use crate::plugins;
 use crate::vamp;
 use crate::UiState;
-use prowave_studio::plugin_list::{installed, not_found, vendors, Entry};
+use prowave_studio::plugin_list::{installed, not_found, rescan, retry_failed, vendors, Entry};
 
 const ROW: f32 = 18.0;
 /// The widths of the Type, Manufacturer and Latency columns; Name takes the rest.
@@ -168,9 +168,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         .add_enabled(!scanning, egui::Button::new(tr("Rescan")))
                         .clicked()
                     {
-                        hosted_plugins::scan(true);
-                        plugins::rescan(false);
-                        vamp::rescan(false);
+                        rescan();
                     }
                     if ui
                         .add_enabled(
@@ -180,8 +178,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         )
                         .clicked()
                     {
-                        plugins::rescan(true);
-                        vamp::rescan(true);
+                        retry_failed();
                     }
                     ui.label(tr("Plug-in UI:")).on_hover_text(tr(
                         "Sliders is the portable default. Editor uses the plug-in's own window where supported.",

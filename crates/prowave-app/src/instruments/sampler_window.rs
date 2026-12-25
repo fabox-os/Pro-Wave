@@ -7,7 +7,6 @@ use crate::model::{Project, SamplerUse};
 use crate::sampler_load::SamplerSource;
 use crate::UiState;
 use egui::{Color32, Ui};
-use std::path::Path;
 
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(ti) = s.instruments.sampler else {
@@ -73,19 +72,6 @@ fn body(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut Sam
     }
 }
 
-/// Loads an SFZ or EXS instrument on track `ti`.
-fn load_instrument(p: &mut Project, s: &mut UiState, ti: usize, path: &Path, ext: &str) {
-    let source = if ext == "exs" {
-        SamplerSource::Exs(path.to_path_buf())
-    } else {
-        SamplerSource::Sfz(path.to_path_buf())
-    };
-    super::set_sampler(p, ti, super::import::new_sampler(source));
-    s.instruments.editor.zone = None;
-    s.instruments.editor.group = 0;
-    s.instruments.error = None;
-}
-
 fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut SamplerUse) {
     ui.horizontal(|ui| {
         match &mut next.source {
@@ -101,11 +87,7 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut 
                 .add_filter("SFZ, EXS", &["sfz", "SFZ", "exs", "EXS"])
                 .pick_file();
             if let Some(path) = picked {
-                let ext = path
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                    .unwrap_or_default();
-                load_instrument(p, s, ti, &path, &ext);
+                load_instrument(p, s, ti, &path);
             }
         }
         if ui.button(tr("Load Patch…")).clicked() {
@@ -113,14 +95,7 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut 
                 .add_filter("Pro Wave Sampler", &[patch::EXTENSION])
                 .pick_file();
             if let Some(path) = picked {
-                match patch::load(&path) {
-                    Ok(loaded) => {
-                        super::set_sampler(p, ti, loaded);
-                        s.instruments.editor.zone = None;
-                        s.instruments.error = None;
-                    }
-                    Err(e) => s.instruments.error = Some(e),
-                }
+                load_patch(p, s, ti, &path);
             }
         }
         if ui.button(tr("Save Patch…")).clicked() {
@@ -132,35 +107,8 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState, ti: usize, next: &mut 
                 s.instruments.error = patch::save(&path, next).err();
             }
         }
-        let from_file = matches!(
-            next.source,
-            SamplerSource::Sfz(_) | SamplerSource::Exs(_) | SamplerSource::Audio { .. }
-        );
-        if from_file && next.edit.is_some() && ui.button(tr("Revert Zones")).clicked() {
+        if can_revert(next) && ui.button(tr("Revert Zones")).clicked() {
             next.edit = None;
         }
     });
-}
-
-/// A file dropped while the window is open: an instrument replaces the Sampler's, a sound
-/// becomes a zone.
-pub fn drop_file(p: &mut Project, s: &mut UiState, ti: usize, path: &Path, ext: &str) -> bool {
-    if ext == "sfz" || ext == "exs" {
-        load_instrument(p, s, ti, path, ext);
-        return true;
-    }
-    if !super::common::is_audio(path) {
-        return false;
-    }
-    let Some(sampler) = p.tracks.get_mut(ti).and_then(|t| t.sampler.as_mut()) else {
-        return false;
-    };
-    let Ok(zones) = s.instruments.editor.zones(sampler) else {
-        return false;
-    };
-    let mut edited = (*zones).clone();
-    let added = edited.add_files(&[path.to_path_buf()], s.instruments.editor.group);
-    s.instruments.editor.zone = Some(added.start).filter(|z| *z < edited.zones.len());
-    keep(sampler, edited);
-    true
 }

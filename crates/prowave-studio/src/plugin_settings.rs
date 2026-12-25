@@ -22,7 +22,7 @@ pub struct SettingsRow {
 }
 
 /// What a use of the menu asks for.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Ask {
     Load(String),
     Save(String),

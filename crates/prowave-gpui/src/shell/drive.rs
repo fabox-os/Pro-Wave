@@ -41,6 +41,8 @@ pub(super) struct Driver {
     pub escape: bool,
     /// Files dropped on the window since the last tick.
     pub dropped: Vec<std::path::PathBuf>,
+    /// Musical Typing's keys.
+    pub typed: super::instruments::typing::Keys,
 }
 
 impl Driver {
@@ -63,6 +65,7 @@ impl Driver {
             dragging: false,
             escape: false,
             dropped: Vec::new(),
+            typed: Default::default(),
         }
     }
 }
@@ -100,6 +103,13 @@ impl Shell {
             window.focus(&shell.focus, cx);
         });
         self._events.push(lost);
+        // What Musical Typing holds comes up when the window loses the keyboard.
+        let activation = cx.observe_window_activation(window, |shell, window, cx| {
+            if !window.is_window_active() {
+                shell.typing_lost(window, cx);
+            }
+        });
+        self._events.push(activation);
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             shell
@@ -201,6 +211,10 @@ impl Shell {
             pointer_down: self.driver.dragging,
             escape: std::mem::take(&mut self.driver.escape),
             dropped: std::mem::take(&mut self.driver.dropped),
+            typed: self
+                .driver
+                .typed
+                .take(prowave_ui_kit::typing_in_field(window, cx)),
             ..Input::default()
         };
         let waker = self.waker();

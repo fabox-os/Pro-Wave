@@ -113,18 +113,7 @@ fn sends(ui: &mut Ui, sends: &mut Vec<SendSlot>, picked: &mut Vec<u16>) {
                             }
                         }),
                 );
-                if bus != now {
-                    if row == sends.len() {
-                        sends.push(SendSlot {
-                            bus: None,
-                            level: 0.5,
-                            pre: false,
-                            tap: Default::default(),
-                        });
-                    }
-                    sends[row].bus = (bus > 0).then_some(bus);
-                    picked.extend(sends[row].bus);
-                }
+                picked.extend(prowave_studio::drum_kit::window::send_to(sends, row, bus));
                 match sends.get_mut(row).filter(|s| s.bus.is_some()) {
                     Some(send) => {
                         ui.add(

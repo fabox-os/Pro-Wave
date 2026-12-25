@@ -1061,7 +1061,8 @@ pub fn channel_strip(
         match (kind, key) {
             // A software instrument's slot names its instrument and opens the Instrument menu.
             (Some(TrackKind::Instrument | TrackKind::Drummer), StripKey::Track(i)) => {
-                instrument_slot(ui, g, input_r, p, i, slot_id(key), inactive);
+                let asked = &mut v.instrument_asked;
+                instrument_slot(ui, g, input_r, p, i, slot_id(key), inactive, asked);
             }
             // An aux strip's input is the bus it listens to, and its menu is the Bus menu.
             (Some(TrackKind::Aux), StripKey::Track(i)) => {
@@ -1485,6 +1486,7 @@ fn instrument_slot(
     i: usize,
     id: egui::Id,
     inactive: bool,
+    asked: &mut Option<usize>,
 ) {
     let instrument = crate::instrument_slot::label(&p.tracks[i]);
     let (fill, color) = match (instrument, inactive) {
@@ -1499,9 +1501,8 @@ fn instrument_slot(
     if let Some(choice) = choice {
         crate::instrument_slot::pick(&mut p.tracks[i], choice);
         // As in Logic, choosing an instrument opens its window.
-        if crate::instrument_slot::has_window(crate::instrument_slot::current(&p.tracks[i])) {
-            crate::synth_window::open(ui.ctx(), i);
-        }
+        let now = crate::instrument_slot::current(&p.tracks[i]);
+        *asked = crate::instrument_slot::has_window(now).then_some(i);
     }
 }
 
@@ -1925,9 +1926,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
         channel_strip(ui, &gs, strip, key, p, v, meters, &r, "mixer", name);
         pad_stack::disclosure(ui, &gs, strip, key, p, &r);
     }
-    if std::mem::take(&mut s.mixer.midi_fx_asked) {
-        s.show_midi_fx = true;
-    }
+    crate::synth_window::open_asked(s);
     // A click on a strip selects it alone.
     if p.selected_track != before {
         s.tracks.track_extra.clear();

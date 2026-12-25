@@ -56,6 +56,9 @@ pub struct MixerView {
     /// A strip's MIDI FX slot was clicked: the MIDI FX window opens (the Mixer and the
     /// Inspector take it into `ViewState::show_midi_fx`).
     pub midi_fx_asked: bool,
+    /// An instrument was chosen in a strip's slot: its window opens (taken like
+    /// `midi_fx_asked`).
+    pub instrument_asked: Option<usize>,
     /// The audio input device that the Input slots choose from.
     pub inputs: crate::audio_rec::InputChoice,
     /// The plug-ins picked in the Audio FX menu, most recent first (see `plugin_picker`).
@@ -137,6 +140,7 @@ impl MixerView {
             sends_on_faders: None,
             copied: None,
             midi_fx_asked: false,
+            instrument_asked: None,
             inputs: crate::audio_rec::InputChoice::default(),
             recent_picks: Vec::new(),
             plugin_search: String::new(),

@@ -1,6 +1,5 @@
 //! The window of a hosted instrument plug-in: the parameters as sliders (Logic's Controls
 //! view), a button for the plug-in's own window, and Reload when it stopped working.
-pub(crate) use prowave_studio::synth_window::hosted::*;
 
 use crate::automation;
 use crate::hosted_plugins as plugins;

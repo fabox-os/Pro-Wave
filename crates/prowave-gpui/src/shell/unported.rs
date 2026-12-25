@@ -44,16 +44,6 @@ macro_rules! gap {
 }
 
 const GAPS: &[Gap] = &[
-    option!("Drum Machine", show_drum_machine),
-    option!("Deepwater", show_deepwater),
-    option!("Sampler", instruments.sampler),
-    option!("Quick Sampler", instruments.quick),
-    option!("Drum Kit Designer", instruments.kit),
-    gap!("Musical Typing", |s| s.typing.open, |s| {
-        s.typing.open = false;
-        s.typing.release_all();
-    }),
-    flag!("Aria", aria.open),
     gap!(
         "Project Alternatives",
         |s| s.file_menu.alternatives.list_open() || s.file_menu.alternatives.ask.is_some(),

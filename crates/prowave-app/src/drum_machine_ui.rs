@@ -8,6 +8,7 @@
 
 use crate::drum_kit::DrumsUse;
 use crate::i18n::tr;
+#[cfg(test)]
 use crate::piano_roll::Audition;
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
@@ -19,36 +20,11 @@ const PAD_BG: Color32 = Color32::from_rgb(0x3a, 0x3d, 0x44);
 const PAD_HOT: Color32 = Color32::from_rgb(0x5b, 0x8d, 0xd9);
 const SELECT: Color32 = Color32::from_rgb(0xff, 0x9f, 0x40);
 
+use prowave_studio::drum_kit::window::{
+    bank_name, choke_of, load_sample, press, release, selected, set_kind, show_bank,
+};
 /// The name of MIDI key `key` (60 is C3, as in Logic).
-pub(crate) fn key_name(key: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[usize::from(key % 12)],
-        i32::from(key / 12) - 2
-    )
-}
-
-/// Opens what plays the pad whose track is `ti`: its Quick Sampler, or for a synthesized drum
-/// the Drum Machine window on it.
-pub fn open_pad(p: &crate::model::Project, s: &mut UiState, ti: usize) {
-    let Some(parent) = p.drum_parent_of(ti) else {
-        return;
-    };
-    let pad = p.tracks[ti].pad.map_or(0, usize::from).min(PADS - 1);
-    let sample = p.tracks[parent]
-        .drums
-        .as_ref()
-        .is_some_and(|k| k.pads[pad].settings.kind == PadKind::Sample);
-    s.drum_pad = pad;
-    if sample {
-        crate::instruments::pad_quick::open(s, parent, pad);
-    } else {
-        s.show_drum_machine = Some(parent);
-    }
-}
+pub(crate) use prowave_studio::inspector::number::note_name as key_name;
 
 /// The window, while `UiState::show_drum_machine` names a track that has a Drum Machine.
 pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState) {
@@ -106,53 +82,19 @@ pub fn show(ctx: &egui::Context, p: &mut crate::model::Project, s: &mut UiState)
     }
 }
 
-/// A sound file dropped while the window is open goes onto the selected pad.
-pub fn drop_sample(
-    p: &mut crate::model::Project,
-    s: &mut UiState,
-    ti: usize,
-    path: &std::path::Path,
-) -> bool {
-    let pad = s.drum_pad.min(PADS - 1);
-    let Some(kit) = p.tracks.get(ti).and_then(|t| t.drums.as_ref()) else {
-        return false;
-    };
-    match crate::drum_kit::check_sample(path) {
-        Ok(()) => {
-            let mut edited = kit.clone();
-            edited.pads[pad].set_sound(pad, path);
-            p.set_drums(ti, edited);
-            s.instruments.waves.forget(path);
-            s.drum_error = None;
-        }
-        Err(e) => s.drum_error = Some(e),
-    }
-    true
-}
-
 /// The three banks of sixteen pads.
 fn banks(ui: &mut Ui, s: &mut UiState) {
     ui.horizontal(|ui| {
-        let shown = s.drum_pad.min(PADS - 1) / BANK;
+        let shown = selected(s) / BANK;
         for bank in 0..PADS / BANK {
-            let name = format!(
-                "{}–{}",
-                key_name(key_of(bank * BANK)),
-                key_name(key_of(bank * BANK + BANK - 1))
-            );
-            if ui.selectable_label(bank == shown, name).clicked() && bank != shown {
-                release(s);
-                s.drum_pad = bank * BANK + s.drum_pad % BANK;
+            if ui
+                .selectable_label(bank == shown, bank_name(bank))
+                .clicked()
+            {
+                show_bank(s, bank);
             }
         }
     });
-}
-
-/// Lets go of the pad being held, if any (its note off).
-fn release(s: &mut UiState) {
-    if let Some(pad) = s.drum_held.take() {
-        s.audition.push(Audition::Off { pitch: key_of(pad) });
-    }
 }
 
 /// The 4 x 4 grid of the selected pad's bank: the bottom row is its first four pads, as on a
@@ -166,15 +108,8 @@ fn pads(ui: &mut Ui, kit: &DrumsUse, s: &mut UiState, ti: usize) {
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(PAD_W, PAD_H), Sense::click_and_drag());
                 let down = resp.is_pointer_button_down_on();
-                if down && s.drum_held != Some(pad) {
-                    release(s);
-                    s.drum_pad = pad;
-                    s.drum_held = Some(pad);
-                    s.audition.push(Audition::On {
-                        pitch: key_of(pad),
-                        vel: 110,
-                        track: ti as u16,
-                    });
+                if down {
+                    press(s, ti, pad);
                 }
                 draw_pad(ui, rect, kit, pad, s.drum_pad == pad, down);
             }
@@ -230,7 +165,7 @@ fn draw_pad(ui: &Ui, rect: Rect, kit: &DrumsUse, pad: usize, selected: bool, dow
 
 /// The settings of the selected pad.
 fn editor(ui: &mut Ui, kit: &mut DrumsUse, s: &mut UiState) {
-    let pad = s.drum_pad.min(PADS - 1);
+    let pad = selected(s);
     let name = kit.pad_label(pad);
     let selected = &mut kit.pads[pad];
     ui.label(format!("{} · {name}", key_name(key_of(pad))));
@@ -244,12 +179,8 @@ fn editor(ui: &mut Ui, kit: &mut DrumsUse, s: &mut UiState) {
                 .selected_text(tr(old.name()))
                 .show_ui(ui, |ui| {
                     for kind in PadKind::ALL {
-                        if ui.selectable_label(kind == old, tr(kind.name())).clicked()
-                            && kind != old
-                        {
-                            // The pad's channel strip is its track's: it stays.
-                            selected.settings = kind.settings();
-                            selected.sampler = None;
+                        if ui.selectable_label(kind == old, tr(kind.name())).clicked() {
+                            set_kind(selected, kind);
                         }
                     }
                 });
@@ -265,13 +196,7 @@ fn editor(ui: &mut Ui, kit: &mut DrumsUse, s: &mut UiState) {
                             )
                             .pick_file()
                         {
-                            match crate::drum_kit::check_sample(&path) {
-                                Ok(()) => {
-                                    selected.set_sound(pad, &path);
-                                    s.drum_error = None;
-                                }
-                                Err(e) => s.drum_error = Some(e),
-                            }
+                            load_sample(s, selected, pad, &path);
                         }
                     }
                     if let Some(path) = selected.sample() {
@@ -321,7 +246,7 @@ fn editor(ui: &mut Ui, kit: &mut DrumsUse, s: &mut UiState) {
                     }
                 }),
             );
-            st.choke = choke.clamp(0, i32::from(MAX_CHOKE)) as u8;
+            st.choke = choke_of(choke as f32);
             ui.end_row();
         });
     if let Some(e) = &s.drum_error {

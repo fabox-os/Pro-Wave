@@ -2,22 +2,14 @@
 pub(crate) use prowave_studio::instruments::pad_quick::*;
 
 use super::common::slider;
-use super::quick_window::{self, Host, View};
-use crate::drum_kit::pad_sampler;
+use super::quick_window::{self, Host};
 use crate::i18n::{tr, trf};
 use crate::model::Project;
 use crate::UiState;
-use prowave_engine::drum_machine::{PadKind, PADS};
+#[cfg(test)]
+use prowave_engine::drum_machine::PadKind;
 #[cfg(test)]
 use std::path::Path;
-use std::path::PathBuf;
-
-/// Opens the window of pad `pad` of the Drum Machine on track `ti`.
-pub fn open(s: &mut UiState, ti: usize, pad: usize) {
-    s.instruments.pad_quick = Some((ti, pad.min(PADS - 1)));
-    s.instruments.pad_quick_view = View::default();
-    s.instruments.error = None;
-}
 
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some((ti, pad)) = s.instruments.pad_quick else {
@@ -31,11 +23,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(shown) = kit.pads.get(pad) else {
         return;
     };
-    let current = shown
-        .sampler
-        .clone()
-        .filter(|_| shown.settings.kind == PadKind::Sample)
-        .unwrap_or_else(|| Box::new(pad_sampler(pad, PathBuf::new())));
+    let current = sampler_of(&kit, pad);
     let mut next = current.clone();
     let mut tune = shown.settings.tune;
     let mut open = true;
@@ -60,18 +48,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 quick_window::body(ui, p, s, host, &mut next);
             });
         });
-    // A file loaded or recorded in this frame, or slices spread, have already changed the kit.
-    if p.tracks[ti].drums.as_ref() == Some(&kit) {
-        let mut edited = kit.clone();
-        let target = &mut edited.pads[pad];
-        target.settings.tune = tune;
-        if next != current {
-            target.sampler = Some(next);
-        }
-        if edited != kit {
-            p.set_drums(ti, edited);
-        }
-    }
+    keep(p, ti, pad, &kit, &current, &next, tune);
     if !open {
         quick_window::finish_recording(p, s, host);
         s.instruments.pad_quick = None;

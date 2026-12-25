@@ -10,7 +10,12 @@ pub use prowave_document::instruments::{import, mapping, pad_docs, patch, quick,
 pub use sampler_window::Tab as SamplerTab;
 pub mod kit_window;
 
+pub mod dropped;
+pub use dropped::{drop_file, is_audio};
+
 pub mod map_view;
+
+pub mod sound_rows;
 
 pub mod pad_quick;
 
@@ -30,6 +35,8 @@ pub mod sampler_window;
 pub mod waveform;
 
 pub mod zone_ops;
+
+pub mod zone_view;
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
@@ -54,6 +61,8 @@ pub struct State {
     pub waves: waveform::Cache,
     /// The key the mouse is holding in one of the windows.
     pub held: Option<u8>,
+    /// The tracks whose instrument window (synth, Electric Piano or hosted plug-in) is open.
+    pub windows: Vec<usize>,
     /// Why the last thing asked for in a window could not be done.
     pub error: Option<String>,
     /// The track and pad whose Quick Sampler window is open.
@@ -131,4 +140,27 @@ pub fn open_kit(p: &mut Project, s: &mut ViewState, ti: usize) {
         t.acoustic = Some(Default::default());
     }
     s.instruments.kit = Some(ti);
+}
+
+/// Plays `key` on track `track` until [`stop_key`]: what the windows' keyboards, pads and
+/// pieces do while the pointer holds them.
+pub fn hold_key(s: &mut ViewState, track: usize, key: u8, vel: u8) {
+    if s.instruments.held == Some(key) {
+        return;
+    }
+    stop_key(s);
+    s.instruments.held = Some(key);
+    s.audition.push(crate::piano_roll::Audition::On {
+        pitch: key,
+        vel,
+        track: track.min(usize::from(u16::MAX)) as u16,
+    });
+}
+
+/// Ends the key being held, if any.
+pub fn stop_key(s: &mut ViewState) {
+    if let Some(key) = s.instruments.held.take() {
+        s.audition
+            .push(crate::piano_roll::Audition::Off { pitch: key });
+    }
 }

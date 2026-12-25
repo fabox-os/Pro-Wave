@@ -126,6 +126,40 @@ pub fn not_found(p: &Project) -> Vec<(String, String)> {
     found
 }
 
+/// Why a file did not scan, as the Plug-in Manager says it.
+pub fn why(failure: &hosted_plugins::Failure) -> String {
+    let reason = match failure.reason {
+        hosted_plugins::Reason::Failed => tr("Crashed or could not be read"),
+        hosted_plugins::Reason::TimedOut => tr("Took too long"),
+    };
+    if failure.quarantined() {
+        format!(
+            "{reason}. {}",
+            tr("Left alone after failing more than three times")
+        )
+    } else {
+        reason.to_string()
+    }
+}
+
+/// Whether a LADSPA or Vamp library was left alone, which Retry Failed Plug-ins tries again.
+pub fn any_skipped() -> bool {
+    !plugins::catalog().skipped.is_empty() || !vamp::catalog().skipped.is_empty()
+}
+
+/// Retry Failed Plug-ins.
+pub fn retry_failed() {
+    plugins::rescan(true);
+    vamp::rescan(true);
+}
+
+/// Rescan: every format again.
+pub fn rescan() {
+    hosted_plugins::scan(true);
+    plugins::rescan(false);
+    vamp::rescan(false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -135,6 +135,10 @@ impl Shell {
             window.prevent_default();
             return;
         }
+        // Musical Typing's letters play before anything takes them as a command.
+        if self.typing_down(event, window, cx) {
+            return;
+        }
         // Escape lets go of what is being dragged.
         if key.key == "escape" && cx.stop_active_drag(window) {
             cx.stop_propagation();
