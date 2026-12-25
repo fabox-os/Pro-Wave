@@ -9,6 +9,9 @@ use gpui::{
 
 use super::popup::{MenuEvent, MenuSpec, PopupMenu};
 
+/// What is told which entry was chosen.
+pub(crate) type OnPick = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
 /// Holds the pop-up or context menu a view has open.
 #[derive(Default)]
 pub struct MenuHost {
@@ -26,7 +29,7 @@ impl MenuHost {
         cx: &mut Context<Self>,
     ) {
         self.close(window, cx);
-        let on_pick: Rc<dyn Fn(SharedString, &mut Window, &mut App)> = Rc::new(on_pick);
+        let on_pick: OnPick = Rc::new(on_pick);
         // macOS shows it with a menu of its own, when the program asks for that.
         #[cfg(target_os = "macos")]
         if super::system::show(&spec, on_pick.clone(), window, cx) {

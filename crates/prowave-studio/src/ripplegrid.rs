@@ -161,7 +161,7 @@ pub fn make_drums(p: &mut Project) {
 }
 
 /// The notes of the region the grid shows.
-pub fn notes<'a>(p: &'a Project, selected: Option<(usize, usize)>) -> &'a [Note] {
+pub fn notes(p: &Project, selected: Option<(usize, usize)>) -> &[Note] {
     let ti = p.selected_track;
     find_region(p, ti, selected)
         .and_then(|ri| p.tracks[ti].regions.get(ri))

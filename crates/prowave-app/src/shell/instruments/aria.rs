@@ -50,7 +50,7 @@ pub(super) fn content(look: &Look, panel: &ShellPanel) -> gpui::Div {
             .h(dp(80.0))
             .child(field.clone())
     });
-    let mut voice = part.voice.clone();
+    let mut voice = part.voice;
     let rows = VOICE_ROWS
         .iter()
         .enumerate()

@@ -166,7 +166,7 @@ mod mac {
     /// kit has to draw it.
     pub(crate) fn show(
         spec: &MenuSpec,
-        on_pick: Rc<dyn Fn(SharedString, &mut Window, &mut App)>,
+        on_pick: super::host::OnPick,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
