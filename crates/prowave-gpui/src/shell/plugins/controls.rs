@@ -107,6 +107,7 @@ fn built_in(look: &Look, key: u32, insert: Insert, width: f32) -> gpui::Div {
         shell: look.shell.clone(),
         theme: look.theme,
         key,
+        strip: String::new(),
         values: Values {
             insert,
             track,

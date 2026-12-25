@@ -22,6 +22,8 @@ pub(super) struct Meters {
     /// The level going into each track's Space Designer, linear.
     input: Vec<f32>,
     master_input: f32,
+    /// What each track's pitch corrector heard, made and aimed at.
+    pitch: Vec<[f32; 3]>,
     silent: MeterBallistics,
 }
 
@@ -44,6 +46,7 @@ impl Meters {
         self.master_reduction = levels.meters.master_reduction;
         self.input.clone_from(&levels.meters.fx_input);
         self.master_input = levels.meters.master_fx_input;
+        self.pitch.clone_from(&levels.meters.pitch);
     }
 
     /// The level going into the Space Designer of track `track`, linear.
@@ -53,6 +56,11 @@ impl Meters {
 
     pub fn master_input(&self) -> f32 {
         self.master_input
+    }
+
+    /// The pitch reading of track `track`'s corrector, NaN when there is none.
+    pub fn pitch(&self, track: usize) -> [f32; 3] {
+        self.pitch.get(track).copied().unwrap_or([f32::NAN; 3])
     }
 
     /// How much the compressors of track `track` take off, in dB.

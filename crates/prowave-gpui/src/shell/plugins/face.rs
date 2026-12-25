@@ -38,8 +38,7 @@ pub(super) struct FaceDef {
     pub draw: fn(&Face) -> AnyElement,
 }
 
-/// The face of `insert`'s kind, `None` while it has none and shows its Controls. A hosted
-/// plug-in's face is its own window.
+/// The face of `insert`'s kind. A hosted plug-in has none: its face is its own window.
 pub(super) fn face_of(insert: &Insert) -> Option<FaceDef> {
     use FxKind as K;
     let face = |size, draw| Some(FaceDef { size, draw });
@@ -51,8 +50,11 @@ pub(super) fn face_of(insert: &Insert) -> Option<FaceDef> {
         K::DelayDesigner => face(faces::delay_designer::size, faces::delay_designer::draw),
         K::Pedalboard => face(faces::pedalboard::size, faces::pedalboard::draw),
         K::MatchEq => face(faces::match_eq::size, faces::match_eq::draw),
-        // The faces of the egui app that are not ported yet.
-        K::Delay | K::Chorus | K::FetComp | K::VortexPulse | K::Plumbline => None,
+        K::Delay => face(faces::tape_delay::size, faces::tape_delay::draw),
+        K::Chorus => face(faces::chorus::size, faces::chorus::draw),
+        K::FetComp => face(faces::hornet::size, faces::hornet::draw),
+        K::VortexPulse => face(faces::vortex::size, faces::vortex::draw),
+        K::Plumbline => face(faces::plumbline::size, faces::plumbline::draw),
         K::Amp => face(faces::amp::size, faces::amp::draw),
         kind if !sections(kind).is_empty() => face(faces::grouped::size, faces::grouped::draw),
         _ => face(faces::rack::size, faces::rack::draw),
@@ -90,6 +92,8 @@ pub(super) struct Face<'a> {
     pub theme: Theme,
     /// The window.
     pub key: u32,
+    /// What the strip of the effect is called.
+    pub strip: String,
     /// The effect's settings and its strip's automation, as the controls read them.
     pub values: Values<'a>,
     pub accent: Rgba,

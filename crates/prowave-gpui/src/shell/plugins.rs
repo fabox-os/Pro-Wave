@@ -98,18 +98,23 @@ pub(super) fn view_of(insert: &Insert, window: &PluginWindow, preferred: PluginU
     }
 }
 
-/// The content size of a window in points; a face shown at `zoom` percent.
+/// The content size of a window in points; a face shown as its `memory` has it.
 pub(super) fn size_of(
     insert: &Insert,
     view: View,
     naming: bool,
-    zoom: u32,
+    memory: &memory::Memory,
     m: &Metrics,
 ) -> (f32, f32) {
     let (width, body) = match (view, face::face_of(insert)) {
         (View::Face, Some(face)) => {
             let (width, body) = (face.size)(insert);
-            let k = zoom as f32 / 100.0;
+            let k = memory.zoom as f32 / 100.0;
+            let body = if memory.folded {
+                faces::hornet::FOLDED_H
+            } else {
+                body
+            };
             (width * k, body * k)
         }
         _ => controls::SIZE,
@@ -187,8 +192,8 @@ impl Shell {
         }
         let naming = self.naming(insert.hosted);
         let m = *cx.global::<Metrics>();
-        let zoom = self.plugins.memories.of(insert.id).zoom;
-        let size = size_of(&insert, view, naming, zoom, &m);
+        let memory = self.plugins.memories.of(insert.id);
+        let size = size_of(&insert, view, naming, &memory, &m);
         let title = strip_name(&self.session.project, strip);
         let id = panel_id(key);
         if self.panels.read(cx).is_open(&id) {
