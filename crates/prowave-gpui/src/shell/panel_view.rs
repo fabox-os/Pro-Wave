@@ -6,7 +6,7 @@ use gpui::{
     div, AppContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Render, Styled, Subscription, UniformListScrollHandle, Window,
 };
-use prowave_ui_kit::{dp, MenuHost, Metrics, Target, TextField, Theme, FONT_FAMILY};
+use prowave_ui_kit::{dp, panel_inset, MenuHost, Metrics, Target, TextField, Theme, FONT_FAMILY};
 
 use super::choices::Choice;
 use super::layout::Layout;
@@ -108,7 +108,11 @@ impl Render for ShellPanel {
         // shares the main window's.
         let own = self.shell.update(cx, |shell, _| shell.set_panel(panel));
         let size = match own {
-            true => window.viewport_size(),
+            true => {
+                // Less the title bar the window draws where the desktop gives none.
+                let whole = window.viewport_size();
+                gpui::size(whole.width, whole.height - panel_inset(window, cx))
+            }
             false => self.shell.read(cx).panel_box(self.kind, cx),
         };
         let (width, height) = (

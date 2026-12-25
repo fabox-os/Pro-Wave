@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     div, AnyElement, App, ClickEvent, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle,
     Window,
 };
 use prowave_document::i18n::tr;
@@ -138,6 +138,9 @@ fn sidebar(look: &Look, c: &Chooser) -> Div {
             .px(dp(12.0))
             .rounded(dp(6.0))
             .text_size(dp(13.5))
+            .role(Role::Tab)
+            .aria_selected(on)
+            .aria_label(SharedString::from(section.label()))
             .child(SharedString::from(section.label()))
             .on_click(move |_, _, cx| {
                 shell.update(cx, |shell, cx| shell.chooser_section(section, cx));
@@ -192,6 +195,9 @@ fn tile(shell: &Entity<Shell>, i: usize, shown: &Tile, selected: bool, cx: &App)
         .bg(t.chooser_tile)
         .border_dp(2.0)
         .border_color(edge)
+        .role(Role::ListBoxOption)
+        .aria_selected(selected)
+        .aria_label(shown.name.clone())
         .child(div().size(dp(ICON)).child(icons::icon(shown.icon, ICON)))
         .child(
             div()
@@ -280,6 +286,9 @@ fn recent(look: &Look, c: &Chooser, scroll: &UniformListScrollHandle) -> AnyElem
                         .rounded(dp(6.0))
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .role(Role::ListBoxOption)
+                        .aria_selected(selected == i)
+                        .aria_label(stem(path))
                         .child(div().text_size(dp(14.0)).child(stem(path)))
                         .child(
                             div()

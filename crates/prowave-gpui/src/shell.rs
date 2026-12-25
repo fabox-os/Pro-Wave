@@ -55,6 +55,7 @@ mod steps;
 mod strip;
 mod strip_menus;
 mod sysex;
+mod system_bar;
 mod tempo;
 mod texts;
 mod tool_windows;
@@ -74,10 +75,7 @@ use prowave_studio::launch::Launch;
 use prowave_studio::plugin_list;
 use prowave_studio::session::Session;
 use prowave_studio::Bottom;
-use prowave_ui_kit::{
-    bind_menu_keys, system_menus, MenuBar, MenuBarEvent, MenuHost, PanelEvent, PanelMode, Panels,
-    Target,
-};
+use prowave_ui_kit::{MenuBar, MenuBarEvent, MenuHost, PanelEvent, PanelMode, Panels, Target};
 
 pub use browse::Keywords;
 pub use choices::Choice;
@@ -88,6 +86,7 @@ pub use file_menu::FileWindow;
 pub use files::PickFile;
 pub use instruments::Window as InstrumentWindow;
 pub use layout::Layout;
+pub use menubar::QUIT as QUIT_ENTRY;
 pub use mixer::mixer_pane_height;
 pub use panel_view::{PanelKind, ShellPanel};
 pub use piano::{PianoLayout, Surface as PianoSurface};
@@ -213,9 +212,7 @@ struct Scrolls {
 /// Puts the menus in the macOS menu bar, before the first window. The shell keeps them up to
 /// date; choosing an entry there dispatches [`prowave_ui_kit::MenuCommand`].
 pub fn install_system_menus(session: &Session, cx: &mut App) {
-    let tree = menubar::system_tree(session);
-    bind_menu_keys(&tree, cx);
-    cx.set_menus(system_menus(&tree));
+    system_bar::set(&menubar::system_tree(session), cx);
 }
 
 impl Shell {

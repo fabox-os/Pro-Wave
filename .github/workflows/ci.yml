@@ -66,7 +66,9 @@ jobs:
       # The pure Wayland build (no X11); see README "Wayland without X11".
       - name: cargo check without X11
         if: runner.os == 'Linux'
-        run: cargo check -p prowave-app --no-default-features
+        run: |
+          cargo check -p prowave-app --no-default-features
+          cargo check -p prowave-gpui --no-default-features
 
   # The lightweight targets of LINUX-MACOS-LIGHTWEIGHT.md (startup, memory, binary size, 24-track
   # DSP load) on a release build, plus pictures of the layout at several window sizes (a 13-inch
@@ -107,9 +109,13 @@ jobs:
 
   # The built Pro Wave.app, launched: it stays up, draws a window and has its menus in the
   # system menu bar (checked from inside the app). The pictures and the report are in the
-  # run's artifacts. The runner is a virtual machine on Apple hardware.
+  # run's artifacts. The runner is a virtual machine on Apple hardware. Both interfaces.
   macos-app:
-    name: macOS app launches with its menus
+    name: macOS app launches with its menus (${{ matrix.package }})
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [prowave-app, prowave-gpui]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -117,11 +123,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: Build, launch and check Pro Wave.app
-        run: bash .github/scripts/macos_app_check.sh app-check
+        run: bash .github/scripts/macos_app_check.sh app-check ${{ matrix.package }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-app-check
+          name: macos-app-check-${{ matrix.package }}
           path: app-check/
           if-no-files-found: warn
 

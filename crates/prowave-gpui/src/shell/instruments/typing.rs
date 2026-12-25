@@ -7,12 +7,13 @@ use gpui::{Rgba, SharedString, Window};
 use prowave_document::i18n::tr;
 use prowave_studio::keys::Key;
 use prowave_studio::musical_typing::{
-    action_of, key_label, octave_name, Action, KeyEdge, MusicalTyping, Source, Typed, BEND_KEYS,
-    BLACK_KEYS, MODULATION_KEYS, OCTAVE_KEYS, VELOCITY_KEYS, WHITE_KEYS,
+    action_of, octave_name, Action, KeyEdge, MusicalTyping, Source, Typed, BEND_KEYS, BLACK_KEYS,
+    MODULATION_KEYS, OCTAVE_KEYS, VELOCITY_KEYS, WHITE_KEYS,
 };
 use prowave_ui_kit::{dp, hex, typing_in_field, Pad, PadEvent};
 
 use super::pads::centred;
+use super::places::{Place, Places};
 use crate::shell::canvas::{alpha, Area, Canvas};
 use crate::shell::keys::press_of;
 use crate::shell::{Look, Shell};
@@ -31,13 +32,17 @@ pub(super) const SIZE: (f32, f32) = (
 );
 
 /// The key of `keystroke` as Musical Typing knows it. GPUI names a key by what it prints, not
-/// by its place, so a shifted character stands for the key of a US keyboard that types it.
-fn typing_key(keystroke: &Keystroke) -> Option<Key> {
-    let press = press_of(keystroke, false, cfg!(target_os = "macos"))?;
-    let key = match press.key {
-        Key::Colon => Key::Semicolon,
-        Key::Exclamationmark => Key::Num1,
-        key => key,
+/// by its place: `places` puts the letters of other layouts back in theirs, and a shifted
+/// character stands for the key of a US keyboard that types it.
+fn typing_key(places: Places, keystroke: &Keystroke) -> Option<Key> {
+    let key = match places.place(keystroke) {
+        Place::At(key) => key,
+        Place::Silent => return None,
+        Place::Printed => match press_of(keystroke, false, cfg!(target_os = "macos"))?.key {
+            Key::Colon => Key::Semicolon,
+            Key::Exclamationmark => Key::Num1,
+            key => key,
+        },
     };
     action_of(key).map(|_| key)
 }
@@ -46,7 +51,8 @@ fn typing_key(keystroke: &Keystroke) -> Option<Key> {
 #[derive(Default)]
 pub(in crate::shell) struct Keys {
     edges: Vec<KeyEdge>,
-    held: Vec<Key>,
+    /// Each key held, with the name GPUI gave it as it went down.
+    held: Vec<(String, Key)>,
 }
 
 impl Keys {
@@ -54,7 +60,7 @@ impl Keys {
     pub fn take(&mut self, in_text: bool) -> Typed {
         Typed {
             edges: std::mem::take(&mut self.edges),
-            held: self.held.clone(),
+            held: self.held.iter().map(|(_, key)| *key).collect(),
             in_text,
         }
     }
@@ -88,12 +94,13 @@ impl Shell {
         {
             return false;
         }
-        let Some(key) = typing_key(&event.keystroke) else {
+        let places = Places::of(cx.keyboard_layout());
+        let Some(key) = typing_key(places, &event.keystroke) else {
             return false;
         };
         let keys = &mut self.driver.typed;
-        if !keys.held.contains(&key) {
-            keys.held.push(key);
+        if !keys.held.iter().any(|(_, held)| *held == key) {
+            keys.held.push((event.keystroke.key.clone(), key));
         }
         keys.edge(key, true, event.is_held);
         cx.stop_propagation();
@@ -108,14 +115,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = typing_key(&event.keystroke) else {
-            return;
-        };
+        let found = typing_key(Places::of(cx.keyboard_layout()), &event.keystroke);
         let keys = &mut self.driver.typed;
-        let Some(at) = keys.held.iter().position(|&held| held == key) else {
+        // A key that comes up may print something else than as it went down (Shift pressed
+        // meanwhile): then its name finds it.
+        let at = keys
+            .held
+            .iter()
+            .position(|(_, held)| Some(*held) == found)
+            .or_else(|| {
+                let name = &event.keystroke.key;
+                keys.held.iter().position(|(down, _)| down == name)
+            });
+        let Some(at) = at else {
             return;
         };
-        keys.held.remove(at);
+        let (_, key) = keys.held.remove(at);
         keys.edge(key, false, false);
         self.tick(window, cx);
     }
@@ -124,7 +139,7 @@ impl Shell {
     /// heard.
     pub(in crate::shell) fn typing_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let held = std::mem::take(&mut self.driver.typed.held);
-        for key in &held {
+        for (_, key) in &held {
             self.driver.typed.edge(*key, false, false);
         }
         if !held.is_empty() {
@@ -216,7 +231,7 @@ fn caps() -> Vec<Cap> {
     caps
 }
 
-fn paint_cap(c: &mut Canvas, cap: &Cap, lit: bool) {
+fn paint_cap(c: &mut Canvas, cap: &Cap, lit: bool, places: Places) {
     let a = cap.area;
     let white = hex(0xffffff);
     if cap.piano {
@@ -229,7 +244,7 @@ fn paint_cap(c: &mut Canvas, cap: &Cap, lit: bool) {
             hex(0x333333)
         };
         let x = a.x + a.w / 2.0;
-        centred(c, x, a.bottom() - 14.0, 14.0, ink, key_label(cap.key));
+        centred(c, x, a.bottom() - 14.0, 14.0, ink, places.label(cap.key));
         return;
     }
     c.round(a, 5.0, if lit { alpha(cap.face, 0.6) } else { cap.face });
@@ -239,11 +254,11 @@ fn paint_cap(c: &mut Canvas, cap: &Cap, lit: bool) {
         a.bottom() - 10.0,
         13.0,
         white,
-        key_label(cap.key),
+        places.label(cap.key),
     );
 }
 
-pub(super) fn content(look: &Look) -> gpui::Div {
+pub(super) fn content(look: &Look, places: Places) -> gpui::Div {
     let typing: &MusicalTyping = &look.view().typing;
     let caps = caps();
     let lit: Vec<bool> = caps
@@ -289,7 +304,7 @@ pub(super) fn content(look: &Look) -> gpui::Div {
     let text = look.theme.text;
     let paint = move |c: &mut Canvas| {
         for (cap, &lit) in caps.iter().zip(&lit) {
-            paint_cap(c, cap, lit);
+            paint_cap(c, cap, lit, places);
         }
         c.text(PAD, PAD + 14.0, 12.0, text, &bend);
         let modulation = LEFT + 8.0 * (SMALL.0 + 2.0) + 18.0;

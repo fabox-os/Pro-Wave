@@ -4,9 +4,10 @@
 use std::ffi::{OsStr, OsString};
 use std::time::Duration;
 
-use gpui::{px, size, App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{App, Application};
 use prowave_document::model::Project;
 use prowave_document::{hosted_plugins, i18n, plugins, project_io};
+use prowave_gpui::platform;
 use prowave_gpui::shell::Shell;
 use prowave_studio::launch::Launch;
 use prowave_studio::session::Session;
@@ -18,7 +19,7 @@ use prowave_ui_kit::Assets;
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-fn platform() -> std::rc::Rc<dyn gpui::Platform> {
+fn system() -> std::rc::Rc<dyn gpui::Platform> {
     #[cfg(target_os = "macos")]
     let platform = std::rc::Rc::new(gpui_platform_macos::MacPlatform::new(false));
     #[cfg(target_os = "windows")]
@@ -123,10 +124,11 @@ fn main() {
         &tidemark::protected_media_dirs(&tidemark::root()),
     );
     let launch = Launch::parse(args.into_iter().skip(1));
-    Application::with_platform(platform())
+    Application::with_platform(system())
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             prowave_ui_kit::init(cx);
+            platform::window::install(cx);
             let mut session = new_session();
             session.ui.update_auto = updater::auto_enabled();
             if cfg!(target_os = "macos") {
@@ -140,20 +142,7 @@ fn main() {
             .detach();
             cx.on_app_quit(|_| async { project_io::remove_session_media() })
                 .detach();
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1470.0), px(920.0)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(1024.0), px(700.0))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Pro Wave".into()),
-                    ..Default::default()
-                }),
-                app_id: Some("studio.prowave.Studio".into()),
-                ..Default::default()
-            };
+            let options = platform::window::options(cx);
             let opened = cx.open_window(options, move |window, cx| {
                 let shell = Shell::open(session, window, cx);
                 shell.update(cx, |shell, cx| {
@@ -162,11 +151,15 @@ fn main() {
                 });
                 // The panel windows do not keep the program running by themselves.
                 cx.observe_release(&shell, |_, cx| cx.quit()).detach();
+                #[cfg(target_os = "macos")]
+                platform::menu_report::start(shell.clone(), window, cx);
                 shell
             });
             cx.spawn(async move |cx| {
                 if let Err(error) = opened.await {
                     tracing::error!("the window could not be opened: {error}");
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    platform::relaunch::on_x11();
                     cx.update(|cx| cx.quit());
                 }
             })

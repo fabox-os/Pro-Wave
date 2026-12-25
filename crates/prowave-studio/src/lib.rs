@@ -105,6 +105,7 @@ pub mod low_latency;
 pub mod marker_track;
 pub mod mastering_assistant;
 pub mod menu_features;
+pub mod menu_report;
 pub mod menus;
 pub mod midi_fx_fields;
 pub mod midi_fx_slot;

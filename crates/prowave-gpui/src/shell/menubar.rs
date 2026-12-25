@@ -9,8 +9,14 @@ use prowave_studio::menus::{checked, enabled, is_checkable, submenu, MENUS};
 use prowave_studio::session::Session;
 use prowave_ui_kit::MenuEntry;
 
-/// The id of the entry of the macOS application menu that ends the program.
-pub(super) const QUIT: &str = "app:quit";
+/// The id of the entry that ends the program: Quit in the macOS application menu, and the
+/// close button the menu bar draws.
+pub const QUIT: &str = "app:quit";
+/// The other entries of the macOS application menu.
+pub(super) const ABOUT_APPLICATION: &str = "app:about";
+pub(super) const HIDE: &str = "app:hide";
+pub(super) const HIDE_OTHERS: &str = "app:hide-others";
+pub(super) const SHOW_ALL: &str = "app:show-all";
 /// On macOS this entry is in the application menu, not in Help.
 const ABOUT: &str = "About Pro Wave";
 
@@ -37,11 +43,15 @@ pub(super) fn tree(session: &Session) -> Vec<Menu> {
         .collect()
 }
 
-/// The menus of the system menu bar on macOS: the application menu first, which holds About
-/// and Quit there.
+/// The menus of the system menu bar on macOS: the application menu first, which holds About,
+/// Hide and Quit there.
 pub(super) fn system_tree(session: &Session) -> Vec<Menu> {
     let application = vec![
-        MenuEntry::item(ABOUT, text(ABOUT)),
+        MenuEntry::item(ABOUT_APPLICATION, text(ABOUT)),
+        MenuEntry::separator(),
+        MenuEntry::item(HIDE, text("Hide Pro Wave")).accelerator("cmd-h"),
+        MenuEntry::item(HIDE_OTHERS, text("Hide Others")).accelerator("cmd-alt-h"),
+        MenuEntry::item(SHOW_ALL, text("Show All")),
         MenuEntry::separator(),
         MenuEntry::item(QUIT, text("Quit Pro Wave")).accelerator("cmd-q"),
     ];
@@ -53,7 +63,36 @@ pub(super) fn system_tree(session: &Session) -> Vec<Menu> {
         }
         (title, entries)
     }));
+    let learning = session.ui.key_commands.is_learning();
+    for (_, entries) in &mut menus {
+        system_keys(entries, learning);
+    }
     menus
+}
+
+/// The keys of the entries macOS has of its own, and none at all while Key Commands waits for
+/// a key: the menu bar must not take it.
+fn system_keys(entries: &mut [MenuEntry], learning: bool) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                if item.id == "Minimize" {
+                    item.accelerator = Some("cmd-m".into());
+                } else if item.id == "Enter Full Screen" {
+                    item.accelerator = Some("cmd-ctrl-f".into());
+                }
+                if learning {
+                    item.accelerator = None;
+                }
+            }
+            MenuEntry::Submenu(menu) => {
+                let mut below = menu.entries.to_vec();
+                system_keys(&mut below, learning);
+                menu.entries = below.into();
+            }
+            MenuEntry::Separator | MenuEntry::Label(_) => {}
+        }
+    }
 }
 
 fn entry(session: &Session, label: &'static str) -> MenuEntry {

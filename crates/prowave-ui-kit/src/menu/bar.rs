@@ -1,6 +1,7 @@
 //! The menu bar drawn in the window, where the system has none. A click opens a menu; while one
 //! is open, the pointer and the Left and Right keys go from menu to menu.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -13,7 +14,7 @@ use super::place::{Anchoring, Target};
 use super::popup::{MenuEvent, MenuSpec, PopupMenu};
 use super::MenuEntry;
 use crate::control::point_of;
-use crate::{dp, Metrics, Theme, FONT_FAMILY};
+use crate::{chrome, dp, Metrics, Theme, FONT_FAMILY};
 
 /// Makes the entries of the menu at an index, when it is opened.
 type Build = Rc<dyn Fn(usize, &App) -> Vec<MenuEntry>>;
@@ -38,6 +39,8 @@ pub struct MenuBar {
     build: Build,
     open: Option<Open>,
     status: Option<SharedString>,
+    /// The free part of the bar is held: a movement moves the window.
+    grabbed: Rc<Cell<bool>>,
 }
 
 impl EventEmitter<MenuBarEvent> for MenuBar {}
@@ -55,6 +58,7 @@ impl MenuBar {
             build: Rc::new(build),
             open: None,
             status: None,
+            grabbed: Rc::default(),
         }
     }
 
@@ -147,9 +151,47 @@ impl MenuBar {
 }
 
 impl Render for MenuBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (t, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
         let open = self.open_index();
+        // Where the system draws no window controls, the bar has them at its end, and what is
+        // free of it moves the window.
+        let chrome = chrome::of_main(window, cx);
+        let status = self.status.clone().map(|status| {
+            div()
+                .debug_selector(|| "menubar-status".to_string())
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .pl(dp(14.0))
+                .text_color(t.status)
+                .child(status)
+        });
+        let (status, free) = match chrome {
+            Some(_) => {
+                let area = div()
+                    .id("menubar-free")
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .children(status);
+                (None, Some(chrome::drag_area(area, &self.grabbed, window)))
+            }
+            None => (status, None),
+        };
+        let buttons = chrome.map(|chrome| {
+            let bar = cx.weak_entity();
+            let close = move |_: &mut Window, cx: &mut App| {
+                // The bar may be gone.
+                let _ = bar.update(cx, |_, cx| {
+                    cx.emit(MenuBarEvent::Picked(chrome.close_id.into()));
+                });
+            };
+            chrome::window_buttons(chrome, close, window, cx)
+        });
         let titles = self.titles.iter().enumerate().map(|(index, title)| {
             let target = self.targets[index].clone();
             let selector = format!("menubar:{title}");
@@ -203,7 +245,8 @@ impl Render for MenuBar {
             .items_center()
             .overflow_hidden()
             .h(dp(m.menu_bar_h))
-            .px(dp(8.0))
+            .pl(dp(8.0))
+            .pr(dp(if chrome.is_some() { 0.0 } else { 8.0 }))
             .bg(t.menu_bar)
             .font_family(FONT_FAMILY)
             .text_size(dp(m.menu_text))
@@ -229,17 +272,9 @@ impl Render for MenuBar {
                     .child(self.name.clone()),
             )
             .children(titles)
-            .children(self.status.clone().map(|status| {
-                div()
-                    .debug_selector(|| "menubar-status".to_string())
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .pl(dp(14.0))
-                    .text_color(t.status)
-                    .child(status)
-            }))
+            .children(status)
+            .children(free)
+            .children(buttons.into_iter().flatten())
             .children(self.menu().cloned())
     }
 }

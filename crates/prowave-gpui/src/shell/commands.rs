@@ -9,6 +9,10 @@ use super::{menubar, Shell};
 impl Shell {
     /// Runs the menu entry `id` (see [`menubar`]).
     pub fn pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Hiding and About do not wait for a question to be answered.
+        if self.application_entry(id, window, cx) {
+            return;
+        }
         // A question on screen waits for its answer first.
         if self.asking || self.prompting() {
             return;

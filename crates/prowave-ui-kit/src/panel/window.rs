@@ -1,5 +1,8 @@
 //! A panel in a native window.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     div, px, size, AnyView, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
@@ -7,7 +10,17 @@ use gpui::{
 };
 
 use super::{above, Build, PanelSpec, Panels, Shown};
-use crate::{dp, Metrics, Theme, FONT_FAMILY};
+use crate::{chrome, dp, Metrics, Theme, FONT_FAMILY};
+
+/// The id the desktop knows the program's windows by (Wayland's app id, X11's class): the name
+/// of its `.desktop` file, which is the packages' `prowave-studio` and, in a Flatpak, the
+/// Flatpak's own id.
+pub fn window_app_id() -> String {
+    std::env::var("FLATPAK_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "prowave-studio".to_string())
+}
 
 /// Closes a window once nothing is using it: a panel closes itself from its own button.
 pub(super) fn remove(handle: AnyWindowHandle, cx: &mut App) {
@@ -26,10 +39,17 @@ pub(super) fn retitle(
 ) {
     cx.defer(move |cx| {
         // It may be closed already.
-        let _ = handle.update(cx, |_, window, _| {
+        let _ = handle.update(cx, |root, window, cx| {
             window.set_window_title(&title);
+            if let Ok(root) = root.downcast::<PanelRoot>() {
+                root.update(cx, |root, cx| {
+                    root.title = title;
+                    cx.notify();
+                });
+            }
             if let Some((w, h)) = size_px {
-                window.resize(size(px(w), px(h)));
+                let inset = chrome::panel_inset(window, cx);
+                window.resize(size(px(w), px(h) + inset));
             }
         });
     });
@@ -45,13 +65,30 @@ pub(super) fn activate(handle: AnyWindowHandle, cx: &mut App) {
 struct PanelRoot {
     view: AnyView,
     focus: FocusHandle,
+    title: SharedString,
+    /// The title bar drawn here is held: a movement moves the window.
+    grabbed: Rc<Cell<bool>>,
+    /// The window was made taller by that title bar.
+    grown: bool,
 }
 
 impl Render for PanelRoot {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, m) = (*cx.global::<Theme>(), *cx.global::<Metrics>());
+        // A desktop that draws no title bar (GNOME on Wayland) leaves it to the window.
+        let title = chrome::panel_title(self.title.clone(), &self.grabbed, window, cx);
+        if title.is_some() && !self.grown {
+            self.grown = true;
+            let inset = chrome::panel_inset(window, cx);
+            window.defer(cx, move |window, _| {
+                let bounds = window.bounds().size;
+                window.resize(size(bounds.width, bounds.height + inset));
+            });
+        }
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .track_focus(&self.focus)
             .on_key_down(tab)
             .bg(theme.mixer_bg)
@@ -59,7 +96,9 @@ impl Render for PanelRoot {
             .text_size(dp(m.text))
             .line_height(dp(m.text * 1.3))
             .text_color(theme.text)
-            .child(self.view.clone())
+            .children(title)
+            .child(div().flex_1().min_h_0().child(self.view.clone()))
+            .children(chrome::resize_edges(window, cx))
     }
 }
 
@@ -93,6 +132,7 @@ pub(super) fn open(
     let point = f32::from(rem) / 16.0;
     let of = |(w, h): (f32, f32)| size(px(w * point), px(h * point));
     let title = spec.title.clone();
+    let shown = spec.title.clone();
     // Over the middle of the window that opens it, on the same display.
     let step = px(26.0 * point * f32::from(spec.cascade));
     let middle = owner.bounds().center() + gpui::point(step, step);
@@ -111,7 +151,7 @@ pub(super) fn open(
         }),
         // Stays in front of its parent, which GPUI takes to be the focused window.
         kind: WindowKind::Floating,
-        app_id: Some("studio.prowave.Studio".into()),
+        app_id: Some(window_app_id()),
         ..Default::default()
     };
     let owner = panels.downgrade();
@@ -120,7 +160,13 @@ pub(super) fn open(
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let view = build(window, cx);
-        let root = cx.new(|_| PanelRoot { view, focus });
+        let root = cx.new(|_| PanelRoot {
+            view,
+            focus,
+            title: shown,
+            grabbed: Rc::default(),
+            grown: false,
+        });
         // The root is released when its window closes, however it closes.
         cx.observe_release(&root, move |_, cx| {
             // The owner may be gone too.

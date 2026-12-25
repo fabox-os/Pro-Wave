@@ -18,7 +18,8 @@ headless = [
 ]
 
 [dependencies]
-gpui = "0.3.0"
+# Without GPUI's default `x11`, so that the program can be built for Wayland alone.
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
 # Grapheme and word boundaries for the text field; GPUI's text stack already depends on it.
 unicode-segmentation = "1"
 # Both are already in GPUI's own dependency tree; only `headless` names them.
@@ -28,6 +29,13 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 # The window handle the panel stacking needs on Windows; GPUI already depends on it.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
+
+# The system's pop-up menus, the same crate and version as the egui app's, the window's view
+# they open on, and the channel a choice comes back through. GPUI depends on the last two.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "=0.21.0", default-features = false }
+raw-window-handle = "0.6"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 
 # The wgpu renderer is the one GPUI uses on these systems, and it reads its frames back.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
