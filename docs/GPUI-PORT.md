@@ -1247,8 +1247,8 @@ outputs, and dropped files.
 
 **Judgment calls.**
 
-- Musical Typing hears the letter a key prints, not its place: GPUI 0.3 tells no physical key. On an AZERTY
-  keyboard the piano is not on the home row. egui used the place.
+- Musical Typing hears the letter a key prints, not its place: GPUI 0.3 tells no physical key. The platform
+  lots put AZERTY and QWERTZ back in their places (below); egui used the place on every layout.
 - A key held in Musical Typing comes up on its key-up, or when the window it was pressed in loses the
   keyboard.
 - Add Samples… asks for several files with `rfd` directly, past the test's file dialog.
@@ -1258,6 +1258,57 @@ outputs, and dropped files.
 
 Nothing was run or listened to: on the user's instruction, tests and checks wait until all the lots are
 assembled. `cargo check`, `cargo fmt` and `cargo xtask lines` pass.
+
+## What the platform lots built (P1 macOS, P2 Windows, P4 Linux and accessibility)
+
+| What the egui app does | GPUI |
+|---|---|
+| Menus in the macOS menu bar, with About, Services, Hide, Hide Others, Show All, Quit, Minimize and Full Screen keys | there (`shell/system_bar.rs`). The keys are bound again when a key command changes, and taken off while Key Commands learns. The menus also run when a panel's window has the keyboard. About is an alert: GPUI has no About panel |
+| Pop-up and context menus as `NSMenu`s (`muda`) | there, with their key commands (`prowave-ui-kit/src/menu/system.rs`). A menu with icons or colour patches is still drawn. `PROWAVE_DRAWN_MENUS` draws them all |
+| Its own window buttons, drag, double-click and resize edges on Windows and Linux | there (`prowave-ui-kit/src/chrome.rs`): the menu bar ends in the buttons. Windows: hit testing by the system, so Snap Layouts work. Linux: only where the desktop leaves the decorations to the program; a panel window then gets a title bar too (GNOME on Wayland gave it none) |
+| Starts maximized; app id `prowave-studio` or the Flatpak's; window icon; icon in `prowave.exe` | there (`platform/window.rs`, `build.rs`) |
+| Relaunches on X11 when the window cannot be drawn under Wayland | there (`platform/relaunch.rs`). The other steps of `graphics.rs` have no counterpart: GPUI tries every adapter itself, software ones too, and ignores `WGPU_BACKEND` |
+| `x11` feature; `--no-default-features` builds for Wayland alone | there |
+| The macOS app check (`PROWAVE_MENU_REPORT`) | there; what reads AppKit moved to `prowave-studio::menu_report`. CI runs the script for both apps. No picture from inside the window |
+| IME | nothing to add: GPUI's Windows backend turns the input method off unless a text field has the keyboard |
+| Open without focus (`--screenshot` only) | **not ported**: the program has no `--screenshot` |
+
+**Also fixed.** `gpui_platform_macos` was built without `font-kit`, which GPUI needs to draw any text on macOS.
+
+**Musical Typing.** GPUI 0.3 gives no physical key (`Keystroke` has a name and a character, no code), but it
+does give the layout's id. `shell/instruments/places.rs` maps the letters of AZERTY (French, Belgian, Apple's)
+and QWERTZ (German, Swiss, central European) back to their places, and shows that layout's letters in the
+window. Dvorak, BÉPO, Colemak and Neo still play by the letter. The layouts' ids and what each key prints on
+Windows and macOS come from reading GPUI's sources, not from a keyboard.
+
+**Accessibility.** GPUI exposes every text, and the kit's controls, menus, fields and tables have roles. The
+Project Chooser's rows now have them too. **The shell's other clickable rows (about 190 click handlers) have
+none**: a screen reader reads their text and cannot tell that it acts. Add `role` and `aria_label` in one pass
+once the lots are assembled. No screen reader was tried.
+
+**Also not done.**
+
+- Behind a question or a file dialog, the window buttons the program draws are covered with the rest.
+- The Window menu is registered with macOS only under its English name (GPUI looks for "Window").
+- Nothing was run or tested. `cargo check` passes on Linux, and, with stand-ins for Apple's C and Metal
+  compilers, type-checks for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`. Nothing for macOS or Windows
+  was ever linked or run.
+
+**To ship the GPUI program (lot Z).** The release still builds `prowave-app`.
+
+- Name the binary `prowave` (`[[bin]]`, once the egui one is gone): the desktop file, `install.sh`, the
+  `Info.plist`, the zip and package checks and the updater expect it.
+- Give the crate the program's version: the packages read it from `crates/prowave-app/Cargo.toml`, the macOS
+  bundle from `cargo pkgid -p prowave-app`, and the updater compares it.
+- macOS: GPUI's shaders are built for macOS 12. `LSMinimumSystemVersion` and `MACOSX_DEPLOYMENT_TARGET` (11.0)
+  must go up, and the runner needs Xcode's Metal compiler.
+- Linux: `release.yml` and the `release-build` job need `libxkbcommon-x11-dev` and `libfontconfig1-dev`. The
+  packages need a Vulkan loader or EGL. The Xvfb smoke tests set `WGPU_BACKEND=gl`, which GPUI ignores: give
+  them Mesa's Vulkan driver.
+- Windows: the runner needs the Windows SDK's `rc.exe` and `fxc.exe`.
+- `cargo xtask bench`, `--bench`, `--layout-shots` and the CI `bench` job are the egui app's (lot Q2).
+- The crash report (`human_panic`) is set up in the egui `main` only, and so is the updater's helper.
+- About, the credits and the README still name egui, eframe and winit.
 
 ## What N3 did differently from the plan
 
