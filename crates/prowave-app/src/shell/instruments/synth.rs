@@ -146,6 +146,7 @@ pub(super) fn control(look: &Look, track: usize, s: &SynthUse, index: usize) -> 
                 .default_value(spec.default)
                 .travel(150.0)
                 .label(name)
+                .tooltip(name)
                 .on_edit(parts::held(&look.shell, set(track, index)));
             if spec.min < 0.0 && spec.max > 0.0 {
                 knob = knob.bipolar();

@@ -3,8 +3,8 @@
 //! built only while in view; one that stopped working offers Reload.
 
 use gpui::{
-    div, AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window,
+    div, AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
 };
 use prowave_document::hosted_plugins;
 use prowave_document::i18n::tr;
@@ -15,7 +15,7 @@ use prowave_engine::FxKind;
 use prowave_studio::automation;
 use prowave_studio::fxp_common::{choices, side_chain_param, Values};
 use prowave_studio::mixer::MASTER_STRIP;
-use prowave_ui_kit::{dp, virtual_list, Button, Slider, Taper, TextField, TextFieldEvent};
+use prowave_ui_kit::{dp, tooltip, virtual_list, Button, Slider, Taper, TextField, TextFieldEvent};
 
 use super::face::{named_choices, Face};
 use super::{insert_of, Act};
@@ -162,13 +162,17 @@ fn built_in(look: &Look, key: u32, insert: Insert, width: f32) -> gpui::Div {
             face.text(i, face.values.value(i))
         };
         let dot = face.values.automated(i).then(|| {
+            let id = face.id(format!("auto{i}"));
             div()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
                 .absolute()
                 .left(dp(3.0))
                 .top(dp(10.0))
                 .size(dp(5.0))
                 .rounded(dp(2.5))
                 .bg(face.accent)
+                .tooltip(tooltip(tr("Automated")))
         });
         column = column.child(
             row()

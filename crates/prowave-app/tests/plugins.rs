@@ -388,3 +388,34 @@ fn the_analyzer_asks_for_the_sound_and_keeps_the_window_live(cx: &mut TestAppCon
     click(cx, &format!("fx{key}-analyzer"));
     assert!(!shell.read_with(cx, |s, _| s.moving()));
 }
+
+/// Rests the pointer on `name` long enough for its tooltip.
+fn says_something(cx: &mut VisualTestContext, name: &str) -> bool {
+    hover(cx, name);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let shown = drawn(cx, "tooltip");
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(0.0), gpui::px(0.0)),
+        None,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    shown
+}
+
+#[gpui::test]
+fn the_dot_of_an_automated_parameter_and_the_mic_say_what_they_are(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx);
+    let key = one(&shell, cx, Insert::new(FxKind::Amp));
+    assert!(says_something(cx, &format!("fx{key}-mic")));
+
+    let threshold = AutoTarget::Fx { slot: 0, param: 0 };
+    change(&shell, cx, |s| {
+        s.project.tracks[0].inserts = vec![Insert::new(FxKind::Compressor)];
+        s.project.tracks[0].auto.set_point(threshold, 0.0, 0.25);
+    });
+    let key = show(&shell, cx, 0, 0);
+    assert!(says_something(cx, &format!("fx{key}-auto0")));
+}

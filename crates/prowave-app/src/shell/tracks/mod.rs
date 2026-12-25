@@ -225,6 +225,7 @@ fn corner(look: &Look) -> Div {
     let duplicate = tool("duplicate-track", Icon::DuplicateTrack, "Duplicate Track")
         .on_click(look.act(|s| track_dialogs::duplicate_selected_track(&mut s.project)));
     let global = tool("global-tracks", Icon::HideTracks, "Show Global Tracks")
+        .tooltip(choices::say("Show Global Tracks"))
         .on_click(look.act(|s| global_tracks::toggle(&mut s.ui)));
     div()
         .flex()

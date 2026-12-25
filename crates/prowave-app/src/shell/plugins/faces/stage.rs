@@ -1,8 +1,12 @@
 //! A face drawn on a design grid, as the pedals and faceplates are: where a design point falls
 //! in the face, the shapes their painters share, and the controls laid over the picture.
 
-use gpui::{div, AnyElement, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, Window};
-use prowave_ui_kit::{dp, Button, ButtonLook, Knob};
+use gpui::{
+    div, AnyElement, InteractiveElement, IntoElement, ParentElement, Rgba,
+    StatefulInteractiveElement, Styled, Window,
+};
+use prowave_document::i18n::tr;
+use prowave_ui_kit::{dp, tooltip, Button, ButtonLook, Knob};
 
 use super::super::face::Face;
 use crate::shell::canvas::{Area, Canvas};
@@ -122,6 +126,7 @@ pub(super) fn dot(face: &Face, param: usize, at: (f32, f32), color: Rgba) -> Opt
                 .size_full()
                 .rounded(dp(2.5))
                 .bg(color)
+                .tooltip(tooltip(tr("Automated")))
         })
         .into_any_element()
     })

@@ -4,10 +4,12 @@
 use gpui::{
     canvas, div, Bounds, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent, Entity,
     ExternalPaths, Hitbox, HitboxBehavior, InteractiveElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Stateful, Styled, Window,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Stateful,
+    StatefulInteractiveElement, Styled, Window,
 };
+use prowave_document::i18n::tr;
 use prowave_studio::tracks_area::TrackTool;
-use prowave_ui_kit::{dp, Theme};
+use prowave_ui_kit::{dp, tooltip, Theme};
 
 use super::geometry::{Geo, Hit, Part};
 use super::pointer::{points, Drag, Kind};
@@ -101,8 +103,36 @@ pub(super) fn lanes(look: &Look) -> Stateful<Div> {
         })
         .child(extent)
         .child(picture)
+        .children(alternative_tips(look, &geo))
         .children(super::automation::choosers(look))
         .children(super::field::region_field(look))
+}
+
+/// What a click on each inactive track alternative does, said while the pointer rests on its
+/// lane: the lanes are one picture, so these lie over it and take nothing from it.
+fn alternative_tips(look: &Look, geo: &Geo) -> Vec<Stateful<Div>> {
+    let (p, v) = (look.project(), &look.view().tracks);
+    let shown = p
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| track.extra.show_alternatives);
+    shown
+        .flat_map(|(t, track)| (0..track.extra.alternatives.len()).map(move |k| (t, k)))
+        .map(|(t, k)| {
+            // As wide as what shows of it.
+            let lane = geo.alternative(p, t, k, v.scroll_x + v.lanes_w);
+            div()
+                .id(("alternative-lane", t * 1000 + k))
+                .debug_selector(move || format!("alternative-lane-{t}-{k}"))
+                .absolute()
+                .left(dp(lane.x - v.scroll_x))
+                .top(dp(lane.y - v.scroll_y))
+                .w(dp(lane.w))
+                .h(dp(lane.h))
+                .tooltip(tooltip(tr("Click to play this alternative")))
+        })
+        .collect()
 }
 
 /// The points of the lanes under window position `at`, the song's origin being at `origin`.

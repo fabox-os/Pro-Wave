@@ -181,6 +181,7 @@ fn header(look: &Look, lane: Lane, height: f32) -> Div {
         Button::new(id)
             .icon(Icon::Plus, 11.0)
             .label(tr(label))
+            .tooltip(tr(label))
             .on_click(look.act(move |s| pointer::add(s, lane)))
     });
     let name = div()

@@ -346,3 +346,24 @@ fn the_tracks_area_follows_the_metrics(cx: &mut TestAppContext) {
     // The column and the splitter after it.
     assert_eq!(f32::from(lanes.left() - header.left()), 240.0 + 1.0);
 }
+
+#[gpui::test]
+fn an_inactive_alternative_says_what_a_click_does_and_takes_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx);
+    change(&shell, cx, |s| {
+        let p = &mut s.project;
+        p.add_track(prowave_document::model::TrackKind::Instrument);
+        p.add_midi_region(1, 1.0, 2.0).unwrap();
+        assert!(p.new_alternative(1, true));
+        p.tracks[1].extra.show_alternatives = true;
+    });
+    let name = |s: &Session| s.project.alternative_name(1);
+    let before = read(&shell, cx, name);
+    hover(cx, "alternative-lane-1-0");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(drawn(cx, "tooltip"));
+    click(cx, "alternative-lane-1-0");
+    assert_ne!(read(&shell, cx, name), before, "the click reaches the lane");
+}
