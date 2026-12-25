@@ -46,7 +46,8 @@ prowave-ui-kit = { path = "../prowave-ui-kit", features = ["headless"] }
 anyhow = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform_macos = "0.3.0"
+# `font-kit` is not a default, and without it GPUI draws no text on macOS.
+gpui_platform_macos = { version = "0.3.0", features = ["font-kit"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform_windows = "0.3.0"
