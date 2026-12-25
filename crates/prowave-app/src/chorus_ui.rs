@@ -15,6 +15,7 @@ use egui::{
     StrokeKind, Ui,
 };
 use prowave_engine::{FxKind, ParamInfo};
+use prowave_studio::chorus_ui::{readout, voices, KNOBS, KNOB_Y, SWEEP_X0, SWEEP_X1, SWEEP_Y};
 
 /// Points per design unit: the window is 1000 points wide.
 const S: f32 = 0.5;
@@ -26,19 +27,6 @@ const GOLD: Color32 = Color32::from_rgb(0xf0, 0xb0, 0x58);
 const TEXT: Color32 = Color32::from_rgb(0xea, 0xee, 0xf4);
 const SOFT: Color32 = Color32::from_rgb(0xa8, 0xb2, 0xc0);
 const FAINT: Color32 = Color32::from_rgb(0x84, 0x8e, 0x9c);
-
-/// The knobs: the parameter, the small label above, the name below, the centre and the ring.
-const KNOBS: [(usize, &str, &str, f32, bool); 3] = [
-    (0, "Rate", "Speed", 227.0, true),
-    (1, "Depth", "Depth", 563.0, false),
-    (2, "Mix", "Blend", 895.0, true),
-];
-const KNOB_Y: f32 = 980.0;
-
-/// The seconds the picture of the sweep spans.
-const WINDOW_SECONDS: f32 = 1.5;
-/// The widest the two voices part, in design units, at the deepest setting.
-const SPREAD: f32 = 130.0;
 
 fn at(o: Pos2, x: f32, y: f32) -> Pos2 {
     o + vec2(x * S, y * S)
@@ -351,21 +339,12 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS]) {
         StrokeKind::Inside,
     );
     let (rate, depth) = (params[0], params[1]);
-    let (x0, x1, mid) = (107.0, 1908.0, 556.0);
     g.line_segment(
-        [at(o, x0, mid), at(o, x1, mid)],
+        [at(o, SWEEP_X0, SWEEP_Y), at(o, SWEEP_X1, SWEEP_Y)],
         Stroke::new(1.0, Color32::from_white_alpha(40)),
     );
-    let amp = SPREAD * depth / 8.0;
-    let n = 240;
-    for sign in [-1.0f32, 1.0] {
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                let u = i as f32 / n as f32;
-                let phase = std::f32::consts::TAU * rate * WINDOW_SECONDS * u;
-                at(o, x0 + (x1 - x0) * u, mid + sign * amp * phase.sin())
-            })
-            .collect();
+    for voice in voices(rate, depth) {
+        let pts: Vec<Pos2> = voice.into_iter().map(|(x, y)| at(o, x, y)).collect();
         for (w, a) in [(14.0, 18), (8.0, 44)] {
             g.add(Shape::line(
                 pts.clone(),
@@ -380,7 +359,7 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS]) {
     g.text(
         at(o, 118.0, 764.0),
         Align2::LEFT_CENTER,
-        format!("{rate:.2} Hz · depth {depth:.1} ms"),
+        readout(rate, depth),
         FontId::monospace(14.0),
         Color32::from_rgb(0xc4, 0xcc, 0xd8),
     );

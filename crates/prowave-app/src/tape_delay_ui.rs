@@ -15,6 +15,7 @@ use egui::{
     StrokeKind, Ui,
 };
 use prowave_engine::{FxKind, ParamInfo};
+use prowave_studio::tape_delay_ui::{readout, repeats, KNOBS, KNOB_Y, LINE_X0, LINE_X1, LINE_Y};
 
 /// Points per design unit: the window is 1000 points wide.
 const S: f32 = 0.5;
@@ -27,24 +28,6 @@ const BLUE_SOFT: Color32 = Color32::from_rgb(0x6a, 0xa6, 0xff);
 const TEXT: Color32 = Color32::from_rgb(0xe4, 0xea, 0xf2);
 const SOFT: Color32 = Color32::from_rgb(0xa4, 0xb0, 0xc2);
 const FAINT: Color32 = Color32::from_rgb(0x70, 0x7e, 0x92);
-
-/// The knobs: the parameter, its label and its centre.
-const KNOBS: [(usize, &str, f32); 5] = [
-    (0, "Time", 220.0),
-    (1, "Feedback", 510.0),
-    (2, "Tone", 800.0),
-    (3, "Ping-Pong", 1090.0),
-    (4, "Mix", 1380.0),
-];
-const KNOB_Y: f32 = 846.0;
-
-/// The line's ends in design units, and the milliseconds the first tap of the design sits at.
-const LINE_X0: f32 = 130.0;
-const LINE_X1: f32 = 1662.0;
-const LINE_Y: f32 = 486.0;
-/// The line starts at 0 ms at `LINE_ZERO`; a millisecond is `PX_PER_MS` design units.
-const LINE_ZERO: f32 = 161.0;
-const PX_PER_MS: f32 = 0.9787;
 
 fn at(o: Pos2, x: f32, y: f32) -> Pos2 {
     o + vec2(x * S, y * S)
@@ -346,21 +329,13 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS]) {
     g.text(
         at(o, 1660.0, 444.0),
         Align2::RIGHT_CENTER,
-        format!("{:.0} ms · fb {:.0}%", time, feedback * 100.0),
+        readout(time, feedback),
         FontId::monospace(14.0),
         SOFT,
     );
     // The taps: one for each repeat that falls on the line.
-    let mut k = 1;
-    loop {
-        let ms = time * k as f32;
-        let x = LINE_ZERO + ms * PX_PER_MS;
-        if x > LINE_X1 + 4.0 || k > 64 {
-            break;
-        }
-        // The first tap is as loud as the feedback lets it be; each next one fainter.
-        let strength = feedback.powi(k - 1).clamp(0.0, 1.0);
-        let level = 0.35 + 0.65 * strength;
+    for r in repeats(time, feedback) {
+        let (x, ms, level) = (r.x, r.ms, r.level);
         let c = at(o, x, LINE_Y);
         // A soft swell on the line where the repeat falls.
         g.circle_filled(
@@ -393,7 +368,6 @@ fn graph(ui: &Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS]) {
             FontId::monospace(14.0),
             SOFT,
         );
-        k += 1;
     }
 }
 

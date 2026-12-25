@@ -18,8 +18,9 @@ use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
-use prowave_engine::vortex_pulse::{idx, METER_FULL_DB, VCA_NAMES};
+use prowave_engine::vortex_pulse::{idx, VCA_NAMES};
 use prowave_engine::{FxKind, ParamInfo};
+use prowave_studio::vortex_ui::{lamp, KNOBS, KNOB_Y, SWITCH_Y};
 
 /// Points per design unit: the window is 340 points wide.
 const S: f32 = 0.625;
@@ -31,43 +32,6 @@ const CYAN_DIM: Color32 = Color32::from_rgb(0x2c, 0x62, 0x92);
 const ICE: Color32 = Color32::from_rgb(0xe4, 0xf3, 0xff);
 const SOFT: Color32 = Color32::from_rgb(0xa9, 0xd0, 0xf0);
 const FAINT: Color32 = Color32::from_rgb(0x6d, 0x9c, 0xc6);
-
-/// A knob of the panel: its parameter, label, where it sits and its two end labels.
-struct Knob {
-    param: usize,
-    label: &'static str,
-    x: f32,
-    ends: (&'static str, &'static str),
-}
-
-const KNOBS: [Knob; 4] = [
-    Knob {
-        param: idx::LEVEL,
-        label: "LEVEL",
-        x: 92.0,
-        ends: ("MIN", "MAX"),
-    },
-    Knob {
-        param: idx::TONE,
-        label: "TONE",
-        x: 212.0,
-        ends: ("LO", "HI"),
-    },
-    Knob {
-        param: idx::ATTACK,
-        label: "ATTACK",
-        x: 330.0,
-        ends: ("MIN", "MAX"),
-    },
-    Knob {
-        param: idx::SUSTAIN,
-        label: "SUSTAIN",
-        x: 450.0,
-        ends: ("MIN", "MAX"),
-    },
-];
-const KNOB_Y: f32 = 225.0;
-const SWITCH_Y: f32 = 362.0;
 
 /// A point of the design grid, in points, for a window whose top left is `o`.
 fn at(o: Pos2, x: f32, y: f32) -> Pos2 {
@@ -795,11 +759,7 @@ fn paint_lamp(g: &egui::Painter, o: Pos2, on: bool, reduction: f32) {
         Stroke::new(1.2, Color32::from_rgba_unmultiplied(0x8f, 0xd4, 0xff, 170)),
         StrokeKind::Inside,
     );
-    let lit = if on {
-        1 + ((reduction.clamp(0.0, METER_FULL_DB) / METER_FULL_DB) * 8.0).ceil() as usize
-    } else {
-        0
-    };
+    let lit = lamp(on, reduction);
     for k in 0..9usize {
         let seg = Rect::from_center_size(at(o, 208.0 + k as f32 * 16.8, 72.0), vec2(6.4, 7.6));
         let colour = if k < lit { CYAN } else { CYAN_DIM };
