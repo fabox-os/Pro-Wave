@@ -1409,6 +1409,10 @@ Restored:
 
 Still without a test: Plumbline's pitch graph with a voice moving (a test cannot feed the meters).
 
+Over its target: the Linux release program is 51.2 MB, and `cargo xtask bench` asks for under 50. The CI job
+that runs it is macOS and Windows only; neither size was measured. `opt-level = "s"` for `prowave-app` alone
+makes it bigger (54.6 MB). The other targets pass under Xvfb with a software renderer.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and
