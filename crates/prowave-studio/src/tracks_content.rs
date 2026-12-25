@@ -163,3 +163,7 @@ pub fn rotated_audio(
         crate::audio_takes::write(dir, &format!("{stem} rotated"), &part, a.file.sample_rate)?;
     Ok(crate::audio_takes::region_of(file))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

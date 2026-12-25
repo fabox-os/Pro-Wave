@@ -15,3 +15,7 @@ use prowave_engine::MAX_FX_PARAMS;
 
 mod editor;
 pub mod presets;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

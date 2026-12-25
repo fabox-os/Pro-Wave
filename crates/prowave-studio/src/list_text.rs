@@ -216,3 +216,7 @@ mod tests {
         assert_eq!(note_name(60), "C3");
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod marker_tests;

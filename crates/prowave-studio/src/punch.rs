@@ -101,3 +101,7 @@ pub fn replace(p: &mut Project, t: usize, r: usize) -> usize {
     p.song_rev += 1;
     p.tracks[t].regions.len() - 1
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

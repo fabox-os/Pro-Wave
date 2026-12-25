@@ -117,3 +117,7 @@ pub fn parse_time(p: &Project, text: &str) -> Option<f64> {
         .beat_at_smpte(time, p.smpte_rate, p.smpte_offset_frames());
     Some(beat.max(0.0))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

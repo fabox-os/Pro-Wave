@@ -5,7 +5,7 @@
 use gpui::SharedString;
 use prowave_document::i18n::tr;
 use prowave_studio::keys::{self, Key, Shortcut};
-use prowave_studio::menus::{checked, enabled, is_checkable, submenu, MENUS};
+use prowave_studio::menus::{checked, enabled, is_checkable, recent_label, submenu, MENUS};
 use prowave_studio::session::Session;
 use prowave_ui_kit::MenuEntry;
 
@@ -147,13 +147,7 @@ fn recent(session: &Session) -> MenuEntry {
     let mut entries: Vec<MenuEntry> = paths
         .iter()
         .enumerate()
-        .map(|(i, path)| {
-            let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
-            let folder = path.parent().and_then(|d| d.file_name()?.to_str());
-            // So that equal names in different folders can be told apart.
-            let title = folder.map_or_else(|| name.into(), |f| format!("{name}  ({f})"));
-            MenuEntry::item(format!("recent:{i}"), title)
-        })
+        .map(|(i, path)| MenuEntry::item(format!("recent:{i}"), recent_label(path)))
         .collect();
     if !entries.is_empty() {
         entries.push(MenuEntry::separator());

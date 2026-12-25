@@ -233,3 +233,7 @@ pub fn follow_key(p: &Project, s: &mut ViewState) {
         (s.audio_editor.root, s.audio_editor.scale) = crate::scales::of_key(p.key);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

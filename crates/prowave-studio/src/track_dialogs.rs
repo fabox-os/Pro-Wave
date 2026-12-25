@@ -135,3 +135,7 @@ pub fn duplicate_selected_track(p: &mut Project) {
     p.selected_track = copy;
     p.song_rev += 1;
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

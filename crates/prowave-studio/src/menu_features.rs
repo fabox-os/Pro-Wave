@@ -147,3 +147,7 @@ pub fn of(label: &str) -> Option<&'static Feature> {
 pub fn is_checkable(label: &str) -> bool {
     FEATURES.iter().any(|f| f.checkable.contains(&label))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

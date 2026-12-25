@@ -196,3 +196,7 @@ pub fn envelope_move(
         (level - dy / height).clamp(0.0, 1.0),
     ))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

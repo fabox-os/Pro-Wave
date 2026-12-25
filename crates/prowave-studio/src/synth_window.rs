@@ -60,3 +60,7 @@ pub fn title(t: &Track) -> String {
     let name = instrument_slot::label(t).unwrap_or_default();
     format!("{name} · {}", t.name)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

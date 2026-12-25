@@ -103,3 +103,7 @@ pub fn region_for(
     let r = p.tracks[t].regions.iter().position(fits)?;
     Some((t, r))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

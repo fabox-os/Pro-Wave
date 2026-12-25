@@ -246,3 +246,7 @@ pub fn bus_pages<A>(line: impl Fn(u16) -> Item<A>) -> Vec<Item<A>> {
 
 /// The buses the Bus menu lists itself, and that each of its submenus holds.
 const BUS_MENU_PAGE: usize = 32;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

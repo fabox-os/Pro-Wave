@@ -375,3 +375,7 @@ mod tests {
         assert_eq!(default_seconds(0, 0), 8.0);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

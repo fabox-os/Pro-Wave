@@ -41,3 +41,7 @@ pub fn as_played(p: &crate::model::Project) -> std::borrow::Cow<'_, crate::model
 }
 
 pub mod place;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod follow_tests;

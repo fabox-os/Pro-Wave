@@ -71,3 +71,7 @@ pub fn load(p: &mut Project, s: &mut ViewState, ti: usize, pad: usize, path: &Pa
         Err(e) => s.instruments.error = Some(e),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

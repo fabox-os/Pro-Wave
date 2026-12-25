@@ -165,3 +165,7 @@ mod tests {
         assert!(s.crest.heard_for((t, 0), path).is_some());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

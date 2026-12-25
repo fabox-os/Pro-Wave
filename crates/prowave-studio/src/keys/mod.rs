@@ -41,3 +41,7 @@ pub fn shortcut_of(id: &str) -> Option<Shortcut> {
     keymap::with(|m| m.keys(c).first().copied())
 }
 pub use cmds::{naming, screensets, step_input};
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

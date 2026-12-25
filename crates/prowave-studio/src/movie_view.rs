@@ -294,3 +294,7 @@ pub fn timecode(seconds: f64, fps: f64) -> String {
         frames % per_second
     )
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -514,3 +514,7 @@ mod tests {
         assert_eq!(after.params[2], before.params[2]);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

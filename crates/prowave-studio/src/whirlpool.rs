@@ -107,3 +107,7 @@ pub fn move_by_length(p: &mut Project, forward: bool) {
 pub fn can_move_back(p: &Project) -> bool {
     p.cycle_start > 1e-9 && p.cycle_end > p.cycle_start
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

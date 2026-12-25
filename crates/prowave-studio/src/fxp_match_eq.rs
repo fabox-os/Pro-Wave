@@ -224,3 +224,7 @@ mod tests {
         assert!(all.iter().all(|(x, y)| x.is_finite() && y.is_finite()));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

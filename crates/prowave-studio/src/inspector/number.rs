@@ -486,3 +486,7 @@ fn off_or(value: i32, off: i32) -> String {
         value.to_string()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod name_tests;

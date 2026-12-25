@@ -41,3 +41,5 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls", "pla
 [dev-dependencies]
 prowave-document = { path = "../prowave-document", features = ["test-support"] }
 tempfile = "3.27.0"
+# The test plug-in of the hosted plug-in tests.
+prowave-plugin-host = { path = "../prowave-plugin-host" }

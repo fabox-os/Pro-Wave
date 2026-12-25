@@ -39,6 +39,7 @@ pub mod automation_editor;
 pub mod automation_lanes;
 pub mod automation_menu;
 pub mod automation_select;
+pub mod bench;
 pub mod bounce;
 pub mod bounce_dialog;
 pub mod bounce_encode;
@@ -112,6 +113,7 @@ pub mod midi_fx_slot;
 pub mod midi_in;
 pub mod midi_out;
 pub mod midi_setups;
+pub mod mix_bench;
 pub mod mix_group;
 pub mod mixer;
 pub mod mixer_window;
@@ -241,3 +243,16 @@ pub use view_state::ViewState;
 pub mod native_popup;
 
 pub mod fxp_common;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod export_samples_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod hosted_plugin_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod mix_dod_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod phase2_tests;

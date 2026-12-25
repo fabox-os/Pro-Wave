@@ -116,3 +116,7 @@ pub fn tooltip(p: &Project, scope: Scope, i: usize, knob: &Knob) -> String {
     }
     text
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

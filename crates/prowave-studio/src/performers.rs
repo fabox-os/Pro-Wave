@@ -100,3 +100,7 @@ pub fn open(p: &mut Project, s: &mut ViewState, who: Performer) {
         Role::Singer => s.aria.open = true,
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

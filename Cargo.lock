@@ -6172,6 +6172,7 @@ dependencies = [
  "prowave-fx",
  "prowave-instruments",
  "prowave-midi",
+ "prowave-plugin-host",
  "prowave-project",
  "prowave-remote",
  "prowave-vamp",

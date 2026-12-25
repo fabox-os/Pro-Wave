@@ -107,3 +107,7 @@ pub fn metered(reduction: f32) -> (f32, usize) {
     let gr = reduction.clamp(0.0, 24.0);
     (gr, ((gr / 24.0) * SEGMENTS as f32).ceil() as usize)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -365,3 +365,7 @@ pub fn saved_copy(s: &mut crate::ViewState, path: &Path) {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

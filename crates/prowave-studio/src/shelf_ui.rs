@@ -237,3 +237,7 @@ pub fn measure(listing: &Listing) -> Receiver<(PathBuf, Option<f64>)> {
     }
     rx
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

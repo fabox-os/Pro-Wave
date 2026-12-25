@@ -197,3 +197,7 @@ mod tests {
         assert_eq!(Slide::Range.position(&v, flam), 0.0);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

@@ -36,3 +36,7 @@ pub const HALF: f32 = SPACE / 2.0;
 pub const BAR_GAP: f32 = 13.0;
 /// Width reserved at the left for the clefs.
 pub const CLEF_W: f32 = 50.0;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

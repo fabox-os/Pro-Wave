@@ -276,3 +276,14 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::AdmExport),
     ..Feature::NONE
 };
+
+/// A master of `p`, with Dolby Atmos on, in `dir`, for `export_samples_tests`.
+#[cfg(test)]
+pub(crate) fn samples(p: &Project, dir: &Path, name: &str) -> Result<(), String> {
+    export(p, Options::default(), &dir.join(name), &Progress::default())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

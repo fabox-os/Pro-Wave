@@ -268,3 +268,7 @@ mod tests {
         assert!(!remove_tap(&mut vec![t], 3, &mut 0));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

@@ -1127,3 +1127,11 @@ mod tests {
         assert_eq!(at(-250), (3.5, 4.5));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod loop_tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod groove_tests;
