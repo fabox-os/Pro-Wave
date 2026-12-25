@@ -253,7 +253,7 @@ impl Render for Shell {
             let shell = cx.entity();
             Splitter::new("editor-divider", look.editor_h, least, most, Grow::Up)
                 .default_value(look.layout.pane_h)
-                .label("Editor height")
+                .label(choices::say("Editor height"))
                 .on_edit(move |edit, _, cx| {
                     if let &Edit::Change(height) = edit {
                         shell.update(cx, |shell, cx| {

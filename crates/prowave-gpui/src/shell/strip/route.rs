@@ -18,7 +18,7 @@ pub(super) fn output(look: &Look, ids: Ids) -> Div {
     };
     let text = match t.output {
         0 if ids.inspector() => choices::say("Stereo Out").to_string(),
-        0 => "St Out".to_string(),
+        0 => choices::say("St Out").to_string(),
         bus => trf("Bus {}", &[&bus]),
     };
     area.child(

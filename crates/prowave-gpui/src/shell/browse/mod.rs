@@ -96,7 +96,7 @@ impl Shell {
         let field = cx.new(|cx| {
             let mut field = TextField::new(name, window, cx)
                 .bare()
-                .placeholder(prowave_document::i18n::tr(hint))
+                .placeholder(hint)
                 .limit(200)
                 .home(home);
             field.set_text(&text, cx);

@@ -100,6 +100,7 @@ pub(super) fn line(look: &Look, label: &str, enabled: bool, field: impl IntoElem
 pub(super) fn check(
     look: &Look,
     id: &'static str,
+    label: &str,
     on: bool,
     enabled: bool,
     change: impl Fn(&mut Session) + 'static,
@@ -108,7 +109,7 @@ pub(super) fn check(
         .look(ButtonLook::Field)
         .width(13.0)
         .height(13.0)
-        .label(id)
+        .label(say(label))
         .disabled(!enabled)
         .lit(look.theme.button_on);
     let button = if on {
@@ -149,6 +150,7 @@ pub(super) fn number(
 pub(super) fn popup(
     look: &Look,
     id: &'static str,
+    label: &str,
     text: impl Into<SharedString>,
     enabled: bool,
     menu: InspectorMenu,
@@ -156,7 +158,7 @@ pub(super) fn popup(
     let shell = look.shell.clone();
     MenuButton::pop_up(id, text.into())
         .width(VALUE_W)
-        .label(id)
+        .label(say(label))
         .disabled(!enabled)
         .on_open(move |target, window, cx| {
             shell.update(cx, |shell, cx| {
@@ -166,9 +168,9 @@ pub(super) fn popup(
 }
 
 /// A field Logic has that the program does not: it reads and does nothing.
-pub(super) fn dim(id: &'static str, text: impl Into<SharedString>) -> MenuButton {
+pub(super) fn dim(id: &'static str, label: &str, text: impl Into<SharedString>) -> MenuButton {
     MenuButton::pop_up(id, text.into())
         .width(VALUE_W)
-        .label(id)
+        .label(say(label))
         .disabled(true)
 }

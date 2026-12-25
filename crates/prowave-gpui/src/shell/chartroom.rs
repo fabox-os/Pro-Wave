@@ -59,7 +59,7 @@ impl Shell {
         let home = self.focus.clone();
         let field = cx.new(|cx| {
             TextField::new("chartroom", window, cx)
-                .placeholder(tr("Type a command…"))
+                .placeholder("Type a command…")
                 .limit(100)
                 .home(home)
         });

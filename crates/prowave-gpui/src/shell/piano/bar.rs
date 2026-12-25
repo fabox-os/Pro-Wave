@@ -95,7 +95,7 @@ pub(super) fn bar(look: &Look, surface: Surface) -> Div {
     let zoom = |id: &'static str, label: &'static str, vertical: bool, at: f32| {
         Slider::new(id, at, Taper::linear(0.0, 1.0))
             .width(if vertical { 54.0 } else { 64.0 })
-            .label(label)
+            .label(say(label))
             .format(super::super::texts::percent)
             .on_edit(look.edit(Param::PianoZoom(surface, vertical)))
     };
@@ -128,7 +128,7 @@ pub(super) fn bar(look: &Look, surface: Surface) -> Div {
         .child(
             look.pop_up("editor-snap", Choice::EditorSnap)
                 .width(110.0)
-                .label("Snap"),
+                .label(say("Snap")),
         )
         .child(sliders)
 }

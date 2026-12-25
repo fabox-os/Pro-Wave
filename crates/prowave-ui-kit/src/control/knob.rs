@@ -9,6 +9,7 @@ use gpui::{
 
 use super::gesture::{self, Drive, Motion, OnReset};
 use super::{focus_ring, hovered, readout, shows_focus, Edit, OnEdit, Preview, Taper};
+use crate::words::word;
 use crate::{dp, Painter, Theme};
 
 /// The pointer turns this far either side of 12 o'clock, in degrees.
@@ -90,7 +91,7 @@ impl Knob {
             .travel(200.0)
             .default_value(0.0)
             .bipolar()
-            .label("Pan")
+            .label(word("Pan"))
     }
 
     /// The level knob of a send: 0 to 1, 0.01 per point, double click for nothing.
@@ -98,7 +99,7 @@ impl Knob {
         let mut knob = Self::new(id, level, Taper::linear(0.0, 1.0))
             .travel(100.0)
             .default_value(0.0)
-            .label("Send level");
+            .label(word("Send level"));
         knob.face = Face::Small;
         knob.size = 14.0;
         knob
@@ -111,7 +112,7 @@ impl Knob {
         let mut knob = Self::new(id, width, Taper::linear(-1.0, 1.0))
             .travel(200.0)
             .default_value(1.0)
-            .label("Stereo width");
+            .label(word("Stereo width"));
         knob.face = Face::Width { pan };
         knob.size = 38.0;
         knob

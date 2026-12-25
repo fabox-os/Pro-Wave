@@ -163,7 +163,7 @@ fn time_quantize(look: &Look, surface: Surface, inner: f32) -> Div {
     let shell = look.shell.clone();
     let choose = MenuButton::pop_up("quantize", grid)
         .width(inner - 32.0)
-        .label("Quantize")
+        .label(say("Quantize"))
         .on_open(move |target, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.open_piano_menu(surface, PianoMenu::Grid, target, window, cx);
@@ -228,7 +228,7 @@ fn scale_quantize(look: &Look, surface: Surface, inner: f32) -> Div {
         };
         MenuButton::pop_up(id, value.to_string())
             .width(width)
-            .label(label)
+            .label(say(label))
             .on_open(move |target, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_surface_choice(surface, choice, target, window, cx);
@@ -267,7 +267,7 @@ fn velocity(look: &Look, surface: Surface, (t, r): (usize, usize), inner: f32) -
     let value = edit::shown_velocity(&look.view().piano.selected, v.new_velocity, notes);
     let at = (value / 127.0).clamp(0.0, 1.0);
     let slider = Slider::new("velocity", at, Taper::linear(0.0, 1.0))
-        .label("Velocity")
+        .label(say("Velocity"))
         .format(super::super::texts::velocity)
         .on_edit(look.edit(Param::PianoVelocity(surface)));
     let figure = format!("{}", value.round() as i32);
@@ -307,7 +307,7 @@ fn lane(look: &Look, surface: Surface, (t, r): (usize, usize), inner: f32) -> Di
                         .icon(Icon::Power, 11.0)
                         .width(26.0)
                         .on(true)
-                        .label("Automation/MIDI"),
+                        .label(say("Automation/MIDI")),
                 )
                 .child(
                     Button::new("lane-region")
@@ -320,7 +320,7 @@ fn lane(look: &Look, surface: Surface, (t, r): (usize, usize), inner: f32) -> Di
         .child(
             MenuButton::pop_up("lane-param", name)
                 .width(inner)
-                .label("Automation/MIDI")
+                .label(say("Automation/MIDI"))
                 .on_open(move |target, window, cx| {
                     shell.update(cx, |shell, cx| {
                         shell.open_piano_menu(surface, PianoMenu::Lane, target, window, cx);

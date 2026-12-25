@@ -130,7 +130,7 @@ fn top(look: &Look, surface: Surface) -> Div {
         editors::zoom_taper(1000.0),
     )
     .width(90.0)
-    .label("Horizontal Zoom")
+    .label(say("Horizontal Zoom"))
     .on_edit(move |edit, _, cx| {
         if let Edit::Change(to) = *edit {
             shell.update(cx, |shell, cx| {

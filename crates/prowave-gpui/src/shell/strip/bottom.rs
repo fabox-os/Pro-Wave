@@ -142,7 +142,7 @@ pub(super) fn fader(look: &Look, ids: Ids) -> Div {
         .default_value(0.0)
         .disabled(!edit::fader_free(p, mixer, key))
         .marks(FADER_MARKS)
-        .label("Volume")
+        .label(choices::say("Volume"))
         .format(if sends { texts::send_db } else { texts::volume })
         .on_edit(look.edit(Param::Volume(key)));
     div()
@@ -162,10 +162,15 @@ fn letter(look: &Look, ids: Ids, text: &'static str, width: f32) -> Button {
         .text(text)
         .width(width);
     let mut button = match text {
-        "M" => button.lit(t.mute_on).label("Mute"),
-        "S" => button.lit(t.solo_on).lit_ink(t.solo_ink).label("Solo"),
-        "R" => button.lit(t.arm_on).label("Record Enable"),
-        _ => button.lit(t.monitor_on).label("Input Monitoring"),
+        "M" => button.lit(t.mute_on).label(choices::say("Mute")),
+        "S" => button
+            .lit(t.solo_on)
+            .lit_ink(t.solo_ink)
+            .label(choices::say("Solo")),
+        "R" => button.lit(t.arm_on).label(choices::say("Record Enable")),
+        _ => button
+            .lit(t.monitor_on)
+            .label(choices::say("Input Monitoring")),
     };
     if let Some(tip) = choices::button_tip(text) {
         button = button.tooltip(tip);
@@ -201,7 +206,7 @@ pub(super) fn mutes(look: &Look, ids: Ids) -> Div {
             .look(ButtonLook::Letter)
             .text(text)
             .width(27.0)
-            .label(label)
+            .label(choices::say(label))
             .disabled(true)
     };
     let second = match ids.key {

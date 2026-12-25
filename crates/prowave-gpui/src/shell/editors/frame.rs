@@ -59,7 +59,7 @@ pub(in crate::shell) fn message(look: &Look, text: &'static str) -> Div {
         .gap(dp(8.0))
         .px(dp(16.0))
         .text_color(look.theme.text_dim)
-        .child(text)
+        .child(say(text))
 }
 
 /// [`message`] with the button of the menu entry `entry`, which makes what is missing.
