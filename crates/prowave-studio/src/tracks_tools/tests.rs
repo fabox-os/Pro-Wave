@@ -32,7 +32,7 @@ fn zooming_into_a_rectangle_scales_and_scrolls_to_it() {
     let mut v = TracksView::default();
     (v.bar_w, v.row_h, v.scroll_x, v.scroll_y) = (100.0, 80.0, 0.0, 0.0);
     // The lanes and the rectangle dragged in them, as (x, y) and (width, height).
-    zoom_into(&mut v, (100.0, 50.0), (200.0, 150.0), (100.0, 100.0));
+    zoom_into(&mut v, (400.0, 200.0), (100.0, 50.0), (100.0, 100.0));
     assert_eq!((v.bar_w, v.row_h), (400.0, 160.0));
     assert_eq!((v.scroll_x, v.scroll_y), (400.0, 100.0));
 }

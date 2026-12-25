@@ -49,6 +49,9 @@ fn save_commands_never_prompt() {
     a.project.tempo += 1.0;
     assert!(!a.ask_before(FileCmd::Save));
     assert!(a.ui.ask_save.is_none());
+    // What the window then does for a project that has a file.
+    let file = a.path.clone().unwrap();
+    assert!(a.save_to(&file));
     assert_eq!(content(&a.project), a.saved);
 }
 
