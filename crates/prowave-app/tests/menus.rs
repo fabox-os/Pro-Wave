@@ -228,7 +228,7 @@ fn a_command_from_the_system_menu_bar_runs(cx: &mut TestAppContext) {
         id: "Show Live Loops".into(),
     });
     cx.run_until_parked();
-    assert!(drawn(cx, "live-loops"));
+    assert!(drawn(cx, "live-view"));
     // Without a bar, the status line lies over the foot of the window.
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {

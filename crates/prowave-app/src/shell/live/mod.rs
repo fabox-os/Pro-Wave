@@ -93,7 +93,7 @@ pub(super) fn beside(look: &Look, cx: &App) -> Div {
 
 fn view(look: &Look, width: f32, cx: &App) -> Div {
     div()
-        .debug_selector(|| "live-loops".to_string())
+        .debug_selector(|| "live-view".to_string())
         .flex()
         .flex_col()
         .flex_shrink_0()

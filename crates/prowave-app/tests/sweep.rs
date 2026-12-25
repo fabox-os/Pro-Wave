@@ -64,6 +64,7 @@ fn song() -> Session {
 /// What can be seen of the application after an entry was picked.
 fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> String {
     let prompt = drawn(cx, "prompt") || drawn(cx, "file-sheet");
+    let live = drawn(cx, "live-view");
     let (panel, renaming, menu) = shell.read_with(cx, |shell, cx| {
         (
             shell.panels().read(cx).ids(),
@@ -134,8 +135,8 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
         );
         format!(
             "{transport:?} {clicks:?} {tracks:?} {selection:?} {zoom:?} {panes:?} {looks:?} \
-             {more:?} {lanes:?} {browsers:?} {sheets:?} {} {panel:?} {prompt} {renaming} {menu} \
-             {dialogs}",
+             {more:?} {lanes:?} {browsers:?} {sheets:?} {} {panel:?} {prompt} {live} {renaming} \
+             {menu} {dialogs}",
             s.has_unsaved_changes(),
         )
     })
