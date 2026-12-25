@@ -51,7 +51,7 @@ fn select(regions: &[(usize, usize)]) -> UiState {
 fn wait(p: &mut Project, s: &mut UiState) {
     let mut h = crate::ui_test::Harness::new(900.0, 600.0);
     while s.file_menu.in_regions.running() {
-        h.frame(vec![], |ui| poll(&ui.ctx().clone(), p, s));
+        h.frame(vec![], |ui| progress(&ui.ctx().clone(), p, s));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

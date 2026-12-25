@@ -1,10 +1,11 @@
 //! File > Alternatives (New, Rename, Delete), the list at the foot of that submenu and File >
 //! Project Alternatives…, the window that lists them. See `alternatives` for what they are.
 use crate::alternatives;
-use crate::i18n::trf;
+use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
+use crate::prompts::{self, Reply};
 use crate::undo::UndoCmd;
 use crate::ViewState;
 
@@ -120,6 +121,70 @@ fn apply(label: &str, p: &mut Project, s: &mut ViewState) {
         "Rename Alternative…" => s.file_menu.alternatives.ask = ask_rename(p, current),
         "Delete Alternative" => s.file_menu.alternatives.ask = ask_delete(p, current),
         _ => s.file_menu.alternatives.list = true,
+    }
+}
+
+/// Why `name` cannot be the name of alternative `at` (`None`: a new one), if it cannot.
+fn refusal(p: &Project, name: &str, at: Option<usize>) -> Option<String> {
+    if at.is_none() && p.alternatives.len() >= alternatives::MAX_ALTERNATIVES {
+        return Some(trf(
+            "A project can have {} alternatives.",
+            &[&alternatives::MAX_ALTERNATIVES],
+        ));
+    }
+    match prompts::valid_name(name) {
+        None => Some(prompts::name_help().to_string()),
+        Some(name) if !alternatives::name_is_free(p, &name, at) => {
+            Some(tr("Another alternative has that name.").to_string())
+        }
+        Some(_) => None,
+    }
+}
+
+/// Applies the answer to the question on screen.
+pub fn answer(p: &mut Project, s: &mut ViewState, reply: Reply) {
+    let Some(ask) = s.file_menu.alternatives.ask.take() else {
+        return;
+    };
+    if reply == Reply::Cancel {
+        return;
+    }
+    match ask {
+        Ask::New { name, .. } => match refusal(p, &name, None) {
+            Some(error) => {
+                s.file_menu.alternatives.ask = Some(Ask::New {
+                    name,
+                    error: Some(error),
+                });
+            }
+            None => {
+                if alternatives::create(p, name.trim()) {
+                    shown(s, p);
+                }
+            }
+        },
+        Ask::Rename { at, name, .. } => match refusal(p, &name, Some(at)) {
+            Some(error) => {
+                s.file_menu.alternatives.ask = Some(Ask::Rename {
+                    at,
+                    name,
+                    error: Some(error),
+                });
+            }
+            None => {
+                alternatives::rename(p, at, name.trim());
+            }
+        },
+        Ask::Delete { at, .. } => {
+            let was_shown = at == p.alternatives.current();
+            if alternatives::delete(p, at) {
+                if was_shown {
+                    shown(s, p);
+                } else {
+                    s.undo_cmd = Some(UndoCmd::Clear);
+                }
+            }
+        }
     }
 }
 

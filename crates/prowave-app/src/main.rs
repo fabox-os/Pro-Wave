@@ -227,11 +227,10 @@ use model::Project;
 #[cfg(test)]
 use prowave_document::score_export;
 use prowave_document::{
-    alternatives, aria_voice, arrangement, audio_takes, chords, drummers, event_edit, fx_banks,
-    hosted_plugins, hydrogen_archive, import, ir_files, midi_file, midi_fx, model, note_edit,
-    pattern, piano_ops, plugins, project_assets, project_io, recent_files, region_automation, rgb,
-    sampler_load, scales, score_import, scripter, smart_layout, synth_use, transform,
-    transform_presets, undo, waker,
+    aria_voice, arrangement, audio_takes, chords, drummers, event_edit, fx_banks, hosted_plugins,
+    hydrogen_archive, import, ir_files, midi_file, midi_fx, model, note_edit, pattern, piano_ops,
+    plugins, project_io, recent_files, region_automation, rgb, sampler_load, scales, score_import,
+    scripter, smart_layout, synth_use, transform, transform_presets, undo, waker,
 };
 use prowave_studio::file_dialog::FileAsk;
 use prowave_studio::launch::Launch;
@@ -242,8 +241,8 @@ use prowave_studio::recorder;
 use prowave_studio::session::{Levels, Session};
 pub(crate) use prowave_studio::ViewState as UiState;
 use prowave_studio::{
-    aaf_mix, audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync,
-    fx_curves, fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, piano_color, picture,
+    audio_prefs, audio_rec, bounce, bounce_encode, bounce_output, ebbtide, engine_sync, fx_curves,
+    fx_tap, low_latency, mooring, movie, movie_decode, mtc_in, piano_color, picture,
     plugin_history, plugin_ui_prefs, print_score, region_edit, ruler_marks, shelf_kit, shelf_sort,
     smart_tempo_beats, spotlight, to_sampler, tooltips, vamp,
 };

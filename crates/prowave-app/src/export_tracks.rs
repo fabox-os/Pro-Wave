@@ -7,65 +7,24 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 #[cfg(test)]
 use crate::model::TrackKind;
-use crate::render_queue::{self, End, Job, RenderQueue};
+#[cfg(test)]
+use crate::render_queue::{self, End, RenderQueue};
 use crate::UiState;
+#[cfg(test)]
 use std::path::Path;
 
-/// One job per track, into `folder`; no file there is overwritten.
-fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
-    let end_beat = render_queue::song_end(p);
-    let extension = options.output.kind.extension();
-    let mut taken = Vec::new();
-    tracks(p)
-        .into_iter()
-        .map(|i| {
-            let stem = format!(
-                "{:02} {}",
-                i + 1,
-                render_queue::file_stem(&p.tracks[i].name)
-            );
-            let path = render_queue::free_file(folder, &stem, extension, &taken);
-            taken.push(path.clone());
-            Job {
-                project: alone(p, i, options),
-                start_beat: 0.0,
-                end_beat,
-                tail: false,
-                output: options.output,
-                path,
-            }
-        })
-        .collect()
-}
-
-fn start(p: &Project, s: &mut UiState, options: Options, folder: &Path) {
-    let rate = render_queue::sample_rate(s);
-    s.file_menu.export.queue = Some(RenderQueue::new(jobs(p, options, folder), rate));
-}
-
-fn poll(ctx: &egui::Context, s: &mut UiState) {
-    let Some(queue) = s.file_menu.export.queue.as_mut() else {
+fn progress(ctx: &egui::Context, s: &mut UiState) {
+    poll(s);
+    let Some(queue) = s.file_menu.export.queue.as_ref() else {
         return;
     };
-    let end = queue.poll();
-    let cancel = end.is_none() && crate::render_queue::window(queue, ctx, tr("Exporting tracks"));
-    if cancel {
-        s.file_menu.export.queue = None;
-        s.status = Some(tr("Export cancelled.").into());
-        return;
-    }
-    if let Some(end) = end {
-        s.file_menu.export.queue = None;
-        s.status = Some(match end {
-            End::Done(files) => trf("exported {} tracks", &[&files.len()]),
-            End::Cancelled => tr("Export cancelled.").into(),
-            End::Failed(e) => trf("Export failed: {}", &[&e]),
-        });
+    if crate::render_queue::window(queue, ctx, tr("Exporting tracks")) {
+        cancel(s);
     }
 }
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    poll(ctx, s);
+    progress(ctx, s);
     let Some(mut options) = s.file_menu.export.dialog else {
         return;
     };
@@ -97,10 +56,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if cancel || modal.should_close() {
         s.file_menu.export.dialog = None;
     } else if go {
-        if let Some(folder) = rfd::FileDialog::new()
-            .set_title(tr("Export All Tracks"))
-            .pick_folder()
-        {
+        if let Some(folder) = crate::file_commands::pick_spec(destination()) {
             s.file_menu.export.dialog = None;
             start(p, s, options, &folder);
         }

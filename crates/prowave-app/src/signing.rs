@@ -1,72 +1,28 @@
 //! The interface of [`prowave_studio::signing`].
 pub(crate) use prowave_studio::signing::*;
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::model::Project;
 use crate::UiState;
-use prowave_project::signature::{self, Fault, Status};
+use prowave_project::signature;
+#[cfg(test)]
+use prowave_project::signature::{Fault, Status};
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use web_time::UNIX_EPOCH;
-
-fn fault_text(fault: &Fault) -> String {
-    match fault {
-        Fault::Unreadable => tr("The signature cannot be read.").into(),
-        Fault::BadSignature => tr("The signature is not valid.").into(),
-        Fault::Changed(f) => trf("Changed since it was signed: {}", &[f]),
-        Fault::Added(f) => trf("Added since it was signed: {}", &[f]),
-        Fault::Removed(f) => trf("Removed since it was signed: {}", &[f]),
-    }
-}
 
 /// What the file on disk says, and the trust buttons.
-fn file_status(ui: &mut egui::Ui, state: &mut State, store: &Store) {
-    let Some((_, status)) = &state.project else {
-        ui.label(tr("Save the project to sign it."));
-        return;
-    };
-    let warning = ui.visuals().warn_fg_color;
-    match status.clone() {
-        Status::Unsigned => {
-            ui.label(tr("This project is not signed."));
+fn file_lines(ui: &mut egui::Ui, state: &mut State, store: &Store) {
+    let status = file_status(state, store);
+    for (warning, text) in status.lines {
+        if warning {
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+        } else {
+            ui.label(text);
         }
-        Status::Broken(fault) => {
-            ui.colored_label(warning, tr("The signature does not match this file."));
-            ui.label(fault_text(&fault));
-        }
-        Status::Valid {
-            signer,
-            public_key,
-            signed_at,
-        } => {
-            let when = crate::tidemark::time_text(
-                UNIX_EPOCH + std::time::Duration::from_secs(signed_at.min(1 << 40)),
-            );
-            ui.label(trf("Signed by “{}” on {}.", &[&shown(&signer), &when]));
-            ui.label(trf("Key: {}", &[&signature::fingerprint(&public_key)]));
-            ui.label(tr("The file has not changed since it was signed."));
-            let own = matches!(store.identity(), Ok(Some(i)) if i.public_key() == public_key);
-            let trusted = store.trusted().into_iter().find(|(k, _)| *k == public_key);
-            let mut change = None;
-            if own {
-                ui.label(tr("This is your key."));
-            } else if let Some((_, name)) = trusted {
-                ui.label(trf("You trust this key as “{}”.", &[&shown(&name)]));
-                if ui.button(tr("Forget This Key")).clicked() {
-                    change = Some(None);
-                }
-            } else {
-                ui.colored_label(
-                    warning,
-                    tr("You have not trusted this key. Compare it with the signer's own."),
-                );
-                if ui.button(tr("Trust This Key")).clicked() {
-                    change = Some(Some(signer.as_str()));
-                }
-            }
-            if let Some(name) = change {
-                state.error = store.trust(public_key, name).err();
-            }
+    }
+    if let Some((text, key, name)) = status.button {
+        if ui.button(text).clicked() {
+            state.trust(key, name.as_deref());
         }
     }
 }
@@ -83,7 +39,7 @@ pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
         ui.set_width(440.0);
         ui.heading(tr("Project Signature"));
         ui.add_space(6.0);
-        file_status(ui, state, &store);
+        file_lines(ui, state, &store);
         ui.separator();
         ui.strong(tr("Your Signature"));
         ui.horizontal(|ui| {
@@ -93,42 +49,33 @@ pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
                 .desired_width(280.0);
             ui.add(edit);
         });
-        match store.identity() {
-            Ok(Some(identity)) => {
-                let key = signature::fingerprint(&identity.public_key());
-                ui.label(trf("Your key: {}", &[&key]));
-            }
-            Ok(None) => {
-                ui.label(tr("Your key is made the first time you sign."));
-            }
-            Err(e) => {
-                ui.colored_label(ui.visuals().warn_fg_color, e);
-            }
+        let (warning, key) = own_key(&store);
+        if warning {
+            ui.colored_label(ui.visuals().warn_fg_color, key);
+        } else {
+            ui.label(key);
         }
-        ui.checkbox(&mut prefs.sign, tr("Sign the project every time it is saved"));
-        let path = state.project.as_ref().map(|(path, _)| path.clone());
-        let sign = ui.add_enabled(path.is_some(), egui::Button::new(tr("Sign Saved File")));
-        if let Some(path) = path.filter(|_| sign.clicked()) {
-            state.error = store.sign(&path, &prefs.name).err();
-            state.check(&path);
+        ui.checkbox(
+            &mut prefs.sign,
+            tr("Sign the project every time it is saved"),
+        );
+        let saved = state.project.is_some();
+        let sign = ui.add_enabled(saved, egui::Button::new(tr("Sign Saved File")));
+        if sign.clicked() {
+            state.sign_saved(&prefs.name);
         }
         if let Some(e) = &state.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(tr(
-                "A signature shows that the file has not changed since someone holding that key signed it. The name is whatever the signer typed.",
-            ))
-            .weak(),
-        );
+        ui.label(egui::RichText::new(note()).weak());
         ui.add_space(6.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             close = ui.button(tr("Close")).clicked();
         });
     });
     if prefs != before {
-        state.error = store.save_prefs(&prefs).err();
+        state.save_prefs(&prefs);
     }
     state.dialog = (!close && !modal.should_close()).then_some(prefs);
 }

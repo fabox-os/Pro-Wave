@@ -5,6 +5,7 @@ use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 use prowave_project::signature;
+use prowave_project::signature::Fault;
 use prowave_project::signature::Identity;
 use prowave_project::signature::Status;
 use std::io::Write;
@@ -179,6 +180,118 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::Signing),
     ..Feature::NONE
 };
+
+fn fault_text(fault: &Fault) -> String {
+    match fault {
+        Fault::Unreadable => tr("The signature cannot be read.").into(),
+        Fault::BadSignature => tr("The signature is not valid.").into(),
+        Fault::Changed(f) => trf("Changed since it was signed: {}", &[f]),
+        Fault::Added(f) => trf("Added since it was signed: {}", &[f]),
+        Fault::Removed(f) => trf("Removed since it was signed: {}", &[f]),
+    }
+}
+
+/// What the window says of the open project's file.
+#[derive(Default)]
+pub struct FileStatus {
+    /// Each line, and whether it is a warning.
+    pub lines: Vec<(bool, String)>,
+    /// The button under them: its text, and the key it trusts under a name or forgets.
+    pub button: Option<(&'static str, [u8; 32], Option<String>)>,
+}
+
+/// What the file on disk says, and whether its signer is trusted.
+pub fn file_status(state: &State, store: &Store) -> FileStatus {
+    let mut shown_status = FileStatus::default();
+    let line = |warning: bool, text: String| (warning, text);
+    let lines = &mut shown_status.lines;
+    let Some((_, status)) = &state.project else {
+        lines.push(line(false, tr("Save the project to sign it.").into()));
+        return shown_status;
+    };
+    match status {
+        Status::Unsigned => {
+            lines.push(line(false, tr("This project is not signed.").into()));
+        }
+        Status::Broken(fault) => {
+            let mismatch = tr("The signature does not match this file.");
+            lines.push(line(true, mismatch.into()));
+            lines.push(line(false, fault_text(fault)));
+        }
+        Status::Valid {
+            signer,
+            public_key,
+            signed_at,
+        } => {
+            let public_key = *public_key;
+            let when = crate::tidemark::time_text(
+                UNIX_EPOCH + std::time::Duration::from_secs((*signed_at).min(1 << 40)),
+            );
+            let by = trf("Signed by “{}” on {}.", &[&shown(signer), &when]);
+            lines.push(line(false, by));
+            let key = signature::fingerprint(&public_key);
+            lines.push(line(false, trf("Key: {}", &[&key])));
+            let same = tr("The file has not changed since it was signed.");
+            lines.push(line(false, same.into()));
+            let own = matches!(store.identity(), Ok(Some(i)) if i.public_key() == public_key);
+            let trusted = store.trusted().into_iter().find(|(k, _)| *k == public_key);
+            if own {
+                lines.push(line(false, tr("This is your key.").into()));
+            } else if let Some((_, name)) = trusted {
+                let as_name = trf("You trust this key as “{}”.", &[&shown(&name)]);
+                lines.push(line(false, as_name));
+                shown_status.button = Some((tr("Forget This Key"), public_key, None));
+            } else {
+                let untrusted =
+                    tr("You have not trusted this key. Compare it with the signer's own.");
+                lines.push(line(true, untrusted.into()));
+                shown_status.button =
+                    Some((tr("Trust This Key"), public_key, Some(signer.clone())));
+            }
+        }
+    }
+    shown_status
+}
+
+/// What the window says of the user's own key, and whether that is a warning.
+pub fn own_key(store: &Store) -> (bool, String) {
+    match store.identity() {
+        Ok(Some(identity)) => {
+            let key = signature::fingerprint(&identity.public_key());
+            (false, trf("Your key: {}", &[&key]))
+        }
+        Ok(None) => (
+            false,
+            tr("Your key is made the first time you sign.").into(),
+        ),
+        Err(e) => (true, e),
+    }
+}
+
+/// The window's note on what a signature proves.
+pub fn note() -> &'static str {
+    tr("A signature shows that the file has not changed since someone holding that key signed it. The name is whatever the signer typed.")
+}
+
+impl State {
+    /// Trust This Key, or Forget This Key without a name.
+    pub fn trust(&mut self, key: [u8; 32], name: Option<&str>) {
+        self.error = self.store().trust(key, name).err();
+    }
+
+    /// Sign Saved File.
+    pub fn sign_saved(&mut self, name: &str) {
+        if let Some((path, _)) = self.project.clone() {
+            self.error = self.store().sign(&path, name).err();
+            self.check(&path);
+        }
+    }
+
+    /// Keeps what was changed in the window.
+    pub fn save_prefs(&mut self, prefs: &Prefs) {
+        self.error = self.store().save_prefs(prefs).err();
+    }
+}
 
 pub fn shown(name: &str) -> &str {
     if name.trim().is_empty() {

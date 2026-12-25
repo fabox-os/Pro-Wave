@@ -5,62 +5,14 @@ use crate::i18n::{tr, trf};
 use crate::model::Project;
 #[cfg(test)]
 use crate::model::Region;
-use crate::prompts::{self, Reply};
+use crate::prompts;
+#[cfg(test)]
+use crate::prompts::Reply;
+#[cfg(test)]
 use crate::undo::UndoCmd;
 use crate::UiState;
+#[cfg(test)]
 use std::path::Path;
-
-/// Deletes the checked files that are still unused and really are in `root`. Returns how many
-/// went and the ones that could not be deleted.
-fn delete(root: &Path, files: &[Unused], used: &InUse) -> (usize, Vec<String>) {
-    let (mut gone, mut failed) = (0, Vec::new());
-    for f in files.iter().filter(|f| f.delete) {
-        let inside = f
-            .path
-            .parent()
-            .and_then(|d| std::fs::canonicalize(d).ok())
-            .is_some_and(|d| d.starts_with(root));
-        let regular = f.path.symlink_metadata().is_ok_and(|m| m.is_file());
-        if !inside || !regular || used.keeps(&f.path) {
-            continue;
-        }
-        match std::fs::remove_file(&f.path) {
-            Ok(()) => gone += 1,
-            Err(e) => failed.push(format!("{}: {e}", f.path.display())),
-        }
-    }
-    (gone, failed)
-}
-
-fn answer(p: &mut Project, s: &mut UiState, reply: Reply) {
-    let Some(mut list) = s.file_menu.clean_up.window.take() else {
-        return;
-    };
-    if reply == Reply::Cancel {
-        list.asking = false;
-        s.file_menu.clean_up.window = Some(list);
-        return;
-    }
-    let used = InUse::of(p, &s.region_clip);
-    let (gone, failed) = delete(&list.root, &list.files, &used);
-    // Undo could bring back regions whose files are gone.
-    if gone > 0 {
-        s.undo_cmd = Some(UndoCmd::Clear);
-    }
-    s.status = Some(if failed.is_empty() {
-        trf("Clean Up: deleted {} files.", &[&gone])
-    } else {
-        trf("could not delete: {}", &[&failed.join(", ")])
-    });
-}
-
-fn size_text(bytes: u64) -> String {
-    if bytes >= 1 << 20 {
-        format!("{:.1} MB", bytes as f64 / f64::from(1 << 20))
-    } else {
-        format!("{} KB", bytes.div_ceil(1024))
-    }
-}
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(list) = s.file_menu.clean_up.window.as_mut() else {
@@ -143,7 +95,7 @@ mod tests {
         let at = |name: &str| media.join("recordings").join(name);
         let mut p = Project::demo();
         p.tracks[0].regions.push(region(&at("other.wav")));
-        assert!(crate::alternatives::create(&mut p, "B"));
+        assert!(prowave_document::alternatives::create(&mut p, "B"));
         p.tracks[0].regions.clear();
         p.tracks[0].regions.push(region(&at("used.wav")));
         let mut s = UiState::new();

@@ -4,14 +4,18 @@
 //! out, as in Logic. Muted tracks are not exported.
 use crate::bounce_output::FileKind;
 use crate::bounce_output::Output;
+use crate::file_dialog::{FileDialogSpec, Picker};
+use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
 pub use crate::model::TrackKind;
-use crate::render_queue::RenderQueue;
+use crate::render_queue::{self, End, Job, RenderQueue};
+use crate::ViewState;
 use prowave_export::Dither;
 use prowave_export::Normalize;
 use prowave_export::Resolution;
+use std::path::Path;
 
 const LABELS: &[&str] = &["All Tracks as Audio Files…"];
 
@@ -77,6 +81,70 @@ pub fn tracks(p: &Project) -> Vec<usize> {
         .filter(|(_, t)| !strip_only(t.kind) && !t.mute && !t.regions.is_empty())
         .map(|(i, _)| i)
         .collect()
+}
+
+/// The dialog that asks for the folder the files go into.
+pub fn destination() -> FileDialogSpec {
+    FileDialogSpec::new(Picker::OpenFolder).title(tr("Export All Tracks"))
+}
+
+/// One job per track, into `folder`; no file there is overwritten.
+pub fn jobs(p: &Project, options: Options, folder: &Path) -> Vec<Job> {
+    let end_beat = render_queue::song_end(p);
+    let extension = options.output.kind.extension();
+    let mut taken = Vec::new();
+    tracks(p)
+        .into_iter()
+        .map(|i| {
+            let stem = format!(
+                "{:02} {}",
+                i + 1,
+                render_queue::file_stem(&p.tracks[i].name)
+            );
+            let path = render_queue::free_file(folder, &stem, extension, &taken);
+            taken.push(path.clone());
+            Job {
+                project: alone(p, i, options),
+                start_beat: 0.0,
+                end_beat,
+                tail: false,
+                output: options.output,
+                path,
+            }
+        })
+        .collect()
+}
+
+/// Starts writing the tracks into `folder`.
+pub fn start(p: &Project, s: &mut ViewState, options: Options, folder: &Path) {
+    let rate = render_queue::sample_rate(s);
+    s.file_menu.export.queue = Some(RenderQueue::new(jobs(p, options, folder), rate));
+}
+
+/// Moves the renders on, and says how they ended.
+pub fn poll(s: &mut ViewState) {
+    let Some(end) = s
+        .file_menu
+        .export
+        .queue
+        .as_mut()
+        .and_then(RenderQueue::poll)
+    else {
+        return;
+    };
+    s.file_menu.export.queue = None;
+    s.status = Some(match end {
+        End::Done(files) => trf("exported {} tracks", &[&files.len()]),
+        End::Cancelled => tr("Export cancelled.").into(),
+        End::Failed(e) => trf("Export failed: {}", &[&e]),
+    });
+}
+
+/// Cancel in the progress window: dropping the queue stops the render.
+pub fn cancel(s: &mut ViewState) {
+    if s.file_menu.export.queue.take().is_some() {
+        s.status = Some(tr("Export cancelled.").into());
+    }
 }
 
 pub const FEATURE: Feature = Feature {

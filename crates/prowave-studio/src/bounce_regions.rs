@@ -10,15 +10,17 @@ use crate::menu_features::WindowId;
 pub use crate::model::Project;
 use crate::model::Region;
 pub use crate::model::TrackKind;
-use crate::render_queue;
 pub use crate::render_queue::Job;
-use crate::render_queue::RenderQueue;
+use crate::render_queue::{self, End, RenderQueue};
 use crate::tracks_area::TracksView;
+use crate::waker::Waker;
 use crate::ViewState;
 use prowave_export::Normalize;
 use std::path::Path;
 
-use crate::i18n::trf;
+use crate::i18n::{tr, trf};
+
+mod place;
 use std::path::PathBuf;
 const LABELS: &[&str] = &["Regions in Place…", "Bounce In Place", "Bounce and Join"];
 const JOIN: &str = "Bounce and Join";
@@ -244,6 +246,101 @@ pub fn open(p: &Project, s: &mut ViewState) {
     let regions = targets(p, &s.tracks);
     if !regions.is_empty() {
         s.file_menu.in_regions.dialog = Some(options_for(p, &regions));
+    }
+}
+
+/// Whether every one of `regions` is on an audio track, so that each can take its own place.
+pub fn all_audio(p: &Project, regions: &[(usize, usize)]) -> bool {
+    regions.iter().all(|&(t, r)| {
+        p.tracks
+            .get(t)
+            .is_some_and(|t| t.kind == TrackKind::Audio && t.regions.get(r).is_some())
+    })
+}
+
+/// Starts rendering the selected regions into `folder`.
+pub fn start(p: &Project, s: &mut ViewState, options: Options, folder: &Path) {
+    let regions = targets(p, &s.tracks);
+    let typed = options.name.trim().to_string();
+    let planned: Vec<Planned> = regions
+        .iter()
+        .filter_map(|&(t, r)| {
+            let name = if regions.len() == 1 && !typed.is_empty() {
+                typed.clone()
+            } else {
+                format!("{}_bip", p.tracks[t].regions[r].name)
+            };
+            planned(p, t, &[r], name)
+        })
+        .collect();
+    let mut options = options;
+    if !all_audio(p, &regions) {
+        options.destination = Destination::NewTrack;
+    }
+    let mut taken = Vec::new();
+    let (kept, normalize, tail) = (Kept::of(&options), options.normalize, options.tail);
+    let jobs = planned
+        .iter()
+        .map(|one| job(p, one, kept, normalize, tail, folder, &mut taken))
+        .collect();
+    let plan = Plan::InPlace {
+        options,
+        regions: planned,
+    };
+    run(s, jobs, plan, folder);
+}
+
+/// How many bars `file` lasts when it starts at `start_beat`.
+pub fn bars_of(p: &Project, start_beat: f64, file: &prowave_engine::AudioFile) -> f32 {
+    let tempo = p.tempo_map();
+    let seconds = file.frames as f64 / f64::from(file.sample_rate.max(1));
+    let end_beat = tempo.beat_at(tempo.seconds_at(start_beat) + seconds);
+    (p.beats_to_bar(end_beat) - p.beats_to_bar(start_beat)).max(1.0 / 64.0) as f32
+}
+
+/// Moves the renders on and, once they are done, puts their files in the project.
+pub fn poll(p: &mut Project, s: &mut ViewState, waker: &Waker) {
+    let Some(end) = s
+        .file_menu
+        .in_regions
+        .running
+        .as_mut()
+        .and_then(|(queue, _)| queue.poll())
+    else {
+        return;
+    };
+    let Some((_, plan)) = s.file_menu.in_regions.running.take() else {
+        return;
+    };
+    s.status = Some(match end {
+        End::Done(files) => match place::place(p, &plan, &files, waker) {
+            Ok(added) => {
+                s.tracks.clear_selection();
+                s.tracks.selected = added.first().copied();
+                s.tracks.extra = added.iter().skip(1).copied().collect();
+                if let Some(&(t, _)) = added.first() {
+                    p.selected_track = t;
+                }
+                s.piano.selected.clear();
+                match &plan {
+                    Plan::Join(one) => trf("Bounced {} in place", &[&one.name]),
+                    Plan::InPlace { regions, .. } => match regions.as_slice() {
+                        [one] => trf("Bounced {} in place", &[&one.name]),
+                        _ => trf("bounced {} regions in place", &[&regions.len()]),
+                    },
+                }
+            }
+            Err(e) => trf("Bounce failed: {}", &[&e]),
+        },
+        End::Cancelled => tr("Bounce cancelled.").into(),
+        End::Failed(e) => trf("Bounce failed: {}", &[&e]),
+    });
+}
+
+/// Cancel in the progress window: dropping the queue stops the render.
+pub fn cancel(s: &mut ViewState) {
+    if s.file_menu.in_regions.running.take().is_some() {
+        s.status = Some(tr("Bounce cancelled.").into());
     }
 }
 

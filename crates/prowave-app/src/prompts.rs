@@ -2,13 +2,7 @@
 //! name to type, and a question before something is thrown away.
 use crate::i18n::tr;
 use egui::{Context, Id, Key};
-pub(crate) use prowave_studio::prompts::{name_help, valid_name};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Reply {
-    Ok,
-    Cancel,
-}
+pub(crate) use prowave_studio::prompts::{name_help, Reply};
 
 /// A window with a name to type. Return or `ok` answers [`Reply::Ok`], Escape or Cancel
 /// [`Reply::Cancel`]; `None` while it stays open.

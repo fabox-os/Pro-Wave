@@ -1,32 +1,9 @@
 //! The rows of a window that say how audio files are written: file type, resolution, dither and
 //! Normalize. Used by the Bounce window and by Export > All Tracks as Audio Files.
-use crate::bounce_output::{FileKind, Output};
+pub(crate) use crate::bounce_output::normalize_name;
+use crate::bounce_output::{dither_name, resolution_name, FileKind, Output};
 use crate::i18n::tr;
 use prowave_export::{Dither, Normalize, Resolution};
-
-fn resolution_name(resolution: Resolution) -> &'static str {
-    match resolution {
-        Resolution::Int16 => tr("16-bit"),
-        Resolution::Int24 => tr("24-bit"),
-        Resolution::Float32 => tr("32-bit float"),
-    }
-}
-
-fn dither_name(dither: Dither) -> &'static str {
-    match dither {
-        Dither::None => tr("None"),
-        Dither::Tpdf => "TPDF",
-        Dither::Shaped => tr("TPDF, noise shaped"),
-    }
-}
-
-pub(crate) fn normalize_name(normalize: Normalize) -> &'static str {
-    match normalize {
-        Normalize::Off => tr("Off"),
-        Normalize::OverloadProtection => tr("Overload Protection Only"),
-        Normalize::On => tr("On"),
-    }
-}
 
 /// The rows, two columns of a grid the caller made. `split` offers one file or a split pair.
 pub(crate) fn rows(ui: &mut egui::Ui, output: &mut Output, split: bool) {
@@ -40,11 +17,8 @@ pub(crate) fn rows(ui: &mut egui::Ui, output: &mut Output, split: bool) {
 
     let flac = output.kind == FileKind::Flac;
     let encoded = output.kind.is_encoded();
-    let lossless = output.kind == FileKind::M4a && output.lossless;
-    let lossy = encoded && !lossless;
-    if (flac || lossless) && output.resolution == Resolution::Float32 {
-        output.resolution = Resolution::Int24;
-    }
+    let lossy = output.is_lossy();
+    output.settle();
     if output.kind == FileKind::M4a {
         ui.label(tr("Encoding"));
         ui.horizontal(|ui| {
@@ -68,8 +42,7 @@ pub(crate) fn rows(ui: &mut egui::Ui, output: &mut Output, split: bool) {
     ui.label(tr("Resolution"));
     ui.horizontal(|ui| {
         for resolution in [Resolution::Int16, Resolution::Int24, Resolution::Float32] {
-            let possible = !lossy && !((flac || lossless) && resolution == Resolution::Float32);
-            ui.add_enabled_ui(possible, |ui| {
+            ui.add_enabled_ui(output.allows(resolution), |ui| {
                 ui.radio_value(
                     &mut output.resolution,
                     resolution,

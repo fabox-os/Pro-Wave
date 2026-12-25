@@ -1,76 +1,16 @@
 //! The interface of [`prowave_studio::alternatives_ui`].
 pub(crate) use prowave_studio::alternatives_ui::*;
 
-use crate::alternatives;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::prompts::{self, Reply};
+use crate::prompts;
+#[cfg(test)]
+use crate::prompts::Reply;
+#[cfg(test)]
 use crate::undo::UndoCmd;
 use crate::UiState;
-
-/// Why `name` cannot be the name of alternative `at` (`None`: a new one), if it cannot.
-fn refusal(p: &Project, name: &str, at: Option<usize>) -> Option<String> {
-    if at.is_none() && p.alternatives.len() >= alternatives::MAX_ALTERNATIVES {
-        return Some(trf(
-            "A project can have {} alternatives.",
-            &[&alternatives::MAX_ALTERNATIVES],
-        ));
-    }
-    match prompts::valid_name(name) {
-        None => Some(prompts::name_help().to_string()),
-        Some(name) if !alternatives::name_is_free(p, &name, at) => {
-            Some(tr("Another alternative has that name.").to_string())
-        }
-        Some(_) => None,
-    }
-}
-
-/// Applies the answer to the question on screen.
-fn answer(p: &mut Project, s: &mut UiState, reply: Reply) {
-    let Some(ask) = s.file_menu.alternatives.ask.take() else {
-        return;
-    };
-    if reply == Reply::Cancel {
-        return;
-    }
-    match ask {
-        Ask::New { name, .. } => match refusal(p, &name, None) {
-            Some(error) => {
-                s.file_menu.alternatives.ask = Some(Ask::New {
-                    name,
-                    error: Some(error),
-                });
-            }
-            None => {
-                if alternatives::create(p, name.trim()) {
-                    shown(s, p);
-                }
-            }
-        },
-        Ask::Rename { at, name, .. } => match refusal(p, &name, Some(at)) {
-            Some(error) => {
-                s.file_menu.alternatives.ask = Some(Ask::Rename {
-                    at,
-                    name,
-                    error: Some(error),
-                });
-            }
-            None => {
-                alternatives::rename(p, at, name.trim());
-            }
-        },
-        Ask::Delete { at, .. } => {
-            let was_shown = at == p.alternatives.current();
-            if alternatives::delete(p, at) {
-                if was_shown {
-                    shown(s, p);
-                } else {
-                    s.undo_cmd = Some(UndoCmd::Clear);
-                }
-            }
-        }
-    }
-}
+#[cfg(test)]
+use prowave_document::alternatives;
 
 fn question(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(ask) = s.file_menu.alternatives.ask.as_mut() else {

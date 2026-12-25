@@ -1,7 +1,6 @@
 //! The interface of [`prowave_studio::bounce_dialog`].
 pub(crate) use prowave_studio::bounce_dialog::*;
 
-use crate::bounce::Settings;
 #[cfg(test)]
 use crate::bounce_output::FileKind;
 #[cfg(test)]
@@ -20,53 +19,12 @@ use std::path::PathBuf;
 #[cfg(test)]
 const PROJECT: &str = "Project or Section…";
 
-/// The sample rates offered for an offline bounce.
-const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
-
-/// The request for what `window` shows, written to `path`.
-fn request(p: &Project, window: &Window, path: PathBuf) -> Request {
-    let beat = |bar: f64| p.bar_to_beats((bar - 1.0).max(0.0));
-    let c = window.choices;
-    Request {
-        track: window.track,
-        start_beat: beat(window.start_bar),
-        end_beat: beat(window.end_bar),
-        path,
-        settings: Settings {
-            output: c.output,
-            // A real-time bounce records what plays up to the end.
-            tail: c.tail && !c.realtime,
-            rate: c.rate,
-            realtime: c.realtime,
-            in_frames: IN_BROWSER,
-        },
-    }
-}
-
-/// A browser has no file system: the bounce goes to the user's downloads.
-const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
-
 fn destination(p: &Project, window: &Window) -> Option<PathBuf> {
-    let kind = window.choices.output.kind;
-    let name = match window.track.and_then(|t| p.tracks.get(t)) {
-        Some(track) => &track.name,
-        None => &p.name,
-    };
-    let name = format!(
-        "{}.{}",
-        crate::render_queue::file_stem(name),
-        kind.extension()
-    );
-    let path = if IN_BROWSER {
-        PathBuf::from(name)
+    if IN_BROWSER {
+        Some(PathBuf::from(window.file_name(p)))
     } else {
-        rfd::FileDialog::new()
-            .add_filter(kind.name(), &[kind.extension()])
-            .set_file_name(name)
-            .save_file()?
-    };
-    // The file type is the one chosen here, whatever was typed.
-    Some(path.with_extension(kind.extension()))
+        crate::file_commands::pick_spec(window.destination(p))
+    }
 }
 
 fn contents(ui: &mut egui::Ui, window: &mut Window, device_rate: u32) {
@@ -129,10 +87,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     };
     let device_rate = crate::render_queue::sample_rate(s);
     let (mut go, mut cancel) = (false, false);
-    let title = match window.track.and_then(|t| p.tracks.get(t)) {
-        Some(track) => trf("Export Track “{}”", &[&track.name]),
-        None => tr("Bounce").to_string(),
-    };
+    let title = window.title(p);
     let modal = egui::Modal::new(egui::Id::unique("bounce-dialog")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading(title);
@@ -140,10 +95,8 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         contents(ui, &mut window, device_rate);
         ui.add_space(10.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ready = window.end_bar > window.start_bar
-                && crate::bounce_encode::blocked(&window.choices.output).is_none();
             go = ui
-                .add_enabled(ready, egui::Button::new(tr("Bounce…")))
+                .add_enabled(window.ready(), egui::Button::new(tr("Bounce…")))
                 .clicked();
             cancel = ui.button(tr("Cancel")).clicked();
         });
@@ -154,9 +107,7 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         s.file_menu.bounce.window = None;
     } else if go {
         if let Some(path) = destination(p, &window) {
-            s.file_menu.bounce.window = None;
-            s.file_menu.bounce.request = Some(request(p, &window, path));
-            s.bounce_cmd = true;
+            bounce_to(p, s, path);
         }
     }
 }
