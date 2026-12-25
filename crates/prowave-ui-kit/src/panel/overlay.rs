@@ -8,6 +8,7 @@ use gpui::{
 
 use super::window::tab;
 use super::{Boxed, Build, Held, PanelEvent, Panels, Shown};
+use crate::words::word;
 use crate::{dp, icon, DpStyled, Icon, Metrics, Theme, FONT_FAMILY};
 
 /// Height of a box's title bar, in points.
@@ -167,7 +168,7 @@ impl Render for Panels {
                         .rounded(dp(7.0))
                         .bg(theme.button)
                         .role(Role::Button)
-                        .aria_label("Close")
+                        .aria_label(word("Close"))
                         .hover(move |style| style.bg(theme.record))
                         .child(icon(Icon::Close, 9.0, theme.text))
                         .on_mouse_down(

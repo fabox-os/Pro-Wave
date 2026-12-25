@@ -15,6 +15,7 @@ mod table;
 mod text_field;
 mod theme;
 mod tooltip;
+mod words;
 
 #[cfg(all(feature = "headless", any(target_os = "linux", target_os = "freebsd")))]
 pub mod headless;
@@ -49,6 +50,7 @@ pub use text_field::{
 };
 pub use theme::{hex, Theme};
 pub use tooltip::tooltip;
+pub use words::set_translator;
 
 use gpui::App;
 

@@ -125,7 +125,7 @@ pub(super) fn bar(look: &Look, surface: Surface, at: (usize, usize)) -> Div {
         use gpui::IntoElement;
         DragValue::new(id(name), value, min, max, 1.0)
             .step(1.0)
-            .label(label)
+            .label(say(label))
             .format(move |v| format!("{}{unit}", v.round()))
             .on_edit(look.figure(false, move |session, v| {
                 set(session, at, |pat| put(pat, v.round()));
@@ -137,7 +137,7 @@ pub(super) fn bar(look: &Look, surface: Surface, at: (usize, usize)) -> Div {
         let shell = look.shell.clone();
         MenuButton::pop_up(id(name), text.to_string())
             .width(width)
-            .label(label)
+            .label(say(label))
             .on_open(move |target, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_step_menu(surface, at, which, target, window, cx);

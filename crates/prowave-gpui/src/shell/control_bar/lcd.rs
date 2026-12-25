@@ -10,6 +10,7 @@ use prowave_document::model::SIGNATURE_DENOMINATORS;
 use prowave_studio::control_bar::LcdMode;
 use prowave_ui_kit::{dp, tooltip, Button, ButtonLook, DragValue, Icon};
 
+use super::super::choices::say;
 use super::super::controls::{self, Param};
 use super::super::Look;
 use super::fit;
@@ -114,7 +115,7 @@ fn captioned_position(look: &Look, size: f32, parts: usize, ink: Ink) -> Div {
                         .flex_col()
                         .items_end()
                         .child(number(value, digits, size, width, ink.text, ink.dim))
-                        .child(small(caption, 7.5, ink.label))
+                        .child(small(say(caption), 7.5, ink.label))
                 }),
         )
 }
@@ -194,7 +195,7 @@ fn tempo(look: &Look, ink: Ink, size: f32, width: f32, exact: bool) -> DragValue
     let value = DragValue::new("lcd-tempo", p.tempo_at(p.position_beats), 5.0, 990.0, 0.5)
         .step(0.5)
         .width(width)
-        .label("Tempo")
+        .label(say("Tempo"))
         .format(move |bpm| {
             if exact {
                 format!("{bpm:.4}")
@@ -218,13 +219,13 @@ fn signature(look: &Look, ink: Ink, size: f32) -> Stateful<Div> {
     let beats = DragValue::new("lcd-beats", f32::from(controls::beats(p)), 1.0, 99.0, 0.1)
         .step(1.0)
         .width(width(controls::beats(p)))
-        .label("Beats per bar")
+        .label(say("Beats per bar"))
         .format(|beats| format!("{beats:.0}"));
     let last = (SIGNATURE_DENOMINATORS.len() - 1) as f32;
     let notes = DragValue::new("lcd-unit", at.unwrap_or(2) as f32, 0.0, last, 0.1)
         .step(1.0)
         .width(width(unit))
-        .label("Note value")
+        .label(say("Note value"))
         .format(|at| {
             let at = at.round().max(0.0) as usize;
             let unit = SIGNATURE_DENOMINATORS.get(at).copied().unwrap_or(4);
@@ -341,8 +342,8 @@ fn beats_and_project(look: &Look, ink: Ink) -> Vec<gpui::AnyElement> {
         line(look).into_any_element(),
         column(56.0)
             .child(tempo(look, ink, 12.5, 52.0, false))
-            .child(small("KEEP", 7.5, ink.text))
-            .child(small("TEMPO", 7.5, ink.label))
+            .child(small(say("KEEP"), 7.5, ink.text))
+            .child(small(say("TEMPO"), 7.5, ink.label))
             .into_any_element(),
         line(look).into_any_element(),
         column(58.0)
@@ -361,7 +362,7 @@ fn time(look: &Look, ink: Ink, size: f32, width: f32) -> Stateful<Div> {
             "Right-click for the SMPTE and synchronization settings",
         )))
         .child(small(look.project().timecode(), size, ink.text))
-        .child(small("TIME", 7.5, ink.label));
+        .child(small(say("TIME"), 7.5, ink.label));
     sync_click(look, part)
 }
 
@@ -398,7 +399,7 @@ pub(super) fn lcd(look: &Look, width: f32) -> Stateful<Div> {
             .ink(ink.label)
             .width(fit::CHEVRON_W - 2.0)
             .height(look.m.lcd_h - 8.0)
-            .label("Display mode")
+            .label(say("Display mode"))
             .on_click(move |window, cx| {
                 let at = window.mouse_position();
                 shell.update(cx, |shell, cx| shell.open_lcd_menu(at, window, cx));

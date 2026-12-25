@@ -15,7 +15,7 @@ fn zoom(look: &Look, id: &'static str, param: Param, label: &'static str) -> Sli
     let at = controls::zoom_fraction(look.session, param);
     Slider::new(id, at, Taper::linear(0.0, 1.0))
         .width(50.0)
-        .label(label)
+        .label(choices::say(label))
         .format(texts::percent)
         .on_edit(look.edit(param))
 }
@@ -87,13 +87,14 @@ pub(super) fn bar(look: &Look) -> Div {
         .children(fit.snap.then(|| {
             look.pop_up("snap", Choice::Snap)
                 .width(if w >= 1100.0 { 120.0 } else { 80.0 })
-                .label("Snap")
+                .label(choices::say("Snap"))
         }))
         .children((advanced && fit.drag).then(|| caption(look, "Drag:")))
-        .children(
-            (advanced && fit.drag)
-                .then(|| look.pop_up("drag", Choice::Drag).width(108.0).label("Drag")),
-        )
+        .children((advanced && fit.drag).then(|| {
+            look.pop_up("drag", Choice::Drag)
+                .width(108.0)
+                .label(choices::say("Drag"))
+        }))
         .children((advanced && fit.wave).then_some(waveform))
         .children((advanced && fit.wave).then_some(auto_zoom))
         .child(

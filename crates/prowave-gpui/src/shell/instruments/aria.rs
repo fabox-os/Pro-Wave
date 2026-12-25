@@ -87,7 +87,7 @@ impl ShellPanel {
                 TextField::new("aria-lyrics", window, cx)
                     .multiline()
                     .limit(MAX_LYRIC_CHARS)
-                    .placeholder(tr("la la la"))
+                    .placeholder("la la la")
             });
             let events = cx.subscribe_in(&field, window, |panel, _, event, window, cx| {
                 if let TextFieldEvent::Changed(text) = event {

@@ -54,13 +54,20 @@ impl Builder<'_, '_> {
 
     fn flag(&mut self, label: &str, id: &'static str, flag: RegionFlag, enabled: bool) {
         let at = self.at;
-        let box_ = check(self.look, id, flag.get(&self.params), enabled, move |s| {
-            if let Some(at) = at {
-                change_region(s, at, |params, s| {
-                    flag.toggle(params, &s.project, Some(at));
-                });
-            }
-        });
+        let box_ = check(
+            self.look,
+            id,
+            label,
+            flag.get(&self.params),
+            enabled,
+            move |s| {
+                if let Some(at) = at {
+                    change_region(s, at, |params, s| {
+                        flag.toggle(params, &s.project, Some(at));
+                    });
+                }
+            },
+        );
         self.add(label, enabled, box_);
     }
 
@@ -81,7 +88,7 @@ impl Builder<'_, '_> {
         menu: fn(usize, usize) -> InspectorMenu,
     ) {
         let (t, r) = self.at.unwrap_or_default();
-        let field = popup(self.look, id, text, enabled, menu(t, r));
+        let field = popup(self.look, id, label, text, enabled, menu(t, r));
         self.add(label, enabled, field);
     }
 }

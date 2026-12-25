@@ -57,10 +57,15 @@ fn letter(look: &Look, track: usize, text: &'static str) -> Button {
         .text(text)
         .width(17.0);
     let mut button = match text {
-        "M" => button.lit(t.mute_on).label("Mute"),
-        "S" => button.lit(t.solo_on).lit_ink(t.solo_ink).label("Solo"),
-        "R" => button.lit(t.arm_on).label("Record Enable"),
-        _ => button.lit(t.monitor_on).label("Input Monitoring"),
+        "M" => button.lit(t.mute_on).label(choices::say("Mute")),
+        "S" => button
+            .lit(t.solo_on)
+            .lit_ink(t.solo_ink)
+            .label(choices::say("Solo")),
+        "R" => button.lit(t.arm_on).label(choices::say("Record Enable")),
+        _ => button
+            .lit(t.monitor_on)
+            .label(choices::say("Input Monitoring")),
     };
     if let Some(tip) = choices::button_tip(text) {
         button = button.tooltip(tip);
@@ -114,7 +119,7 @@ fn volume(look: &Look, i: usize) -> Div {
         .width(SLIDER.0)
         .meter(levels, taper())
         .default_value(0.0)
-        .label("Volume")
+        .label(choices::say("Volume"))
         .format(texts::volume)
         .on_edit(look.edit(Param::TrackVolume(i)));
     let name = format!("volume-{i}");
@@ -168,7 +173,7 @@ fn header(look: &Look, i: usize, top: f32, height: f32) -> Stateful<Div> {
         let button = Button::new(SharedString::from(format!("fold-{i}")))
             .icon(arrow, 9.0)
             .width(14.0)
-            .label("Show or hide the tracks inside")
+            .label(choices::say("Show or hide the tracks inside"))
             .on_click(look.act(move |s| {
                 if let Some(t) = s.project.tracks.get_mut(i) {
                     t.folded = !t.folded;

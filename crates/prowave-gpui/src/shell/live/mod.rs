@@ -66,7 +66,7 @@ pub(super) fn beside(look: &Look, cx: &App) -> Div {
     };
     let shell = look.shell.clone();
     let divider = Splitter::new("live-divider", width, LEAST_W, most, Grow::Right)
-        .label("Live Loops width")
+        .label(say("Live Loops width"))
         .on_edit(move |edit, _, cx| {
             if let &Edit::Change(width) = edit {
                 shell.update(cx, |shell, cx| {

@@ -1294,6 +1294,25 @@ Built as `prowave`, it installs updates and checks at startup as the egui app do
 Not done: nothing was run or tested, only compiled. A cell has no screen reader node (the scene and stop
 buttons have one), and nothing marks the cell under a drag.
 
+## What lot Q1 built (the 19 languages)
+
+- The strings listed above as "for the i18n lot" or "without a translation yet", and others found by
+  reading every literal of the GPUI code, go through `tr` and are in all 18 tables. A few were missing in
+  the egui app too (the plug-in menu's categories, the Select Equal entries, Create … Region, Touch and Write).
+- The GPUI views translated too little in places: the toolbar captions, the messages of an empty editor,
+  the plug-in manager's columns, and screen reader names (the Inspector's fields read their internal ids).
+- `prowave-ui-kit` knows no language. The shell gives it `set_translator`, which it uses for its own
+  words, for column titles and for placeholders, at draw time, so they follow a change of language. Give
+  `Column::new` and `placeholder` the English text.
+- The completeness test (`prowave-app/src/i18n.rs`) now reads `prowave-gpui` and `prowave-ui-kit` too, and
+  asks every language for every text any language has. It was not run.
+- English on purpose, as in the egui app: plug-in names, their faces and parameter names; instrument,
+  loop, patch and template names; MIDI message names; units, brands, CPU and HD.
+
+Not done: the reasons inside error messages (the `Err` texts of `prowave-studio` and `prowave-document`)
+are English in both apps. Nothing checks that a translation fits its place, or that the GPUI fonts have
+every letter (the glyph test of `i18n.rs` asks egui's). No native speaker has read the new lines.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

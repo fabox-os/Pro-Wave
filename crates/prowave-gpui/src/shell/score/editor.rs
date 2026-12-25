@@ -137,7 +137,7 @@ fn bar(look: &Look, surface: Surface, (t, r): (usize, usize)) -> Div {
             .child(
                 MenuButton::pop_up(ids[2], length_text(len))
                     .width(70.0)
-                    .label("Length")
+                    .label(say("Length"))
                     .on_open(opened(Menu::Length)),
             )
     });
@@ -147,7 +147,7 @@ fn bar(look: &Look, surface: Surface, (t, r): (usize, usize)) -> Div {
         Taper::linear(0.0, 1.0),
     )
     .width(80.0)
-    .label("Horizontal Zoom")
+    .label(say("Horizontal Zoom"))
     .format(super::super::texts::percent)
     .on_edit(look.edit(Param::ScoreZoom(surface)));
     toolbar(look)
@@ -157,7 +157,7 @@ fn bar(look: &Look, surface: Surface, (t, r): (usize, usize)) -> Div {
         .child(
             MenuButton::pop_up(ids[1], key_label(p.key))
                 .width(120.0)
-                .label("Key")
+                .label(say("Key"))
                 .on_open(opened(Menu::Key)),
         )
         .children(length)

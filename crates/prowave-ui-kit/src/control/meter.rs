@@ -8,6 +8,7 @@ use gpui::{canvas, App, ElementId, IntoElement, RenderOnce, Rgba, Styled, Window
 
 use super::button::{Button, ButtonLook, Press};
 use super::Taper;
+use crate::words::word;
 use crate::{dp, Painter, Theme};
 
 /// How fast a peak hold line falls, in dB per second.
@@ -268,7 +269,7 @@ impl RenderOnce for PeakReadout {
             .text(self.text())
             .ink(ink)
             .grow()
-            .label("Peak level");
+            .label(word("Peak level"));
         match self.reset {
             Some(reset) => button.on_click(move |window, cx| reset(window, cx)),
             None => button,

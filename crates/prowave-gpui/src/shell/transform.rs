@@ -6,7 +6,6 @@ use gpui::{
     div, App, AppContext, Context, Div, InteractiveElement, ParentElement, SharedString, Styled,
     Window,
 };
-use prowave_document::i18n::tr;
 use prowave_document::transform::Preset;
 use prowave_document::transform_presets::MOST_NAME;
 use prowave_studio::transform_fields::{Field, Figure};
@@ -113,7 +112,7 @@ impl ShellPanel {
             let field = cx.new(|cx| {
                 TextField::new("transform-name", window, cx)
                     .limit(MOST_NAME)
-                    .placeholder(tr("Preset name"))
+                    .placeholder("Preset name")
             });
             let events = cx.subscribe(&field, |panel, _, event, cx| {
                 if let TextFieldEvent::Changed(text) = event {

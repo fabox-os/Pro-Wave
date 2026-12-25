@@ -1,6 +1,7 @@
 //! How the values read while they are dragged, as in the egui app.
 
 use prowave_document::fader::lin_to_db;
+use prowave_document::i18n::tr;
 
 /// A level in dB with one decimal, within the fader's range and never "-0.0".
 pub(super) fn db_number(db: f32) -> String {
@@ -13,7 +14,7 @@ pub(super) fn db_number(db: f32) -> String {
 }
 
 pub(super) fn volume(db: f32) -> String {
-    format!("Volume: {} dB", db_number(db))
+    format!("{}: {} dB", tr("Volume"), db_number(db))
 }
 
 /// The control bar's slider, 0 to 1 of the output level.
@@ -23,12 +24,16 @@ pub(super) fn master_volume(level: f32) -> String {
 
 /// A pan on Logic's scale, -64 (full left) to 63.
 pub(super) fn pan(pan: f32) -> String {
-    format!("Pan: {}", (pan * 64.0).round().clamp(-64.0, 63.0) as i32)
+    format!(
+        "{}: {}",
+        tr("Pan"),
+        (pan * 64.0).round().clamp(-64.0, 63.0) as i32
+    )
 }
 
 /// A fader that sets a send, in dB.
 pub(super) fn send_db(db: f32) -> String {
-    format!("Send: {} dB", db_number(db))
+    format!("{}: {} dB", tr("Send"), db_number(db))
 }
 
 /// A zoom slider, from 0 to 1.
@@ -44,7 +49,7 @@ pub(super) fn velocity(value: f32) -> String {
 /// A send knob as the gain it sends.
 pub(super) fn send(level: f32) -> String {
     let db = lin_to_db(prowave_engine::send_gain(level));
-    format!("Send: {} dB", db_number(db))
+    format!("{}: {} dB", tr("Send"), db_number(db))
 }
 
 #[cfg(test)]

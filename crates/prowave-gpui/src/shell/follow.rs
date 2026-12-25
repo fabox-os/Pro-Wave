@@ -15,6 +15,7 @@ use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
     menubar, mixer, plugin_manager, PanelKind, PluginManager, Shell, ShellPanel, StripKey, Tool,
 };
+use prowave_document::i18n::tr;
 
 /// How often the Plugin Manager looks at a running scan.
 const SCAN_LOOK: Duration = Duration::from_millis(200);
@@ -199,7 +200,7 @@ impl Shell {
         let shell = cx.weak_entity();
         let panels = self.panels.downgrade();
         let source = self.plugin_source.clone();
-        let spec = PanelSpec::new(plugin_manager::ID, "Plugin Manager", (680.0, 440.0))
+        let spec = PanelSpec::new(plugin_manager::ID, tr("Plugin Manager"), (680.0, 440.0))
             .min_size(520.0, 260.0);
         self.panels.update(cx, |host, cx| {
             host.open(
