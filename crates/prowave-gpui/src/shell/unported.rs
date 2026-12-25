@@ -47,20 +47,15 @@ const GAPS: &[Gap] = &[
     flag!("Key Commands", key_commands.open),
     option!("Project Settings", settings_tab),
     flag!("Colors", show_colors),
-    flag!("Undo History", show_undo_history),
     option!("Drum Machine", show_drum_machine),
     option!("Deepwater", show_deepwater),
     option!("Sampler", instruments.sampler),
     option!("Quick Sampler", instruments.quick),
     option!("Drum Kit Designer", instruments.kit),
-    flag!("Lantern", lantern.open),
-    flag!("Tidegauge", tidegauge.open),
-    flag!("Capstone", capstone.open),
     gap!("Musical Typing", |s| s.typing.open, |s| {
         s.typing.open = false;
         s.typing.release_all();
     }),
-    flag!("Ripplegrid", ripple.open),
     flag!("Aria", aria.open),
     gap!(
         "Project Alternatives",
@@ -71,9 +66,6 @@ const GAPS: &[Gap] = &[
         }
     ),
     option!("Project Signature…", file_menu.signing.dialog),
-    gap!("Spectrogram", |s| s.lookout.is_open(), |s| s
-        .lookout
-        .close()),
     option!("Templates", file_menu.template.window),
     option!("Rename Project…", file_menu.rename.window),
     option!("Share", file_menu.share.dialog),
@@ -92,13 +84,8 @@ const GAPS: &[Gap] = &[
     option!("Bounce", file_menu.bounce.window),
     option!("AAF Export", file_menu.aaf.dialog),
     option!("ADM Export", file_menu.adm.dialog),
-    option!("Stem Splitter", stems.target),
-    flag!("Mastering", mastering.open),
     flag!("Video", movie.window),
     option!("Video", movie.ask),
-    option!("Inkwave", inkwave.dialog),
-    flag!("Inkwave", inkwave.pick),
-    flag!("Web Remote", remote.open),
     option!("Track settings", track_dialog),
     flag!("Live Loops", live.open),
 ];
@@ -160,14 +147,14 @@ mod tests {
     #[test]
     fn a_window_asked_for_is_taken_back_and_named() {
         let mut s = ViewState::new();
-        s.show_colors = true;
+        s.live.open = true;
         s.bottom = Bottom::Pane(Pane::Movie);
         report(&mut s);
-        assert!(!s.show_colors);
+        assert!(!s.live.open);
         assert_eq!(s.bottom, Bottom::Mixer);
         assert_eq!(
             s.status.as_deref(),
-            Some("Colors is not available in this version yet")
+            Some("Live Loops is not available in this version yet")
         );
     }
 }

@@ -16,8 +16,8 @@ use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
     atmos, audio, automation_editor, chord_editor, editors, groups, media, midi_fx, mixer, piano,
-    plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, Look, PanelWindow,
-    Scrolls, Shell,
+    plugins, score, special, step_lanes, steps, sysex, tempo, tool_windows, transform, Look,
+    PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -53,6 +53,8 @@ pub enum PanelKind {
     MidiFx,
     /// Add SysEx, of the Event list.
     SysEx,
+    /// A special tool window (`shell::special`).
+    Tool(special::Tool),
 }
 
 impl PanelKind {
@@ -84,6 +86,12 @@ impl PanelKind {
         PanelKind::SysEx,
     ];
 
+    /// Those of [`PanelKind::ALL`] and the special tool windows.
+    pub(super) fn every() -> impl Iterator<Item = PanelKind> {
+        let tools = special::Tool::ALL.map(PanelKind::Tool);
+        Self::ALL.into_iter().chain(tools)
+    }
+
     /// What the panel is known by.
     pub fn id(self) -> SharedString {
         match self {
@@ -113,6 +121,7 @@ impl PanelKind {
             PanelKind::Transform => "midi-transform".into(),
             PanelKind::MidiFx => "midi-fx".into(),
             PanelKind::SysEx => "sysex".into(),
+            PanelKind::Tool(tool) => tool.id().into(),
         }
     }
 
@@ -197,6 +206,7 @@ impl PanelKind {
                 s.show_midi_fx.then(|| midi_fx::title(&t.name))
             }
             PanelKind::SysEx => s.sysex_entry.as_ref().map(|_| tr("Add SysEx").to_string()),
+            PanelKind::Tool(tool) => tool.wanted(s),
         }
     }
 
@@ -237,6 +247,7 @@ impl PanelKind {
             PanelKind::Transform => s.transform.open = false,
             PanelKind::MidiFx => s.show_midi_fx = false,
             PanelKind::SysEx => s.sysex_entry = None,
+            PanelKind::Tool(tool) => tool.closed(s),
         }
     }
 
@@ -270,6 +281,7 @@ impl PanelKind {
             PanelKind::Transform => ((652.0, 440.0), (480.0, 260.0)),
             PanelKind::MidiFx => ((470.0, 460.0), (360.0, 160.0)),
             PanelKind::SysEx => ((340.0, 160.0), (300.0, 160.0)),
+            PanelKind::Tool(tool) => tool.size(),
         }
     }
 }
@@ -445,6 +457,7 @@ impl Render for ShellPanel {
             PanelKind::Transform => transform::content(&look, self, cx),
             PanelKind::MidiFx => midi_fx::content(&look, self, cx),
             PanelKind::SysEx => sysex::content(&look, self),
+            PanelKind::Tool(tool) => special::content(&look, tool, self, (width, height), cx),
         };
         let root = div()
             .flex()

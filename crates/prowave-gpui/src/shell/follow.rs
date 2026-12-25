@@ -12,7 +12,8 @@ use prowave_ui_kit::{dp, set_ui_scale, system_menus, Metrics, PanelSpec, Theme};
 
 use super::plugin_manager::Dismissed;
 use super::{
-    menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel, StripKey,
+    menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel,
+    StripKey, Tool,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -38,6 +39,7 @@ impl Shell {
         self.window_command(window);
         self.follow_plugin_manager(window, cx);
         self.follow_automation_editor(window, cx);
+        self.follow_tools(window, cx);
         self.follow_panels(window, cx);
         self.follow_plugins(window, cx);
         self.follow_mapping_name(window, cx);
@@ -102,7 +104,7 @@ impl Shell {
 
     /// Opens and closes the floating windows as the view state asks.
     fn follow_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for kind in PanelKind::ALL {
+        for kind in PanelKind::every() {
             let wanted = kind.wanted(&self.session.project, &self.session.ui);
             let panels = self.panels.clone();
             let open = panels.read(cx).is_open(&kind.id());
@@ -112,8 +114,10 @@ impl Shell {
             if open && (wanted.is_none() || stale) {
                 panels.update(cx, |panels, cx| panels.close(&kind.id(), window, cx));
             }
-            // The MIDI FX window follows the selected track, and its title with it.
-            if let (PanelKind::MidiFx, Some(title), true) = (kind, &wanted, open) {
+            // The MIDI FX window follows the selected track, and the Spectrogram the region
+            // asked about: their titles with them.
+            let titled = matches!(kind, PanelKind::MidiFx | PanelKind::Tool(Tool::Spectrogram));
+            if let (true, Some(title), true) = (titled, &wanted, open) {
                 let size = kind.size(0.0).0;
                 panels.update(cx, |panels, cx| {
                     panels.update(&kind.id(), title.clone(), size, window, cx);

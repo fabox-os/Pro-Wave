@@ -797,6 +797,36 @@ and Plumbline's history, which gets one reading each tick.
 of `tests/plugins.rs` was updated for its face but not run. Scenes added: `plugin-tape-delay`,
 `plugin-chorus`, `plugin-hornet`, `plugin-vortex`, `plugin-plumbline`; no pictures were made.
 
+## What lot V12 built (the special tool windows)
+
+`shell/special/`. Each is a floating window of the shell (`PanelKind::Tool`), and `follow_tools` does after
+every tick what the egui window did each frame: it takes in the threads' results, asks for the files and opens
+or drops the engine's meter tap, with the window open or not.
+
+| In the egui app | In the GPUI shell |
+|---|---|
+| Lantern: ports, clocks, test note, All Notes Off, activity with Pause and Clear | there |
+| Tidegauge: LUFS readings, range, peaks, level bar, goniometer, K-scales, correlation, Reset, Reset Peaks | there |
+| Capstone: target and reference, finish, Match with progress and Cancel, readings, EQ curve, Save…, Add to Project… | there |
+| Ripplegrid: step counts, pad banks, painting steps, wheel for velocity, Drum Machine button | there; one press and its drag are one Undo step |
+| Show Spectrogram (a region's menu, and after Inkwave): axis, colours, range | there; the Range slider has no typed figure |
+| Paint Image to Audio: preview, every option, Cancel, Paint, the new track | there; Length and the two frequencies are dragged or typed, the other figures are sliders |
+| Mastering: target, Auto EQ, Analyze with progress and Cancel, report, Apply, Bypass mastering | there |
+| Stem Splitter: the four stems, Split with progress and Cancel | there |
+| Edit > Undo History… | there; no lot in the plan owned it |
+| Help > Web Remote… | there; no lot in the plan owned it |
+| Onyx Drum Vault (`shelf_ui`), Crest (Flex Editor) | built by lots V9 and V7 |
+| Show Colors | built by lot V14 |
+
+- **Moved into `prowave-studio`**, which the egui windows now call: Lantern's port list and lines,
+  Tidegauge's tap and K-scale bands, Capstone's threads and file panels, Ripplegrid's painting, the
+  Spectrogram's measurement and pixels, Inkwave's painting and figures, Mastering's render and Apply, and the
+  Stem Splitter's split and placing.
+- A track that Capstone, Inkwave or the Stem Splitter adds is one Undo step.
+
+Not tried: the program itself and any test (the lots are tested once assembled). No GPUI tests or screenshot
+scenes were written for these windows, so their sizes and layouts have not been looked at.
+
 ## What lot V1 built (the control bar and the Toolbar)
 
 `shell/control_bar.rs` and `shell/control_bar/` (buttons, LCD, menus, reflow), `shell/toolbar_row.rs` and

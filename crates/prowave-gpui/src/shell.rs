@@ -43,6 +43,7 @@ mod rename;
 mod render;
 mod score;
 mod smart;
+mod special;
 mod step_lanes;
 mod steps;
 mod strip;
@@ -87,6 +88,7 @@ pub use plugins::Act as PluginAct;
 pub use prowave_studio::mixer::{StripKey, MASTER_STRIP};
 use render::Look;
 pub use score::ScoreLayout;
+pub use special::Tool;
 pub use strip_menus::SlotKind;
 pub use toolbars::Toolbar;
 
@@ -129,6 +131,8 @@ pub struct Shell {
     naming: Option<naming::Field>,
     browse: browse::State,
     media: media::State,
+    /// The pictures of the special tool windows.
+    tools: special::State,
     chartroom: chartroom::State,
     chooser_scroll: UniformListScrollHandle,
     editor: automation_editor::State,
@@ -227,6 +231,7 @@ impl Shell {
             naming: None,
             browse: browse::State::default(),
             media: media::State::default(),
+            tools: Default::default(),
             chartroom: chartroom::State::default(),
             chooser_scroll: UniformListScrollHandle::new(),
             editor: automation_editor::State::default(),
@@ -297,7 +302,7 @@ impl Shell {
             self.plugin_closed(key);
             cx.notify();
         }
-        for kind in PanelKind::ALL {
+        for kind in PanelKind::every() {
             if *id == kind.id() {
                 kind.closed(&mut self.session.ui);
                 cx.notify();

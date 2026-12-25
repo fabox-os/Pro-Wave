@@ -293,14 +293,14 @@ impl Shell {
     pub(in crate::shell) fn run_ctx(
         &mut self,
         action: CtxAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
     ) {
         let lanes_w = self.session.ui.tracks.lanes_w;
         let (p, s) = (&mut self.session.project, &mut self.session.ui);
-        // The one entry whose window the interface draws itself, which is not here yet.
-        if area::apply_ctx(action, p, s, lanes_w).is_some() {
-            self.unavailable("Spectrogram", window, cx);
+        // Show Spectrogram opens its window here: the studio hands it back.
+        if let Some(CtxAction::ShowSpectrogram(t, r)) = area::apply_ctx(action, p, s, lanes_w) {
+            self.open_spectrogram(t, r);
         }
     }
 
