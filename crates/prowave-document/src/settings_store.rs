@@ -1,0 +1,65 @@
+//! The small settings files (language, interface size, key commands…) of the config folder.
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The folder of the settings, if there is one.
+pub fn dir() -> Option<PathBuf> {
+    crate::recent_files::config_dir()
+}
+
+/// Where the setting `name` is kept.
+pub fn file(name: &str) -> Option<PathBuf> {
+    Some(dir()?.join(name))
+}
+
+/// The text of a setting of at most `most` bytes. A file from disk is not trusted: a longer
+/// one is refused.
+pub fn read(path: &Path, most: u64) -> io::Result<String> {
+    let text = read_text(path, most)?;
+    if text.len() as u64 > most {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
+    }
+    Ok(text)
+}
+
+fn read_text(path: &Path, most: u64) -> io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(most.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Replaces a setting. The old file stays until the new one is whole.
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".new");
+    std::fs::write(&aside, text)?;
+    std::fs::rename(&aside, path)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_comes_back_and_a_long_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new-folder").join("language.txt");
+        assert!(read(&path, 16).is_err());
+        write(&path, "fr\n").unwrap();
+        write(&path, "de\n").unwrap();
+        assert_eq!(read(&path, 16).unwrap(), "de\n");
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+        write(&path, &"x".repeat(17)).unwrap();
+        assert!(read(&path, 16).is_err());
+    }
+}

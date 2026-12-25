@@ -1,6 +1,6 @@
 //! `cargo xtask bench`: builds the release app and checks it against the lightweight targets
 //! in LINUX-MACOS-LIGHTWEIGHT.md §1 and §6. The app measures itself (`prowave --bench <file>`,
-//! see crates/prowave-app/src/bench.rs); this side builds it, runs it, and compares.
+//! see crates/prowave-app/src/platform/bench.rs); this side builds it, runs it, and compares.
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};

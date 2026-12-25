@@ -41,7 +41,6 @@ pub fn ring_blocks_for(clips: usize) -> usize {
 }
 const BLOCKS_PER_SERVICE: usize = 8;
 /// How long a clip with nothing to read lets a memory-mapped file go for.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const RELEASE_AFTER: Duration = Duration::from_secs(1);
 // Imports must not drain an unbounded queue before active clips get a refill.
 const MESSAGES_PER_SERVICE: usize = 8;
@@ -269,11 +268,9 @@ impl AudioFile {
 enum Kind {
     Decoded(Decoded),
     /// A PCM file read straight from a memory map (see `mapped.rs`).
-    #[cfg(not(target_arch = "wasm32"))]
     Mapped(crate::mapped::Mapped),
     /// A mapped file whose map was let go while nothing was read from it (see
     /// [`Source::release`]); the next read maps it again at `pos`.
-    #[cfg(not(target_arch = "wasm32"))]
     Released {
         path: PathBuf,
         pos: u64,
@@ -302,7 +299,6 @@ struct Decoded {
 
 impl Source {
     fn open(path: &Path) -> Result<Self, AudioError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(src) = Self::map(path) {
             return Ok(src);
         }
@@ -356,7 +352,6 @@ impl Source {
     }
 
     /// The file through a memory map, if it is plain PCM in a layout `mapped.rs` reads.
-    #[cfg(not(target_arch = "wasm32"))]
     fn map(path: &Path) -> Option<Self> {
         let m = crate::mapped::Mapped::open(path)?;
         validate_format(m.sample_rate, m.channels).ok()?;
@@ -371,26 +366,16 @@ impl Source {
     /// Whether a mapped file's map has been let go of.
     #[cfg(test)]
     fn is_released(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             matches!(self.kind, Kind::Released { .. })
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
         }
     }
 
     /// Whether the samples come from a memory map.
     #[cfg(test)]
     fn is_mapped(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         {
             matches!(self.kind, Kind::Mapped(_))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
         }
     }
 
@@ -399,9 +384,7 @@ impl Source {
         self.reacquire();
         match &mut self.kind {
             Kind::Decoded(d) => d.next_stereo(out),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Mapped(m) => Ok(m.next_stereo(out)),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Released { .. } => Ok(false),
         }
     }
@@ -411,16 +394,13 @@ impl Source {
         self.reacquire();
         match &mut self.kind {
             Kind::Decoded(d) => d.seek(ts),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Mapped(m) => Ok(m.seek(ts)),
-            #[cfg(not(target_arch = "wasm32"))]
             Kind::Released { .. } => Ok(ts.min(self.frames)),
         }
     }
 
     /// Seeks so that the next samples are those of frame `ts` exactly, for a reader that goes
     /// on counting from there.
-    #[cfg(not(target_arch = "wasm32"))]
     fn seek_exact(&mut self, ts: u64) -> Result<(), AudioError> {
         let actual = self.seek(ts)?;
         if let Kind::Decoded(d) = &mut self.kind {
@@ -432,9 +412,7 @@ impl Source {
     /// Lets go of the map while nothing reads from it. A mapped file cannot be changed or
     /// deleted by other programs on Windows, so a project does not hold its audio files that
     /// way while it sits still.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn release(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &self.kind {
             self.kind = Kind::Released {
                 path: m.path().to_path_buf(),
@@ -446,7 +424,6 @@ impl Source {
     /// Maps a released file again where it was left (or reads it with the decoder if it can
     /// no longer be mapped).
     fn reacquire(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Released { path, pos } = &self.kind {
             let (path, pos) = (path.clone(), *pos);
             let again = match crate::mapped::Mapped::open(&path) {
@@ -469,7 +446,6 @@ impl Source {
     /// A mapped file that has got shorter is not read any more: the decoder takes over where
     /// the map left off (and if that cannot be, the clip falls silent).
     fn revalidate(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Kind::Mapped(m) = &mut self.kind {
             if m.still_whole() {
                 return;
@@ -744,8 +720,7 @@ impl Stream {
             self.idle_since = None;
             Progress::Worked
         } else {
-            // Only memory maps are let go of, and a browser has neither them nor a clock here.
-            #[cfg(not(target_arch = "wasm32"))]
+            // Only memory maps are let go of.
             {
                 let since = *self.idle_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= RELEASE_AFTER {

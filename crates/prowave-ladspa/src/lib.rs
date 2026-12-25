@@ -14,11 +14,7 @@
 //! the foundation for DSSI/VAMP work.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
-// A browser has no dynamic loading: `prowave_wasm::dl` stands in for `libloading` there.
-#[cfg(not(target_arch = "wasm32"))]
 use libloading as dl;
-#[cfg(target_arch = "wasm32")]
-use prowave_wasm::dl;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_ulong, c_void};
 use std::path::Path;

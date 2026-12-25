@@ -19,11 +19,8 @@ use std::thread::JoinHandle;
 pub const MAX_THREADS: usize = 32;
 
 /// The processing threads this machine can run at once, the number Automatic stands for.
-/// 1 in a browser. Reads the operating system: not for the audio thread.
+/// Reads the operating system: not for the audio thread.
 pub fn available_threads() -> usize {
-    if cfg!(target_arch = "wasm32") {
-        return 1;
-    }
     std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS))
 }
 
@@ -135,15 +132,11 @@ fn run_helper(shared: &Shared, place: (usize, usize), realtime: Option<(u32, u32
 }
 
 impl Pool {
-    /// A pool for `threads` processing threads, the audio thread being one of them: 1 (or a
-    /// browser, which has no threads) starts none. `realtime` is the callback size in frames
+    /// A pool for `threads` processing threads, the audio thread being one of them: 1 starts
+    /// none. `realtime` is the callback size in frames
     /// and the sample rate of a live engine. Allocates and starts threads.
     pub fn new(threads: usize, realtime: Option<(u32, u32)>) -> Box<Self> {
-        let wanted = if cfg!(target_arch = "wasm32") {
-            0
-        } else {
-            threads.clamp(1, MAX_THREADS) - 1
-        };
+        let wanted = threads.clamp(1, MAX_THREADS) - 1;
         let shared = Arc::new(Shared {
             waiting: std::array::from_fn(|_| Slot::new()),
             ran: std::array::from_fn(|_| Slot::new()),

@@ -40,16 +40,10 @@
 //! inputs get silence), surround, VST3 note expression; LV2 instruments and the song position
 //! for LV2 plug-ins.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
-// A browser can load no plug-in, so what follows a load is dead code there.
-#![cfg_attr(target_arch = "wasm32", allow(unused, unreachable_code))]
 
 use std::path::{Path, PathBuf};
 
-// `prowave_wasm::dl` stands in for `libloading` there.
-#[cfg(not(target_arch = "wasm32"))]
 use libloading as dl;
-#[cfg(target_arch = "wasm32")]
-use prowave_wasm::dl;
 
 #[cfg(target_os = "macos")]
 mod au;

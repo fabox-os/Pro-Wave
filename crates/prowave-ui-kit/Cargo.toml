@@ -1,0 +1,50 @@
+[package]
+name = "prowave-ui-kit"
+description = "Pro Wave's GPUI theme, controls, menus, text fields, lists, panels and headless screenshots"
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+# Renders a view to pixels with no display server (Linux and FreeBSD, on lavapipe in CI). It
+# turns GPUI's `test-support` on, so only tools and tests ask for it.
+headless = [
+    "gpui/test-support",
+    "dep:anyhow",
+    "dep:gpui_renderer_wgpu",
+    "gpui_renderer_wgpu/test-support",
+    "dep:image",
+]
+
+[dependencies]
+# Without GPUI's default `x11`, so that the program can be built for Wayland alone.
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
+# Grapheme and word boundaries for the text field; GPUI's text stack already depends on it.
+unicode-segmentation = "1"
+# Both are already in GPUI's own dependency tree; only `headless` names them.
+anyhow = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+# The window handle the panel stacking needs on Windows; GPUI already depends on it.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
+# The system's pop-up menus, the same crate and version as the egui app's, the window's view
+# they open on, and the channel a choice comes back through. GPUI depends on the last two.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "=0.21.0", default-features = false }
+raw-window-handle = "0.6"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+
+# The wgpu renderer is the one GPUI uses on these systems, and it reads its frames back.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_renderer_wgpu = { version = "0.3.0", optional = true }
+
+# The test platform, for the gesture tests: no display and no renderer, on every system.
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+
+# Turns `headless` on for this crate's own tests.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+prowave-ui-kit = { path = ".", features = ["headless"] }

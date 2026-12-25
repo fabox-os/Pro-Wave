@@ -32,8 +32,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libasound2-dev liblilv-dev libxkbcommon-dev libwayland-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - uses: dtolnay/rust-toolchain@stable
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-dev libfontconfig1-dev
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release -p prowave-app
@@ -71,19 +71,19 @@ jobs:
           HOME="$home" "$pkg/install.sh" --uninstall
           test ! -e "$home/.local/bin/prowave"
           test ! -e "$home/.local/share/applications/prowave-studio.desktop"
-      # Starts the packaged binary under a virtual X display with software OpenGL and
+      # Starts the packaged binary under a virtual X display with Mesa's software Vulkan and
       # checks it is still running after 15 s (timeout's exit code 124). The runner has no
       # sound card, which the app tolerates ("No sound" in the menu bar). Not yet proven
       # on GitHub's runners, so a failure here is reported but does not block the release.
-      - name: Launch smoke test (Xvfb, software GL)
+      - name: Launch smoke test (Xvfb, software Vulkan)
         continue-on-error: true
         run: |
-          sudo apt-get install -y xvfb liblilv-0-0 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 \
-            libxcursor1 libxrandr2 libxi6
+          sudo apt-get install -y xvfb liblilv-0-0 libvulkan1 mesa-vulkan-drivers libegl1 \
+            libgl1-mesa-dri libfontconfig1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
           work=$(mktemp -d)
           tar -C "$work" -xzf prowave-linux-x86_64.tar.gz
           status=0
-          xvfb-run -a sh -c "WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=warn,prowave=info \
+          xvfb-run -a sh -c "LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=warn,prowave=info \
             timeout 15 '$work/prowave-linux-x86_64/prowave'" || status=$?
           if [ "$status" -ne 124 ]; then
             echo "::error::prowave exited early with status $status"
@@ -245,14 +245,14 @@ jobs:
           cmp squashfs-root/usr/bin/prowave "$GITHUB_WORKSPACE/target/release/prowave"
       # Same check as the tarball's smoke test, through the AppImage runtime. Reported, but
       # not blocking until it has passed on GitHub's runners.
-      - name: Launch smoke test (Xvfb, software GL)
+      - name: Launch smoke test (Xvfb, software Vulkan)
         continue-on-error: true
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libasound2 liblilv-0-0 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 \
-            libxcursor1 libxrandr2 libxi6
+          sudo apt-get install -y xvfb libasound2 liblilv-0-0 libvulkan1 mesa-vulkan-drivers libegl1 \
+            libgl1-mesa-dri libfontconfig1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
           status=0
-          xvfb-run -a sh -c "APPIMAGE_EXTRACT_AND_RUN=1 WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
+          xvfb-run -a sh -c "APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1 \
             timeout 15 ./Pro_Wave-${VERSION}-x86_64.AppImage" || status=$?
           if [ "$status" -ne 124 ]; then
             echo "::error::the AppImage exited early with status $status"
@@ -307,18 +307,20 @@ jobs:
           path: prowave-studio-*-x86_64.flatpak
           if-no-files-found: error
 
+  # GPUI compiles its shaders while it builds: with Xcode's Metal compiler here, and with the
+  # Windows SDK's rc.exe and fxc.exe below. GitHub's runners have both.
   macos:
     name: macOS universal app
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Build both architectures
         env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           cargo build --release -p prowave-app --target aarch64-apple-darwin
           cargo build --release -p prowave-app --target x86_64-apple-darwin
@@ -344,7 +346,7 @@ jobs:
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
-            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>NSMicrophoneUsageDescription</key><string>Pro Wave records audio from your inputs.</string>
           </dict>
@@ -363,7 +365,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release -p prowave-app

@@ -1,10 +1,10 @@
 # Pro Wave — Complete Logic Pro Clone Roadmap
-**Codename: `prowave-studio` | Stack: Pure Rust + WebAssembly | Targets: macOS, Linux, Windows, Web**
+**Codename: `prowave-studio` | Stack: Pure Rust | Targets: macOS, Linux, Windows**
 > Pro Wave is an independent, clean-room DAW inspired by Apple Logic Pro. Logic Pro is a trademark of Apple Inc. No Apple code, assets, samples, or UI assets are reused. This document is a functional specification for re-implementation.
 
 ## 0. Goal
 
-Build a 1:1 functional clone of Logic Pro 11 (as of 2024-2025) in pure Rust + WASM. Every menu, editor, instrument, effect, and workflow must be accounted for so an AI coding agent (Claude) can implement without guessing.
+Build a 1:1 functional clone of Logic Pro 11 (as of 2024-2025) in pure Rust. Every menu, editor, instrument, effect, and workflow must be accounted for so an AI coding agent (Claude) can implement without guessing.
 
 This roadmap is the single source of truth. If it's not in here, it doesn't get built.
 
@@ -165,21 +165,21 @@ This is exhaustive. Based on Logic Pro 10.7 / 11.
 
 - **Smart Controls:** Auto-mapped knobs for each instrument/effect (8 knobs), Mapping editor (Map knob to multiple parameters with range), Smart Controls for whole Patch
 - **Controller Assignments:** Learn mode (MIDI Learn), Assignment for Fader, Pan, Plugin Params, Key Commands
-- **Control Surface Support:** Mackie Control, Logic Remote (iPad app) - we will build Web Remote instead via WASM/WebSocket
+- **Control Surface Support:** Mackie Control, Logic Remote (iPad app) - we will build a Web Remote instead (a page served over WebSocket)
 - **Key Commands:** 1200+ key commands, Customizable, Presets (US, etc.), Search, Conflict detection
 
 ---
 
-## 2. Technical Architecture for ProWave (Pure Rust + WASM)
+## 2. Technical Architecture for ProWave (Pure Rust)
 
 ```
-[ UI Thread: egui ] --(rtrb SPSC: Command)--> [ Engine Thread: prowave-engine ]
+[ UI Thread: GPUI ] --(rtrb SPSC: Command)--> [ Engine Thread: prowave-engine ]
          ^                                          |
          |----(rtrb SPSC: Metering/Events)----------|
                                                     v
                                            [ Audio Thread: 1-8ms deadline, no alloc ]
                                                     |
-                                    cpal (native) / AudioWorklet (web)
+                                    cpal
 ```
 
 **Workspace Structure:**
@@ -192,8 +192,10 @@ This is exhaustive. Based on Logic Pro 10.7 / 11.
   /prowave-midi      # piano roll logic, score data, step seq, MPE, MIDI 2.0, MIDI FX
   /prowave-plugin-host # CLAP primary, VST3, AU, sandboxed process
   /prowave-project   # .prowave file (zip: project.json + media/ + irs/ + sampler instruments)
-  /prowave-ui        # egui widgets: Tracks, Mixer, Piano Roll, Score, Loop Browser, Library
-  /prowave-wasm      # wasm-bindgen glue + AudioWorklet entry + OPFS + Web Remote
+  /prowave-studio    # commands, menus, window state and session logic, without a UI
+  /prowave-ui-kit    # GPUI theme and controls
+  /prowave-app       # the program: Tracks, Mixer, Piano Roll, Score, Loop Browser, Library
+  /prowave-remote    # the Web Remote server and its page
 /xtask
 ```
 
@@ -542,8 +544,8 @@ progress bar and the smoother-UI work (their PRs #29-#32 conflicted and were clo
 test of all the features above on Windows and macOS.
 
 ### Phase 0: Foundation (Weeks 1-4)
-- [x] `cargo xtask` setup, CI for mac/win/linux + wasm
-  - Done: `cargo xtask check|wasm-check|rt-check` (fmt, clippy -D warnings, tests, no-alloc, cargo-deny, wasm32) passes on Windows.
+- [x] `cargo xtask` setup, CI for mac/win/linux
+  - Done: `cargo xtask check|rt-check` (fmt, clippy -D warnings, tests, no-alloc, cargo-deny) passes on Windows.
   - CI: `.github/workflows/ci.yml` runs `cargo xtask check` on Ubuntu, Windows and macOS (plus the
     cross-target builds) on every push to `main`. Checked 2026-10-31: green on all three systems.
   - Linux: x86_64 release binary cross-builds from Windows (Zig + `cargo-zigbuild`, glibc 2.31+) and is packaged in `dist/prowave-linux-x86_64.tar.gz` with a full user README; audio thread asks for real-time priority (cpal `realtime`); window class set for desktop integration. Audio start falls back across devices/sample formats; the unsaved-changes prompt is in-app (no zenity); clippy `-D warnings` + test compilation pass for the Linux target; real DT_NEEDED is only libasound + libc. The release workflow ran on GitHub (v0.1.1) and the packaged binary stays up for 15 s under a virtual X display with software OpenGL (tarball and AppImage), but it has not been run on real Linux hardware: no audio device or GPU has been tried.
@@ -795,14 +797,20 @@ test of all the features above on Windows and macOS.
     the Marker track, not to a separate list of scene markers.
 - **DoD:** 5 Logic users can do basic tracking/mixing without manual
 
-### Phase 9: WASM, Collaboration & Polish (Weeks 67-74)
-- [x] Compile `prowave-engine` to WASM + AudioWorklet (128-sample blocks, SharedArrayBuffer + Atomics) (2026-12-22: `cargo xtask web`; the engine renders 128 frames a block in an `AudioWorklet` and reports the playhead and meters in shared memory with `Atomics`, by message when the page is not cross-origin isolated. Measured in Chromium: a 440 Hz test file comes out at 440 Hz and the expected level. Firefox and Safari not tried. It runs on one thread: a 32-track copy of the demo song took about twice real time on a busy four-core VM, so the 32-track target of section 6 is not met.)
-- [x] `prowave-wasm`: OPFS for project storage, Web UI via `egui_web` (same egui code), Web Remote (like Logic Remote but via browser/WebSocket) (2026-12-22: the app's own egui code runs in the browser; Save and Open use OPFS; Bounce downloads the file; Open and Import use the browser's file picker (audio, MIDI and MusicXML tried in Chromium); the language, interface size and other settings are kept across reloads. In Firefox 162, dropping a file, playing, bouncing, saving, reloading and opening again were driven too. Help > Web Remote… serves transport, record, record enable, the mixer, adding and removing sends, effect settings and bypass, and the Stereo Out fader to a browser, off at start, local network only, pairing code; driven from a second network host (a Linux network namespace), where a record from the remote made a take in the app, and on Playwright's emulation of an iPhone 13, iPhone SE and iPad, which checks layout and touch but not Safari. Not done: the Web Remote was never tried on a real phone or tablet or over Wi-Fi, and cannot insert plug-ins or open their own windows. The browser version has no recording, MIDI devices, third-party plug-ins or update check, of the bounces only Project or Section works, and the other commands that choose a file do nothing; see [`docs/WEB.md`](docs/WEB.md).) Ticked: the three things the line names work. The phase's latency target is not met: see the Performance item.
+### Phase 9: Collaboration & Polish (Weeks 67-74)
+- The browser version (the engine in an `AudioWorklet`, the interface compiled to WebAssembly,
+  projects in the browser's storage) was built and then dropped by the owner's decision. Its two
+  items are removed from this list and do not count as done.
+- [x] Web Remote: the desktop app serves a page to a phone or tablet on the local network, like
+  Logic Remote (Help > Web Remote…): transport, record, record enable, the mixer, sends, effect
+  settings and bypass, and the Stereo Out fader; off at start, pairing code. Driven from a second
+  network host and on Playwright's emulation of an iPhone and an iPad, which checks layout and
+  touch but not Safari. Never tried on a real phone or tablet or over Wi-Fi. It cannot insert
+  plug-ins or open their windows.
 - [x] Collaboration: Project file with Ed25519 signing, simple CRDT for arrangement (optional) (2026-12-22: File > Project Signature signs a saved `.prowave` with a key kept in the settings folder, shows who signed the open project and whether any part changed, and lets you trust a key; a file that does not match its signature says so as it opens. The signer's name is not verified, only the key. The optional CRDT merge is left out: tracks and regions have no identity that survives an edit in two copies, which a correct merge needs first.)
 - [x] Export: Bounce Project/Region/Track in Place (offline rendering), normalize, dither, Export MIDI, MusicXML, AAF, ADM BWF (Atmos) (2026-12-22: the Bounce window writes WAVE, AIFF, CAF or FLAC in 16, 24 or 32-bit float, interleaved or split, with Normalize Off / Overload Protection Only / On and our own TPDF and noise-shaped dither. It, Track as Audio File and Share Song also write MP3 and M4A (AAC or Apple Lossless) through an installed `ffmpeg`, which is not shipped with Pro Wave: without it the window says so and the Bounce button stays off; the browser build does not offer the two formats. Bounce Regions in Place takes the selected regions of one or more tracks, to a new track or (audio) the same one; Tracks in Place bounces whole tracks; both offer effects, volume/pan automation, the audio tail, Normalize and what happens to the source. MIDI and MusicXML were checked with mido and music21; MusicXML no longer drops overlapping notes. AAF holds the audio tracks' clips with each track's volume and pan (automation as points), read back with pyaaf2 and LibAAF; Ardour 8.4 opens it with its tracks and clips but does not put the volume or pan on its mixer. It was never opened in Pro Tools, Logic or with the AAF SDK, and carries no MIDI, plug-ins or sends. ADM BWF is a Dolby Atmos master by the public Dolby Atmos Master ADM Profile v1.1: each track goes to L/R of a 7.1.2 bed, to a surround panner in the bed, or is one or two 3D objects (118 at most) with automated position (Mix > Dolby Atmos…, Mix > 3D Object Panner…), monitored binaurally (a head-shadow and delay model, not measured HRTFs) or in stereo; 24-bit at 48 or 96 kHz. Verified: our own checker of the profile's tables, MediaInfo's Atmos profile conformance check (no error; it does report errors planted in a copy), and the EBU ADM Renderer, in whose output a moving object crosses from left to centre to right. The EBU renderer refuses the file as written, because the profile wants both a channel and a pack reference in each stream format and ITU-R BS.2076 allows only one: it was rendered from a copy without the pack references. Not available: Dolby's own tools, so no Dolby product (nor Logic) has opened these files. The `dbmd` chunk holds only the Audio Info segment of EBU Tech 3285 Supplement 6; Dolby's Atmos segments are not publicly described and are not written, so a Dolby tool that needs them may refuse the file. The Stereo Out's effects and fader are heard in the monitoring but are not in the master. Not in this item's line and not done: Apogee UV22HR and POW-r, which are proprietary; `r8brain`.)
-- [~] Performance: SIMD, benchmarks vs Logic/Reaper (2026-12-22: the convolution reverb, the effects' FFT and Breakwater's filters are written so the compiler vectorises them, on stable Rust with no `unsafe`; `cargo xtask dsp-bench` times them and a 16-track render. On a four-core x86-64 machine, best of 8 runs, share of a core for the reverb with a 0.5 / 2 / 6 s response went from 0.96 / 4.4 / 12.0 % to 0.32 / 1.2 / 3.3 %; an FFT there and back of 256 / 1024 / 4096 / 16384 points from 4.3 / 22 / 103 / 653 to 3.5 / 15 / 49 / 319 µs; one Breakwater from 1.10 to 0.60 %. `cargo xtask reaper-bench` renders the same songs offline here and in REAPER 7.86 ([`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)): 16 audio tracks mix in about the same time (1.18 s and 1.05 s for 60 s of song), but with an EQ, a compressor and a send to a reverb Pro Wave takes 6 to 7 times as long, because it renders on one thread and uses 2.3 to 2.7 times the processor time with its heavier effects. The mixer's per-frame loop and the instruments were measured and left as they are: they are a small share of the time. The browser build uses WebAssembly SIMD, about a tenth faster there. The box stays open: no comparison with Logic is possible on Linux, and the mix does not run on several processors.)
-- **DoD:** Open in Chrome/Firefox, play 16-track project <30ms latency, bounce to WAV
-  (2026-12-22: in Chromium and in Firefox 162, on a virtual machine with no sound hardware, an audio file was dropped in, played and bounced to the same downloaded 24-bit WAVE, and 16 audio tracks played with and without an EQ, compressor and reverb send on each, using 6 to 39 % of the audio thread. **The delay under 30 ms is not met as the app ships:** the browsers report 32 to 42 ms on their silent test devices; with `?latency=low` Chromium reports 11 ms and lost 0.05 to 2 % of the audio to clicks on this shared machine. Not measured on a computer with a sound card, in Safari, or on Windows or macOS. See [`docs/WEB.md`](docs/WEB.md).)
+- [~] Performance: SIMD, benchmarks vs Logic/Reaper (2026-12-22: the convolution reverb, the effects' FFT and Breakwater's filters are written so the compiler vectorises them, on stable Rust with no `unsafe`; `cargo xtask dsp-bench` times them and a 16-track render. On a four-core x86-64 machine, best of 8 runs, share of a core for the reverb with a 0.5 / 2 / 6 s response went from 0.96 / 4.4 / 12.0 % to 0.32 / 1.2 / 3.3 %; an FFT there and back of 256 / 1024 / 4096 / 16384 points from 4.3 / 22 / 103 / 653 to 3.5 / 15 / 49 / 319 µs; one Breakwater from 1.10 to 0.60 %. `cargo xtask reaper-bench` renders the same songs offline here and in REAPER 7.86 ([`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)): 16 audio tracks mix in about the same time (1.18 s and 1.05 s for 60 s of song), but with an EQ, a compressor and a send to a reverb Pro Wave takes 6 to 7 times as long, because it renders on one thread and uses 2.3 to 2.7 times the processor time with its heavier effects. The mixer's per-frame loop and the instruments were measured and left as they are: they are a small share of the time. The box stays open: no comparison with Logic is possible on Linux, and the mix does not run on several processors.)
+- **DoD:** dropped with the browser version (it asked for playing and bouncing in Chrome and Firefox).
 
 ### Platform: Linux
 - [x] Release build in CI (x86_64)
@@ -863,7 +871,7 @@ MIDI rows; MIDI In Port and Channel and Flex Mode; Library Save and Delete.
 - **MPE / MIDI 2.0 Full:** Per-note expression editing in Piano Roll, MIDI 2.0 Property Exchange
 - **Modular Environment (Logic's Environment):** Visual patching environment for MIDI routing (like Max) — rebuild as node graph with `egui_nodes`
 - **MainStage Integration:** Perform mode, Patch switching without glitch
-- **Mobile / iPad:** iOS build via `winit` + Metal, touch-optimized UI, Apple Pencil for automation
+- **Mobile / iPad:** iOS build with Metal, touch-optimized UI, Apple Pencil for automation
 - **Marketplace:** User patches, instruments, IRs sharing, with Rust-based package manager
 - **Scripting:** User scripting via Rhai or WASM (like Scripter MIDI FX but for whole DAW)
 - **ARA2 Support:** Celemony Melodyne-style integration for Flex Pitch
@@ -878,7 +886,6 @@ For each feature, Claude must produce:
 2.  **Param Layout:** Exactly match Logic's parameter names and ranges (e.g., Compressor Threshold -50 to 0 dB, Ratio 1:1 to 20:1). Use `nih-plug` params for compatibility
 3.  **Preset Test:** Load Logic preset JSON (we will provide `logic-presets/` corpus) and verify output within 0.5dB or 1 cent pitch
 4.  **No Alloc Test:** `#[test] fn no_alloc() { assert_no_alloc::assert_no_alloc(|| { let mut node = ChannelEq::new(); node.process(&inputs, &mut outputs); }); }`
-5.  **WASM Build:** `cargo check -p prowave-dsp --target wasm32-unknown-unknown` must pass
 
 ---
 
@@ -888,7 +895,6 @@ For each feature, Claude must produce:
 |---|---|
 | RTL @ 128 samples / 48kHz | macOS <8ms, Win ASIO <10ms, Linux JACK <8ms |
 | 100 tracks + 200 plugins | CPU <70% on M1 Pro / i7-12700 |
-| WASM | 32 tracks stereo in Chrome with Worklet |
 | Engine alloc on audio thread | 0 per callback |
 | PDC accuracy | Sample-accurate, null test -90dB |
 

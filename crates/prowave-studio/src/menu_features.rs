@@ -1,0 +1,151 @@
+//! Menu entries whose work lives in its own module. Each module declares a [`Feature`]: the
+//! menu bar asks it whether its entries can be chosen or are checked and runs them, the key
+//! commands run its shortcuts, and the interface draws the [`WindowId`] it names once a frame.
+//!
+//! `cargo xtask status` counts the entries in the `const LABELS` list of each module.
+use crate::keys::Shortcut;
+pub use crate::model::Project;
+use crate::ViewState;
+
+/// A module's window and per-frame work, by name: the interface decides how to draw it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowId {
+    QuickAccess,
+    SoundLibrary,
+    Mastering,
+    StepEditor,
+    ChordEditor,
+    ExportTracks,
+    Templates,
+    StemSplitter,
+    ShareSong,
+    RenameProject,
+    PrintProject,
+    Signing,
+    CustomizeToolbar,
+    CleanUp,
+    CloseWindow,
+    AafExport,
+    About,
+    Synth,
+    GotoPosition,
+    BounceRegions,
+    WindowCommands,
+    ArrangementRename,
+    Consolidate,
+    Instruments,
+    AudioEditor,
+    WebRemote,
+    BounceTracks,
+    StepLanes,
+    Alternatives,
+    Bounce,
+    Movie,
+    Atmos,
+    LiveLoops,
+    PageSetup,
+    Score,
+    SmartControls,
+    ProjectAudio,
+    AdmExport,
+}
+
+/// One module's menu entries. Start from [`Feature::NONE`] and set what the module needs.
+pub struct Feature {
+    /// The entries this module runs.
+    pub labels: &'static [&'static str],
+    /// The ones among them that show a check mark when on.
+    pub checkable: &'static [&'static str],
+    /// Whether an entry can be chosen now.
+    pub enabled: fn(&str, &Project, &ViewState) -> bool,
+    pub checked: fn(&str, &Project, &ViewState) -> bool,
+    pub apply: fn(&str, &mut Project, &mut ViewState),
+    /// Logic's key command of an entry, if it has one here.
+    pub shortcut: fn(&str) -> Option<Shortcut>,
+    /// The window the module has, if any. The interface draws it, and does the module's
+    /// per-frame work with it.
+    pub window: Option<WindowId>,
+}
+
+impl Feature {
+    pub const NONE: Feature = Feature {
+        labels: &[],
+        checkable: &[],
+        enabled: |_, _, _| true,
+        checked: |_, _, _| false,
+        apply: |_, _, _| {},
+        shortcut: |_| None,
+        window: None,
+    };
+}
+
+/// Every module with menu entries of its own.
+pub const FEATURES: &[&Feature] = &[
+    &crate::lookalike::FEATURE,
+    &crate::automation_lanes::FEATURE,
+    &crate::automation_menu::FEATURE,
+    &crate::mix_group::FEATURE,
+    &crate::pre_fader::FEATURE,
+    &crate::take_menu::FEATURE,
+    &crate::mastering_assistant::FEATURE,
+    &crate::stem_splitter::FEATURE,
+    &crate::view_options::FEATURE,
+    &crate::global_tracks::FEATURE,
+    &crate::chord_track::FEATURE,
+    &crate::arrangement_track::FEATURE,
+    &crate::customize_toolbar::FEATURE,
+    &crate::window_commands::FEATURE,
+    &crate::goto_position::FEATURE,
+    &crate::about::FEATURE,
+    &crate::smart_controls::FEATURE,
+    &crate::score_pane::FEATURE,
+    &crate::step_pane::FEATURE,
+    &crate::step_lanes::FEATURE,
+    &crate::session_player::FEATURE,
+    &crate::performers::FEATURE,
+    &crate::smart_tempo_pane::FEATURE,
+    &crate::audio_editor::FEATURE,
+    &crate::mixer_window::FEATURE,
+    &crate::movie::FEATURE,
+    &crate::live::FEATURE,
+    &crate::aria_window::FEATURE,
+    &crate::close_window::FEATURE,
+    &crate::templates::FEATURE,
+    &crate::alternatives_ui::FEATURE,
+    &crate::clean_up::FEATURE,
+    &crate::consolidate::FEATURE,
+    &crate::rename_project::FEATURE,
+    &crate::sound_library::FEATURE,
+    &crate::bounce_dialog::FEATURE,
+    &crate::export_tracks::FEATURE,
+    &crate::adm_export::FEATURE,
+    &crate::atmos::FEATURE,
+    &crate::aaf_export::FEATURE,
+    &crate::signing::FEATURE,
+    &crate::bounce_tracks::FEATURE,
+    &crate::bounce_regions::FEATURE,
+    &crate::share_song::FEATURE,
+    &crate::page_setup::FEATURE,
+    &crate::instruments::FEATURE,
+    &crate::print_project::FEATURE,
+    &crate::synth_window::FEATURE,
+    &crate::mpe_input::FEATURE,
+    &crate::quick_access::FEATURE,
+    &crate::punch::FEATURE,
+    &crate::web_remote::FEATURE,
+    &crate::project_audio::FEATURE,
+];
+
+/// The module that runs `label`.
+pub fn of(label: &str) -> Option<&'static Feature> {
+    FEATURES.iter().copied().find(|f| f.labels.contains(&label))
+}
+
+/// Whether `label` is an entry with a check mark of one of the modules.
+pub fn is_checkable(label: &str) -> bool {
+    FEATURES.iter().any(|f| f.checkable.contains(&label))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

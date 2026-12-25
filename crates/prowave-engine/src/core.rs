@@ -316,11 +316,7 @@ impl AudioClip {
                 Ok(_) => {}
                 Err(_) => {
                     // A producer that is gone (the file did not open) never delivers again.
-                    // A browser cannot sleep, and has no thread to wait for.
-                    let may_wait = cfg!(not(target_arch = "wasm32"))
-                        && wait
-                        && !self.gave_up
-                        && !self.rx.is_abandoned();
+                    let may_wait = wait && !self.gave_up && !self.rx.is_abandoned();
                     if may_wait {
                         if waited < OFFLINE_DISK_STEPS {
                             waited += 1;

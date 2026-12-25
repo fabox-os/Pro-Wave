@@ -41,7 +41,6 @@ mod key_delay;
 pub mod linux_audio;
 mod lookout;
 mod loopback;
-#[cfg(not(target_arch = "wasm32"))]
 mod mapped;
 pub mod mastering;
 pub mod memfs;

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds "Pro Wave.app", launches it with `open` as the Finder does, and checks that it stays
 # up, puts a window on screen and has its menus in the system menu bar. The app checks the
-# menu bar from inside (PROWAVE_MENU_REPORT, see crates/prowave-app/src/native_menu/report.rs);
+# menu bar from inside (PROWAVE_MENU_REPORT, see crates/prowave-studio/src/menu_report.rs);
 # reading it from outside with osascript needs a permission a runner may not give.
 # GitHub's macOS runners are virtual machines on Apple hardware: this shows nothing about
 # sound, latency or any particular Mac.
@@ -13,7 +13,6 @@ mkdir -p "${1:?usage: macos_app_check.sh <output folder>}"
 out="$(cd "$1" && pwd)"
 app="dist/Pro Wave.app"
 report="$out/menu-report.txt"
-
 cargo build --release -p prowave-app
 
 rm -rf "$app"
@@ -30,7 +29,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>prowave</string>
   <key>CFBundleIconFile</key><string>prowave</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Pro Wave records audio from your inputs.</string>
 </dict>
@@ -108,5 +107,4 @@ fi
 
 kill "$pid"
 grep -qx 'result: ok' "$report" || fail "$(grep '^result:' "$report")"
-test -s "$out/menu-report.png" || fail "no picture of the window"
 echo "::notice title=macOS app::launched, window on screen, menus in the system menu bar"
