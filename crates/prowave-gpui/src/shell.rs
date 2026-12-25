@@ -20,6 +20,7 @@ mod files;
 mod follow;
 mod groups;
 mod inspector;
+mod instruments;
 mod keys;
 mod layout;
 mod lists;
@@ -78,6 +79,7 @@ pub use choices::Choice;
 pub use controls::Param;
 pub use editors::{EditorCanvas, Part as EditorPart, Surface as EditorSurface};
 pub use files::PickFile;
+pub use instruments::Window as InstrumentWindow;
 pub use layout::Layout;
 pub use mixer::mixer_pane_height;
 pub use panel_view::{PanelKind, ShellPanel};
@@ -141,6 +143,8 @@ pub struct Shell {
     panels: Entity<Panels>,
     /// What the plug-in windows need that is no view state.
     plugins: plugins::State,
+    /// What the instrument windows draw that is no view state.
+    instruments: instruments::State,
     /// The view of the Plugin Manager panel, while it has been open.
     plugin_manager: Option<Entity<PluginManager>>,
     plugin_source: PluginSource,
@@ -235,6 +239,7 @@ impl Shell {
             light_menus: false,
             panels,
             plugins: Default::default(),
+            instruments: Default::default(),
             plugin_manager: None,
             plugin_source: Rc::new(plugin_list::installed),
             scanning: false,
@@ -296,6 +301,9 @@ impl Shell {
         if let Some(key) = plugins::key_of(id) {
             self.plugin_closed(key);
             cx.notify();
+        }
+        if let Some(window) = instruments::Window::of(id) {
+            self.instrument_closed(window, cx);
         }
         for kind in PanelKind::ALL {
             if *id == kind.id() {

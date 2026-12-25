@@ -296,7 +296,13 @@ impl Shell {
         if self.asking || self.prompting() {
             return;
         }
-        self.driver.dropped.extend(paths.paths().iter().cloned());
+        // An open instrument window takes its own files first.
+        for path in paths.paths() {
+            let (p, s) = (&mut self.session.project, &mut self.session.ui);
+            if !prowave_studio::instruments::drop_file(p, s, path) {
+                self.driver.dropped.push(path.clone());
+            }
+        }
         self.acted(window, cx);
     }
 }

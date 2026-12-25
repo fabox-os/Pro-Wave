@@ -559,13 +559,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
                 NameStyle::Plain,
             );
         }
-        if let Some(ti) = s.mixer.instrument_asked.take() {
-            crate::synth_window::open(s, ti);
-        }
-        // A MIDI FX slot clicked in a strip opens the MIDI FX window, as the Mixer's does.
-        if std::mem::take(&mut s.mixer.midi_fx_asked) {
-            s.show_midi_fx = true;
-        }
+        // A slot clicked in a strip opens its window, as the Mixer's does.
+        crate::synth_window::open_asked(s);
     }
 
     let content_h = y + strips_h + s.inspector.scroll_y - panel.top();

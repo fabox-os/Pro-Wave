@@ -3,8 +3,9 @@
 //! one view that draws its part of the shell's session, with its own menus and keyboard.
 
 use gpui::{
-    div, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, UniformListScrollHandle, Window,
+    div, AppContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
+    UniformListScrollHandle, Window,
 };
 use prowave_document::i18n::{tr, trf};
 use prowave_studio::editor_pane::Pane;
@@ -15,9 +16,9 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, audio, automation_editor, chord_editor, editors, groups, media, midi_fx, mixer, piano,
-    plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, Look, PanelWindow,
-    Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, editors, groups, instruments, media, midi_fx,
+    mixer, piano, plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, Look,
+    PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -26,6 +27,9 @@ pub enum PanelKind {
     /// A plug-in window, by its key in `MixerView::plugin_windows`. Opened and closed by
     /// `shell::plugins`, not by the other windows' rules, so it is not in [`PanelKind::ALL`].
     Plugin(u32),
+    /// An instrument window, opened and closed by `shell::instruments` as the plug-in windows
+    /// are by theirs.
+    Instrument(instruments::Window),
     Mixer,
     Panner,
     Atmos,
@@ -88,6 +92,7 @@ impl PanelKind {
     pub fn id(self) -> SharedString {
         match self {
             PanelKind::Plugin(key) => plugins::panel_id(key).into(),
+            PanelKind::Instrument(window) => window.id().into(),
             PanelKind::Mixer => "mixer".into(),
             PanelKind::Panner => "panner".into(),
             PanelKind::Atmos => "atmos".into(),
@@ -123,7 +128,7 @@ impl PanelKind {
         s: &ViewState,
     ) -> Option<String> {
         match self {
-            PanelKind::Plugin(_) => None,
+            PanelKind::Plugin(_) | PanelKind::Instrument(_) => None,
             PanelKind::Mixer => s.mixer_window.open.then(|| trf("{} - Mixer", &[&p.name])),
             PanelKind::Panner => {
                 let t = p.tracks.get(s.file_menu.atmos.panner?)?;
@@ -206,6 +211,8 @@ impl PanelKind {
             PanelKind::Plugin(key) => {
                 s.mixer.plugin_windows.close(key, &mut s.mixer.fx_window);
             }
+            // Closed by `Shell::instrument_closed`, which needs the whole session.
+            PanelKind::Instrument(_) => {}
             PanelKind::Mixer => s.mixer_window.open = false,
             PanelKind::Panner => s.file_menu.atmos.panner = None,
             PanelKind::Atmos => s.file_menu.atmos.settings = false,
@@ -245,6 +252,8 @@ impl PanelKind {
         match self {
             // Never asked: a plug-in window has the size of what it shows.
             PanelKind::Plugin(_) => ((600.0, 420.0), (320.0, 200.0)),
+            // An instrument window is given its size as it opens.
+            PanelKind::Instrument(_) => ((600.0, 420.0), (320.0, 130.0)),
             PanelKind::Mixer => ((760.0, mixer_h.max(560.0)), (420.0, mixer_h.min(560.0))),
             PanelKind::Panner => ((300.0, 620.0), (280.0, 300.0)),
             PanelKind::Atmos => ((440.0, 500.0), (380.0, 300.0)),
@@ -280,7 +289,7 @@ pub struct ShellPanel {
     kind: PanelKind,
     focus: FocusHandle,
     host: Entity<MenuHost>,
-    scrolls: Scrolls,
+    pub(super) scrolls: Scrolls,
     choice_targets: [Target; Choice::ALL.len()],
     toolbar_targets: [Target; Toolbar::ALL.len()],
     /// The name fields of Edit Groups, or the one of the chord editor, the MIDI Transform
@@ -294,6 +303,8 @@ pub struct ShellPanel {
     pub(super) typing: Option<prowave_studio::fxp_delay_designer::TapField>,
     /// Where the parameter rows of a hosted plug-in's Controls are scrolled.
     pub(super) rows: UniformListScrollHandle,
+    /// The window's activation is watched.
+    watching: bool,
 }
 
 impl ShellPanel {
@@ -312,11 +323,27 @@ impl ShellPanel {
             naming: false,
             typing: None,
             rows: UniformListScrollHandle::new(),
+            watching: false,
         }
     }
 
     pub(super) fn shell(&self) -> &Entity<Shell> {
         &self.shell
+    }
+
+    /// Lets Musical Typing's keys go when this window of the desktop loses the keyboard.
+    fn watch_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.watching {
+            return;
+        }
+        self.watching = true;
+        cx.observe_window_activation(window, |panel, window, cx| {
+            if !window.is_window_active() {
+                let shell = panel.shell.clone();
+                shell.update(cx, |shell, cx| shell.typing_lost(window, cx));
+            }
+        })
+        .detach();
     }
 
     /// Where this window's menus open.
@@ -358,6 +385,7 @@ impl Render for ShellPanel {
                 self.follow_plugin_fields(key, window, cx);
                 self.follow_tap_field(key, window, cx);
             }
+            PanelKind::Instrument(shown) => self.follow_instrument_fields(shown, window, cx),
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
             PanelKind::GoToPosition => self.follow_goto(window, cx),
@@ -394,6 +422,10 @@ impl Render for ShellPanel {
         };
         let content = match self.kind {
             PanelKind::Plugin(key) => plugins::content(&look, key, self, (width, height)),
+            PanelKind::Instrument(shown) => {
+                let state = &shell.instruments;
+                instruments::content(&look, shown, state, self, (width, height), cx)
+            }
             PanelKind::Mixer => mixer::content(&look, cx, width, height),
             PanelKind::Panner => atmos::panner(&look),
             PanelKind::Atmos => atmos::settings(&look, cx),
@@ -469,13 +501,21 @@ impl Render for ShellPanel {
         if !naming && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
+        self.watch_activation(window, cx);
         let (down, up) = (self.shell.clone(), self.shell.clone());
+        let (released, dropped) = (self.shell.clone(), self.shell.clone());
         root.track_focus(&self.focus)
             .capture_key_down(move |event, window, cx| {
                 down.update(cx, |shell, cx| shell.key_going_down(event, window, cx));
             })
             .on_key_down(move |event, window, cx| {
                 up.update(cx, |shell, cx| shell.key_coming_up(event, window, cx));
+            })
+            .capture_key_up(move |event, window, cx| {
+                released.update(cx, |shell, cx| shell.typing_up(event, window, cx));
+            })
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                dropped.update(cx, |shell, cx| shell.files_dropped(paths, window, cx));
             })
             .child(self.host.clone())
     }

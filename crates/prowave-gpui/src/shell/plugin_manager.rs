@@ -1,16 +1,19 @@
 //! The Plugin Manager panel: everything installed, with a search, the manufacturers, a table
 //! that sorts by any column, and which of the hosted plug-ins may be used.
 
+mod scans;
+
 use std::rc::Rc;
 
 use gpui::{
     div, App, AppContext, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
     ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window,
 };
+use prowave_document::hosted_plugins;
+use prowave_document::hosted_plugins::Scan;
 use prowave_document::i18n::{tr, trf};
-use prowave_document::{hosted_plugins, plugins};
 use prowave_studio::plugin_list::{self, Entry};
-use prowave_studio::vamp;
+use prowave_studio::plugin_ui_prefs::{self, PluginUiMode};
 use prowave_ui_kit::{
     dp, scroll_area, Button, ButtonLook, Column, DpStyled, Panels, ScrollAxes, Table, TableEvent,
     TextField, TextFieldEvent, Theme,
@@ -27,6 +30,11 @@ pub(super) struct Dismissed;
 
 impl EventEmitter<Dismissed> for PluginManager {}
 
+/// Sliders or Editor was chosen for hosted plug-ins.
+pub(super) struct ChoseUi(pub PluginUiMode);
+
+impl EventEmitter<ChoseUi> for PluginManager {}
+
 /// The view in the panel.
 pub struct PluginManager {
     source: PluginSource,
@@ -40,7 +48,14 @@ pub struct PluginManager {
     table: Entity<Table>,
     vendors: ScrollHandle,
     panels: WeakEntity<Panels>,
-    _events: [Subscription; 2],
+    /// How hosted plug-ins' windows open: their sliders or their own editor.
+    mode: PluginUiMode,
+    /// The name to block, being typed.
+    block: Entity<TextField>,
+    /// Which sections on the scans are unfolded.
+    unfolded: [bool; 3],
+    scan_scroll: ScrollHandle,
+    _events: [Subscription; 3],
 }
 
 /// The columns: whether it may be used, then what the entry says.
@@ -112,6 +127,12 @@ impl PluginManager {
                 _ => {}
             }),
         ];
+        let block = cx.new(|cx| {
+            TextField::new("plugin-block", window, cx).placeholder(tr("File, name or ID"))
+        });
+        let [searched, sorted] = events;
+        let blocked = cx.subscribe(&block, |view, _, event, cx| view.block_event(event, cx));
+        let events = [searched, sorted, blocked];
         let entries = source();
         let mut manager = Self {
             source,
@@ -123,6 +144,10 @@ impl PluginManager {
             table,
             vendors: ScrollHandle::new(),
             panels,
+            mode: PluginUiMode::Sliders,
+            block,
+            unfolded: [false; 3],
+            scan_scroll: ScrollHandle::new(),
             _events: events,
         };
         manager.filter(cx);
@@ -164,6 +189,45 @@ impl PluginManager {
             self.missing = missing;
             cx.notify();
         }
+    }
+
+    /// What the session holds of the Sliders or Editor choice.
+    pub(super) fn set_mode(&mut self, mode: PluginUiMode, cx: &mut Context<Self>) {
+        if self.mode != mode {
+            self.mode = mode;
+            cx.notify();
+        }
+    }
+
+    /// The Sliders and Editor buttons.
+    fn ui_modes(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let tip = tr("Sliders is the portable default. Editor uses the plug-in's own window where supported.");
+        let modes = [
+            (PluginUiMode::Sliders, "plugin-ui-sliders", "Sliders"),
+            (PluginUiMode::Editor, "plugin-ui-editor", "Editor"),
+        ];
+        let buttons = modes.map(|(mode, id, name)| {
+            let view = cx.weak_entity();
+            Button::new(id)
+                .text(tr(name))
+                .width(60.0)
+                .on(self.mode == mode)
+                .tooltip(tip)
+                .on_click(move |_, cx| {
+                    plugin_ui_prefs::save(mode);
+                    // The panel may be gone already.
+                    let _ = view.update(cx, |view, cx| {
+                        view.set_mode(mode, cx);
+                        cx.emit(ChoseUi(mode));
+                    });
+                })
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(dp(4.0))
+            .child(tr("Plug-in UI:"))
+            .children(buttons)
     }
 
     /// The Use column: blocks a hosted plug-in, or lets it be used again.
@@ -295,7 +359,9 @@ impl PluginManager {
 
     /// The count, or that a scan is still running.
     fn state(&self) -> String {
-        if plugin_list::scanning() {
+        if let Scan::Running(done, total) = hosted_plugins::scan_status() {
+            format!("{} {done} / {total}", tr("Scanning plug-ins…"))
+        } else if plugin_list::scanning() {
             tr("Scanning plug-ins…").to_string()
         } else {
             trf("{} plug-ins installed", &[&self.entries.len()])
@@ -322,11 +388,20 @@ impl Render for PluginManager {
             .width(64.0)
             .disabled(plugin_list::scanning())
             .on_click(move |_, cx| {
-                hosted_plugins::scan(true);
-                plugins::rescan(false);
-                vamp::rescan(false);
+                plugin_list::rescan();
                 view.update(cx, |view, cx| view.refresh(cx));
             });
+        let view = cx.entity();
+        let retry = plugin_list::any_skipped().then(|| {
+            Button::new("plugin-retry")
+                .text(tr("Retry Failed Plug-ins"))
+                .width(150.0)
+                .disabled(plugin_list::scanning())
+                .on_click(move |_, cx| {
+                    plugin_list::retry_failed();
+                    view.update(cx, |view, cx| view.refresh(cx));
+                })
+        });
         let head = div()
             .flex()
             .flex_shrink_0()
@@ -364,14 +439,24 @@ impl Render for PluginManager {
             .flex_col()
             .child(head)
             .child(middle)
+            .child(self.scans(theme, cx))
             .children(missing)
             .child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .justify_between()
+                    .items_center()
                     .p(dp(6.0))
-                    .child(rescan)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(dp(6.0))
+                            .child(rescan)
+                            .children(retry)
+                            .child(self.ui_modes(cx)),
+                    )
                     .child(done),
             )
     }

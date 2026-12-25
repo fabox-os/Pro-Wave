@@ -241,7 +241,10 @@ impl Shell {
         let session = &mut self.session;
         match instrument::apply(&mut session.project, &mut session.ui, ti, pick) {
             Then::Nothing => {}
-            Then::Window => self.unavailable("Instrument window", window, cx),
+            Then::Window => {
+                prowave_studio::synth_window::open(&mut self.session.ui, ti);
+                self.acted(window, cx);
+            }
             Then::File(wanted) => self.ask_instrument(ti, wanted, window, cx),
         }
     }

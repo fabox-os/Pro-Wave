@@ -48,20 +48,10 @@ const GAPS: &[Gap] = &[
     option!("Project Settings", settings_tab),
     flag!("Colors", show_colors),
     flag!("Undo History", show_undo_history),
-    option!("Drum Machine", show_drum_machine),
-    option!("Deepwater", show_deepwater),
-    option!("Sampler", instruments.sampler),
-    option!("Quick Sampler", instruments.quick),
-    option!("Drum Kit Designer", instruments.kit),
     flag!("Lantern", lantern.open),
     flag!("Tidegauge", tidegauge.open),
     flag!("Capstone", capstone.open),
-    gap!("Musical Typing", |s| s.typing.open, |s| {
-        s.typing.open = false;
-        s.typing.release_all();
-    }),
     flag!("Ripplegrid", ripple.open),
-    flag!("Aria", aria.open),
     gap!(
         "Project Alternatives",
         |s| s.file_menu.alternatives.list_open() || s.file_menu.alternatives.ask.is_some(),

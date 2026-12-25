@@ -37,6 +37,16 @@ pub(crate) fn electric_piano(ui: &mut Ui, piano: &mut EPianoUse) {
     });
 }
 
+/// Opens the windows the slots of a strip asked for.
+pub(crate) fn open_asked(s: &mut UiState) {
+    if let Some(ti) = s.mixer.instrument_asked.take() {
+        open(s, ti);
+    }
+    if std::mem::take(&mut s.mixer.midi_fx_asked) {
+        s.show_midi_fx = true;
+    }
+}
+
 /// The content of the window of `t`. `beat` is the playhead while the song plays.
 pub(crate) fn content(ui: &mut Ui, t: &mut Track, beat: Option<f64>) {
     if let Instrument::Hosted(plugin) = current(t) {

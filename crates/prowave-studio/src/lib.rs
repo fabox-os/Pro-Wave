@@ -16,6 +16,9 @@ use prowave_document::{
     waker,
 };
 
+/// The software instruments' settings tables, which the interfaces draw.
+pub use prowave_instruments;
+
 pub mod aaf_export;
 pub mod aaf_mix;
 pub mod about;

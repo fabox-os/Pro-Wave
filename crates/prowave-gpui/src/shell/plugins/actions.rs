@@ -68,7 +68,7 @@ impl Shell {
         self.plugins.config = Some(dir);
     }
 
-    pub(super) fn plugin_config(&self) -> Option<PathBuf> {
+    pub(in crate::shell) fn plugin_config(&self) -> Option<PathBuf> {
         let dir = self.plugins.config.clone();
         dir.or_else(recent_files::config_dir)
     }

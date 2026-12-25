@@ -304,8 +304,11 @@ fn load_button(look: &Look, can: bool) -> Stateful<Div> {
         move |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 let session = &mut shell.session;
-                // The Drum Machine's window is not ported: the note says what was done.
-                shelf_ui::load_selected(&mut session.project, &mut session.ui.shelf);
+                if let Some(ti) =
+                    shelf_ui::load_selected(&mut session.project, &mut session.ui.shelf)
+                {
+                    session.ui.show_drum_machine = Some(ti);
+                }
                 shell.acted(window, cx);
             });
         }

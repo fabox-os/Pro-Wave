@@ -10,7 +10,7 @@ use prowave_studio::plugin_list;
 use prowave_studio::track_dialogs::TrackDialog;
 use prowave_ui_kit::{dp, set_ui_scale, system_menus, Metrics, PanelSpec, Theme};
 
-use super::plugin_manager::Dismissed;
+use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
     menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel, StripKey,
 };
@@ -40,6 +40,7 @@ impl Shell {
         self.follow_automation_editor(window, cx);
         self.follow_panels(window, cx);
         self.follow_plugins(window, cx);
+        self.follow_instruments(window, cx);
         self.follow_mapping_name(window, cx);
         self.follow_piano(cx);
         self.follow_score(window, cx);
@@ -89,8 +90,10 @@ impl Shell {
         let refresh = scanning || self.scanning;
         self.scanning = scanning;
         let missing = plugin_list::not_found(&self.session.project);
+        let mode = self.session.ui.mixer.preferred_plugin_ui;
         view.update(cx, |view, cx| {
             view.set_missing(missing, cx);
+            view.set_mode(mode, cx);
             if refresh {
                 view.refresh(cx);
             }
@@ -152,6 +155,18 @@ impl Shell {
     ) {
         let m = *cx.global::<Metrics>();
         let (size, least) = kind.size(mixer::needed_height(&self.session, &m));
+        self.open_sized(kind, title, (size, least), window, cx);
+    }
+
+    /// Opens the panel of `kind` with this content size, and this least.
+    pub(super) fn open_sized(
+        &mut self,
+        kind: PanelKind,
+        title: String,
+        (size, least): ((f32, f32), (f32, f32)),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let spec = PanelSpec::new(kind.id(), title, size).min_size(least.0, least.1);
         let shell = cx.weak_entity();
         self.panels.update(cx, |host, cx| {
@@ -193,6 +208,13 @@ impl Shell {
                             cx.notify();
                         });
                         shell._events.push(done);
+                        let chose = cx.subscribe(&view, |shell, _, chosen: &ChoseUi, cx| {
+                            let mixer = &mut shell.session.ui.mixer;
+                            mixer.preferred_plugin_ui = chosen.0;
+                            mixer.plugin_view_override = None;
+                            cx.notify();
+                        });
+                        shell._events.push(chose);
                         shell.plugin_manager = Some(view.clone());
                     });
                     view.into()

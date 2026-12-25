@@ -300,6 +300,9 @@ impl Render for Shell {
             .on_key_down(cx.listener(|shell, event, window, cx| {
                 shell.key_coming_up(event, window, cx);
             }))
+            .capture_key_up(cx.listener(|shell, event, window, cx| {
+                shell.typing_up(event, window, cx);
+            }))
             .on_action(cx.listener(|shell, command: &MenuCommand, window, cx| {
                 shell.pick(&command.id, window, cx);
             }))
