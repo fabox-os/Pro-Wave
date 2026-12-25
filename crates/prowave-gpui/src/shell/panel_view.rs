@@ -15,9 +15,9 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, audio, automation_editor, chord_editor, editors, groups, media, midi_fx, mixer, piano,
-    plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, Look, PanelWindow,
-    Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, dialogs, editors, groups, media, midi_fx, mixer,
+    piano, plugins, score, step_lanes, steps, sysex, tempo, tool_windows, transform, DialogKind,
+    Look, PanelWindow, Scrolls, Shell,
 };
 
 /// Which floating window.
@@ -53,10 +53,12 @@ pub enum PanelKind {
     MidiFx,
     /// Add SysEx, of the Event list.
     SysEx,
+    /// Project Settings, Key Commands and the windows about tracks.
+    Dialog(DialogKind),
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 25] = [
+    pub const ALL: [PanelKind; 33] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -82,6 +84,14 @@ impl PanelKind {
         PanelKind::Transform,
         PanelKind::MidiFx,
         PanelKind::SysEx,
+        PanelKind::Dialog(DialogKind::Settings),
+        PanelKind::Dialog(DialogKind::RecordingDelay),
+        PanelKind::Dialog(DialogKind::KeyCommands),
+        PanelKind::Dialog(DialogKind::RenameTrack),
+        PanelKind::Dialog(DialogKind::TrackColor),
+        PanelKind::Dialog(DialogKind::TrackIcon),
+        PanelKind::Dialog(DialogKind::TrackHeader),
+        PanelKind::Dialog(DialogKind::Colors),
     ];
 
     /// What the panel is known by.
@@ -113,6 +123,7 @@ impl PanelKind {
             PanelKind::Transform => "midi-transform".into(),
             PanelKind::MidiFx => "midi-fx".into(),
             PanelKind::SysEx => "sysex".into(),
+            PanelKind::Dialog(kind) => kind.id().into(),
         }
     }
 
@@ -197,6 +208,7 @@ impl PanelKind {
                 s.show_midi_fx.then(|| midi_fx::title(&t.name))
             }
             PanelKind::SysEx => s.sysex_entry.as_ref().map(|_| tr("Add SysEx").to_string()),
+            PanelKind::Dialog(kind) => kind.wanted(s),
         }
     }
 
@@ -237,6 +249,7 @@ impl PanelKind {
             PanelKind::Transform => s.transform.open = false,
             PanelKind::MidiFx => s.show_midi_fx = false,
             PanelKind::SysEx => s.sysex_entry = None,
+            PanelKind::Dialog(kind) => kind.closed(s),
         }
     }
 
@@ -270,6 +283,7 @@ impl PanelKind {
             PanelKind::Transform => ((652.0, 440.0), (480.0, 260.0)),
             PanelKind::MidiFx => ((470.0, 460.0), (360.0, 160.0)),
             PanelKind::SysEx => ((340.0, 160.0), (300.0, 160.0)),
+            PanelKind::Dialog(kind) => kind.size(),
         }
     }
 }
@@ -364,6 +378,7 @@ impl Render for ShellPanel {
             PanelKind::Transform => self.follow_transform(window, cx),
             PanelKind::MidiFx => self.follow_midi_fx(window, cx),
             PanelKind::SysEx => self.follow_sysex(window, cx),
+            PanelKind::Dialog(kind) => self.follow_dialog(kind, window, cx),
             _ => {}
         }
         let shell = self.shell.read(cx);
@@ -445,6 +460,9 @@ impl Render for ShellPanel {
             PanelKind::Transform => transform::content(&look, self, cx),
             PanelKind::MidiFx => midi_fx::content(&look, self, cx),
             PanelKind::SysEx => sysex::content(&look, self),
+            PanelKind::Dialog(kind) => {
+                dialogs::content(&look, kind, shell.typing_figure.as_ref(), self)
+            }
         };
         let root = div()
             .flex()

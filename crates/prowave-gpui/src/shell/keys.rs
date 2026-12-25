@@ -129,6 +129,12 @@ impl Shell {
         if self.menu_open(window, cx) {
             return;
         }
+        // A command waiting for its key, or a sheet.
+        if self.dialog_key(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // Escape lets go of what is being dragged.
         if key.key == "escape" && cx.stop_active_drag(window) {
             cx.stop_propagation();

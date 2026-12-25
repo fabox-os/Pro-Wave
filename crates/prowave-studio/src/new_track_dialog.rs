@@ -7,6 +7,8 @@ pub use crate::model::Project;
 pub use crate::model::TrackKind;
 
 use crate::i18n::tr;
+use crate::rgb::Rgb;
+use crate::ViewState;
 /// The track a dialog choice creates.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Choice {
@@ -77,10 +79,61 @@ impl Entry {
     }
 }
 
+/// The glyph drawn in a family's coloured circle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Glyph {
+    Note,
+    Wave,
+}
+
+/// One of the dialog's cards: its name, colour, glyph and the choices in it.
+pub struct Family {
+    pub name: &'static str,
+    pub color: Rgb,
+    pub glyph: Glyph,
+    pub entries: Vec<Entry>,
+}
+
+/// The cards, in order.
+pub fn families() -> [Family; 2] {
+    [
+        Family {
+            name: tr("MIDI"),
+            color: Rgb(40, 160, 60),
+            glyph: Glyph::Note,
+            entries: vec![
+                Entry::offered(Choice::SoftwareInstrument),
+                Entry::offered(Choice::ExternalMidi),
+                Entry::offered(Choice::Aria),
+            ],
+        },
+        Family {
+            name: tr("Audio"),
+            color: Rgb(20, 100, 220),
+            glyph: Glyph::Wave,
+            entries: vec![
+                Entry::offered(Choice::AudioMic),
+                Entry::offered(Choice::AudioGuitar),
+            ],
+        },
+    ]
+}
+
+/// What Create does: adds the tracks, opens the Library if asked and closes the dialog.
+pub fn create(p: &mut Project, s: &mut ViewState) {
+    if add_tracks(p, &s.new_track) {
+        s.show_library = true;
+    }
+    s.new_track.open = false;
+}
+
+/// The most tracks one Create makes.
+pub const MAX_COUNT: u32 = 64;
+
 /// Adds the tracks the dialog describes and returns whether the Library should open.
 pub fn add_tracks(p: &mut Project, dialog: &NewTrackDialog) -> bool {
     let kind = dialog.choice.kind();
-    for _ in 0..dialog.count.clamp(1, 64) {
+    for _ in 0..dialog.count.clamp(1, MAX_COUNT) {
         let index = p.add_track(kind);
         // Record Enable only exists for audio choices, so it only applies to audio tracks.
         if kind == TrackKind::Audio && dialog.record_enable {

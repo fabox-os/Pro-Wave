@@ -4,8 +4,6 @@
 use gpui::{App, Context, Pixels, Point, SharedString, Window};
 use prowave_document::i18n::{tr, trf};
 use prowave_studio::native_popup::Item;
-use prowave_studio::new_track_dialog::{self, Entry, NewTrackDialog};
-use prowave_studio::stack_dialog::{self, StackChoice};
 use prowave_studio::tracks_area::CtxAction;
 use prowave_ui_kit::{Anchoring, MenuSpec, Target};
 
@@ -30,27 +28,6 @@ impl Shell {
             menu,
             at,
             |shell, action, window, cx| shell.run_ctx(action, window, cx),
-            window,
-            cx,
-        );
-    }
-
-    /// Track > Create Track Stack: the two kinds, where the pointer is.
-    pub(super) fn open_stack_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let items = vec![
-            Item::Label(tr("Create Track Stack…").to_string()),
-            Item::action(tr("Folder Stack"), StackChoice::Folder),
-            Item::action(tr("Summing Stack"), StackChoice::Summing),
-        ];
-        let at = window.mouse_position();
-        self.show_at(
-            choices::studio_menu(items),
-            at,
-            |shell, choice, _, _| {
-                let (p, s) = (&mut shell.session.project, &mut shell.session.ui);
-                s.stack_dialog.choice = choice;
-                stack_dialog::create(p, s);
-            },
             window,
             cx,
         );
@@ -154,35 +131,5 @@ impl Shell {
 
     pub fn toolbar_target(&self, toolbar: Toolbar) -> Target {
         self.toolbar_targets[toolbar as usize].clone()
-    }
-
-    /// The kinds of track to add, where the pointer is: the choices of the New Track dialog.
-    pub(super) fn open_new_track(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use new_track_dialog::Choice as Kind;
-        let items = [
-            Kind::SoftwareInstrument,
-            Kind::ExternalMidi,
-            Kind::Aria,
-            Kind::AudioMic,
-            Kind::AudioGuitar,
-        ]
-        .map(|kind| Item::action(Entry::offered(kind).label, kind))
-        .into_iter()
-        .collect();
-        let at = window.mouse_position();
-        self.show_at(
-            choices::studio_menu(items),
-            at,
-            |shell, choice, _, _| {
-                let dialog = NewTrackDialog {
-                    choice,
-                    count: 1,
-                    ..NewTrackDialog::default()
-                };
-                new_track_dialog::add_tracks(&mut shell.session.project, &dialog);
-            },
-            window,
-            cx,
-        );
     }
 }

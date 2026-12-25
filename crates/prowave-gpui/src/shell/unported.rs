@@ -44,9 +44,6 @@ macro_rules! gap {
 }
 
 const GAPS: &[Gap] = &[
-    flag!("Key Commands", key_commands.open),
-    option!("Project Settings", settings_tab),
-    flag!("Colors", show_colors),
     flag!("Undo History", show_undo_history),
     option!("Drum Machine", show_drum_machine),
     option!("Deepwater", show_deepwater),
@@ -99,13 +96,11 @@ const GAPS: &[Gap] = &[
     option!("Inkwave", inkwave.dialog),
     flag!("Inkwave", inkwave.pick),
     flag!("Web Remote", remote.open),
-    option!("Track settings", track_dialog),
     flag!("Live Loops", live.open),
 ];
 
 /// Takes back every request for something the shell cannot show and says in the status line
-/// what the first was. The Plugin Manager, the Rename Track window and the New Track dialog have
-/// their own stand-ins and must be taken before this.
+/// what the first was. Rename Track is taken in the header before this.
 pub(super) fn report(s: &mut ViewState) {
     let mut named = None;
     for gap in GAPS {
@@ -160,14 +155,14 @@ mod tests {
     #[test]
     fn a_window_asked_for_is_taken_back_and_named() {
         let mut s = ViewState::new();
-        s.show_colors = true;
+        s.show_undo_history = true;
         s.bottom = Bottom::Pane(Pane::Movie);
         report(&mut s);
-        assert!(!s.show_colors);
+        assert!(!s.show_undo_history);
         assert_eq!(s.bottom, Bottom::Mixer);
         assert_eq!(
             s.status.as_deref(),
-            Some("Colors is not available in this version yet")
+            Some("Undo History is not available in this version yet")
         );
     }
 }

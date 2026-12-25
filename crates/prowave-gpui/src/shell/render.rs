@@ -24,8 +24,8 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    audio, control_bar, editors, inspector, lists, mixer, naming, panes, performers, piano,
-    plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane,
+    audio, control_bar, dialogs, editors, inspector, lists, mixer, naming, panes, performers,
+    piano, plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row, tracks, Pane,
     Scrolls, Shell, SlotKind, StripKey,
 };
 
@@ -288,7 +288,8 @@ impl Render for Shell {
         let name = self.browse.name.as_ref();
         let prompt = prompts::overlay(&look, &self.prompt_focus, self.asking, name)
             .or_else(|| print::overlay(&look))
-            .or_else(|| naming::overlay(&look, self.naming.as_ref()));
+            .or_else(|| naming::overlay(&look, self.naming.as_ref()))
+            .or_else(|| dialogs::sheet(&look, self.typing_figure.as_ref()));
         let root = div()
             .size_full()
             .flex()

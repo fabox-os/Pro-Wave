@@ -75,6 +75,19 @@ impl Sub {
         }
     }
 
+    /// What is set, as the line that is checked reads, without asking for the MIDI ports.
+    pub fn current(self, p: &Project) -> String {
+        let port = |port: &Option<String>| port.clone().unwrap_or_else(|| tr("Off").to_string());
+        match self {
+            Sub::FrameRate => rate_label(p.smpte_rate),
+            Sub::StartTime => start_label(p.smpte_start, p.smpte_rate),
+            Sub::FollowClock => port(&p.midi_clock_in),
+            Sub::SendClock => port(&p.midi_clock_out),
+            Sub::SendTimeCode => port(&p.mtc_out),
+            Sub::FollowTimeCode => port(&p.mtc_in),
+        }
+    }
+
     /// Its lines. The MIDI ports are asked for now.
     pub fn items(self, p: &Project) -> Vec<Item<Pick>> {
         match self {

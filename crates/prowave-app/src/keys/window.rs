@@ -2,83 +2,20 @@
 //! reset them, resolve conflicts, and save, load, import and export presets.
 pub(crate) use prowave_studio::keys::window::*;
 
-use super::command::{commands, find, Command};
-use super::keymap::{self, Keymap, DEFAULT_PRESET, NO_SINGLE_KEYS};
-use super::layouts::AZERTY;
+use super::command::{find, Command};
+use super::keymap::{self, Keymap};
 use crate::egui_edge::KeyText;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::UiState;
 use egui::Context;
 
-/// The name a command is listed under, with the submenu a menu entry is in.
-fn name_of(c: &Command) -> String {
-    match c.submenu {
-        Some(parent) => format!("{} › {}", tr(parent), c.name()),
-        None => c.name(),
-    }
-}
-
-fn keys_text(ctx: &Context, map: &Keymap, c: &Command) -> String {
-    map.keys(c)
-        .iter()
-        .map(|k| ctx.key_text(*k))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// The sections and, in each, the commands whose name, section or key holds `needle`.
+/// [`prowave_studio::keys::window::listed`], with the keys as egui prints them.
 fn listed(ctx: &Context, map: &Keymap, needle: &str) -> Vec<(&'static str, Vec<&'static Command>)> {
-    // The menus, then the other sections in the order their commands are made.
-    let groups = crate::menus::MENUS
-        .iter()
-        .map(|(title, _)| *title)
-        .chain(commands().iter().map(|c| c.group));
-    let needle = needle.trim().to_lowercase();
-    let mut out: Vec<(&'static str, Vec<&'static Command>)> = Vec::new();
-    for group in groups {
-        if out.iter().any(|(g, _)| *g == group) {
-            continue;
-        }
-        let found: Vec<&'static Command> = commands()
-            .iter()
-            .filter(|c| c.group == group)
-            .filter(|c| {
-                needle.is_empty()
-                    || name_of(c).to_lowercase().contains(&needle)
-                    || tr(group).to_lowercase().contains(&needle)
-                    || keys_text(ctx, map, c).to_lowercase().contains(&needle)
-                    || map
-                        .keys(c)
-                        .iter()
-                        .any(|k| keymap::to_text(k).to_lowercase() == needle)
-            })
-            .collect();
-        if !found.is_empty() {
-            out.push((group, found));
-        }
-    }
-    out
-}
-
-fn preset_label(name: &str) -> String {
-    if BUILTINS.contains(&name) {
-        match name {
-            DEFAULT_PRESET => tr("Default"),
-            NO_SINGLE_KEYS => tr("No Single-Letter Keys"),
-            AZERTY => tr("French (AZERTY)"),
-            _ => tr("German (QWERTZ)"),
-        }
-        .to_string()
-    } else if name.is_empty() {
-        tr("Default").to_string()
-    } else {
-        name.to_string()
-    }
+    prowave_studio::keys::window::listed(map, needle, &|k| ctx.key_text(k))
 }
 
 fn presets_row(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
-    let dir = st.dir();
-    let user = dir.as_deref().map(keymap::user_presets).unwrap_or_default();
+    let user = st.user_presets();
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("Preset"));
         let mut chosen = None;
@@ -99,60 +36,32 @@ fn presets_row(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
                 }
             });
         if let Some(name) = chosen {
-            let loaded = Keymap::builtin(&name).map(Ok).or_else(|| {
-                dir.as_deref()
-                    .map(|d| Keymap::read(&keymap::preset_file(d, &name)))
-            });
-            match loaded {
-                Some(Ok(mut loaded)) => {
-                    loaded.preset = name;
-                    st.apply(loaded);
-                }
-                Some(Err(e)) => st.message = Some(trf("Cannot open the preset: {}", &[&e])),
-                None => {}
-            }
+            st.choose_preset(&name);
         }
         ui.add(
             egui::TextEdit::singleline(&mut st.preset_name)
                 .hint_text(tr("Name"))
                 .desired_width(130.0),
         );
-        let name =
-            crate::prompts::valid_name(&st.preset_name).filter(|n| !BUILTINS.contains(&n.as_str()));
+        let named = st.savable_name().is_some();
         if ui
-            .add_enabled(name.is_some(), egui::Button::new(tr("Save as Preset")))
+            .add_enabled(named, egui::Button::new(tr("Save as Preset")))
             .clicked()
         {
-            if let (Some(name), Some(dir)) = (name, dir.as_deref()) {
-                let mut saved = map.clone();
-                saved.preset.clone_from(&name);
-                match saved.write(&keymap::preset_file(dir, &name)) {
-                    Ok(()) => st.apply(saved),
-                    Err(e) => st.message = Some(trf("Cannot save the key commands: {}", &[&e])),
-                }
-            }
+            st.save_preset();
         }
         let own = user.contains(&map.preset);
         if ui
             .add_enabled(own, egui::Button::new(tr("Delete Preset")))
             .clicked()
         {
-            if let Some(dir) = dir.as_deref() {
-                let file = keymap::preset_file(dir, &map.preset);
-                if let Err(e) = std::fs::remove_file(file) {
-                    st.message = Some(trf("Cannot delete the preset: {}", &[&e.to_string()]));
-                } else {
-                    let mut kept = map.clone();
-                    kept.preset = String::new();
-                    st.apply(kept);
-                }
-            }
+            st.delete_preset();
         }
         if ui.button(tr("Import…")).clicked() {
             import(st);
         }
         if ui.button(tr("Export…")).clicked() {
-            export(st, map);
+            export(st);
         }
         if ui.button(tr("Reset All")).clicked() {
             st.apply(Keymap::default());
@@ -165,41 +74,28 @@ fn file_dialog() -> rfd::FileDialog {
 }
 
 fn import(st: &mut WindowState) {
-    let Some(path) = file_dialog().pick_file() else {
-        return;
-    };
-    match Keymap::read(&path) {
-        Ok(map) => st.apply(map),
-        Err(e) => st.message = Some(trf("Cannot open the preset: {}", &[&e])),
+    if let Some(path) = file_dialog().pick_file() {
+        st.import(&path);
     }
 }
 
-fn export(st: &mut WindowState, map: &Keymap) {
-    let Some(path) = file_dialog().set_file_name("key-commands.json").save_file() else {
-        return;
-    };
-    if let Err(e) = map.write(&path) {
-        st.message = Some(trf("Cannot save the key commands: {}", &[&e]));
+fn export(st: &mut WindowState) {
+    if let Some(path) = file_dialog().set_file_name("key-commands.json").save_file() {
+        st.export(&path);
     }
 }
 
 /// The question of a key other commands have, and the list of the conflicts there are.
 fn conflicts(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
     let warn = ui.visuals().warn_fg_color;
-    if let Some((id, key, add)) = st.pending {
+    let ctx = ui.ctx().clone();
+    let key_text = |k| ctx.key_text(k);
+    if let Some((id, key, _)) = st.pending {
         if let Some(c) = find(id) {
-            let others: Vec<String> = map.users(&key, c).iter().map(|o| name_of(o)).collect();
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    warn,
-                    trf(
-                        "{} is used by {}.",
-                        &[&ui.ctx().key_text(key), &others.join(", ")],
-                    ),
-                );
+                ui.colored_label(warn, used_by_text(map, c, &key, &key_text));
                 if ui.button(tr("Replace")).clicked() {
-                    st.pending = None;
-                    st.edit(|m| m.assign(c, key, add));
+                    st.replace_pending();
                 }
                 if ui.button(tr("Cancel")).clicked() {
                     st.pending = None;
@@ -207,20 +103,14 @@ fn conflicts(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap) {
             });
         }
     }
-    let found = map.conflicts();
-    if !found.is_empty() {
-        ui.colored_label(warn, trf("Conflicts: {}", &[&found.len()]));
-        for (a, b, key) in found.iter().take(8) {
-            let shown =
-                keymap::from_text(key).map_or_else(|| key.clone(), |k| ui.ctx().key_text(k));
-            ui.colored_label(warn, format!("{shown}: {} / {}", name_of(a), name_of(b)));
-        }
+    for line in conflict_lines(map, &key_text) {
+        ui.colored_label(warn, line);
     }
 }
 
 fn row(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap, c: &'static Command) {
     ui.label(name_of(c));
-    ui.monospace(keys_text(ui.ctx(), map, c));
+    ui.monospace(keys_text(map, c, &|k| ui.ctx().key_text(k)));
     ui.horizontal(|ui| {
         let waiting = st.learning.is_some_and(|(id, _)| id == c.id);
         let learn = if waiting {
@@ -229,8 +119,7 @@ fn row(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap, c: &'static Comman
             tr("Learn")
         };
         if ui.selectable_label(waiting, learn).clicked() {
-            st.learning = (!waiting).then_some((c.id, false));
-            st.pending = None;
+            st.toggle_learn(c.id);
         }
         let keys = map.keys(c).len();
         if ui
@@ -241,8 +130,7 @@ fn row(ui: &mut egui::Ui, st: &mut WindowState, map: &Keymap, c: &'static Comman
             .on_hover_text(tr("Add another key"))
             .clicked()
         {
-            st.learning = Some((c.id, true));
-            st.pending = None;
+            st.learn_another(c.id);
         }
         if ui
             .add_enabled(keys > 0, egui::Button::new(tr("Clear")).small())
@@ -280,14 +168,7 @@ pub fn show(ctx: &Context, s: &mut UiState) {
             ui.horizontal(|ui| {
                 ui.label(tr("Search"));
                 ui.add(egui::TextEdit::singleline(&mut st.search).desired_width(240.0));
-                let with_key = commands()
-                    .iter()
-                    .filter(|c| !map.keys(c).is_empty())
-                    .count();
-                ui.label(trf(
-                    "{} commands, {} with a key",
-                    &[&commands().len(), &with_key],
-                ));
+                ui.label(count_text(&map));
             });
             if let Some(message) = &st.message {
                 ui.colored_label(ui.visuals().error_fg_color, message);
@@ -322,6 +203,7 @@ pub fn show(ctx: &Context, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::command::commands;
 
     #[test]
     fn the_search_finds_by_name_section_and_key() {

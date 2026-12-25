@@ -1,7 +1,9 @@
 //! Logic Pro's Recording Delay (Settings > Audio) and a built-in way to measure it with a
 //! loopback cable, as the Ping button of Logic's I/O plug-in does. The value is added to the
 //! delays the audio system reports when a recording is lined up with the song.
+use crate::i18n::{tr, trf};
 use crate::waker::Waker;
+use crate::ViewState;
 use prowave_engine::LoopbackError;
 use prowave_engine::Measurement;
 use std::path::PathBuf;
@@ -10,6 +12,45 @@ use std::sync::mpsc::TryRecvError;
 
 /// The most the setting moves a recording, in samples either way.
 pub const MOST: i32 = 20_000;
+
+/// Why a measurement gave no figure.
+pub fn error_text(error: &LoopbackError) -> String {
+    match error {
+        LoopbackError::NoOutput => tr("There is no audio output.").to_string(),
+        LoopbackError::NoInput => tr("There is no audio input.").to_string(),
+        LoopbackError::NoChannel => tr("The input has no such channel.").to_string(),
+        LoopbackError::NotHeard => tr(
+            "The test signal was not heard. Check the cable, the input channel and the input level.",
+        )
+        .to_string(),
+        LoopbackError::Backend(e) => trf("The measurement failed: {}", &[e]),
+    }
+}
+
+/// What a measurement found, at the engine's `rate`: the value it asks for and its sentence.
+pub fn found_text(m: &Measurement, rate: u32) -> (i32, String) {
+    let value = RecordingDelay::value_of(m, rate);
+    let ms = f64::from(value) * 1000.0 / f64::from(rate.max(1));
+    let text = trf(
+        "The loop takes {} samples longer than the system reports ({} ms).",
+        &[&value, &format!("{ms:.2}")],
+    );
+    (value, text)
+}
+
+/// The inputs the measuring window offers, and the engine's rate.
+pub fn channels_and_rate(s: &ViewState) -> (u16, u32) {
+    let rate = s.audio_info.as_ref().map_or(48_000, |i| i.sample_rate);
+    (s.mixer.inputs.channels().max(1), rate)
+}
+
+/// Measure: plays through the output and input the program uses now.
+pub fn measure(s: &mut ViewState, waker: &Waker) {
+    let output = s.audio_prefs.device.clone();
+    let input = s.mixer.inputs.effective().map(String::from);
+    let buffer = s.audio_prefs.buffer;
+    s.recording_delay.start(output, input, buffer, waker);
+}
 
 #[derive(Default)]
 pub struct RecordingDelay {
