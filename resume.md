@@ -38,7 +38,7 @@ which is how the layout is checked on a build server.
 |---|---|
 | **Windows** x86_64 | ✅ `cargo build --release -p prowave-app` (tested daily) |
 | **Linux** x86_64 | ✅ Built and tested: `dist/prowave-linux-x86_64.tar.gz` (glibc 2.31+), and as `.deb`, `.rpm`, AppImage and Flatpak (release workflow, v0.1.1). **Launches under a virtual display on GitHub's runner; not yet run on real Linux hardware** |
-| **macOS** (Apple Silicon + Intel) | ✅ The release workflow builds a universal `Pro Wave.app` (ad-hoc signed, not notarized) on GitHub's macOS runner. **Launched on a Mac on 2026-11-03** (`--layout-shots`: the window drew on Metal and the audio device opened); sound, the system menu bar, Cmd shortcuts and recording have not been clicked through by hand |
+| **macOS** (Apple Silicon + Intel) | ✅ The release workflow builds a universal `Pro Wave.app` (ad-hoc signed, not notarized) on GitHub's macOS runner. **Launched on a Mac on 2026-11-03** (the egui app's `--layout-shots`: the window drew on Metal and the audio device opened); sound, the system menu bar, Cmd shortcuts and recording have not been clicked through by hand |
 
 How the Linux build was made from Windows (cross-compiling, no WSL/Docker needed):
 - Tools: Zig (`pip install ziglang`) + `cargo install cargo-zigbuild`.
