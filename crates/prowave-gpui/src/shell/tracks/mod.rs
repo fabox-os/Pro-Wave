@@ -218,8 +218,8 @@ fn body(look: &Look) -> gpui::Stateful<Div> {
 /// The buttons above the headers.
 fn corner(look: &Look) -> Div {
     let t = look.theme;
-    let add = tool("add-track", Icon::Plus, "Add Track")
-        .on_click(look.on_shell(|shell, window, cx| shell.open_new_track(window, cx)));
+    let add =
+        tool("add-track", Icon::Plus, "Add Track").on_click(look.act(|s| s.ui.new_track.open()));
     let duplicate = tool("duplicate-track", Icon::DuplicateTrack, "Duplicate Track")
         .on_click(look.act(|s| track_dialogs::duplicate_selected_track(&mut s.project)));
     let global = tool("global-tracks", Icon::HideTracks, "Show Global Tracks")

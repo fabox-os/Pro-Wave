@@ -1,6 +1,6 @@
 use super::cmds::memory::Memory;
-use super::command::{commands, Command};
 pub use super::command::find;
+use super::command::{commands, Command};
 use super::dispatch::Press;
 use super::keymap;
 use super::keymap::Keymap;
@@ -52,9 +52,7 @@ pub fn listed(
                 needle.is_empty()
                     || name_of(c).to_lowercase().contains(&needle)
                     || tr(group).to_lowercase().contains(&needle)
-                    || keys_text(map, c, key_text)
-                        .to_lowercase()
-                        .contains(&needle)
+                    || keys_text(map, c, key_text).to_lowercase().contains(&needle)
                     || map
                         .keys(c)
                         .iter()

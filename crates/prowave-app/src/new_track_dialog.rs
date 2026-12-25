@@ -89,8 +89,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                             ui.vertical_centered(|ui| {
                                 let (rect, _) =
                                     ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-                                ui.painter()
-                                    .circle_filled(rect.center(), 28.0, color);
+                                ui.painter().circle_filled(rect.center(), 28.0, color);
                                 draw_glyph(ui.painter(), rect.center(), family.glyph);
                                 ui.add_space(10.0);
                                 ui.label(

@@ -156,7 +156,7 @@ fn tracks_are_added_and_duplicated_above_the_headers(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx);
     let tracks = |s: &Session| s.project.tracks.len();
     click(cx, "add-track");
-    choose(cx, &["Software Instrument"]);
+    click(cx, "sheet-create");
     assert_eq!(read(&shell, cx, tracks), 2);
     assert!(drawn(cx, "track-header-1"));
     click(cx, "duplicate-track");

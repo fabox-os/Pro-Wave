@@ -15,8 +15,9 @@ use super::choices::Choice;
 use super::layout::Layout;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, audio, automation_editor, chord_editor, editors, groups, media, mixer, piano, plugins,
-    score, step_lanes, steps, tempo, tool_windows, Look, PanelWindow, Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, dialogs, editors, groups, media, mixer, piano,
+    plugins, score, step_lanes, steps, tempo, tool_windows, DialogKind, Look, PanelWindow, Scrolls,
+    Shell,
 };
 
 /// Which floating window.
@@ -47,10 +48,12 @@ pub enum PanelKind {
     Skimmer,
     DrumVault,
     SoundLibrary,
+    /// Project Settings, Key Commands and the windows about tracks.
+    Dialog(DialogKind),
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 22] = [
+    pub const ALL: [PanelKind; 30] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -73,6 +76,14 @@ impl PanelKind {
         PanelKind::Skimmer,
         PanelKind::DrumVault,
         PanelKind::SoundLibrary,
+        PanelKind::Dialog(DialogKind::Settings),
+        PanelKind::Dialog(DialogKind::RecordingDelay),
+        PanelKind::Dialog(DialogKind::KeyCommands),
+        PanelKind::Dialog(DialogKind::RenameTrack),
+        PanelKind::Dialog(DialogKind::TrackColor),
+        PanelKind::Dialog(DialogKind::TrackIcon),
+        PanelKind::Dialog(DialogKind::TrackHeader),
+        PanelKind::Dialog(DialogKind::Colors),
     ];
 
     /// What the panel is known by.
@@ -101,6 +112,7 @@ impl PanelKind {
             PanelKind::Skimmer => "skimmer".into(),
             PanelKind::DrumVault => "drum-vault".into(),
             PanelKind::SoundLibrary => "sound-library".into(),
+            PanelKind::Dialog(kind) => kind.id().into(),
         }
     }
 
@@ -179,6 +191,7 @@ impl PanelKind {
                 .library
                 .is_open()
                 .then(|| tr("Sound Library Manager").to_string()),
+            PanelKind::Dialog(kind) => kind.wanted(s),
         }
     }
 
@@ -216,6 +229,7 @@ impl PanelKind {
             PanelKind::Skimmer => s.skimmer.open = false,
             PanelKind::DrumVault => s.shelf.open = false,
             PanelKind::SoundLibrary => s.file_menu.library.close(),
+            PanelKind::Dialog(kind) => kind.closed(s),
         }
     }
 
@@ -246,6 +260,7 @@ impl PanelKind {
             PanelKind::Skimmer => ((360.0, 260.0), (340.0, 250.0)),
             PanelKind::DrumVault => ((760.0, 640.0), (560.0, 420.0)),
             PanelKind::SoundLibrary => ((520.0, 400.0), (420.0, 240.0)),
+            PanelKind::Dialog(kind) => kind.size(),
         }
     }
 }
@@ -333,6 +348,7 @@ impl Render for ShellPanel {
             PanelKind::Groups => self.follow_groups(window, cx),
             PanelKind::ChordEditor => self.follow_chord(window, cx),
             PanelKind::GoToPosition => self.follow_goto(window, cx),
+            PanelKind::Dialog(kind) => self.follow_dialog(kind, window, cx),
             _ => {}
         }
         let shell = self.shell.read(cx);
@@ -411,6 +427,9 @@ impl Render for ShellPanel {
             PanelKind::Skimmer => media::skimmer(&look),
             PanelKind::DrumVault => media::vault(&look, self),
             PanelKind::SoundLibrary => media::sounds(&look, self),
+            PanelKind::Dialog(kind) => {
+                dialogs::content(&look, kind, shell.typing_figure.as_ref(), self)
+            }
         };
         let root = div()
             .flex()

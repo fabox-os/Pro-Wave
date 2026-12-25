@@ -3,9 +3,9 @@
 //!
 //! Each one changes the track or the header display at once and closes; Cancel and the window's
 //! close button change nothing.
-pub use crate::model::Project;
 use crate::i18n::tr;
 use crate::model::HeaderPart;
+pub use crate::model::Project;
 use crate::rgb::Rgb;
 
 /// A window of the Track menu, and the track it is about (by index).

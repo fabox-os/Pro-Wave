@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use gpui::{div, AppContext, Context, InteractiveElement, ParentElement, Styled, Window};
+use prowave_document::model::HeaderPart;
 use prowave_studio::editor_pane::Pane;
 use prowave_studio::piano_roll::PianoView;
 use prowave_studio::plugin_list;
@@ -22,18 +23,17 @@ impl Shell {
     /// Brings the window up to what the session says after a tick: what was asked for, the
     /// windows that follow the view state, the menus and the status line.
     pub(super) fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Rename Track is typed in the track's header; a header without names leaves it to
+        // the Rename Track window.
+        let hidden = &self.session.project.header_hidden;
+        let in_header = !hidden.contains(&HeaderPart::Name);
         match self.session.ui.track_dialog.take() {
-            Some(TrackDialog::Rename { track, .. }) => {
+            Some(TrackDialog::Rename { track, .. }) if in_header => {
                 self.begin_rename("header", StripKey::Track(track), window, cx);
             }
             other => self.session.ui.track_dialog = other,
         }
-        if std::mem::take(&mut self.session.ui.new_track.open) {
-            self.open_new_track(window, cx);
-        }
-        if std::mem::take(&mut self.session.ui.stack_dialog.open) {
-            self.open_stack_choice(window, cx);
-        }
+        self.follow_dialogs();
         self.follow_region_name(window, cx);
         self.window_command(window);
         self.follow_plugin_manager(window, cx);

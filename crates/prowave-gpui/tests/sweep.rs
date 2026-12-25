@@ -116,6 +116,8 @@ fn seen(shell: &Entity<Shell>, cx: &mut VisualTestContext, dialogs: usize) -> St
         let sheets = (
             v.file_menu.print.dialog.is_some(),
             v.file_menu.page.dialog.is_some(),
+            v.new_track.open,
+            v.stack_dialog.open,
         );
         // What the global tracks and the automation lanes show.
         let lanes = (

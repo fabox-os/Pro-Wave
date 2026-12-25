@@ -202,6 +202,7 @@ impl Shell {
     pub(super) fn prompting(&self) -> bool {
         let ui = &self.session.ui;
         ui.ask_save.is_some()
+            || self.sheet_open()
             || ui.ask_revert
             || ui.library.dialog.is_some()
             || ui.file_menu.print.dialog.is_some()

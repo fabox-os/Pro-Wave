@@ -309,7 +309,7 @@ volume is the track's level and ignores Sends on Faders. A Linux window manager 
 | egui control | GPUI |
 |---|---|
 | Back, Edit, Functions and View menus | there; Bounce in Place… is greyed (no window yet) |
-| Configure Track Header… | says it is not available yet (dialogs lot); hidden parts are honoured |
+| Configure Track Header… | there (lot V14); hidden parts are honoured |
 | Live Loops, Tracks, Automation, Flex, Catch buttons | there; Automation shows or hides track automation (lot V2c; it does nothing in egui); Live Loops and Flex are as in the shell before |
 | Tool and Command-click tool menus, with their icons | there |
 | Snap and Drag menus, Waveform Zoom, Horizontal Auto Zoom, both zoom sliders | there; narrow bars drop them in the egui order |
@@ -1042,6 +1042,33 @@ Scenes: `step-sequencer`, `step-sequencer-heavy`, `step-sequencer-window`, `drum
 `flex-time`, `flex-pitch`, `flex-editor`, `smart-tempo` and `step-editor`. The program was tried under Xvfb with
 openbox, a null audio device and a real pointer. The null device plays faster than real time, so nothing about
 timing or sound was checked there.
+
+## What lot V14 built (Settings, Key Commands, track dialogs)
+
+`shell/dialogs/`. Project Settings, Measure Recording Delay, Key Commands and the track windows are floating
+windows of the shell (`PanelKind::Dialog`); New Tracks and Create Track Stack are sheets over the main window.
+
+| In the egui app | In the GPUI shell |
+|---|---|
+| Project Settings: General, Synchronization, Metronome, Recording, Tuning, Audio, MIDI | there, every control; Synchronization's submenus are one pop-up each |
+| Measure Recording Delay | there; a measurement was not tried (no device) |
+| Key Commands: presets (choose, save, delete), Import…, Export…, Reset All, search, Learn, +, Clear, Reset, the question of a key in use, conflicts | there |
+| New Tracks: the kinds, Details, number of tracks, Return and Escape | there; the kinds pop-up of lot S is gone |
+| Create Track Stack: the two kinds, Details, Return and Escape | there; the pop-up of lot S is gone |
+| Rename Track | typed in the header as before; a window when Configure Track Header hides the names |
+| Assign Track Color, Assign Track Icon, Configure Track Header, View > Show Colors | there |
+
+- **Moved into `prowave-studio`**, which the egui windows now call: the swatches and header parts
+  (`track_dialogs`), `tinge::{current, give_color}`, the track families and Create of `new_track_dialog`, the
+  stack's texts, the audio pop-ups' names (`project_settings`), the recording delay's texts, `sync_menu::Sub::current`
+  and the Key Commands' presets and search (`keys::window`).
+- **Typing a figure** takes a double click (egui: a click). A drag changes it, and the two sliders have their
+  figure beside them.
+- **Learning a key** takes the next key in any window of the program, before anything else sees it.
+
+Not tried: the program itself and any test (the lots are tested once assembled), and macOS, where a Command key
+that is also a system menu equivalent may not reach Learn. The Add SysEx window belongs to the Event List and is
+not part of this lot.
 
 ## What N3 did differently from the plan
 

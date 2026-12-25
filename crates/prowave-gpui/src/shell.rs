@@ -14,6 +14,7 @@ mod chord_editor;
 mod commands;
 mod control_bar;
 mod controls;
+mod dialogs;
 mod drive;
 mod editors;
 mod files;
@@ -72,6 +73,7 @@ use prowave_ui_kit::{
 pub use browse::Keywords;
 pub use choices::Choice;
 pub use controls::Param;
+pub use dialogs::DialogKind;
 pub use editors::{EditorCanvas, Part as EditorPart, Surface as EditorSurface};
 pub use files::PickFile;
 pub use layout::Layout;
@@ -122,6 +124,8 @@ pub struct Shell {
     editors: editors::State,
     /// The field of the window that asks for a name or a number.
     naming: Option<naming::Field>,
+    /// The field over a figure of Project Settings or New Tracks that is being typed.
+    typing_figure: Option<dialogs::Typing>,
     browse: browse::State,
     media: media::State,
     chartroom: chartroom::State,
@@ -220,6 +224,7 @@ impl Shell {
             score: score::State::default(),
             editors: Default::default(),
             naming: None,
+            typing_figure: None,
             browse: browse::State::default(),
             media: media::State::default(),
             chartroom: chartroom::State::default(),
