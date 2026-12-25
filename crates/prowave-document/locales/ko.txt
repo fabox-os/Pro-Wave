@@ -1567,6 +1567,7 @@ Quantize Audio to Groove Track = 오디오를 그루브 트랙에 퀀타이즈
 Show Audio Editor = 오디오 편집기 보기
 Audio Editor = 오디오 편집기
 Multitrack = 멀티트랙
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = 클릭하여 비트 추가, 드래그하여 이동, 오른쪽 클릭하여 삭제, 이중 클릭하여 다운비트 설정.
 Analyse Selected Tracks = 선택한 트랙 분석
 Varies from {} to {} BPM = {}에서 {} BPM까지 변화
 {} - Mixer = {} - 믹서

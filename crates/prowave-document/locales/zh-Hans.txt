@@ -1620,6 +1620,7 @@ Quantize Audio to Groove Track = 将音频量化到律动轨道
 Show Audio Editor = 显示音频编辑器
 Audio Editor = 音频编辑器
 Multitrack = 多轨
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = 单击添加节拍，拖动移动节拍，右键单击删除，双击设为强拍。
 Analyse Selected Tracks = 分析所选轨道
 Varies from {} to {} BPM = 在 {} 到 {} BPM 之间变化
 {} - Mixer = {} - 混音器

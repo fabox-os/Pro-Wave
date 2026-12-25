@@ -1620,6 +1620,7 @@ Quantize Audio to Groove Track = Kuantisasi Audio ke Track Groove
 Show Audio Editor = Tampilkan Editor Audio
 Audio Editor = Editor Audio
 Multitrack = Multitrack
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Klik menambah ketukan, seret memindahkannya, klik kanan menghapusnya, klik ganda menetapkan downbeat.
 Analyse Selected Tracks = Analisis Track Terpilih
 Varies from {} to {} BPM = Bervariasi dari {} hingga {} BPM
 {} - Mixer = {} - Mixer

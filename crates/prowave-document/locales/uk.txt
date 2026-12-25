@@ -1620,6 +1620,7 @@ Quantize Audio to Groove Track = Квантувати аудіо за доріж
 Show Audio Editor = Показати аудіоредактор
 Audio Editor = Аудіоредактор
 Multitrack = Багатодоріжковий
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Клацання додає долю, перетягування переміщує, права кнопка видаляє, подвійне клацання задає сильну долю.
 Analyse Selected Tracks = Проаналізувати вибрані доріжки
 Varies from {} to {} BPM = Змінюється від {} до {} BPM
 {} - Mixer = {} – Мікшер

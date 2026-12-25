@@ -1620,6 +1620,7 @@ Quantize Audio to Groove Track = Cuantizar audio a la pista de groove
 Show Audio Editor = Mostrar editor de audio
 Audio Editor = Editor de audio
 Multitrack = Multipista
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = Clic añade un pulso, arrastrar lo mueve, clic derecho lo elimina, doble clic fija el primer tiempo.
 Analyse Selected Tracks = Analizar las pistas seleccionadas
 Varies from {} to {} BPM = Varía de {} a {} BPM
 {} - Mixer = {} - Mezclador

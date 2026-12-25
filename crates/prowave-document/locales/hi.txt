@@ -1620,6 +1620,7 @@ Quantize Audio to Groove Track = ऑडियो को ग्रूव ट्�
 Show Audio Editor = ऑडियो एडिटर दिखाएँ
 Audio Editor = ऑडियो एडिटर
 Multitrack = मल्टीट्रैक
+Click adds a beat, drag moves it, right-click deletes it, double-click sets the downbeat. = क्लिक से बीट जुड़ती है, खींचने से खिसकती है, राइट-क्लिक से हटती है, डबल-क्लिक से डाउनबीट तय होती है।
 Analyse Selected Tracks = चुने हुए ट्रैक का विश्लेषण करें
 Varies from {} to {} BPM = {} से {} BPM के बीच बदलता है
 {} - Mixer = {} - मिक्सर

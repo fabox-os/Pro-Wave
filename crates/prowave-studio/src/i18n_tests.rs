@@ -41,6 +41,7 @@ fn sources() -> Vec<String> {
                 folders.push(path);
             } else if path.extension().is_some_and(|e| e == "rs")
                 && !path.ends_with("i18n.rs")
+                && !path.ends_with("i18n_tests.rs")
                 && !path.ends_with("tests.rs")
             {
                 files.push(path);
