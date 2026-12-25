@@ -8,6 +8,7 @@ mod controls;
 mod editors;
 mod fields;
 mod gallery;
+mod lists;
 mod menus;
 mod notes;
 mod panes;
@@ -71,6 +72,11 @@ pub fn loop_song(count: usize) -> prowave_studio::session::Session {
 /// measured by the `frames` example.
 pub fn editor_songs() -> [FaceSong; 7] {
     editors::HEAVY
+}
+
+/// A name and a heavy song for each long list, measured by the `frames` example.
+pub fn list_songs() -> [FaceSong; 2] {
+    lists::HEAVY
 }
 
 /// The heavy Tracks song alone.
@@ -167,6 +173,15 @@ pub const SCENES: &[Scene] = &[
     scene("shell-lists", panes::lists),
     scene("shell-editor-split", panes::editor),
     scene("plugin-manager", panes::plugin_manager),
+    scene("event-list", lists::event_list),
+    scene("event-list-heavy", lists::event_list_heavy),
+    scene("marker-list", lists::marker_list),
+    scene("tempo-list", lists::tempo_list),
+    scene("signature-list", lists::signature_list),
+    scene("midi-transform", lists::transform),
+    scene("midi-fx", lists::midi_fx),
+    scene("sysex", lists::sysex),
+    scene("performers", lists::performers),
     scene("shell-library", browsers::library_view),
     scene("shell-loops", browsers::loops_view),
     scene("shell-files", browsers::files_view),

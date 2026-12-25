@@ -367,6 +367,7 @@ impl RenderOnce for Knob {
             disabled: self.disabled,
             on_edit: self.on_edit,
             reset: self.on_reset,
+            click: None,
         };
         gesture::drive(control, &state, drive, cx)
     }

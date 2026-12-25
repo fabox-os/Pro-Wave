@@ -341,6 +341,37 @@ impl TextModel {
         true
     }
 
+    /// Shift-Tab of a code editor: takes the selection away, then one level of indentation
+    /// (a tab, or four spaces) from the start of the caret's line. Returns whether the text
+    /// changed.
+    pub fn outdent(&mut self) -> bool {
+        self.marked = None;
+        let selected = !self.selection().is_empty();
+        if selected {
+            self.replace(None, "");
+        }
+        let start = self.line_start(self.head);
+        let rest = &self.text[start..];
+        let level = if rest.starts_with('\t') {
+            1
+        } else if rest.starts_with("    ") {
+            4
+        } else {
+            return selected;
+        };
+        let head = self.head;
+        let before = self.snapshot();
+        self.record(Kind::Other, before);
+        self.splice(start..start + level, "");
+        let head = if head == start {
+            start
+        } else {
+            head.saturating_sub(level).max(start)
+        };
+        self.select(head, head);
+        true
+    }
+
     fn restore(&mut self, snapshot: Snapshot) {
         self.text = snapshot.text;
         self.anchor = snapshot.anchor;

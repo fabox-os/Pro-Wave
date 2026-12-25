@@ -113,6 +113,16 @@ pub fn insert(p: &mut Project, t: usize, r: usize, bytes: &[u8]) -> bool {
     true
 }
 
+/// The window's Insert: puts the message in and says so in the status line.
+pub fn insert_typed(p: &mut Project, s: &mut crate::ViewState, t: usize, r: usize, bytes: &[u8]) {
+    if insert(p, t, r, bytes) {
+        s.status = Some(crate::i18n::trf(
+            "Added a SysEx message of {} bytes",
+            &[&bytes.len()],
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

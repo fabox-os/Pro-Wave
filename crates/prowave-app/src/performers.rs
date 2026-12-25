@@ -1,73 +1,13 @@
 //! The interface of [`prowave_studio::performers`].
 
-use crate::editor_pane::{self, Pane};
+use crate::editor_pane;
 use crate::egui_edge::ToColor32;
-use crate::i18n::{tr, trf};
-use crate::model::{Generator, Project, TrackKind};
-use crate::session_player::is_drummer;
+use crate::i18n::tr;
+use crate::model::Project;
 use crate::widgets::TEXT_DIM;
-use crate::{Bottom, UiState};
+use crate::UiState;
 use egui::Ui;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Role {
-    Drummer,
-    Singer,
-}
-
-/// A performer: the track, its first region that performs, how many it has.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Performer {
-    role: Role,
-    track: usize,
-    region: usize,
-    count: usize,
-}
-
-fn performers(p: &Project) -> Vec<Performer> {
-    let mut out = Vec::new();
-    for (track, t) in p.tracks.iter().enumerate() {
-        let found = |role: Role| -> Option<Performer> {
-            let mut regions = t.regions.iter().enumerate().filter(|(_, r)| match role {
-                Role::Drummer => is_drummer(r),
-                // Words from a MIDI file on another track are not sung.
-                Role::Singer => t.kind == TrackKind::Aria && r.aria.is_some(),
-            });
-            let (region, _) = regions.next()?;
-            Some(Performer {
-                role,
-                track,
-                region,
-                count: 1 + regions.count(),
-            })
-        };
-        out.extend(found(Role::Drummer));
-        out.extend(found(Role::Singer));
-        if t.kind == TrackKind::Drummer && !t.regions.iter().any(is_drummer) {
-            out.push(Performer {
-                role: Role::Drummer,
-                track,
-                region: usize::MAX,
-                count: 0,
-            });
-        }
-    }
-    out
-}
-
-/// Selects the performer's region and shows its editor.
-fn open(p: &mut Project, s: &mut UiState, who: Performer) {
-    p.selected_track = who.track;
-    if who.count == 0 {
-        s.tracks.clear_selection();
-    } else {
-        s.tracks.select_only(who.track, who.region);
-    }
-    match who.role {
-        Role::Drummer => s.bottom = Bottom::Pane(Pane::Session),
-        Role::Singer => s.aria.open = true,
-    }
-}
+pub(crate) use prowave_studio::performers::*;
 
 pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     let list = performers(p);
@@ -88,35 +28,22 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         .show(ui, |ui| {
             ui.add_space(4.0);
             for who in &list {
-                let t = &p.tracks[who.track];
-                let role = match who.role {
-                    Role::Drummer => tr("Drummer"),
-                    Role::Singer => tr("Singer"),
-                };
-                let style = t
-                    .regions
-                    .get(who.region)
-                    .and_then(|r| r.generated.as_ref())
-                    .and_then(|g| match &g.source {
-                        Generator::Drummer(d) => Some(crate::step_editor::style_name(d.style)),
-                        Generator::Pattern(_) => None,
-                    });
+                let color = p.tracks[who.track].color;
+                let (name, role, style, count) = texts(p, *who);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     let (dot, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter()
-                        .circle_filled(dot.center(), 4.0, t.color.color32());
-                    if ui.selectable_label(false, &t.name).clicked() {
+                        .circle_filled(dot.center(), 4.0, color.color32());
+                    if ui.selectable_label(false, name).clicked() {
                         chosen = Some(*who);
                     }
                     ui.label(egui::RichText::new(role).color(TEXT_DIM));
                     if let Some(style) = style {
                         ui.label(egui::RichText::new(style).color(TEXT_DIM));
                     }
-                    ui.label(
-                        egui::RichText::new(trf("Regions: {}", &[&who.count])).color(TEXT_DIM),
-                    );
+                    ui.label(egui::RichText::new(count).color(TEXT_DIM));
                 });
             }
         });
@@ -129,6 +56,9 @@ pub(crate) fn draw(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::editor_pane::Pane;
+    use crate::model::TrackKind;
+    use crate::Bottom;
 
     #[test]
     fn performers_are_listed_and_open_their_editor() {

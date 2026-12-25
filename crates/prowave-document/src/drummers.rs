@@ -121,7 +121,8 @@ impl Project {
     }
 }
 
-fn is_drummer(r: &Region) -> bool {
+/// Whether the Drummer plays the region.
+pub fn is_drummer(r: &Region) -> bool {
     matches!(
         r.generated.as_ref().map(|g| &g.source),
         Some(crate::model::Generator::Drummer(_))

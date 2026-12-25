@@ -30,7 +30,7 @@ pub(super) fn lists(window: &mut Window, cx: &mut App) -> AnyView {
         if let Some(table) = shell.event_table().cloned() {
             table.update(cx, |table, cx| {
                 table.select([2, 3, 4], cx);
-                table.edit(6, 4, "101", window, cx);
+                table.edit(6, 6, "101", window, cx);
             });
         }
     })

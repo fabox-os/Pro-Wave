@@ -69,6 +69,7 @@ pub struct Button {
     tooltip: Option<SharedString>,
     click: Option<Press>,
     flip: Option<Flip>,
+    fitted: Option<f32>,
 }
 
 impl Button {
@@ -80,6 +81,7 @@ impl Button {
             text: None,
             width: None,
             height: None,
+            fitted: None,
             grow: false,
             stacked: false,
             min_width: None,
@@ -133,6 +135,12 @@ impl Button {
     /// As wide as its text needs, and at least `points` wide.
     pub fn min_width(mut self, points: f32) -> Self {
         self.min_width = Some(points);
+        self
+    }
+
+    /// Its text at `points`, cut with "…" where there is no room for all of it.
+    pub fn fitted(mut self, points: f32) -> Self {
+        self.fitted = Some(points);
         self
     }
 
@@ -326,10 +334,18 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .role(Role::Button)
             .children(self.icon.map(|(name, size)| icon(name, size, ink)))
-            .children(self.text)
+            .children(self.text.clone().filter(|_| self.fitted.is_none()))
+            .children(
+                self.text
+                    .filter(|_| self.fitted.is_some())
+                    .map(|text| div().min_w_0().px(dp(3.0)).truncate().child(text)),
+            )
             .children(focused.then(|| focus_ring(theme.focus_line, look.radius)));
         if self.stacked {
             button = button.flex_col().gap(dp(1.0)).text_size(dp(9.5));
+        }
+        if let Some(points) = self.fitted {
+            button = button.text_size(dp(points)).overflow_hidden();
         }
         if self.grow {
             button = button.flex_1().min_w_0();

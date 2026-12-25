@@ -19,6 +19,7 @@ pub(crate) mod node;
 pub(crate) mod pad;
 pub(crate) mod slot;
 pub(crate) mod splitter;
+mod typing;
 
 pub use gesture::Grow;
 

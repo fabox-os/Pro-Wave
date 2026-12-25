@@ -1,30 +1,17 @@
 //! The interface of [`prowave_studio::tempo_list`].
 pub(crate) use prowave_studio::tempo_list::*;
 
-use crate::event_list::{position_in, ROW_H};
+use crate::event_list::ROW_H;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::widgets::{TEXT, TEXT_DIM};
 use egui::{pos2, vec2, Align2, Color32, FontId, Key, Rect, Sense, Stroke, Ui};
+use prowave_studio::list_text::position_text;
 
 /// Pixels of dragging that change a value by one step.
 const DRAG_PX: f32 = 4.0;
 /// The cells' left edges: position, value and curve.
 const CELLS: [f32; 3] = [12.0, 150.0, 250.0];
-
-/// Where row `i` starts, in beats, and its value as shown.
-fn row(p: &Project, kind: Kind, i: usize) -> Option<(f64, String)> {
-    match kind {
-        Kind::Tempo => {
-            let t = *p.tempo_points().get(i)?;
-            Some((t.beat, format!("{:.4}", t.bpm)))
-        }
-        Kind::Signature => {
-            let (bar, num, den) = signature(p, i)?;
-            Some((p.bar_to_beats(f64::from(bar - 1)), format!("{num}/{den}")))
-        }
-    }
-}
 
 /// Draws the tab from `top` down.
 pub fn show(ui: &mut Ui, p: &mut Project, list: &mut ChangeList, kind: Kind, area: Rect, top: f32) {
@@ -89,8 +76,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, list: &mut ChangeList, kind: Kind, are
         if list.selected == Some(i) {
             gl.rect_filled(line, 0.0, Color32::from_rgb(42, 66, 110));
         }
-        let ([bar, beat, div], tick) = position_in(p, beats);
-        let position = format!("{bar} {beat} {div} {tick}");
+        let position = position_text(p, beats);
         let text = |x: f32, text: &str| {
             gl.text(
                 pos2(left + x, y + ROW_H / 2.0),

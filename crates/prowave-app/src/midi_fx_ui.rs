@@ -2,297 +2,108 @@
 //! effect's settings. Changes bump the song revision so the engine gets the new notes. Also the
 //! menus of a channel strip's MIDI FX slot.
 use crate::i18n::{tr, trf};
-use crate::midi_fx::{
-    ArpPattern, ChordKind, FxSlot, LfoShape, MidiFx, ModTarget, MAX_FX, MOD_PERIODS,
-};
+use crate::midi_fx::{FxSlot, MidiFx, MAX_FX};
 use crate::model::Project;
 use crate::native_popup;
-use crate::pattern::StepRate;
-use crate::step_editor::NOTE_NAMES;
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
+use prowave_studio::midi_fx_fields::{
+    move_up, new_variation, note, rows, varies, Control, Figure, List,
+};
 pub(crate) use prowave_studio::midi_fx_slot::{
     add_items, apply, chain_items, label as slot_label, title,
 };
 #[cfg(test)]
 pub(crate) use prowave_studio::midi_fx_slot::{apply_to as apply_slot, SlotAction};
 
-fn shape_name(s: LfoShape) -> &'static str {
-    match s {
-        LfoShape::Sine => tr("Sine"),
-        LfoShape::Triangle => tr("Triangle"),
-        LfoShape::Saw => tr("Saw"),
-        LfoShape::Square => tr("Square"),
-        LfoShape::Random => tr("Random"),
-    }
-}
-
-/// A Modulator's cycle length as text: quarter notes, or bars of four when longer.
-fn period_text(i: usize) -> String {
-    let beats = MOD_PERIODS[i.min(MOD_PERIODS.len() - 1)];
-    if beats >= 4.0 {
-        trf("{} bars", &[&(beats / 4.0)])
-    } else {
-        trf("{} beats", &[&beats])
-    }
-}
-
-fn chord_name(k: ChordKind) -> &'static str {
-    match k {
-        ChordKind::Major => tr("Major"),
-        ChordKind::Minor => tr("Minor"),
-        ChordKind::Seventh => tr("Dominant 7th"),
-        ChordKind::MajorSeventh => tr("Major 7th"),
-        ChordKind::MinorSeventh => tr("Minor 7th"),
-        ChordKind::Sus4 => tr("Sus4"),
-        ChordKind::Fifth => tr("Power Chord"),
-        ChordKind::Octave => tr("Octave"),
-    }
-}
-
-fn pattern_name(p: ArpPattern) -> &'static str {
-    match p {
-        ArpPattern::Up => tr("Up"),
-        ArpPattern::Down => tr("Down"),
-        ArpPattern::UpDown => tr("Up and Down"),
-        ArpPattern::Random => tr("Random"),
-        ArpPattern::AsPlayed => tr("As Played"),
-    }
-}
-
-fn rate_combo(ui: &mut Ui, id: &str, rate: &mut StepRate) -> bool {
-    let mut changed = false;
-    ComboBox::from_id_salt(id)
-        .selected_text(rate.name())
-        .width(64.0)
-        .show_ui(ui, |ui| {
-            for r in StepRate::ALL {
-                if ui.selectable_label(*rate == r, r.name()).clicked() {
-                    *rate = r;
-                    changed = true;
-                }
+/// One list of an effect's settings; returns whether it changed.
+fn list_box(ui: &mut Ui, fx: &mut MidiFx, list: List, id: usize) -> bool {
+    let Some((names, now)) = list.choices(fx) else {
+        return false;
+    };
+    let mut picked = None;
+    if list == List::Mode {
+        for (i, name) in names.iter().enumerate() {
+            if ui.selectable_label(i == now, name).clicked() {
+                picked = Some(i);
             }
-        });
-    changed
+        }
+    } else {
+        ui.label(list.label());
+        let width = match list {
+            List::Root => 56.0,
+            List::Rate => 64.0,
+            List::Chord => 130.0,
+            List::Pattern => 110.0,
+            List::Target => 100.0,
+            _ => 90.0,
+        };
+        ComboBox::from_id_salt(("fx_list", list.label(), id))
+            .selected_text(&names[now.min(names.len() - 1)])
+            .width(width)
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    if ui.selectable_label(i == now, name).clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
+    }
+    picked.is_some_and(|i| list.choose(fx, i))
+}
+
+/// One figure of an effect's settings; returns whether it changed.
+fn figure_box(ui: &mut Ui, fx: &mut MidiFx, figure: Figure) -> bool {
+    let Some(value) = figure.get(fx) else {
+        return false;
+    };
+    ui.label(figure.label());
+    let (min, max) = figure.range();
+    let mut v = value as i32;
+    let drag = DragValue::new(&mut v)
+        .range(min as i32..=max as i32)
+        .suffix(figure.suffix());
+    ui.add(drag).changed() && figure.set(fx, v as f32)
 }
 
 /// The settings of one effect; returns whether any changed.
 fn settings(ui: &mut Ui, fx: &mut MidiFx, id: usize) -> bool {
     let mut changed = false;
-    match fx {
-        MidiFx::Scripter { source } => {
-            let edit = egui::TextEdit::multiline(source)
-                .code_editor()
-                .desired_rows(9)
-                .desired_width(430.0)
-                .char_limit(crate::scripter::MAX_SCRIPT_CHARS);
-            changed |= ui.add(edit).changed();
-            match crate::scripter::check(source) {
-                Ok(()) => {
-                    ui.label(tr("The script works"));
-                }
-                Err(e) => {
-                    ui.colored_label(egui::Color32::from_rgb(0xe8, 0x70, 0x60), e);
-                }
+    if let MidiFx::Scripter { source } = fx {
+        let edit = egui::TextEdit::multiline(source)
+            .code_editor()
+            .desired_rows(9)
+            .desired_width(430.0)
+            .char_limit(crate::scripter::MAX_SCRIPT_CHARS);
+        changed |= ui.add(edit).changed();
+        match crate::scripter::check(source) {
+            Ok(()) => {
+                ui.label(tr("The script works"));
             }
-            if ui.button(tr("Start Over")).clicked() {
-                *source = crate::scripter::DEFAULT_SCRIPT.to_string();
-                changed = true;
+            Err(e) => {
+                ui.colored_label(egui::Color32::from_rgb(0xe8, 0x70, 0x60), e);
             }
         }
-        MidiFx::Modulator {
-            shape,
-            period,
-            depth,
-            target,
-            seed,
-        } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Shape:"));
-                ComboBox::from_id_salt(("fx_shape", id))
-                    .selected_text(shape_name(*shape))
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        for s in LfoShape::ALL {
-                            if ui.selectable_label(*shape == s, shape_name(s)).clicked() {
-                                *shape = s;
-                                changed = true;
-                            }
-                        }
-                    });
-                ui.label(tr("Cycle:"));
-                ComboBox::from_id_salt(("fx_period", id))
-                    .selected_text(period_text(*period as usize))
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        for i in 0..MOD_PERIODS.len() {
-                            if ui
-                                .selectable_label(*period as usize == i, period_text(i))
-                                .clicked()
-                            {
-                                *period = i as u8;
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Depth:"));
-                changed |= ui
-                    .add(DragValue::new(depth).range(0..=100).suffix(" %"))
-                    .changed();
-                ui.label(tr("Moves:"));
-                let name = match target {
-                    ModTarget::Velocity => tr("Velocity"),
-                    ModTarget::Pitch => tr("Pitch"),
-                    ModTarget::Controller { .. } => tr("Controller"),
+        if ui.button(tr("Start Over")).clicked() {
+            *source = crate::scripter::DEFAULT_SCRIPT.to_string();
+            changed = true;
+        }
+    }
+    for row in rows(fx) {
+        ui.horizontal(|ui| {
+            for control in row {
+                changed |= match control {
+                    Control::List(list) => list_box(ui, fx, list, id),
+                    Control::Figure(figure) => figure_box(ui, fx, figure),
                 };
-                ComboBox::from_id_salt(("fx_target", id))
-                    .selected_text(name)
-                    .width(100.0)
-                    .show_ui(ui, |ui| {
-                        for (t, label) in [
-                            (ModTarget::Velocity, tr("Velocity")),
-                            (ModTarget::Pitch, tr("Pitch")),
-                            (ModTarget::Controller { number: 74 }, tr("Controller")),
-                        ] {
-                            let on = std::mem::discriminant(target) == std::mem::discriminant(&t);
-                            if ui.selectable_label(on, label).clicked() && !on {
-                                *target = t;
-                                changed = true;
-                            }
-                        }
-                    });
-                if let ModTarget::Controller { number } = target {
-                    ui.label(tr("Number:"));
-                    changed |= ui.add(DragValue::new(number).range(0..=127)).changed();
-                }
-            });
-            if *shape == LfoShape::Random && ui.button(tr("New Variation")).clicked() {
-                *seed = seed.wrapping_add(1);
-                changed = true;
             }
-            if matches!(target, ModTarget::Controller { .. }) {
-                ui.label(tr("Sent to External MIDI tracks"));
-            }
-        }
-        MidiFx::Transposer { semitones } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Semitones:"));
-                changed |= ui.add(DragValue::new(semitones).range(-48..=48)).changed();
-            });
-        }
-        MidiFx::Velocity { add, scale } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Add:"));
-                changed |= ui.add(DragValue::new(add).range(-127..=127)).changed();
-                ui.label(tr("Scale:"));
-                changed |= ui
-                    .add(DragValue::new(scale).range(10..=200).suffix(" %"))
-                    .changed();
-            });
-        }
-        MidiFx::Scale { root, minor } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Root:"));
-                ComboBox::from_id_salt(("fx_root", id))
-                    .selected_text(NOTE_NAMES[*root as usize % 12])
-                    .width(56.0)
-                    .show_ui(ui, |ui| {
-                        for (i, name) in NOTE_NAMES.iter().enumerate() {
-                            if ui.selectable_label(*root as usize == i, *name).clicked() {
-                                *root = i as u8;
-                                changed = true;
-                            }
-                        }
-                    });
-                if ui.selectable_label(!*minor, tr("Major")).clicked() {
-                    *minor = false;
-                    changed = true;
-                }
-                if ui.selectable_label(*minor, tr("Minor")).clicked() {
-                    *minor = true;
-                    changed = true;
-                }
-            });
-        }
-        MidiFx::Chord { kind } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Chord:"));
-                ComboBox::from_id_salt(("fx_chord", id))
-                    .selected_text(chord_name(*kind))
-                    .width(130.0)
-                    .show_ui(ui, |ui| {
-                        for k in ChordKind::ALL {
-                            if ui.selectable_label(*kind == k, chord_name(k)).clicked() {
-                                *kind = k;
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-        }
-        MidiFx::Repeater { rate } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Rate:"));
-                changed |= rate_combo(ui, &format!("fx_rate{id}"), rate);
-            });
-        }
-        MidiFx::Arpeggiator {
-            rate,
-            pattern,
-            octaves,
-            gate,
-        } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Rate:"));
-                changed |= rate_combo(ui, &format!("fx_rate{id}"), rate);
-                ui.label(tr("Pattern:"));
-                ComboBox::from_id_salt(("fx_pattern", id))
-                    .selected_text(pattern_name(*pattern))
-                    .width(110.0)
-                    .show_ui(ui, |ui| {
-                        for p in ArpPattern::ALL {
-                            if ui
-                                .selectable_label(*pattern == p, pattern_name(p))
-                                .clicked()
-                            {
-                                *pattern = p;
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Octaves:"));
-                changed |= ui.add(DragValue::new(octaves).range(1..=4)).changed();
-                ui.label(tr("Gate:"));
-                changed |= ui
-                    .add(DragValue::new(gate).range(5..=100).suffix(" %"))
-                    .changed();
-            });
-        }
-        MidiFx::Randomizer {
-            pitch,
-            velocity,
-            timing,
-            seed,
-        } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Pitch:"));
-                changed |= ui.add(DragValue::new(pitch).range(0..=24)).changed();
-                ui.label(tr("Velocity:"));
-                changed |= ui.add(DragValue::new(velocity).range(0..=127)).changed();
-                ui.label(tr("Timing:"));
-                changed |= ui
-                    .add(DragValue::new(timing).range(0..=100).suffix(" %"))
-                    .changed();
-            });
-            if ui.button(tr("New Variation")).clicked() {
-                *seed = seed.wrapping_add(1);
-                changed = true;
-            }
-        }
+        });
+    }
+    if varies(fx) && ui.button(tr("New Variation")).clicked() {
+        changed |= new_variation(fx);
+    }
+    if let Some(note) = note(fx) {
+        ui.label(note);
     }
     changed
 }
@@ -367,10 +178,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 changed = true;
             }
             if let Some(i) = up {
-                if i > 0 && i < chain.len() {
-                    chain.swap(i - 1, i);
-                    changed = true;
-                }
+                changed |= move_up(chain, i);
             }
             ui.separator();
             let room = chain.len() < MAX_FX;
@@ -397,7 +205,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midi_fx::{ArpPattern, ChordKind};
     use crate::ui_test::Harness;
+    use prowave_studio::midi_fx_fields::{chord_name, pattern_name};
 
     #[test]
     fn the_window_draws_every_effect_and_closes() {

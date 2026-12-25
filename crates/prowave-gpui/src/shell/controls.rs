@@ -6,6 +6,7 @@ use prowave_document::model::{Project, SigPart, SIGNATURE_DENOMINATORS};
 use prowave_studio::atmos::panner as atmos;
 use prowave_studio::inspector::number::{RegionNum, SoundNum, TrackNum};
 use prowave_studio::keys::cmds::step_input;
+use prowave_studio::midi_fx_fields::Figure;
 use prowave_studio::mixer::edit;
 use prowave_studio::piano_quantize::Slide;
 use prowave_studio::piano_roll::content::Shown;
@@ -13,6 +14,7 @@ use prowave_studio::piano_roll::edit as piano_edit;
 use prowave_studio::send_menu;
 use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{MAX_ROW_H, MIN_ROW_H};
+use prowave_studio::transform_fields::Field;
 use prowave_studio::{smart_controls, smart_mapping};
 use prowave_ui_kit::Edit;
 
@@ -85,6 +87,12 @@ pub enum Param {
     StepOctave,
     /// A parameter of the effect in a plug-in window: the window and the parameter.
     Effect(u32, usize),
+    /// An end of the range of a field of MIDI Transform: the upper when `true`.
+    TransformRange(Field, bool),
+    /// A figure of the operation on a field of MIDI Transform.
+    TransformFigure(Field, usize),
+    /// A figure of a MIDI effect: the track, the slot and which.
+    MidiFx(usize, usize, Figure),
 }
 
 /// Where a zoom slider stands, from 0 to 1.
@@ -248,6 +256,15 @@ fn set(session: &mut Session, param: Param, value: f32) {
             step_input::settings_of(s).octave = value.round() as i8;
         }
         Param::Effect(..) => {}
+        Param::TransformRange(field, upper) => field.set_range(&mut s.transform.t, upper, value),
+        Param::TransformFigure(field, i) => field.set_figure(&mut s.transform.t, i, value),
+        Param::MidiFx(track, slot, figure) => {
+            let chain = p.tracks.get_mut(track).map(|t| &mut t.midi_fx);
+            let slot = chain.and_then(|c| c.get_mut(slot));
+            if slot.is_some_and(|s| figure.set(&mut s.fx, value)) {
+                p.song_rev += 1;
+            }
+        }
     }
 }
 

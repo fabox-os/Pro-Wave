@@ -80,7 +80,12 @@ pub(crate) struct Drive {
     /// What a double click and Backspace do in place of going to `default`: for an owner whose
     /// defaults are not one value of the control.
     pub reset: Option<OnReset>,
+    /// What a click that changes nothing, and Return, do: to type a figure.
+    pub click: Option<OnReset>,
 }
+
+/// How far the pointer may go between press and release for it to be a click, in points.
+const CLICK_SLOP: f32 = 4.0;
 
 /// The owner's own reset of a value control.
 pub(crate) type OnReset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
@@ -121,6 +126,17 @@ impl Gesture {
 
     pub fn focus(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    /// Whether letting go at `at` ends a click: nothing was changed and the pointer stayed.
+    fn clicked(&self, at: Point<Pixels>, point: f32) -> bool {
+        let near = |a: Pixels, b: Pixels| f32::from(a - b).abs() <= CLICK_SLOP * point;
+        !self.slide.begun
+            && self
+                .slide
+                .grab
+                .as_ref()
+                .is_some_and(|g| near(g.origin.x, at.x) && near(g.origin.y, at.y))
     }
 }
 
@@ -418,7 +434,14 @@ fn pointer_layer(state: Entity<Gesture>, drive: Drive) -> impl IntoElement {
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    let click = drive.click.as_ref().filter(|_| !drive.disabled);
+                    let clicked = click.is_some()
+                        && bounds.contains(&event.position)
+                        && state.read(cx).clicked(event.position, point_of(window));
                     release(&state, &drive, window, cx);
+                    if let Some(click) = click.filter(|_| clicked) {
+                        click(window, cx);
+                    }
                 }
             });
         },
@@ -454,6 +477,12 @@ pub(crate) fn drive(
             if let Some(reset) = keys.reset.as_ref().filter(|_| reset_key) {
                 cx.stop_propagation();
                 reset(window, cx);
+                return;
+            }
+            let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
+            if let Some(click) = keys.click.as_ref().filter(|_| enter) {
+                cx.stop_propagation();
+                click(window, cx);
                 return;
             }
             if let Some(to) = keyed(&keys, event) {
@@ -500,6 +529,7 @@ mod tests {
             disabled: false,
             on_edit: None,
             reset: None,
+            click: None,
         }
     }
 

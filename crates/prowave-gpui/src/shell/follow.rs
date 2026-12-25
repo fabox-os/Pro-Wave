@@ -112,6 +112,13 @@ impl Shell {
             if open && (wanted.is_none() || stale) {
                 panels.update(cx, |panels, cx| panels.close(&kind.id(), window, cx));
             }
+            // The MIDI FX window follows the selected track, and its title with it.
+            if let (PanelKind::MidiFx, Some(title), true) = (kind, &wanted, open) {
+                let size = kind.size(0.0).0;
+                panels.update(cx, |panels, cx| {
+                    panels.update(&kind.id(), title.clone(), size, window, cx);
+                });
+            }
             if let Some(title) = wanted.filter(|_| !open || stale) {
                 if kind == PanelKind::PianoRoll {
                     // Its view starts from the docked one's.

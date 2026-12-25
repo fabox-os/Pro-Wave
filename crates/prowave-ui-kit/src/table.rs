@@ -6,6 +6,7 @@
 //! shows, and tells what the user did with [`TableEvent`]. Rows are known by their place, so an
 //! owner that sorts or deletes sets the selection again.
 
+mod drag;
 mod render;
 pub(crate) mod selection;
 
@@ -13,12 +14,13 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, ScrollHandle, ScrollStrategy, SharedString, Subscription,
+    KeyDownEvent, Pixels, Point, Rgba, ScrollHandle, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window,
 };
 
 use crate::list::list_scroll;
 use crate::{TextField, TextFieldEvent};
+pub use drag::DRAG_STEP;
 pub use selection::Selection;
 
 /// The widest a column is dragged.
@@ -36,6 +38,8 @@ pub struct Column {
     sortable: bool,
     /// Takes the room the others leave.
     stretch: bool,
+    /// Its figures change by dragging them up and down.
+    draggable: bool,
 }
 
 impl Column {
@@ -47,6 +51,7 @@ impl Column {
             end: false,
             sortable: false,
             stretch: false,
+            draggable: false,
         }
     }
 
@@ -70,6 +75,12 @@ impl Column {
         self.stretch = true;
         self
     }
+
+    /// Its cells are dragged up and down to change them: see [`TableEvent::Drag`].
+    pub fn draggable(mut self) -> Self {
+        self.draggable = true;
+        self
+    }
 }
 
 /// What a table tells its owner.
@@ -90,6 +101,17 @@ pub enum TableEvent {
     },
     /// Delete or Backspace with rows selected.
     Delete,
+    /// A cell of a [`Column::draggable`] column is dragged `steps` up (down when negative):
+    /// one step for every [`DRAG_STEP`] points, counted from the press.
+    Drag {
+        row: usize,
+        column: usize,
+        steps: i32,
+    },
+    /// The drag that reported [`TableEvent::Drag`] is over.
+    DragEnd,
+    /// A right click on a row, at this place in the window.
+    Menu { row: usize, at: Point<Pixels> },
 }
 
 /// Builds the cell at `(row, column)`.
@@ -115,6 +137,10 @@ pub struct Table {
     list: UniformListScrollHandle,
     across: ScrollHandle,
     editing: Option<Editing>,
+    /// The press on a draggable cell, while the button is down.
+    held: Option<drag::Held>,
+    /// A line over this row (under the last one when it is the row count), in this colour.
+    line: Option<(usize, Rgba)>,
 }
 
 impl EventEmitter<TableEvent> for Table {}
@@ -146,6 +172,8 @@ impl Table {
             list: UniformListScrollHandle::new(),
             across: ScrollHandle::new(),
             editing: None,
+            held: None,
+            line: None,
         }
     }
 
@@ -193,6 +221,18 @@ impl Table {
 
     pub fn column_width(&self, column: usize) -> f32 {
         self.columns.get(column).map_or(0.0, |c| c.width)
+    }
+
+    /// Draws a line over `row`, or under the last row when `row` is the row count.
+    pub fn set_line(&mut self, line: Option<(usize, Rgba)>, cx: &mut Context<Self>) {
+        if self.line != line {
+            self.line = line;
+            cx.notify();
+        }
+    }
+
+    pub fn line(&self) -> Option<(usize, Rgba)> {
+        self.line
     }
 
     /// Brings a row into view.
@@ -285,9 +325,22 @@ impl Table {
         self.commit_edit(cx);
         window.focus(&self.focus, cx);
         let before = self.selection.clone();
-        self.selection
-            .click(row, toggle && !self.single, extend && !self.single);
+        // A press on one of several selected rows that may start a drag keeps them all until
+        // the button is let go without one.
+        let draggable = self.columns.get(column).is_some_and(|c| c.draggable);
+        let keep = draggable
+            && !toggle
+            && !extend
+            && self.selection.contains(row)
+            && self.selection.len() > 1;
+        if !keep {
+            self.selection
+                .click(row, toggle && !self.single, extend && !self.single);
+        }
         self.selection_changed(&before, cx);
+        if draggable && clicks == 1 {
+            self.held = Some(drag::Held::new(row, column, keep));
+        }
         if clicks == 2 {
             cx.emit(TableEvent::Activate {
                 row,
