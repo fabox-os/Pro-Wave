@@ -666,3 +666,21 @@ fn the_score_opens_in_a_window_of_the_desktop(cx: &mut TestAppContext) {
     assert_eq!(notes(&shell, &mut window).len(), 1);
     assert_eq!(read(&shell, cx, |s| s.project.tracks[0].regions.len()), 1);
 }
+
+#[gpui::test]
+fn the_score_under_a_resting_pointer_keeps_the_keys_after_one(cx: &mut TestAppContext) {
+    let mut s = session(project("Cmaj", &[note(0.0, 1.0, 72)]));
+    s.ui.bottom = Bottom::Pane(EditorPane::Score);
+    let (shell, cx) = open_session(cx, s, true);
+    change(&shell, cx, |_| {});
+    let over = staff(&shell, cx, 3.0, 0);
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.run_until_parked();
+    let hovered = |s: &Session| s.ui.piano_focus;
+    assert!(read(&shell, cx, hovered));
+    for _ in 0..2 {
+        key(cx, "shift");
+        cx.run_until_parked();
+        assert!(read(&shell, cx, hovered));
+    }
+}

@@ -510,3 +510,21 @@ fn an_editor_closed_during_a_drag_lets_undo_work_again(cx: &mut TestAppContext) 
     key(cx, UNDO);
     assert_eq!(notes(&shell, cx)[0].start, 0.0);
 }
+
+/// GPUI takes the pointer for gone once a key is pressed, until it moves; the editor under it
+/// still has the keys.
+#[gpui::test]
+fn the_editor_under_a_resting_pointer_keeps_the_keys_after_one(cx: &mut TestAppContext) {
+    let (shell, cx) = open_piano(cx, project());
+    let over = at(&shell, cx, 3.0, 62);
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(read(&shell, cx, |s| s.ui.piano_focus && !s.ui.piano.key_focus));
+    change(&shell, cx, |s| s.ui.piano.selected = vec![0]);
+    for _ in 0..3 {
+        key(cx, "up");
+        cx.run_until_parked();
+    }
+    assert_eq!(notes(&shell, cx)[0].pitch, 63);
+    assert!(read(&shell, cx, |s| s.ui.piano_focus));
+}
