@@ -52,7 +52,8 @@ fn sources() -> Vec<String> {
     files
         .iter()
         .map(|f| {
-            let text = std::fs::read_to_string(f).unwrap();
+            // Git checks the sources out with CRLF line ends on Windows.
+            let text = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
             let end = ["\n#[cfg(test)]\nmod tests", "\n#[cfg(test)]\npub mod tests"]
                 .iter()
                 .filter_map(|m| text.find(m))
