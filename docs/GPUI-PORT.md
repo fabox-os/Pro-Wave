@@ -617,7 +617,7 @@ crashed hosted plug-in shows the message and Reload.
 | Multi-Band Compressor, Phaser, Overdrive, Filter, Noise Gate, Limiter, Multi-Band EQ, Pult EQ, Kestrel EQ | the egui app's graph over one control per parameter |
 | Mosaic Decimator, Dustbowl Lo-Fi, Tideswing, Riptide, Breakwater, Whitecap, LADSPA | one control per parameter |
 | Delay Designer, Pedalboard, Match EQ, Space Designer (the slot says "Space D") | their own, from V11a (below) |
-| **Controls only, for the rest of V11:** Tape Delay, Chorus, Hornet Compressor, Vortex Pulse, Plumbline | the Controls view. Plumbline's factory presets are in the header |
+| Tape Delay, Chorus, Hornet Compressor, Vortex Pulse, Plumbline | their own, from V11b (below). Plumbline's factory presets are in the header |
 
 **How a face plugs in** (for V11 and V12). Add a file under `shell/plugins/faces/` with two functions,
 `size(&Insert) -> (f32, f32)` and `draw(&Face) -> AnyElement`, and name them in `face::face_of`. The frame
@@ -691,7 +691,7 @@ and stepped to, its crash and Reload). The egui app was compared on the same pro
 | Reset | Setting pop-up: Reset Parameters |
 | Generic window knobs, double-click default, drag up and down | there (knobs; lists as pop-ups); Shift drags finer |
 | Graphs of the EQs, dynamics, Multi-Band, Phaser, Overdrive, Filter, gain-reduction meter | there |
-| Plumbline, Tape Delay and Chorus graphs | **not there**: their faces are V11's |
+| Plumbline, Tape Delay and Chorus graphs | there (V11b) |
 | "Drag a knob to adjust" hint | on the Compressor and Channel EQ only |
 | Side Chain list | the header |
 | Space Designer: Compare, Copy, Paste, Undo, Redo, View, presets | there, in the header (View chooses Controls or Editor, and the size) |
@@ -700,7 +700,7 @@ and stepped to, its crash and Reload). The egui app was compared on the same pro
 | Compressor: models, knobs, limiter, auto gain, detector, distortion, curve | there |
 | Amp Designer: faceplate knobs, Amp, Cabinet, Mic, Mic Type, Distance | there; the Mic slider's hover text is **not there** |
 | Delay Designer's taps, the pedals, Match EQ's learning | there (V11a) |
-| Hornet and Vortex faceplates and the other faces left | **not there** (V11); their parameters are in Controls |
+| Hornet and Vortex faceplates | there (V11b) |
 | Hosted: power, name and maker, Editor and Controls buttons | there (View pop-up; maker at the foot) |
 | Hosted: Previous and Next Setting, Settings list, Reset Parameters, Save As… and name field, Delete, errors | there |
 | Hosted: Side Chain, Search, parameter rows, "No plug-ins match", "Loading…", crash message and Reload | there |
@@ -757,6 +757,45 @@ and a real pointer: taps dragged, added, removed and typed, a pedal knob, footsw
 of both sounds while playing, Space Designer's handles, faders and input meter. The egui app was compared on
 the same project. Loading an impulse response was not tried there (tests answer the file dialog). Sizes and
 colours were estimated from the figures of Apple's guide, not measured in Logic.
+
+## What lot V11b built (the last effect faces)
+
+Tape Delay, Chorus, Hornet Compressor, Vortex Pulse and Plumbline have faces under `shell/plugins/faces/`.
+No effect is left with the Controls only. Each is drawn on the design grid of its egui window, at the same
+scale, with the same knobs, graphs and gestures (drag, Shift for fine steps, double click for the default,
+the wheel where egui has it, the automation dot and lock).
+
+| Face | What it does |
+|---|---|
+| Tape Delay | the name, the line of the dry sound with a tap for each repeat, Time, Feedback, Tone, Ping-Pong, Mix |
+| Chorus | the name, the two voices of the sweep, Speed, Depth, Blend (a figure shows on hover) |
+| Hornet Compressor | the title row with the fold chevron (the window shrinks to it), the curve with its threshold, the segmented gain reduction meter, seven dials in three groups; Ratio steps, Stereo Link is flipped by a click or set by a drag |
+| Vortex Pulse | the pedal: four knobs, the VCA selector (switch, arrows, names), the lamp, the footswitch (Bypass) |
+| Plumbline | four groups of knobs, the pitch heard and made over the last seconds, the twelve keys (a click locks or unlocks a note and sets the scale to Custom) |
+
+`stage.rs` has what design-grid faces share (the grid, shapes, a click area, the automation dot). `Face`
+gained the strip's name, `meters.rs` keeps the pitch readings, and a window's memory holds the Hornet's fold
+and Plumbline's history, which gets one reading each tick.
+
+**Moved into `prowave-studio`**, which the egui windows now call: `tape_delay_ui`, `chorus_ui`, `hornet_ui`,
+`vortex_ui` and `plumbline_ui` (layout tables, dial laws, repeats, sweep, history and graph, keyboard).
+
+**Judgment calls.**
+
+- The faces leave out their own title bar's close cross, Bypass and Reset: the window and its header have
+  them (power, Setting: Reset Parameters). Plumbline's preset pop-up is the header's too, so its title bar is
+  left out whole.
+- Knobs are the kit's with each face's colours. The egui textures (brushing, facets, knurled rim) are not
+  drawn, and the small capitals are not letter-spaced.
+- Plumbline's curves now break where the sweep wraps round, in both apps; egui drew a line back across the
+  graph.
+- In Plumbline, ranges under 100 (Key, Scale, Vib Rate, Transpose, Output Gain) move a whole step per wheel
+  notch or arrow key; egui's wheel does nothing on Transpose and Output Gain.
+- Stereo Link acts past the kit's 6 point drag threshold, egui after about 25 points.
+
+**Not done.** No new tests, and nothing was run (by decision, until the lots are assembled): the Hornet test
+of `tests/plugins.rs` was updated for its face but not run. Scenes added: `plugin-tape-delay`,
+`plugin-chorus`, `plugin-hornet`, `plugin-vortex`, `plugin-plumbline`; no pictures were made.
 
 ## What lot V1 built (the control bar and the Toolbar)
 
