@@ -5,6 +5,8 @@ use crate::bounce;
 use crate::bounce::Settings;
 use crate::bounce_output::FileKind;
 use crate::bounce_output::Output;
+use crate::file_dialog::{FileDialogSpec, Picker};
+use crate::i18n::{tr, trf};
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
@@ -15,6 +17,12 @@ use prowave_export::Resolution;
 use std::path::PathBuf;
 pub const TRACK: &str = "Track as Audio File…";
 const LABELS: &[&str] = &["Project or Section…", "Track as Audio File…"];
+
+/// The sample rates offered for an offline bounce.
+pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+
+/// A browser has no file system: the bounce goes to the user's downloads.
+pub const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
 
 /// What was chosen, kept for the next time.
 #[derive(Clone, Copy)]
@@ -78,6 +86,72 @@ impl State {
 
     pub fn take_request(&mut self) -> Option<Request> {
         self.request.take()
+    }
+}
+
+impl Window {
+    pub fn title(&self, p: &Project) -> String {
+        match self.track.and_then(|t| p.tracks.get(t)) {
+            Some(track) => trf("Export Track “{}”", &[&track.name]),
+            None => tr("Bounce").to_string(),
+        }
+    }
+
+    /// Whether "Bounce…" can be pressed: there is a range and the file type can be written.
+    pub fn ready(&self) -> bool {
+        self.end_bar > self.start_bar
+            && crate::bounce_encode::blocked(&self.choices.output).is_none()
+    }
+
+    /// The name the file has unless another is typed: the track's or the project's.
+    pub fn file_name(&self, p: &Project) -> String {
+        let name = match self.track.and_then(|t| p.tracks.get(t)) {
+            Some(track) => &track.name,
+            None => &p.name,
+        };
+        format!(
+            "{}.{}",
+            crate::render_queue::file_stem(name),
+            self.choices.output.kind.extension()
+        )
+    }
+
+    /// The Save dialog that asks where the file goes.
+    pub fn destination(&self, p: &Project) -> FileDialogSpec {
+        let kind = self.choices.output.kind;
+        FileDialogSpec::new(Picker::SaveFile)
+            .filter(kind.name(), kind.extensions())
+            .name(self.file_name(p))
+    }
+}
+
+/// The request for what `window` shows, written to `path`.
+pub fn request(p: &Project, window: &Window, path: PathBuf) -> Request {
+    let beat = |bar: f64| p.bar_to_beats((bar - 1.0).max(0.0));
+    let c = window.choices;
+    Request {
+        track: window.track,
+        start_beat: beat(window.start_bar),
+        end_beat: beat(window.end_bar),
+        // The file type is the one chosen in the window, whatever was typed.
+        path: path.with_extension(c.output.kind.extension()),
+        settings: Settings {
+            output: c.output,
+            // A real-time bounce records what plays up to the end.
+            tail: c.tail && !c.realtime,
+            rate: c.rate,
+            realtime: c.realtime,
+            in_frames: IN_BROWSER,
+        },
+    }
+}
+
+/// "Bounce…", once the place of the file is known: the window closes and the session starts
+/// the bounce on its next tick.
+pub fn bounce_to(p: &Project, s: &mut ViewState, path: PathBuf) {
+    if let Some(window) = s.file_menu.bounce.window.take() {
+        s.file_menu.bounce.request = Some(request(p, &window, path));
+        s.bounce_cmd = true;
     }
 }
 

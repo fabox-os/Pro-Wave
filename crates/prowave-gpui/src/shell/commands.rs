@@ -19,11 +19,6 @@ impl Shell {
             }
             return;
         }
-        // The shell does not look for updates, so the setting is left alone.
-        if id == "Check for Updates Automatically" {
-            self.unavailable(id, window, cx);
-            return;
-        }
         let (p, s) = (&mut self.session.project, &mut self.session.ui);
         if let Some(entry) = id.strip_prefix("recent:") {
             match entry.parse::<usize>() {

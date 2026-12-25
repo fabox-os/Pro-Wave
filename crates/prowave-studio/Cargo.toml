@@ -33,6 +33,10 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 prowave-remote = { version = "0.1.0", path = "../prowave-remote" }
+# The updater: HTTPS to GitHub, the checksum, and waiting for the program to close.
+sha2 = "0.10"
+sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [dev-dependencies]
 prowave-document = { path = "../prowave-document", features = ["test-support"] }

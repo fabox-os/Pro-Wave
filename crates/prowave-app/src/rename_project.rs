@@ -2,32 +2,15 @@
 
 #[cfg(test)]
 use crate::file_commands::content;
-use crate::file_commands::FileCmd;
 use crate::i18n::tr;
 use crate::model::Project;
-use crate::prompts::{self, Reply};
+use crate::prompts;
+#[cfg(test)]
+use crate::prompts::Reply;
 #[cfg(test)]
 use crate::App;
 use crate::UiState;
-
-fn answer(s: &mut UiState, reply: Reply) {
-    let Some(mut w) = s.file_menu.rename.window.take() else {
-        return;
-    };
-    if reply == Reply::Cancel {
-        return;
-    }
-    match prompts::valid_name(&w.name) {
-        Some(name) => {
-            s.file_menu.rename.pending = Some(name);
-            s.file_cmd = Some(FileCmd::Rename);
-        }
-        None => {
-            w.error = Some(prompts::name_help().to_string());
-            s.file_menu.rename.window = Some(w);
-        }
-    }
-}
+pub(crate) use prowave_studio::rename_project::answer;
 
 pub(crate) fn show(ctx: &egui::Context, _: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.rename.window.as_mut() else {

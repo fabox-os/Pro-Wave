@@ -17,6 +17,7 @@ mod controls;
 mod dialogs;
 mod drive;
 mod editors;
+mod file_menu;
 mod files;
 mod follow;
 mod groups;
@@ -82,6 +83,7 @@ pub use choices::Choice;
 pub use controls::Param;
 pub use dialogs::DialogKind;
 pub use editors::{EditorCanvas, Part as EditorPart, Surface as EditorSurface};
+pub use file_menu::FileWindow;
 pub use files::PickFile;
 pub use instruments::Window as InstrumentWindow;
 pub use layout::Layout;
@@ -136,6 +138,8 @@ pub struct Shell {
     naming: Option<naming::Field>,
     /// The field over a figure of Project Settings or New Tracks that is being typed.
     typing_figure: Option<dialogs::Typing>,
+    /// The fields and the updater of the File and Help menus' sheets and windows.
+    file: file_menu::State,
     browse: browse::State,
     media: media::State,
     /// The pictures of the special tool windows.
@@ -239,6 +243,7 @@ impl Shell {
             editors: Default::default(),
             naming: None,
             typing_figure: None,
+            file: file_menu::State::default(),
             browse: browse::State::default(),
             media: media::State::default(),
             tools: Default::default(),

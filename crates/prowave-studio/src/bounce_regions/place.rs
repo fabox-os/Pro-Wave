@@ -26,7 +26,7 @@ fn audio_region(
 ) -> Result<Region, String> {
     let audio = prowave_engine::AudioFile::open(file).map_err(|e| e.to_string())?;
     let len_bars = bars_of(p, planned.start_beat, &audio);
-    let audio = crate::import::audio_region(audio, waker);
+    let audio = prowave_document::import::audio_region(audio, waker);
     let start_bar = (p.beats_to_bar(planned.start_beat) + 1.0) as f32;
     let mut region = Region::from_audio(&planned.name, start_bar, len_bars, audio);
     let source = planned
@@ -174,14 +174,17 @@ fn on_new_tracks(
 
 /// The automation of the regions that are joined, at their places in the joined one: it was
 /// not rendered into the file.
-fn joined_automation(p: &Project, one: &Planned) -> crate::region_automation::RegionAuto {
+fn joined_automation(
+    p: &Project,
+    one: &Planned,
+) -> prowave_document::region_automation::RegionAuto {
     let mut sources: Vec<&Region> = one
         .regions
         .iter()
         .filter_map(|(i, _)| p.tracks.get(one.track)?.regions.get(*i))
         .collect();
     sources.sort_by(|a, b| a.start_bar.total_cmp(&b.start_bar));
-    let mut auto = crate::region_automation::RegionAuto::default();
+    let mut auto = prowave_document::region_automation::RegionAuto::default();
     for r in sources {
         auto.join(&r.auto, p.region_start_beats(r) - one.start_beat);
     }

@@ -33,44 +33,7 @@ macro_rules! option {
     };
 }
 
-macro_rules! gap {
-    ($name:literal, $open:expr, $close:expr) => {
-        Gap {
-            name: $name,
-            open: $open,
-            close: $close,
-        }
-    };
-}
-
 const GAPS: &[Gap] = &[
-    gap!(
-        "Project Alternatives",
-        |s| s.file_menu.alternatives.list_open() || s.file_menu.alternatives.ask.is_some(),
-        |s| {
-            s.file_menu.alternatives.close_list();
-            s.file_menu.alternatives.ask = None;
-        }
-    ),
-    option!("Project Signature…", file_menu.signing.dialog),
-    option!("Templates", file_menu.template.window),
-    option!("Rename Project…", file_menu.rename.window),
-    option!("Share", file_menu.share.dialog),
-    flag!("Bounce in Place", file_menu.in_regions.asked),
-    // It renders in a window of its own: started by a key, it is stopped again.
-    gap!(
-        "Bounce and Join",
-        |s| s.file_menu.in_regions.running.is_some(),
-        |s| s.file_menu.in_regions.running = None
-    ),
-    option!("Bounce in Place", file_menu.in_regions.dialog),
-    option!("Bounce in Place", file_menu.in_place.dialog),
-    option!("Export", file_menu.export.dialog),
-    option!("Consolidate", file_menu.consolidate.choice),
-    option!("Clean Up", file_menu.clean_up.window),
-    option!("Bounce", file_menu.bounce.window),
-    option!("AAF Export", file_menu.aaf.dialog),
-    option!("ADM Export", file_menu.adm.dialog),
     flag!("Video", movie.window),
     option!("Video", movie.ask),
     flag!("Live Loops", live.open),
@@ -107,12 +70,6 @@ pub(super) fn report(s: &mut ViewState) {
     if let Some(name) = named {
         s.status = Some(trf("{} is not available in this version yet", &[&tr(name)]));
     }
-    // The About window's first line.
-    if std::mem::take(&mut s.show_about) {
-        s.status = Some(format!("Pro Wave {}", env!("CARGO_PKG_VERSION")));
-    }
-    // The import itself said what it did; only its report window is missing.
-    s.logicx_report = None;
 }
 
 #[cfg(test)]

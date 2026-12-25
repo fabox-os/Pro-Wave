@@ -1,91 +1,37 @@
 //! The interface of [`prowave_studio::share_song`].
 pub(crate) use prowave_studio::share_song::*;
 
-use crate::bounce_output::{FileKind, Output};
-use crate::i18n::{tr, trf};
+#[cfg(test)]
+use crate::bounce_output::FileKind;
+use crate::i18n::tr;
 use crate::model::Project;
-use crate::render_queue::{self, End, Job, RenderQueue};
 use crate::UiState;
 use std::path::PathBuf;
 
-/// The song ends with the bar after its last region, so what rings on is in it.
-fn job(p: &Project, path: PathBuf) -> Job {
-    let end = render_queue::song_end(p);
-    Job {
-        project: p.clone(),
-        start_beat: 0.0,
-        end_beat: p.bar_to_beats((p.beats_to_bar(end) - 1e-6).ceil() + 1.0),
-        tail: false,
-        output: Output::for_path(&path),
-        path,
-    }
-}
-
-fn start(p: &Project, s: &mut UiState, path: PathBuf) {
-    let rate = render_queue::sample_rate(s);
-    s.file_menu.share.queue = Some(RenderQueue::new(vec![job(p, path)], rate));
-}
-
-/// Asks where the file goes: a save dialog, or a folder on the device.
+/// Asks where the file goes.
 fn destination(options: &Options) -> Option<PathBuf> {
-    if options.mobile {
-        let folder = rfd::FileDialog::new()
-            .set_title(tr("Choose a folder on the device"))
-            .pick_folder()?;
-        let stem = render_queue::file_stem(&options.title);
-        Some(render_queue::free_file(
-            &folder,
-            &stem,
-            options.kind.extension(),
-            &[],
-        ))
-    } else {
-        let path = rfd::FileDialog::new()
-            .set_title(tr("Share Song to File"))
-            .set_file_name(options.file_name())
-            .add_filter(tr("Audio File"), &[options.kind.extension()])
-            .save_file()?;
-        // The format is the one chosen here, whatever was typed.
-        Some(path.with_extension(options.kind.extension()))
-    }
+    crate::file_commands::pick_spec(options.destination()).map(|path| options.file_at(path))
 }
 
-fn poll(ctx: &egui::Context, s: &mut UiState) {
-    let Some(queue) = s.file_menu.share.queue.as_mut() else {
+fn progress(ctx: &egui::Context, s: &mut UiState) {
+    poll(s);
+    let Some(queue) = s.file_menu.share.queue.as_ref() else {
         return;
     };
-    let end = queue.poll();
-    let cancel = end.is_none() && crate::render_queue::window(queue, ctx, tr("Sharing the song"));
-    if cancel {
-        s.file_menu.share.queue = None;
-        s.status = Some(tr("Share cancelled.").into());
-        return;
-    }
-    if let Some(end) = end {
-        s.file_menu.share.queue = None;
-        s.status = Some(match end {
-            End::Done(files) => files.first().map_or_else(String::new, |f| {
-                trf("shared the song to {}", &[&f.display()])
-            }),
-            End::Cancelled => tr("Share cancelled.").into(),
-            End::Failed(e) => trf("Share failed: {}", &[&e]),
-        });
+    if crate::render_queue::window(queue, ctx, tr("Sharing the song")) {
+        cancel(s);
     }
 }
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    poll(ctx, s);
+    progress(ctx, s);
     let Some(mut o) = s.file_menu.share.dialog.clone() else {
         return;
     };
     let (mut go, mut cancel) = (false, false);
     let modal = egui::Modal::new(egui::Id::unique("share-song")).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.heading(if o.mobile {
-            tr("Share Song to Mobile Device")
-        } else {
-            tr("Share Song to File")
-        });
+        ui.heading(o.heading());
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(tr("Title"));
@@ -93,15 +39,11 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         });
         ui.horizontal(|ui| {
             ui.label(tr("Format"));
-            let kinds = [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a];
-            for kind in kinds.into_iter().filter(|k| k.offered()) {
+            for kind in kinds() {
                 ui.radio_value(&mut o.kind, kind, kind.name());
             }
         });
-        let blocked = crate::bounce_encode::blocked(&Output {
-            kind: o.kind,
-            ..Output::for_path(std::path::Path::new("song"))
-        });
+        let blocked = o.blocked();
         if let Some(why) = blocked {
             let text = egui::RichText::new(why).color(ui.visuals().warn_fg_color);
             ui.add(egui::Label::new(text).wrap());
@@ -176,7 +118,7 @@ mod tests {
         let path = dir.path().join("Song.flac");
         start(&p, &mut s, path.clone());
         while s.file_menu.share.running() {
-            h.frame(vec![], |ui| poll(&ui.ctx().clone(), &mut s));
+            h.frame(vec![], |ui| progress(&ui.ctx().clone(), &mut s));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let file = prowave_engine::AudioFile::open(&path).unwrap();
@@ -193,7 +135,7 @@ mod tests {
             let path = dir.path().join("Song.mp3");
             start(&p, &mut s, path.clone());
             while s.file_menu.share.running() {
-                h.frame(vec![], |ui| poll(&ui.ctx().clone(), &mut s));
+                h.frame(vec![], |ui| progress(&ui.ctx().clone(), &mut s));
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let file = prowave_engine::AudioFile::open(&path).unwrap();

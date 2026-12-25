@@ -1,6 +1,13 @@
 //! What the interfaces' two small dialogs share: the rules of a name to type.
 use crate::i18n::tr;
 
+/// The answer to a small question: its confirming button, or Cancel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reply {
+    Ok,
+    Cancel,
+}
+
 /// The longest name, in characters, a project, template or alternative can have.
 pub const MAX_NAME: usize = 100;
 

@@ -157,7 +157,9 @@ impl Shell {
             cx.stop_propagation();
             return;
         } else if key.key == "escape" {
-            if !typing_in_field(window, cx) && self.escape_tool_window(window, cx) {
+            if !typing_in_field(window, cx)
+                && (self.escape_tool_window(window, cx) || self.escape_about(window, cx))
+            {
                 cx.stop_propagation();
                 return;
             }

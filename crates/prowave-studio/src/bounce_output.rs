@@ -1,13 +1,14 @@
 //! What a bounce or an export does with its rendered mix: the level (Normalize), the file type,
 //! the resolution and dither, one interleaved file or a split pair.
+use crate::i18n::tr;
 use prowave_export::level;
 use prowave_export::pcm;
 use prowave_export::Audio;
 use prowave_export::Container;
-use prowave_export::Dither;
+pub use prowave_export::Dither;
 use prowave_export::Format;
-use prowave_export::Normalize;
-use prowave_export::Resolution;
+pub use prowave_export::Normalize;
+pub use prowave_export::Resolution;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -63,6 +64,18 @@ impl FileKind {
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
             Self::M4a => "m4a",
+        }
+    }
+
+    /// [`FileKind::extension`] as the filter of a file dialog takes it.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Wave => &["wav"],
+            Self::Aiff => &["aif"],
+            Self::Caf => &["caf"],
+            Self::Flac => &["flac"],
+            Self::Mp3 => &["mp3"],
+            Self::M4a => &["m4a"],
         }
     }
 
@@ -253,6 +266,58 @@ impl Output {
                 .collect::<Vec<i32>>()
         });
         (left, right, bits)
+    }
+}
+
+/// The words of the windows' choices.
+pub fn resolution_name(resolution: Resolution) -> &'static str {
+    match resolution {
+        Resolution::Int16 => tr("16-bit"),
+        Resolution::Int24 => tr("24-bit"),
+        Resolution::Float32 => tr("32-bit float"),
+    }
+}
+
+pub fn dither_name(dither: Dither) -> &'static str {
+    match dither {
+        Dither::None => tr("None"),
+        Dither::Tpdf => "TPDF",
+        Dither::Shaped => tr("TPDF, noise shaped"),
+    }
+}
+
+pub fn normalize_name(normalize: Normalize) -> &'static str {
+    match normalize {
+        Normalize::Off => tr("Off"),
+        Normalize::OverloadProtection => tr("Overload Protection Only"),
+        Normalize::On => tr("On"),
+    }
+}
+
+/// What the choices of a window allow each other.
+impl Output {
+    /// Whether it is a compressed file that loses nothing.
+    pub fn is_lossless_m4a(&self) -> bool {
+        self.kind == FileKind::M4a && self.lossless
+    }
+
+    /// Whether it is a compressed file that loses detail.
+    pub fn is_lossy(&self) -> bool {
+        self.kind.is_encoded() && !self.is_lossless_m4a()
+    }
+
+    /// Whether the file can be written at `resolution`.
+    pub fn allows(&self, resolution: Resolution) -> bool {
+        let integer_only = self.kind == FileKind::Flac || self.is_lossless_m4a();
+        !self.is_lossy() && !(integer_only && resolution == Resolution::Float32)
+    }
+
+    /// Takes back a resolution the file type cannot have.
+    pub fn settle(&mut self) {
+        let integer_only = self.kind == FileKind::Flac || self.is_lossless_m4a();
+        if integer_only && self.resolution == Resolution::Float32 {
+            self.resolution = Resolution::Int24;
+        }
     }
 }
 

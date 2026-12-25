@@ -19,6 +19,18 @@
 //! * Folders the user cannot write to only get the notice and a button to the download page.
 use std::path::PathBuf;
 
+mod flow;
+mod helper;
+mod install;
+mod release;
+#[cfg(test)]
+mod tests;
+
+pub use flow::{clean_notes, progress_text, Stage, Updater};
+pub use helper::{auto_enabled, clean_up_after_update, run_helper_if_requested};
+pub use install::Progress;
+pub use release::{Release, REPO};
+
 /// The kinds of release file that can be installed from the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

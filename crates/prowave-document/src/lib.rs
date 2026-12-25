@@ -12,6 +12,7 @@ pub mod atmos;
 pub mod audio_takes;
 pub mod automation;
 pub mod chords;
+pub mod consolidate;
 pub mod drum_kit;
 pub mod drum_tracks;
 pub mod drummers;

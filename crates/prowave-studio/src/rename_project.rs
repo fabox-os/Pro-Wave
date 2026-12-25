@@ -1,11 +1,12 @@
 //! File > Project Management > Rename Project… (as in Logic): renames the project and, when it
 //! has one, its file, in the folder it is in. Nothing is overwritten, and unsaved changes stay
 //! unsaved.
-use crate::file_commands::content;
+use crate::file_commands::{content, FileCmd};
 use crate::i18n::trf;
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 pub use crate::model::Project;
+use crate::prompts::{self, Reply};
 use crate::session::Session;
 use crate::ViewState;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,26 @@ fn open(p: &mut Project, s: &mut ViewState) {
         name: p.name.clone(),
         error: None,
     });
+}
+
+/// The answer of the Rename Project window.
+pub fn answer(s: &mut ViewState, reply: Reply) {
+    let Some(mut w) = s.file_menu.rename.window.take() else {
+        return;
+    };
+    if reply == Reply::Cancel {
+        return;
+    }
+    match prompts::valid_name(&w.name) {
+        Some(name) => {
+            s.file_menu.rename.pending = Some(name);
+            s.file_cmd = Some(FileCmd::Rename);
+        }
+        None => {
+            w.error = Some(prompts::name_help().to_string());
+            s.file_menu.rename.window = Some(w);
+        }
+    }
 }
 
 pub const FEATURE: Feature = Feature {

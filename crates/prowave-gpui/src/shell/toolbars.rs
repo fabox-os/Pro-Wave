@@ -9,7 +9,7 @@ use prowave_studio::mixer::slot_menus::{self, SettingPick};
 use prowave_studio::session::Session;
 use prowave_studio::tracks_area::{delete_selected, repeat_selected, set_locators_by_region};
 use prowave_studio::tracks_area::{zoom_to_fit, TracksView};
-use prowave_studio::{global_tracks, region_edit, to_sampler};
+use prowave_studio::{bounce_regions, global_tracks, region_edit, to_sampler};
 use prowave_ui_kit::MenuEntry;
 
 use super::choices::line;
@@ -77,7 +77,10 @@ pub(super) fn menu(menu: Toolbar, session: &Session) -> Vec<MenuEntry> {
             line("Set Locators by Regions", selected),
             sep(),
             line("Quantize", region_edit::can_quantize(p, v)),
-            line("Bounce in Place…", false),
+            line(
+                "Bounce in Place…",
+                !s.bouncing && !bounce_regions::targets(p, v).is_empty(),
+            ),
             line(
                 "Convert to New Sampler Track…",
                 to_sampler::can_convert(p, v),
@@ -158,6 +161,7 @@ pub(super) fn run(menu: Toolbar, label: &str, session: &mut Session) {
         (_, "Repeat Regions") => repeat_selected(p, &mut s.tracks),
         (_, "Set Locators by Regions") => set_locators_by_region(p, &s.tracks),
         (_, "Quantize") => region_edit::quantize_selected(p, &s.tracks),
+        (_, "Bounce in Place…") => s.file_menu.in_regions.asked = true,
         (_, "Convert to New Sampler Track…") => {
             to_sampler::convert(p, &mut s.tracks);
         }

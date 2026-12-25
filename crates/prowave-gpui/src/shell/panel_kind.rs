@@ -5,7 +5,7 @@ use prowave_document::i18n::{tr, trf};
 use prowave_studio::editor_pane::Pane;
 use prowave_studio::ViewState;
 
-use super::{instruments, midi_fx, plugins, special, DialogKind};
+use super::{instruments, midi_fx, plugins, special, DialogKind, FileWindow};
 
 /// Which floating window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,10 +47,12 @@ pub enum PanelKind {
     Dialog(DialogKind),
     /// A special tool window (`shell::special`).
     Tool(special::Tool),
+    /// About, Project Alternatives, the update window and the like.
+    File(FileWindow),
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 33] = [
+    pub const ALL: [PanelKind; 37] = [
         PanelKind::Mixer,
         PanelKind::Panner,
         PanelKind::Atmos,
@@ -84,6 +86,10 @@ impl PanelKind {
         PanelKind::Dialog(DialogKind::TrackIcon),
         PanelKind::Dialog(DialogKind::TrackHeader),
         PanelKind::Dialog(DialogKind::Colors),
+        PanelKind::File(FileWindow::About),
+        PanelKind::File(FileWindow::Alternatives),
+        PanelKind::File(FileWindow::LogicImport),
+        PanelKind::File(FileWindow::Update),
     ];
 
     /// Those of [`PanelKind::ALL`] and the special tool windows.
@@ -124,6 +130,7 @@ impl PanelKind {
             PanelKind::SysEx => "sysex".into(),
             PanelKind::Dialog(kind) => kind.id().into(),
             PanelKind::Tool(tool) => tool.id().into(),
+            PanelKind::File(which) => which.id().into(),
         }
     }
 
@@ -210,6 +217,7 @@ impl PanelKind {
             PanelKind::SysEx => s.sysex_entry.as_ref().map(|_| tr("Add SysEx").to_string()),
             PanelKind::Dialog(kind) => kind.wanted(s),
             PanelKind::Tool(tool) => tool.wanted(s),
+            PanelKind::File(which) => which.wanted(s),
         }
     }
 
@@ -254,6 +262,7 @@ impl PanelKind {
             PanelKind::SysEx => s.sysex_entry = None,
             PanelKind::Dialog(kind) => kind.closed(s),
             PanelKind::Tool(tool) => tool.closed(s),
+            PanelKind::File(which) => which.closed(s),
         }
     }
 
@@ -291,6 +300,7 @@ impl PanelKind {
             PanelKind::SysEx => ((340.0, 160.0), (300.0, 160.0)),
             PanelKind::Dialog(kind) => kind.size(),
             PanelKind::Tool(tool) => tool.size(),
+            PanelKind::File(which) => which.size(),
         }
     }
 }

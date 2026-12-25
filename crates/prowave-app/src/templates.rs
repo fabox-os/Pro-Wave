@@ -3,55 +3,10 @@ pub(crate) use prowave_studio::templates::*;
 
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::prompts::{self, Reply};
+use crate::prompts;
+#[cfg(test)]
+use crate::prompts::Reply;
 use crate::UiState;
-use std::path::{Path, PathBuf};
-
-fn template_path(dir: &Path, name: &str) -> PathBuf {
-    // Not `with_extension`: a name may have a dot in it.
-    dir.join(format!("{name}.{}", prowave_project::EXTENSION))
-}
-
-fn save(p: &Project, dir: &Path, name: &str) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    crate::project_io::save_project(p, &template_path(dir, name))
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// What the person answered, applied to the open window.
-fn answer(p: &Project, s: &mut UiState, reply: Reply) {
-    let dir = s.file_menu.template.dir.clone().or_else(default_dir);
-    let Some(mut w) = s.file_menu.template.window.take() else {
-        return;
-    };
-    if reply == Reply::Cancel {
-        // Cancelling the question goes back to the name.
-        if w.asking {
-            w.asking = false;
-            s.file_menu.template.window = Some(w);
-        }
-        return;
-    }
-    let Some(name) = prompts::valid_name(&w.name) else {
-        w.error = Some(prompts::name_help());
-        s.file_menu.template.window = Some(w);
-        return;
-    };
-    let Some(dir) = dir else {
-        s.status = Some(tr("No settings folder to keep templates in.").into());
-        return;
-    };
-    if !w.asking && template_path(&dir, &name).exists() {
-        w.asking = true;
-        s.file_menu.template.window = Some(w);
-        return;
-    }
-    s.status = Some(match save(p, &dir, &name) {
-        Ok(()) => trf("saved template: {}", &[&name]),
-        Err(e) => trf("cannot save {}: {}", &[&name, &e]),
-    });
-}
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     let Some(w) = s.file_menu.template.window.as_mut() else {

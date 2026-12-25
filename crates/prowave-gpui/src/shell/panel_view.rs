@@ -13,9 +13,9 @@ use super::layout::Layout;
 pub use super::panel_kind::PanelKind;
 use super::toolbars::Toolbar;
 use super::{
-    atmos, audio, automation_editor, chord_editor, dialogs, editors, groups, instruments, media,
-    midi_fx, mixer, piano, plugins, score, special, step_lanes, steps, sysex, tempo, tool_windows,
-    transform, Look, PanelWindow, Scrolls, Shell,
+    atmos, audio, automation_editor, chord_editor, dialogs, editors, file_menu, groups,
+    instruments, media, midi_fx, mixer, piano, plugins, score, special, step_lanes, steps, sysex,
+    tempo, tool_windows, transform, Look, PanelWindow, Scrolls, Shell,
 };
 
 /// The content of one of the floating windows.
@@ -217,6 +217,7 @@ impl Render for ShellPanel {
                 dialogs::content(&look, kind, shell.typing_figure.as_ref(), self)
             }
             PanelKind::Tool(tool) => special::content(&look, tool, self, (width, height), cx),
+            PanelKind::File(which) => file_menu::content(&look, which, &shell.file, height),
         };
         let root = div()
             .flex()

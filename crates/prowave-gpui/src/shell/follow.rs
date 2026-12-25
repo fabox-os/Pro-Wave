@@ -40,6 +40,7 @@ impl Shell {
         self.follow_plugin_manager(window, cx);
         self.follow_automation_editor(window, cx);
         self.follow_tools(window, cx);
+        self.follow_file_menu(window, cx);
         self.follow_panels(window, cx);
         self.follow_plugins(window, cx);
         self.follow_instruments(window, cx);

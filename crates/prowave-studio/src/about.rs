@@ -2,6 +2,9 @@
 use crate::menu_features::Feature;
 use crate::menu_features::WindowId;
 
+/// Where the program's source is.
+pub const HOME: &str = "https://github.com/fabox-os/Pro-Wave";
+
 /// The entries run here.
 const LABELS: &[&str] = &["About Pro Wave"];
 
