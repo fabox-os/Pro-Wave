@@ -11,6 +11,7 @@ mod kit;
 mod pad_strip;
 mod pads;
 mod parts;
+mod places;
 mod quick;
 mod sampler;
 mod sound;
@@ -197,7 +198,7 @@ pub(super) fn content(
         Window::DrumMachine => drum::content(look),
         Window::Deepwater => deepwater::content(look),
         Window::Aria => aria::content(look, panel),
-        Window::MusicalTyping => typing::content(look),
+        Window::MusicalTyping => typing::content(look, places::Places::of(cx.keyboard_layout())),
     };
     // A hosted plug-in's rows scroll on their own.
     let own = matches!(window, Window::Synth(track) if hosted::is_hosted(look.project(), track));
