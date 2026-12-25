@@ -89,8 +89,7 @@ impl PluginManager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| TextField::new("plugin-search", window, cx).placeholder(tr("Search")));
+        let search = cx.new(|cx| TextField::new("plugin-search", window, cx).placeholder("Search"));
         let view = cx.weak_entity();
         let table = cx.new(|cx| {
             let columns = vec![
@@ -127,9 +126,8 @@ impl PluginManager {
                 _ => {}
             }),
         ];
-        let block = cx.new(|cx| {
-            TextField::new("plugin-block", window, cx).placeholder(tr("File, name or ID"))
-        });
+        let block =
+            cx.new(|cx| TextField::new("plugin-block", window, cx).placeholder("File, name or ID"));
         let [searched, sorted] = events;
         let blocked = cx.subscribe(&block, |view, _, event, cx| view.block_event(event, cx));
         let events = [searched, sorted, blocked];
@@ -375,7 +373,7 @@ impl Render for PluginManager {
         let panels = self.panels.clone();
         let view = cx.weak_entity();
         let done = Button::new("plugin-done")
-            .text("Done")
+            .text(tr("Done"))
             .width(64.0)
             .on_click(move |window, cx| {
                 // The shell hears of it first; the panel may be gone already.
@@ -384,7 +382,7 @@ impl Render for PluginManager {
             });
         let view = cx.entity();
         let rescan = Button::new("plugin-rescan")
-            .text("Rescan")
+            .text(tr("Rescan"))
             .width(64.0)
             .disabled(plugin_list::scanning())
             .on_click(move |_, cx| {

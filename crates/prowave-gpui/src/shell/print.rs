@@ -302,7 +302,7 @@ fn page_sheet(look: &Look, setup: prowave_document::page_setup::PageSetup) -> gp
         Taper::linear(*MARGINS.start(), *MARGINS.end()),
     )
     .width(160.0)
-    .label("Margins")
+    .label(say("Margins"))
     .format(|v| format!("{v:.0} mm"))
     .on_edit(look.edit(Param::PageMargin));
     frame(look, "page-setup", "Page Setup", 340.0)

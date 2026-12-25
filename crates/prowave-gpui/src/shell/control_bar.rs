@@ -10,6 +10,7 @@ mod menus;
 use gpui::{div, Div, InteractiveElement, ParentElement, Styled};
 use prowave_ui_kit::{dp, Button, ButtonLook, DpStyled, Icon, Slider, Taper};
 
+use super::choices::say;
 use super::controls::Param;
 use super::parts::{capsule, spacer};
 use super::{texts, Look, StripKey};
@@ -36,7 +37,7 @@ fn master_volume(look: &Look, width: f32) -> Slider {
     .pill(look.m.master_meter_h)
     .width(width)
     .meter(levels, Taper::linear(-60.0, 6.0))
-    .label("Master volume")
+    .label(say("Master volume"))
     .format(texts::master_volume)
     .on_edit(look.edit(Param::MasterVolume))
 }
@@ -49,7 +50,7 @@ fn overflow(look: &Look, fit: &BarFit) -> Div {
         .look(ButtonLook::Bar)
         .icon(Icon::Overflow, 14.0)
         .width(fit::BUTTON_W)
-        .label("More controls")
+        .label(say("More controls"))
         .on_click(move |window, cx| {
             let at = window.mouse_position();
             shell.update(cx, |shell, cx| {

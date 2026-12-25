@@ -10,6 +10,7 @@ use gpui::{
 
 use super::{drag, Table, TableEvent, MAX_COLUMN};
 use crate::list::list_scroll;
+use crate::words::word;
 use crate::{
     dp, icon, scrollbar, DpStyled, Edit, Grow, Icon, Metrics, ScrollAxis, Splitter, Theme,
 };
@@ -56,7 +57,7 @@ impl Table {
                     MAX_COLUMN,
                     Grow::Right,
                 )
-                .label(c.title.clone())
+                .label(word(&c.title))
                 .on_edit(move |edit, _, cx: &mut App| {
                     if let Edit::Change(width) = *edit {
                         resized.update(cx, |table, cx| {
@@ -73,17 +74,18 @@ impl Table {
                     .child(splitter)
             });
             let pressed = table.clone();
+            let title = word(&c.title);
             self.cell_box(column)
                 .id((name, column + 1))
                 .debug_selector(move || format!("{name}:head:{column}"))
                 .relative()
                 .px(dp(5.0))
                 .role(Role::ColumnHeader)
-                .aria_label(c.title.clone())
+                .aria_label(title.clone())
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     pressed.update(cx, |table, cx| table.press_head(column, cx));
                 })
-                .child(c.title.clone())
+                .child(title)
                 .children(chevron)
                 .children(grip)
         });

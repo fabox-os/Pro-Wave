@@ -177,7 +177,7 @@ pub(super) fn content(look: &Look, panel: &ShellPanel) -> Div {
         let shell = look.shell.clone();
         MenuButton::pop_up(id, value)
             .width(130.0)
-            .label(label)
+            .label(say(label))
             .on_open(move |target, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_chord_list(part, target, window, cx);

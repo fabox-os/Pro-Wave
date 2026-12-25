@@ -9,7 +9,7 @@ use prowave_studio::keys::actions;
 use prowave_studio::session::Session;
 use prowave_ui_kit::{Button, ButtonLook, Icon, Theme};
 
-use super::super::choices::bar_tip;
+use super::super::choices::{bar_tip, say};
 use super::super::{Look, Shell};
 
 /// One button of the control bar. The master volume is not one.
@@ -285,7 +285,7 @@ impl BarItem {
         let mut button = Button::new(self.id())
             .look(ButtonLook::Bar)
             .width(width)
-            .label(self.label())
+            .label(say(self.label()))
             .disabled(self.disabled());
         button = match self.icon() {
             Some(icon) => button.icon(icon, 16.0),

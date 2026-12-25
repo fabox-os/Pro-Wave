@@ -73,7 +73,7 @@ pub(super) fn toolbar(look: &Look, surface: Surface, at: At) -> Div {
         editors::zoom_taper(2000.0),
     )
     .width(90.0)
-    .label("Horizontal Zoom")
+    .label(say("Horizontal Zoom"))
     .on_edit(move |edit, _, cx| {
         if let prowave_ui_kit::Edit::Change(to) = *edit {
             shell.update(cx, |shell, cx| {
@@ -135,7 +135,7 @@ pub(super) fn track(look: &Look, surface: Surface, at: At) -> Div {
         MAX_REGION_GAIN,
         0.1,
     )
-    .label("Gain")
+    .label(say("Gain"))
     .width(64.0)
     .format(|v| format!("{v:.1} dB"))
     .on_edit(look.figure(false, move |session, v| {
@@ -285,7 +285,7 @@ pub(super) fn time(look: &Look, surface: Surface, at: At) -> Option<Div> {
             .child(
                 MenuButton::pop_up(name_of(surface, "mode"), flex_edit::mode_label(mode))
                     .width(120.0)
-                    .label("Flex Mode")
+                    .label(say("Flex Mode"))
                     .on_open(opened(Menu::Mode)),
             )
             .children(settings)

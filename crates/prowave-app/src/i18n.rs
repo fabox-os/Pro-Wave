@@ -19,6 +19,8 @@ mod tests {
                 '\\' => match chars.next()? {
                     'n' => out.push('\n'),
                     't' => out.push('\t'),
+                    // A line continuation swallows the spaces that open the next line.
+                    '\n' => chars = chars.as_str().trim_start().chars(),
                     other => out.push(other),
                 },
                 c => out.push(c),
@@ -27,22 +29,20 @@ mod tests {
         None
     }
 
-    /// Every English text the interface shows: `tr("…")` / `trf("…")` in the code (outside
-    /// tests), plus the tables translated where they are drawn.
-    pub fn interface_texts() -> Vec<String> {
-        let mut keys: Vec<String> = Vec::new();
-        let mut add = |k: &str| {
-            if !UNTRANSLATED.contains(&k) && !keys.iter().any(|x| x == k) {
-                keys.push(k.to_string());
-            }
-        };
+    /// The source files of both interfaces and of what they show, tests apart.
+    fn sources() -> Vec<String> {
         let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
-        let mut folders = vec![
-            app.join("src"),
-            app.join("../prowave-studio/src"),
-            app.join("../prowave-document/src"),
-        ];
+        let mut folders = vec![app.join("src")];
+        folders.extend(
+            [
+                "prowave-studio",
+                "prowave-document",
+                "prowave-gpui",
+                "prowave-ui-kit",
+            ]
+            .map(|c| app.join("..").join(c).join("src")),
+        );
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
@@ -57,14 +57,51 @@ mod tests {
             }
         }
         files.sort();
-        for f in files {
-            let text = std::fs::read_to_string(&f).unwrap();
-            let code = ["\n#[cfg(test)]\nmod tests", "\n#[cfg(test)]\npub mod tests"]
-                .iter()
-                .filter_map(|m| text.find(m))
-                .min()
-                .map_or(text.as_str(), |end| &text[..end]);
-            for call in ["tr(", "trf("] {
+        files
+            .iter()
+            .map(|f| {
+                let text = std::fs::read_to_string(f).unwrap();
+                let end = ["\n#[cfg(test)]\nmod tests", "\n#[cfg(test)]\npub mod tests"]
+                    .iter()
+                    .filter_map(|m| text.find(m))
+                    .min()
+                    .unwrap_or(text.len());
+                text[..end].to_string()
+            })
+            .collect()
+    }
+
+    /// Whether some source writes `k` as a string literal. The GPUI views hand many texts to
+    /// their own helpers, which translate them.
+    fn written(code: &[String], k: &str) -> bool {
+        let escaped = k
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
+        let quoted = format!("\"{escaped}\"");
+        code.iter().any(|c| c.contains(&quoted))
+    }
+
+    /// Every English text the interface shows: `tr("…")` / `trf("…")` / `say("…")` /
+    /// `word("…")` in the code, plus the tables translated where they are drawn.
+    pub fn interface_texts() -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        let mut add = |k: &str| {
+            if !UNTRANSLATED.contains(&k) && !keys.iter().any(|x| x == k) {
+                keys.push(k.to_string());
+            }
+        };
+        for code in sources() {
+            // The kit translates column titles and placeholders where it draws them.
+            let calls = [
+                "tr(",
+                "trf(",
+                "say(",
+                "word(",
+                "placeholder(",
+                "Column::new(",
+            ];
+            for call in calls {
                 for (at, _) in code.match_indices(call) {
                     let ident_before = code[..at]
                         .chars()
@@ -191,6 +228,21 @@ mod tests {
             add(t.name());
             add(t.about());
         }
+        for (t, ..) in prowave_studio::note_select::EDIT_MENU {
+            add(t);
+        }
+        for (t, ..) in prowave_studio::note_select::SELECT_MENU {
+            add(t);
+        }
+        for mode in prowave_studio::control_bar::LcdMode::ALL {
+            add(mode.name());
+        }
+        for part in prowave_studio::mixer::components::Part::ALL {
+            add(part.name());
+        }
+        prowave_studio::plugin_picker::CATEGORIES
+            .into_iter()
+            .for_each(&mut add);
         keys
     }
 
@@ -202,21 +254,31 @@ mod tests {
     fn every_language_translates_every_text() {
         let keys = interface_texts();
         assert!(keys.len() > 300, "found {} texts", keys.len());
-        let mut problems = Vec::new();
+        let code = sources();
+        // A text one language has, every language needs.
+        let mut needed: std::collections::BTreeSet<&str> =
+            keys.iter().map(String::as_str).collect();
+        for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
+            needed.extend(table(lang).unwrap().keys().copied());
+        }
+        let unused: std::collections::BTreeSet<&str> = needed
+            .iter()
+            .copied()
+            .filter(|k| !keys.iter().any(|x| x == k) && !written(&code, k))
+            .collect();
+        let mut problems: Vec<String> = unused
+            .iter()
+            .map(|k| format!("not used any more: \"{k}\""))
+            .collect();
         for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
             let table = table(lang).unwrap();
-            for k in &keys {
-                match table.get(k.as_str()) {
+            for k in &needed {
+                match table.get(k) {
                     None => problems.push(format!("{}: missing \"{k}\"", lang.code())),
                     Some(v) if placeholders(v) != placeholders(k) => {
                         problems.push(format!("{}: placeholders differ in \"{k}\"", lang.code()))
                     }
                     Some(_) => {}
-                }
-            }
-            for k in table.keys() {
-                if !keys.iter().any(|x| x == k) {
-                    problems.push(format!("{}: not used any more: \"{k}\"", lang.code()));
                 }
             }
             // Every line is `text = translation`; a mistyped line would be silently dropped.

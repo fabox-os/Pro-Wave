@@ -369,7 +369,7 @@ impl ShellPanel {
     ) {
         if self.fields.is_empty() {
             let search = cx.new(|cx| {
-                TextField::new(format!("fx{key}-find"), window, cx).placeholder(tr("Search"))
+                TextField::new(format!("fx{key}-find"), window, cx).placeholder("Search")
             });
             let events = cx.subscribe_in(&search, window, move |panel, _, event, window, cx| {
                 if let TextFieldEvent::Changed(text) = event {
@@ -386,7 +386,7 @@ impl ShellPanel {
             self.fields.push((search, events));
             let name = cx.new(|cx| {
                 TextField::new(format!("fx{key}-setting-name"), window, cx)
-                    .placeholder(tr("Setting name"))
+                    .placeholder("Setting name")
             });
             let events = cx.subscribe_in(&name, window, move |panel, _, event, window, cx| {
                 let event = event.clone();

@@ -186,7 +186,7 @@ fn body(look: &Look) -> gpui::Stateful<Div> {
             prowave_ui_kit::Grow::Right,
         )
         .default_value(HEADER_W.1)
-        .label("Track header width")
+        .label(choices::say("Track header width"))
         .on_edit(move |edit, _, cx| {
             if let &prowave_ui_kit::Edit::Change(width) = edit {
                 shell.update(cx, |shell, cx| {
@@ -252,7 +252,7 @@ fn master_track(look: &Look) -> Div {
         Taper::linear(0.0, 1.0),
     )
     .width(160.0)
-    .label("Master volume")
+    .label(choices::say("Master volume"))
     .format(texts::master_volume)
     .on_edit(look.edit(Param::MasterVolume));
     div()

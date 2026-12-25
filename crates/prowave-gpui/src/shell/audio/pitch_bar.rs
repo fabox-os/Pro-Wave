@@ -107,7 +107,7 @@ fn scale_controls(look: &Look, surface: Surface, at: At) -> Div {
         1.0,
     )
     .step(1.0)
-    .label("Scale Quantize Strength")
+    .label(say("Scale Quantize Strength"))
     .format(|v| format!("{} %", v.round()))
     .on_edit(look.figure(false, |session, v| {
         session.ui.audio_editor.amount = v.round().clamp(0.0, 100.0) as u8;
@@ -128,13 +128,13 @@ fn scale_controls(look: &Look, surface: Surface, at: At) -> Div {
         .child(
             MenuButton::pop_up(name_of(surface, "root"), root)
                 .width(50.0)
-                .label("Root")
+                .label(say("Root"))
                 .on_open(opened(false)),
         )
         .child(
             MenuButton::pop_up(name_of(surface, "scale"), editor.scale.label())
                 .width(120.0)
-                .label("Scale")
+                .label(say("Scale"))
                 .on_open(opened(true)),
         )
         .child(amount)

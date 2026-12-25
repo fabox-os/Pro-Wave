@@ -58,7 +58,7 @@ pub(in crate::shell) fn content(look: &Look) -> Div {
                 DragValue::new(id, value, range.0, range.1, 1.0)
                     .step(1.0)
                     .width(40.0)
-                    .label(label)
+                    .label(say(label))
                     .format(|v| format!("{}", v.round() as i32))
                     .on_edit(look.edit(param)),
             )

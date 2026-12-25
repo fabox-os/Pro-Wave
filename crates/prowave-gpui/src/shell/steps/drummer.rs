@@ -297,7 +297,7 @@ fn panel(look: &Look, surface: Surface, at: (usize, usize)) -> Option<gpui::Stat
         let shell = look.shell.clone();
         MenuButton::pop_up(id(name), text)
             .width(width)
-            .label(label)
+            .label(say(label))
             .on_open(move |target, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_drummer_menu(at, which, target, window, cx);
@@ -373,7 +373,7 @@ fn panel(look: &Look, surface: Surface, at: (usize, usize)) -> Option<gpui::Stat
     let slider = |name: &str, label: &'static str, value: u8, put: fn(&mut DrummerParams, u8)| {
         let control = Slider::new(id(name), f32::from(value), Taper::linear(0.0, 100.0))
             .width(150.0)
-            .label(label)
+            .label(say(label))
             .format(|v| format!("{}", v.round()))
             .on_edit(look.figure(false, move |session, v| {
                 set(session, at, |d| put(d, v.round().clamp(0.0, 100.0) as u8));

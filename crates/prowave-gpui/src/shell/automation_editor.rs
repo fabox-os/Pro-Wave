@@ -276,7 +276,7 @@ pub(super) fn content(look: &Look) -> Div {
         let shell = look.shell.clone();
         MenuButton::pop_up(id, value)
             .width(width)
-            .label(label)
+            .label(say(label))
             .on_open(move |target, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_editor_list(which, target, window, cx);
@@ -287,7 +287,7 @@ pub(super) fn content(look: &Look) -> Div {
         |id: &'static str, text: &'static str, label: &'static str, run: fn(&mut AutoEditor)| {
             Button::new(id)
                 .text(text)
-                .label(label)
+                .label(say(label))
                 .width(24.0)
                 .on_click(look.act(move |s| run(&mut s.ui.mixer.auto_editor)))
         };

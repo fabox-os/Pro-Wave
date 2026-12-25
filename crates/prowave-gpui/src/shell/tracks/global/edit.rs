@@ -11,6 +11,7 @@ use prowave_studio::keys::{Key, Modifiers};
 use prowave_studio::{arrangement_track, global_tracks, marker_track, signature_track};
 use prowave_ui_kit::{dp, Button, DpStyled, DragValue, Edit, TextField, TextFieldEvent};
 
+use super::super::super::choices::say;
 use super::{Across, Lane};
 use crate::shell::{Look, Shell};
 
@@ -243,7 +244,7 @@ pub(super) fn signature_editor(look: &Look, rows: &[(Lane, f32, f32)]) -> Option
     let numerator = DragValue::new("signature-numerator", f32::from(num), 1.0, 99.0, 0.1)
         .step(1.0)
         .width(34.0)
-        .label("Numerator")
+        .label(say("Numerator"))
         .on_edit(move |edit, window, cx| {
             let edit = *edit;
             edited.update(cx, |shell, cx| match edit {
@@ -290,7 +291,7 @@ pub(super) fn signature_editor(look: &Look, rows: &[(Lane, f32, f32)]) -> Option
         .children(denominators)
         .child(
             Button::new("signature-ok")
-                .text("OK")
+                .text(say("OK"))
                 .on_click(move |_, cx| {
                     done.update(cx, |shell, cx| shell.close_signature_editor(cx));
                 }),

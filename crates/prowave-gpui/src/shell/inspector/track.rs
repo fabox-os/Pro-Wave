@@ -42,12 +42,12 @@ impl Builder<'_, '_> {
         text: impl Into<SharedString>,
         menu: InspectorMenu,
     ) {
-        let field = popup(self.look, id, text, true, menu);
+        let field = popup(self.look, id, label, text, true, menu);
         self.add(label, true, field);
     }
 
     fn dim(&mut self, label: &str, id: &'static str, text: impl Into<SharedString>) {
-        self.add(label, false, dim(id, text));
+        self.add(label, false, dim(id, label, text));
     }
 
     fn sound(&mut self, label: &str, id: String, num: SoundNum, t: &Track) {
@@ -80,7 +80,7 @@ impl Builder<'_, '_> {
 
     fn audio(&mut self, t: &Track) {
         self.dim("Freeze Mode:", "freeze", say("Pre Fader"));
-        let qref = check(self.look, "qref", true, false, |_| {});
+        let qref = check(self.look, "qref", "Q-Reference:", true, false, |_| {});
         self.add("Q-Reference:", false, qref);
         let mode = match t.params.flex_mode {
             None => say("Off"),
@@ -150,7 +150,7 @@ impl Builder<'_, '_> {
         self.limits("Vel Limit:", velocities, t);
         self.play("Delay:", "track_delay", TrackNum::Delay, t);
         for (label, id) in [("No Transpose:", "no_transpose"), ("No Reset:", "no_reset")] {
-            let box_ = check(self.look, id, false, false, |_| {});
+            let box_ = check(self.look, id, label, false, false, |_| {});
             self.add(label, false, box_);
         }
         self.dim("Staff Style:", "staff", say("Auto"));

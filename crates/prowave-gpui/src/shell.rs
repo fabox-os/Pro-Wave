@@ -223,6 +223,7 @@ impl Shell {
 
     /// The shell with or without the menu bar drawn in the window.
     pub fn with_menu_bar(mut session: Session, drawn: bool, cx: &mut Context<Self>) -> Self {
+        prowave_ui_kit::set_translator(choices::say);
         // The Piano Roll can also be opened in a window of its own.
         session.ui.piano_windows = true;
         let panels = cx.new(|cx| Panels::new(PanelMode::Overlay, cx));

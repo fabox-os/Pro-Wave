@@ -11,6 +11,7 @@ use gpui::{
 use super::layout::Shaped;
 use super::TextField;
 use crate::control::point_of;
+use crate::words::word;
 use crate::Theme;
 
 /// The width of the caret, in points.
@@ -146,7 +147,7 @@ impl Element for TextElement {
         let selection = field.model.selection();
         let head = field.model.head();
         let caret_on = field.caret_on;
-        let placeholder = field.placeholder.clone();
+        let placeholder = word(&field.placeholder);
         let (reveal, mut scroll_x, scroll) = (field.reveal, field.scroll_x, field.scroll.clone());
 
         let line_height = window.line_height();

@@ -100,18 +100,18 @@ pub fn lane_menu(p: &Project, at: Option<(usize, f32)>) -> Vec<Item<CtxAction>> 
         if let Some(track) = p.tracks.get(row) {
             if track.kind.has_regions() && track.kind != TrackKind::Audio {
                 items.push(Item::action(
-                    "Create MIDI Region",
+                    tr("Create MIDI Region"),
                     CtxAction::CreateMidiRegion { track: row, bar },
                 ));
                 if track.kind == TrackKind::Instrument {
                     items.push(Item::action(
-                        "Create Pattern Region",
+                        tr("Create Pattern Region"),
                         CtxAction::CreatePatternRegion { track: row, bar },
                     ));
                 }
                 if track.kind == TrackKind::Drummer {
                     items.push(Item::action(
-                        "Create Drummer Region",
+                        tr("Create Drummer Region"),
                         CtxAction::CreateDrummerRegion { track: row, bar },
                     ));
                 }

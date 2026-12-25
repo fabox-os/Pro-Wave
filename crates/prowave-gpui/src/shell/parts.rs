@@ -3,6 +3,7 @@
 use gpui::{div, Div, ParentElement, Styled};
 use prowave_ui_kit::{dp, Button, DpStyled, Icon};
 
+use super::choices::say;
 use super::Look;
 
 /// The rounded capsule behind a group of control bar buttons.
@@ -18,7 +19,7 @@ pub(super) fn capsule(look: &Look) -> Div {
 
 /// A small square button with an icon, for the toolbars.
 pub(super) fn tool(id: &'static str, name: Icon, label: &'static str) -> Button {
-    Button::new(id).icon(name, 13.0).label(label)
+    Button::new(id).icon(name, 13.0).label(say(label))
 }
 
 /// A grey caption such as "Snap:".
@@ -26,7 +27,7 @@ pub(super) fn caption(look: &Look, text: &'static str) -> Div {
     div()
         .flex_shrink_0()
         .text_color(look.theme.label)
-        .child(text)
+        .child(say(text))
 }
 
 /// A row of a toolbar.

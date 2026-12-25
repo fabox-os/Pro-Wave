@@ -180,7 +180,7 @@ fn header(look: &Look, lane: Lane, height: f32) -> Div {
     let add = add.map(|(id, label)| {
         Button::new(id)
             .icon(Icon::Plus, 11.0)
-            .label(label)
+            .label(tr(label))
             .on_click(look.act(move |s| pointer::add(s, lane)))
     });
     let name = div()

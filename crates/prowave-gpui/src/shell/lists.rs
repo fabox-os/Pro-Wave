@@ -13,7 +13,6 @@ use gpui::{
     ParentElement, SharedString, Styled, Subscription, WeakEntity, Window,
 };
 use prowave_document::event_edit::Source;
-use prowave_document::i18n::tr;
 use prowave_studio::event_list::{followed_scroll, playhead_row, shown_events, Event, ListTab};
 use prowave_studio::keys::command::Scope;
 use prowave_studio::tempo_list::{self, Kind};
@@ -65,17 +64,12 @@ fn figures(text: &str) -> Div {
         .children(parts)
 }
 
-/// The text of a column's header in the interface's language.
-fn title(text: &str) -> String {
-    tr(text).to_string()
-}
-
 fn event_columns() -> Vec<Column> {
     events::COLUMNS
         .iter()
         .enumerate()
         .map(|(i, &(name, width, field))| {
-            let mut column = Column::new(title(name), width);
+            let mut column = Column::new(name, width);
             if field.is_some() {
                 column = column.draggable();
             }
@@ -100,9 +94,9 @@ impl Shell {
         });
         let markers = cx.new(|cx| {
             let columns = vec![
-                Column::new(title("Position"), 104.0),
-                Column::new(title("Name"), 130.0).stretch(),
-                Column::new(title("Length"), 76.0),
+                Column::new("Position", 104.0),
+                Column::new("Name", 130.0).stretch(),
+                Column::new("Length", 76.0),
             ];
             let draw =
                 |s: &Shell, _: &WeakEntity<Shell>, row, column| markers::cell(s, row, column);
@@ -110,9 +104,9 @@ impl Shell {
         });
         let tempo = cx.new(|cx| {
             let columns = vec![
-                Column::new(title("Position"), 138.0),
-                Column::new(title("Tempo"), 100.0).draggable(),
-                Column::new(title("Curve"), 64.0).stretch(),
+                Column::new("Position", 138.0),
+                Column::new("Tempo", 100.0).draggable(),
+                Column::new("Curve", 64.0).stretch(),
             ];
             let draw = |s: &Shell, weak: &WeakEntity<Shell>, row, column| {
                 changes::cell(s, weak, Kind::Tempo, row, column)
@@ -121,8 +115,8 @@ impl Shell {
         });
         let signature = cx.new(|cx| {
             let columns = vec![
-                Column::new(title("Position"), 138.0),
-                Column::new(title("Signature"), 100.0).draggable().stretch(),
+                Column::new("Position", 138.0),
+                Column::new("Signature", 100.0).draggable().stretch(),
             ];
             let draw = |s: &Shell, weak: &WeakEntity<Shell>, row, column| {
                 changes::cell(s, weak, Kind::Signature, row, column)
