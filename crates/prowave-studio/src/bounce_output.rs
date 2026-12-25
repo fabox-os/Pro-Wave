@@ -35,11 +35,6 @@ impl FileKind {
         Self::M4a,
     ];
 
-    /// Whether this build can offer it: a browser cannot run ffmpeg.
-    pub fn offered(self) -> bool {
-        !(cfg!(target_arch = "wasm32") && self.is_encoded())
-    }
-
     /// Whether ffmpeg makes the file (see [`crate::bounce_encode`]).
     pub fn is_encoded(self) -> bool {
         matches!(self, Self::Mp3 | Self::M4a)

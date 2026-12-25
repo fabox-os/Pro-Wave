@@ -33,7 +33,7 @@ const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_STALLS: u8 = 2;
 
 /// How often an input whose server or device went away is tried again.
-const RETRY: web_time::Duration = web_time::Duration::from_secs(2);
+const RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What to do about an open input.
 #[derive(Debug, PartialEq, Eq)]
@@ -97,13 +97,13 @@ struct Take {
 pub struct AudioRecorder {
     capture: Option<Capture>,
     /// When the open input was opened, to see whether it ever delivers audio.
-    opened_at: Option<web_time::Instant>,
+    opened_at: Option<std::time::Instant>,
     /// Inputs that opened but delivered nothing since the user last changed something.
     stalls: u8,
     /// Opening the input failed: not tried again until something changes.
     failed: bool,
     /// The input went away: when it is tried again, without saying so.
-    retry: Option<web_time::Instant>,
+    retry: Option<std::time::Instant>,
     takes: Vec<Take>,
     /// Numbers the files of this session.
     count: u32,
@@ -237,7 +237,7 @@ impl AudioRecorder {
     /// The input's server or device went away: it is tried again every two seconds until it
     /// is there, without an error each time.
     pub fn wait_for_input(&mut self) {
-        self.retry = Some(web_time::Instant::now() + RETRY);
+        self.retry = Some(std::time::Instant::now() + RETRY);
         self.failed = true;
         if self.takes.is_empty() {
             self.capture = None;
@@ -290,7 +290,7 @@ impl AudioRecorder {
             }
         }
         if let Some(at) = self.retry {
-            self.failed = web_time::Instant::now() < at;
+            self.failed = std::time::Instant::now() < at;
             waker.wake_after(RETRY);
         }
         let mut error = None;
@@ -311,7 +311,7 @@ impl AudioRecorder {
                         capture.sample_rate()
                     );
                     self.capture = Some(capture);
-                    self.opened_at = Some(web_time::Instant::now());
+                    self.opened_at = Some(std::time::Instant::now());
                     self.retry = None;
                 }
                 Err(e) if self.retry.is_some() => {

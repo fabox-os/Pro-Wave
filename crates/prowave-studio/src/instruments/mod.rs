@@ -164,3 +164,7 @@ pub fn stop_key(s: &mut ViewState) {
             .push(crate::piano_roll::Audition::Off { pitch: key });
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -21,9 +21,6 @@ const LABELS: &[&str] = &["Project or Section…", "Track as Audio File…"];
 /// The sample rates offered for an offline bounce.
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
-/// A browser has no file system: the bounce goes to the user's downloads.
-pub const IN_BROWSER: bool = cfg!(target_arch = "wasm32");
-
 /// What was chosen, kept for the next time.
 #[derive(Clone, Copy)]
 pub struct Choices {
@@ -141,7 +138,7 @@ pub fn request(p: &Project, window: &Window, path: PathBuf) -> Request {
             tail: c.tail && !c.realtime,
             rate: c.rate,
             realtime: c.realtime,
-            in_frames: IN_BROWSER,
+            in_frames: false,
         },
     }
 }
@@ -187,3 +184,7 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::Bounce),
     ..Feature::NONE
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

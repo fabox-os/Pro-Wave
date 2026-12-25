@@ -268,3 +268,7 @@ pub fn set_bypass(p: &mut Project, bypass: bool) {
     }
     p.song_rev += 1;
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

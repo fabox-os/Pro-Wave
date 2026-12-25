@@ -113,3 +113,7 @@ mod tests {
         assert!(!apply(&mut p, 9, SlotAction::Add(1)), "no such track");
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

@@ -333,3 +333,11 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::BounceTracks),
     ..Feature::NONE
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod window_tests;

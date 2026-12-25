@@ -3,16 +3,15 @@
 
 [advisories]
 ignore = [
-    # ttf-parser is unmaintained (not a vulnerability). It is pulled in by winit's Linux
-    # window decorations (winit -> sctk-adwaita -> ab_glyph); no upgrade exists yet.
-    # Revisit when winit moves to skrifa.
-    { id = "RUSTSEC-2026-0192", reason = "transitive via winit/sctk-adwaita, no fix available" },
+    # ttf-parser is unmaintained (not a vulnerability). It is pulled in by GPUI and its text
+    # stack (cosmic-text -> fontdb); no upgrade exists yet.
+    { id = "RUSTSEC-2026-0192", reason = "transitive via GPUI, no fix available" },
     # zbus_names / zvariant / zvariant_derive: "no longer maintained as a standalone crate" (not a
-    # vulnerability). Linux-only: eframe -> egui-winit -> accesskit_winit -> accesskit_unix -> atspi.
+    # vulnerability). Linux-only, GPUI's accessibility: accesskit_unix -> atspi.
     # Revisit when accesskit moves to the successor crates.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant: Linux accessibility dependency via egui, no fix available" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names: Linux accessibility dependency via egui, no fix available" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: Linux accessibility dependency via egui, no fix available" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: Linux accessibility dependency of GPUI, no fix available" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: Linux accessibility dependency of GPUI, no fix available" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: Linux accessibility dependency of GPUI, no fix available" },
     # smartstring is unmaintained (not a vulnerability); it is used by rhai (the Scripter MIDI FX).
     { id = "RUSTSEC-2026-0249", reason = "unmaintained, transitive via rhai, no fix available" },
 ]

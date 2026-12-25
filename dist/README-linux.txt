@@ -16,7 +16,7 @@ from Windows or on GitHub's build servers). Please report what works and what do
 - glibc 2.31 or newer: Ubuntu 20.04+, Debian 11+, Fedora 32+, Linux Mint 20+, Pop!_OS 20.04+,
   openSUSE Leap 15.3+, Arch/Manjaro (current). Check yours with:  ldd --version
 - A graphics driver with Vulkan (preferred) or OpenGL ES 3 / EGL. Any recent Intel, AMD or
-  NVIDIA driver works; very old GPUs or VMs may need the OpenGL fallback (see section 6).
+  NVIDIA driver works; in a virtual machine Mesa's software Vulkan driver does.
 - An X11 or Wayland desktop session (GNOME, KDE Plasma, Xfce, Cinnamon, Sway, ...).
 - Sound through ALSA. PipeWire and PulseAudio systems work through their ALSA plug-in.
 
@@ -128,8 +128,8 @@ Linux uses Ctrl where macOS uses Cmd:
 ------------------
 
 The window doesn't open / GPU errors:
-  Force OpenGL instead of Vulkan:     WGPU_BACKEND=gl ./prowave
-  Use the integrated GPU on laptops:  WGPU_POWER_PREF=low ./prowave
+  Pro Wave tries Vulkan and OpenGL on every GPU by itself, software ones too.
+  Choose a GPU by its PCI device id:  GPUI_DEVICE_ID=0x1234 ./prowave
   Check Vulkan works:                 vulkaninfo --summary   (package vulkan-tools)
 
 Wayland problems (blurry, crashes, missing title bar or icon):

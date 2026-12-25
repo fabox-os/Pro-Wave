@@ -83,3 +83,7 @@ pub fn spread(kit: &mut DrumsUse, first: usize, sampler: &SamplerUse, len: u32) 
         pad.sampler = Some(Box::new(own));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -9,11 +9,9 @@ license = "GPL-3.0-or-later"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Ed25519 and SHA-256 for signed projects (already in the tree through rustls).
+ring = "0.17.14"
 
 [dev-dependencies]
 tempfile = "3.27.0"
 
-# Ed25519 and SHA-256 for signed projects (already in the tree through rustls). Not in the
-# browser version, which cannot sign or check files: see src/signature/crypto.rs.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ring = "0.17.14"

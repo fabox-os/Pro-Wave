@@ -138,28 +138,11 @@ pub fn import(p: &mut Project, path: &Path, waker: &Waker) -> Result<String, Str
     Ok(status)
 }
 
-/// Writes the decoded loop where its regions read it: a temporary file, or memory where there
-/// is no file system.
+/// Writes the decoded loop where its regions read it: a temporary file.
 fn keep_decoded(source: &Path, stereo: &[f32], rate: u32) -> std::io::Result<std::path::PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let audio = prowave_export::Audio::stereo(stereo, rate);
-        let format = prowave_export::Format {
-            container: prowave_export::Container::Wave,
-            resolution: prowave_export::Resolution::Float32,
-            dither: prowave_export::Dither::None,
-        };
-        let path = crate::host::fresh_folder("rex")
-            .join(source.with_extension("wav").file_name().unwrap_or_default());
-        prowave_engine::memfs::insert(path.clone(), prowave_export::to_bytes(&audio, format)?);
-        Ok(path)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let wav = temporary_wav(source)?;
-        prowave_engine::write_wav(&wav, stereo, rate)?;
-        Ok(wav)
-    }
+    let wav = temporary_wav(source)?;
+    prowave_engine::write_wav(&wav, stereo, rate)?;
+    Ok(wav)
 }
 
 /// The sample range of slice `index` when it should play: not muted, not empty, and inside the
@@ -196,7 +179,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(dir)
 }
 
-#[cfg(not(any(unix, target_arch = "wasm32")))]
+#[cfg(not(unix))]
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir(dir)
 }
@@ -206,7 +189,6 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// temporary directory (a symlink, say) is never written through. On Unix the directory is
 /// private (0700). The file is intentionally kept after import because the regions keep a
 /// path-backed `AudioFile`.
-#[cfg(not(target_arch = "wasm32"))]
 fn temporary_wav(source: &Path) -> std::io::Result<std::path::PathBuf> {
     use std::hash::{BuildHasher, Hasher};
     let stem = source

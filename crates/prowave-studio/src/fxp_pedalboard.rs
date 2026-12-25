@@ -77,3 +77,7 @@ mod tests {
         assert_eq!(knob_value(9.0), 10.0);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

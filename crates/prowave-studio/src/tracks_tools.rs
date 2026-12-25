@@ -58,3 +58,7 @@ pub struct GainDrag {
     /// (track, region, gain when the drag began).
     pub items: Vec<(usize, usize, f32)>,
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

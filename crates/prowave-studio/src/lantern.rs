@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// How often the window asks the system for its ports again.
 const PORT_REFRESH: Duration = Duration::from_secs(3);
@@ -463,3 +463,7 @@ pub fn clock_reading(ticks: &VecDeque<f64>) -> Option<(f64, f64)> {
     let var = gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gaps.len() as f64;
     Some((60.0 / (mean * 24.0), var.sqrt() * 1000.0))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

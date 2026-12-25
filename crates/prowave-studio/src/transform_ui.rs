@@ -114,3 +114,7 @@ fn lengthen(p: &mut Project, ti: usize, ri: usize) {
     let r = &mut p.tracks[ti].regions[ri];
     r.len_bars = r.len_bars.max(bars);
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

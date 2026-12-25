@@ -81,3 +81,7 @@ fn apply(label: &str, _: &mut Project, s: &mut ViewState) {
         *on = !*on;
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -15,7 +15,7 @@ use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// The largest picture asked of ffmpeg.
 pub const FRAME_BOX: (usize, usize) = (640, 360);

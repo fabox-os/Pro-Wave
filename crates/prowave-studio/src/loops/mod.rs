@@ -25,7 +25,7 @@ pub fn follows(r: &crate::model::Region) -> bool {
 
 /// `p` as it sounds now: each following loop is the copy made for it, no longer linked to its
 /// original. For a player that cannot make the copies itself.
-#[cfg(any(test, feature = "test-support", target_arch = "wasm32"))]
+#[cfg(any(test, feature = "test-support"))]
 pub fn as_played(p: &crate::model::Project) -> std::borrow::Cow<'_, crate::model::Project> {
     let linked = |r: &crate::model::Region| r.audio.as_ref().is_some_and(|a| a.follow.is_some());
     if !p.tracks.iter().any(|t| t.regions.iter().any(linked)) {
@@ -41,3 +41,7 @@ pub fn as_played(p: &crate::model::Project) -> std::borrow::Cow<'_, crate::model
 }
 
 pub mod place;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod follow_tests;

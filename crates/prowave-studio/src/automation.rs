@@ -28,3 +28,7 @@ pub struct AutoEditor {
     pub span: f64,
     pub drag: Option<Drag>,
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

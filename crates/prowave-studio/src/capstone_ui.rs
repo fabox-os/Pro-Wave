@@ -521,3 +521,7 @@ pub fn db_text(v: Option<f64>, unit: &str) -> String {
         _ => "–".to_string(),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

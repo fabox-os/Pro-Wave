@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 /// How often to look for a MIDI keyboard while none is connected.
 const RESCAN: Duration = Duration::from_secs(3);

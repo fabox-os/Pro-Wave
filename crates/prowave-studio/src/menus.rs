@@ -297,6 +297,16 @@ pub fn shortcut(label: &str) -> Option<Shortcut> {
     Some(Shortcut::new(Modifiers::NONE, key))
 }
 
+/// How a remembered project is listed: "Night Drive  (Music)", so equal names in different
+/// folders can be told apart.
+pub fn recent_label(path: &std::path::Path) -> String {
+    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
+    match path.parent().and_then(|d| d.file_name()?.to_str()) {
+        Some(folder) => format!("{name}  ({folder})"),
+        None => name.to_string(),
+    }
+}
+
 /// Every entry that runs something, submenus included (not separators or submenu titles).
 pub fn all_entries() -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -311,3 +321,7 @@ pub fn all_entries() -> Vec<&'static str> {
     out.retain(|it| *it != "-" && *it != "Open Recent");
     out
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

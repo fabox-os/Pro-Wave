@@ -126,3 +126,7 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::Templates),
     ..Feature::NONE
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

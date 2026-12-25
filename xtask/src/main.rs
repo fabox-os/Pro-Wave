@@ -1,30 +1,24 @@
 //! `cargo xtask <task>` — the mandatory checks from AGENTS.md §3, in one place.
 //!
 //! - `check`: fmt, clippy -D warnings, tests, rt-check, miri (when unsafe code exists),
-//!   cargo-deny, wasm-check, and the preset/wasm suites once their crates exist
-//! - `wasm-check`: `cargo check --target wasm32-unknown-unknown` for the wasm-portable crates
-//!   and the app
-//! - `web`: the browser version (`--serve` to try it); see docs/WEB.md
+//!   cargo-deny, and the preset suite once its crate exists
 //! - `rt-check`: the no-allocation tests for the audio thread (debug build, assert_no_alloc)
 //! - `bench`: release build checked against the lightweight targets (startup, memory, binary
 //!   size, 24-track DSP load); see bench.rs
 //! - `dsp-bench`: release timings of the engine rendering 16 tracks and of the DSP loops that
 //!   use SIMD; compare two builds on the same idle machine
 //! - `reaper-bench`: the same songs rendered offline here and in REAPER; see reaper.rs
-//! - `shots`: pictures of the GPUI interface with no display server; see shots.rs
+//! - `shots`: pictures of the interface with no display server; see shots.rs
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
 mod lines;
 mod reaper;
 mod shots;
 mod status;
-mod web;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// Crates that must build for the browser (AGENTS.md §3.5: DSP parity on wasm32).
-const WASM_CRATES: &[&str] = &["prowave-engine", "prowave-app"];
 /// Crates whose `unsafe` code must pass miri (AGENTS.md §3).
 const MIRI_CRATES: &[&str] = &["prowave-engine", "prowave-dsp", "prowave-instruments"];
 
@@ -130,21 +124,6 @@ fn has_unsafe(name: &str) -> bool {
     scan(&root().join("crates").join(name).join("src"))
 }
 
-fn wasm_steps() -> Vec<Step<'static>> {
-    WASM_CRATES
-        .iter()
-        .filter(|c| crate_exists(c))
-        .map(|c| Step {
-            env: vec![("RUSTFLAGS", web::rustflags())],
-            ..step(
-                "wasm-check",
-                "cargo",
-                &["check", "-p", c, "--target", "wasm32-unknown-unknown"],
-            )
-        })
-        .collect()
-}
-
 fn dsp_bench_steps() -> Vec<Step<'static>> {
     let example = |name, example| {
         step(
@@ -246,8 +225,6 @@ fn check() -> bool {
         return false;
     }
 
-    steps.extend(wasm_steps());
-
     if crate_exists("prowave-dsp") {
         steps.push(step(
             "preset_compat",
@@ -285,11 +262,9 @@ fn main() -> ExitCode {
     let rest: Vec<String> = std::env::args().skip(2).collect();
     let ok = match task.as_str() {
         "check" => check(),
-        "wasm-check" => wasm_steps().iter().all(run),
         "rt-check" => run(&rt_step()),
         "bench" => bench::bench(&root()),
         "dsp-bench" => dsp_bench_steps().iter().all(run),
-        "web" => web::web(&rest),
         "shots" => shots::shots(cmd("cargo"), &rest),
         "reaper-bench" => reaper::reaper_bench(&root(), &rest),
         "lines" => lines::run(&root(), &rest).unwrap_or_else(|e| {
@@ -305,7 +280,7 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: cargo xtask <check|wasm-check|rt-check|bench|dsp-bench|reaper-bench|lines|shots|status|web>"
+                "usage: cargo xtask <check|rt-check|bench|dsp-bench|reaper-bench|lines|shots|status>"
             );
             false
         }

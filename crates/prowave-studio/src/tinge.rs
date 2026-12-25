@@ -65,3 +65,7 @@ pub fn give_color(p: &mut Project, s: &ViewState, color: Rgb) -> bool {
     }
     changed
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

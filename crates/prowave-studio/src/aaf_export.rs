@@ -285,3 +285,19 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::AafExport),
     ..Feature::NONE
 };
+
+/// An AAF file of `p` in `dir`, for `export_samples_tests`.
+#[cfg(test)]
+pub(crate) fn samples(p: &Project, dir: &Path) -> Result<(), String> {
+    export(
+        p,
+        Options::default(),
+        &dir.join("song.aaf"),
+        &Progress::default(),
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

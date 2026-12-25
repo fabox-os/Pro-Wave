@@ -223,3 +223,7 @@ pub fn set_flex_mode(p: &mut Project, ti: usize, mode: Option<FlexMode>, waker: 
     }
     p.song_rev += 1;
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

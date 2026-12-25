@@ -66,3 +66,7 @@ impl Editor {
         self.found.edited()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

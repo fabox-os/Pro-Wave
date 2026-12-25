@@ -198,3 +198,7 @@ mod tests {
         assert!(outside.exists());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

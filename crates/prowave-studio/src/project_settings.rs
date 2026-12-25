@@ -113,3 +113,7 @@ impl SettingsTab {
         .to_string()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

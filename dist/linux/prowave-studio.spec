@@ -20,14 +20,12 @@ Source2:        prowave.png
 Source3:        prowave-mime.xml
 Source4:        README.txt
 
-# Windowing, GPU and font libraries are loaded at run time, so they are not found from
-# the ELF; recommend them instead (Fedora package names).
-Recommends:     libxkbcommon-x11
+# The interface is drawn with Vulkan, or with OpenGL through EGL: one loader must be there
+# (Fedora's and openSUSE's names). It is loaded at run time, so it is not found from the ELF.
+Requires:       (vulkan-loader or libvulkan1 or libglvnd-egl or Mesa-libEGL1)
 Recommends:     libwayland-client
-Recommends:     mesa-libEGL
-Recommends:     fontconfig
+Recommends:     mesa-vulkan-drivers
 Recommends:     xdg-desktop-portal
-Suggests:       mesa-vulkan-drivers
 Suggests:       zenity
 
 %description

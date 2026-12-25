@@ -124,3 +124,7 @@ pub const FEATURE: Feature = Feature {
     shortcut: |_| Some(Shortcut::new(Modifiers::NONE, Key::G)),
     ..Feature::NONE
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

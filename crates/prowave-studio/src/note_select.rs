@@ -257,3 +257,7 @@ fn paste(notes: &mut Vec<Note>, selected: &mut Vec<usize>, clipboard: &[Note], a
     *selected = (first..notes.len()).collect();
     true
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

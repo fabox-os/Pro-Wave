@@ -86,3 +86,7 @@ impl DragMode {
 /// The lowest and tallest a track row can be zoomed to, in points.
 pub const MIN_ROW_H: f32 = 36.0;
 pub const MAX_ROW_H: f32 = 140.0;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

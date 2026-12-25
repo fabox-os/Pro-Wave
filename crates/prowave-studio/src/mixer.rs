@@ -22,6 +22,18 @@ pub use strip_keys::strip_keys;
 
 use crate::i18n::trf;
 use crate::native_popup::Item;
+/// The filter buttons of the Mixer's menu bar, in the order of the view's filters.
+pub const FILTERS: [&str; 8] = [
+    "Audio",
+    "Inst",
+    "Aux",
+    "Bus",
+    "Input",
+    "Output",
+    "Master/VCA",
+    "MIDI",
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MixerMode {
     Single,
@@ -31,7 +43,7 @@ pub enum MixerMode {
 
 pub struct MixerView {
     pub mode: MixerMode,
-    /// Visibility per strip type, in `FILTERS` order.
+    /// Visibility per strip type, in [`FILTERS`] order.
     pub filters: [bool; 8],
     pub wide: bool,
     /// View > Show Signal Flow Channel Strips: only the strips the selected one's signal goes
@@ -246,3 +258,7 @@ pub fn bus_pages<A>(line: impl Fn(u16) -> Item<A>) -> Vec<Item<A>> {
 
 /// The buses the Bus menu lists itself, and that each of its submenus holds.
 const BUS_MENU_PAGE: usize = 32;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -54,3 +54,7 @@ pub fn is_drum_track(t: &Track) -> bool {
 }
 
 pub mod live;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

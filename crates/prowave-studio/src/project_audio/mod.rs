@@ -6,3 +6,7 @@ pub use window::{Request, View, FEATURE};
 pub mod window;
 
 pub mod ops;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

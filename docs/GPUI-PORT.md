@@ -1329,7 +1329,7 @@ once the lots are assembled. No screen reader was tried.
   compilers, type-checks for `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`. Nothing for macOS or Windows
   was ever linked or run.
 
-**To ship the GPUI program (lot Z).** The release still builds `prowave-app`.
+**To ship the GPUI program.** What lot Z was given to do, when the release still built the egui app.
 
 - Name the binary `prowave` (`[[bin]]`, once the egui one is gone): the desktop file, `install.sh`, the
   `Info.plist`, the zip and package checks and the updater expect it.
@@ -1363,6 +1363,29 @@ once the lots are assembled. No screen reader was tried.
 Not done: the reasons inside error messages (the `Err` texts of `prowave-studio` and `prowave-document`)
 are English in both apps. Nothing checks that a translation fits its place, or that the GPUI fonts have
 every letter (the glyph test of `i18n.rs` asks egui's). No native speaker has read the new lines.
+
+## What lot Z built (one program)
+
+- `crates/prowave-app` (egui) and `crates/prowave-wasm` are deleted. `crates/prowave-gpui` took the name
+  `prowave-app`, the binary name `prowave` and the app's version. The sections above that name `prowave-gpui`
+  describe the work before this.
+- The egui tests of shared behaviour moved to `prowave-studio` and `prowave-document`, with the completeness
+  test of the translations. Tests of egui's own drawing and input went with it.
+- `--bench` (`platform/bench.rs`, and `prowave-studio/src/bench.rs` for the DSP half), `--mix-bench` and the
+  crash report are in the GPUI program. `--screenshot` and `--layout-shots` are not ported: the CI job no
+  longer takes pictures on macOS and Windows.
+- The browser build is gone: xtask's `web` and `wasm-check`, the CI job, the `wasm32` cfgs and `web-time`. The
+  Web Remote stays ([`WEB-REMOTE.md`](WEB-REMOTE.md)). What the browser alone used and still compiles on the
+  desktop is left for a later pass: `prowave_engine::memfs`, `Engine::pulled` and `DiskThread::inline`, and the
+  bounce in slices (`bounce::Settings::in_frames`). Some tests use them.
+- CI and the packages follow the list in "What lot P built". None of it has run.
+
+Features of the egui app that the port does not have, found when their texts lost their last use:
+
+- no warning when a project has more tracks than the engine plays (1024);
+- the dot on an automated effect parameter has no "Automated" hover, and there is no hint for the cone picture
+  of a cabinet, for a click in Project Alternatives, or for editing beats in the Smart Tempo editor;
+- the interface does not shrink by itself to fit a narrow window (`ui_scale::zoom_for` has no caller).
 
 ## What N3 did differently from the plan
 

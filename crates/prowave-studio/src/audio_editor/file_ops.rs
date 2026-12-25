@@ -430,3 +430,7 @@ pub fn search_silence(p: &mut Project, s: &mut ViewState, at: At) {
         Err(why) => s.status = Some(why.into()),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -80,3 +80,7 @@ pub fn add_lane(lanes: &mut Vec<Lane>, lane: Lane) {
         lanes.push(lane);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

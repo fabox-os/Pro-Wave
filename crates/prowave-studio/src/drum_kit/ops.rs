@@ -186,3 +186,7 @@ fn write(pcm: &[f32], pad: usize) -> Result<PathBuf, String> {
     prowave_engine::write_wav(&path, pcm, RESAMPLE_RATE).map_err(|e| e.to_string())?;
     Ok(path)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

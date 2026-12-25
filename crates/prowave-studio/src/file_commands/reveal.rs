@@ -37,11 +37,6 @@ fn reveal_command(path: &Path) -> std::process::Command {
         cmd.arg("-R").arg(path);
         cmd
     }
-    // A browser starts no programs: spawning this fails, and says so.
-    #[cfg(target_arch = "wasm32")]
-    {
-        std::process::Command::new(path)
-    }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut cmd = std::process::Command::new("xdg-open");

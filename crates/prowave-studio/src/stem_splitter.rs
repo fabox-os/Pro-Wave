@@ -332,3 +332,7 @@ pub fn close(w: &mut StemSplitter) {
     w.job = None;
     w.target = None;
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

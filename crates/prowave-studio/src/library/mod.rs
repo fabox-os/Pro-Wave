@@ -178,3 +178,7 @@ pub fn load_patch_file(
         Err(e) => s.status = Some(trf("Cannot load the patch: {}", &[&e])),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

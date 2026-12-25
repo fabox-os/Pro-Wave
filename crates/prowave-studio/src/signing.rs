@@ -12,8 +12,8 @@ pub use prowave_project::signature::MAX_SIGNER_CHARS;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use web_time::SystemTime;
-use web_time::UNIX_EPOCH;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 const LABELS: &[&str] = &["Project Signature…"];
 /// Most keys remembered as trusted.
@@ -167,7 +167,6 @@ impl State {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub const FEATURE: Feature = Feature {
     labels: LABELS,
     apply: |_, _, s| {
@@ -365,3 +364,7 @@ pub fn saved_copy(s: &mut crate::ViewState, path: &Path) {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

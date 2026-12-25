@@ -164,3 +164,7 @@ pub fn tick(waker: &Waker, now: f64, p: &mut Project, remote: &mut Remote, meter
         waker.wake_after(Duration::from_secs_f64(PUSH_EVERY));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

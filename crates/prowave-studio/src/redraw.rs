@@ -1,11 +1,10 @@
 //! How often the window is redrawn while something moves (the playhead, the level meters).
 //!
-//! egui draws a frame only when asked to. `request_repaint()` asks for the next one at once, so
-//! while a project played, every meter and the playhead made the window redraw as fast as the
-//! screen refreshes (60 Hz and up), which on a small CPU, or on one with no graphics driver (the
-//! interface then draws on the CPU), took most of a core. [`next_frame`] asks for the next frame
-//! after a fixed gap instead; a moving meter or playhead looks the same at that rate. Pointer
-//! and keyboard input still redraw immediately, so the interface stays as responsive as before.
+//! While a project plays, redrawing every meter and the playhead as fast as the screen
+//! refreshes (60 Hz and up) takes most of a core on a small CPU, or on one with no graphics
+//! driver (the interface then draws on the CPU). The interface asks for the next frame after a
+//! fixed gap instead; a moving meter or playhead looks the same at that rate. Pointer and
+//! keyboard input still redraw at once.
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;

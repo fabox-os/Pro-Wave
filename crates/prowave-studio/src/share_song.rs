@@ -51,9 +51,7 @@ impl Options {
 
 /// The formats offered, those this build can write.
 pub fn kinds() -> impl Iterator<Item = FileKind> {
-    [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a]
-        .into_iter()
-        .filter(|k| k.offered())
+    [FileKind::Wave, FileKind::Flac, FileKind::Mp3, FileKind::M4a].into_iter()
 }
 
 impl Options {
@@ -158,3 +156,7 @@ pub const FEATURE: Feature = Feature {
     window: Some(WindowId::ShareSong),
     ..Feature::NONE
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

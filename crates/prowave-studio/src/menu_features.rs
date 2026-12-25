@@ -121,8 +121,6 @@ pub const FEATURES: &[&Feature] = &[
     &crate::adm_export::FEATURE,
     &crate::atmos::FEATURE,
     &crate::aaf_export::FEATURE,
-    // Signing needs real files: greyed out in the browser.
-    #[cfg(not(target_arch = "wasm32"))]
     &crate::signing::FEATURE,
     &crate::bounce_tracks::FEATURE,
     &crate::bounce_regions::FEATURE,
@@ -147,3 +145,7 @@ pub fn of(label: &str) -> Option<&'static Feature> {
 pub fn is_checkable(label: &str) -> bool {
     FEATURES.iter().any(|f| f.checkable.contains(&label))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

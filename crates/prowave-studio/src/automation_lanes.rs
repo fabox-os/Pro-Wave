@@ -372,3 +372,7 @@ pub fn apply(label: &str, _p: &mut Project, s: &mut ViewState) {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

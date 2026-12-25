@@ -41,7 +41,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 mod control;
 use control::*;
@@ -158,8 +158,8 @@ pub struct Server {
 /// A token nobody can guess: 128 bits from the system's random keys.
 fn new_token() -> String {
     use std::hash::{BuildHasher, Hasher};
-    let nanos = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     (0..2)
         .map(|k| {

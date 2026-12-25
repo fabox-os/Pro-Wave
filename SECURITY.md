@@ -14,7 +14,6 @@ Our posture: **Rust memory safety is necessary but not sufficient.** We need san
 | **Malicious project file** (.prowave zip slip, .logicx import with path traversal, sampler instrument with path traversal) | Shared project from internet, collab | RCE via deserialization, path traversal, overwrite `~/.ssh/` | Schema validation, Zip Slip check (`path.starts_with(canonical_project_dir)`), no `unsafe` deserialization, limit file count |
 | **Malicious MIDI file** (SysEx bomb, huge file) | MIDI file import | DoS, RCE via Scripter (Rhai) | SysEx size limit, Rhai sandbox (no FS/network), MIDI file size limit 100MB |
 | **Supply chain** (crates.io compromise) | Malicious crate | Backdoor | `cargo-deny`, `cargo-vet`, pinned deps, `Cargo.lock` committed, `deny.toml` bans build.rs network |
-| **WASM escape** (XSS via project name, OPFS leak) | Browser context, shared project | XSS, OPFS leak, SharedArrayBuffer leak | CSP `script-src 'self' wasm-unsafe-eval`, COOP/COEP headers, no eval, worklet isolation, sanitize project names |
 
 ## 3. Secure Coding Rules
 
@@ -68,20 +67,13 @@ fn decode(path: &Path) -> Result<AudioBuffer> {
 - Plugin scanner runs in sandbox too, with 5s timeout per plugin. Quarantine on 3 repeated crashes, stored in `quarantine.json`
 - Permissions UI: Like Logic, user must approve FS access for sample-based plugins (Kontakt, Sampler with external samples). Explicit prompt: "Vital wants to access ~/Documents - Allow? Deny? Allow Once?" with Remember checkbox
 
-### 3.4 Scripter MIDI FX Security (Rhai/WASM scripting)
+### 3.4 Scripter MIDI FX Security (Rhai scripting)
 Logic's Scripter uses JavaScript. We will use Rhai (embedded, Rust) for MIDI FX scripting:
 - Sandbox: No FS, no network, no `eval`, max execution time 10ms per block, max memory 1MB
-- For WASM scripting: WASM sandbox with no WASI FS/network except logging
 - Fuzz Rhai scripts with `cargo fuzz`
 
-### 3.5 WebAssembly Security
-- WASM module runs inside `AudioWorkletGlobalScope` — no DOM access, no `fetch`, no `XMLHttpRequest`
-- Build with ES modules + CSP: `script-src 'self' wasm-unsafe-eval; object-src 'none'; base-uri 'self'`
-- Require COOP/COEP for `SharedArrayBuffer`: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`
-- No `eval`, no `Function()` constructor, no `new Function()`
-- OPFS project storage: validate all files before load, same limits as native, sanitize filenames (no `..`, no `/`)
-- WASM plugins: capability-based, no WASI `fd_write` except logging to console
-- Web Remote (Logic Remote clone): WebSocket with authentication token, no unauthenticated control
+### 3.5 Web Remote
+- WebSocket with authentication token, no unauthenticated control; what protects it is listed in [`docs/WEB-REMOTE.md`](docs/WEB-REMOTE.md)
 
 ## 4. Platform Hardening
 
@@ -141,7 +133,7 @@ We follow 90-day disclosure (Google Project Zero style):
 ### What to include in report:
 - Crate + version, OS + version, Rust version, repro file (wav/midi/project) minimal, steps to reproduce
 - If plugin-related: plugin name + version, OS, sandbox logs from `~/.prowave-studio/logs/sandbox.log` + `quarantine.json`
-- If WASM-related: browser + version, console logs, project file
+- If Web Remote-related: browser + version, console logs
 - CVSS score if known
 
 ## 9. Security Testing Checklist (for qa-agent and Claude)
@@ -153,7 +145,6 @@ We follow 90-day disclosure (Google Project Zero style):
 - [ ] `cargo fuzz run sampler_instrument_parser` (SFZ, EXS)
 - [ ] `cargo xtask audit` (cargo audit + deny + vet)
 - [ ] Plugin crash test: load 100 random plugins from quarantine corpus (include Vital, Serum, Kontakt, FabFilter), ensure main process stays alive, no FD leak
-- [ ] WASM CSP test: `npm run test:csp` — ensure no unsafe-eval except wasm-unsafe-eval, no eval, no Function constructor
 - [ ] Zip Slip test: project with `../../etc/passwd`, `/etc/passwd`, `C:\Windows\System32\` entries must be rejected
 - [ ] Sandbox escape test: Try to open `/etc/passwd` from sandbox process, try to `socket()` from sandbox, must fail
 - [ ] Rhai script timeout test: Infinite loop in Scripter MIDI FX must be killed after 10ms
@@ -164,7 +155,6 @@ We follow 90-day disclosure (Google Project Zero style):
 - We cannot fully prevent a malicious CLAP/VST3 plugin that is granted FS access (user clicked Allow) from stealing files. User consent is the boundary, like Logic. We will show explicit warning: "Allowing FS access gives plugin full read access to that folder. Only allow if you trust plugin."
 - Real-time audio requires `mlock` / high priority thread (`SCHED_FIFO` on Linux, `THREAD_TIME_CONSTRAINT_POLICY` on macOS, `AvSetMmThreadCharacteristics` on Windows), which increases DoS risk if engine hangs (audio thread spin). Watchdog thread will kill and restart audio thread if >2x block time (e.g., 2*128/48000 = 5.3ms) for 3 consecutive callbacks
 - We cannot prevent user from loading a 10-hour long wav file that OOMs. We have 500MB limit, but user can override in settings with warning
-- WASM SharedArrayBuffer requires COOP/COEP headers, which break some third-party integrations (e.g., YouTube embed). We will document this
 
 ---
 If you find `unsafe` without `// SAFETY:` comment, open a PR immediately. Security > performance. Audio thread safety > features.

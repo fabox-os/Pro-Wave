@@ -1,15 +1,3 @@
-690 crates/prowave-app/src/compressor_ui.rs
-1755 crates/prowave-app/src/fx_ui.rs
-727 crates/prowave-app/src/hornet_ui.rs
-578 crates/prowave-app/src/inspector.rs
-1002 crates/prowave-app/src/main.rs
-1940 crates/prowave-app/src/mixer.rs
-1134 crates/prowave-app/src/piano_roll.rs
-981 crates/prowave-app/src/plumbline_ui.rs
-1640 crates/prowave-app/src/space_designer_ui.rs
-2809 crates/prowave-app/src/tracks_area.rs
-1086 crates/prowave-app/src/transport.rs
-865 crates/prowave-app/src/vortex_ui.rs
 1277 crates/prowave-cantor/src/airway/network.rs
 1523 crates/prowave-cantor/src/anatomy/human.rs
 603 crates/prowave-cantor/src/phonetics/mandarin.rs
@@ -27,9 +15,9 @@
 766 crates/prowave-engine/src/capstone/mod.rs
 914 crates/prowave-engine/src/capture.rs
 1025 crates/prowave-engine/src/convolver.rs
-2837 crates/prowave-engine/src/core.rs
+2833 crates/prowave-engine/src/core.rs
 2257 crates/prowave-engine/src/deepwater.rs
-1999 crates/prowave-engine/src/disk.rs
+1974 crates/prowave-engine/src/disk.rs
 1064 crates/prowave-engine/src/flex.rs
 1629 crates/prowave-engine/src/fx.rs
 684 crates/prowave-engine/src/lookout.rs
@@ -39,7 +27,7 @@
 585 crates/prowave-engine/src/tidegauge.rs
 703 crates/prowave-garageband-import/src/lib.rs
 939 crates/prowave-guitarpro/src/lib.rs
-762 crates/prowave-ladspa/src/lib.rs
+758 crates/prowave-ladspa/src/lib.rs
 1104 crates/prowave-logicx-import/src/project_data.rs
 1156 crates/prowave-plugin-host/src/clap.rs
 800 crates/prowave-plugin-host/src/lv2.rs
@@ -47,4 +35,4 @@
 1416 crates/prowave-project/src/lib.rs
 560 crates/prowave-rex/src/dwop.rs
 567 crates/prowave-stretch/src/undertow.rs
-945 crates/prowave-vamp/src/lib.rs
+941 crates/prowave-vamp/src/lib.rs

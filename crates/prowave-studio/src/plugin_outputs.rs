@@ -37,3 +37,7 @@ pub fn make_audible(p: &mut Project, track: usize, before: &[u16]) {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

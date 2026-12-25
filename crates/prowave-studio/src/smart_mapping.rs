@@ -85,3 +85,7 @@ pub fn edit(
         smart_layout::set_custom(p, scope, Some(layout));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

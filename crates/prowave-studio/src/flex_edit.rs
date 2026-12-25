@@ -487,3 +487,7 @@ pub mod tests {
         std::fs::write(path, b).unwrap();
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod flow_tests;

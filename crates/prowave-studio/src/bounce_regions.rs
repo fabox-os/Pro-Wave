@@ -426,3 +426,7 @@ fn printed(p: &Project, track: usize, regions: &[usize], kept: Kept) -> Project 
     }
     copy
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

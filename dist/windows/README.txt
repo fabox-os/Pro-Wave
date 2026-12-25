@@ -33,7 +33,7 @@ Requirements
 ------------
 
 - Windows 10 or 11, 64-bit.
-- A graphics driver with DirectX 12 or Vulkan (any recent Intel, AMD or NVIDIA driver).
+- A graphics driver with DirectX 11 (any recent Intel, AMD or NVIDIA driver).
 - Sound goes through WASAPI (shared mode). ASIO is not built in yet.
 
 Where it keeps things
