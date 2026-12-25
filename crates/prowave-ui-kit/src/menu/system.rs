@@ -25,7 +25,6 @@ pub fn use_system_popups(cx: &mut App) {
 mod mac {
     use std::cell::RefCell;
     use std::ffi::{c_char, c_void, CStr};
-    use std::rc::Rc;
     use std::sync::Mutex;
 
     use futures::channel::oneshot;
@@ -166,7 +165,7 @@ mod mac {
     /// kit has to draw it.
     pub(crate) fn show(
         spec: &MenuSpec,
-        on_pick: super::host::OnPick,
+        on_pick: crate::menu::host::OnPick,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
