@@ -250,6 +250,7 @@ impl Shell {
             || p.recording
             || s.bouncing
             || self.meters.moving()
+            || s.live.open && s.live.running()
             || self.analyzing()
             // The keyboard and the clock are read on each tick and wake no one.
             || self.session.midi.as_ref().is_some_and(|m| m.port_name().is_some())

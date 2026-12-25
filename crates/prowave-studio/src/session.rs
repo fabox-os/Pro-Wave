@@ -348,6 +348,7 @@ impl Session {
             let target = loops::Target { track: None, bar };
             loops::place::add(&self.project, &mut self.ui, &path, target);
         }
+        let cells_added = live::add::poll(&mut self.project, &mut self.ui, waker);
         live::feed::drive(
             &mut self.project,
             &mut self.ui,
@@ -356,7 +357,10 @@ impl Session {
         let movie_added = movie_jobs::poll(&mut self.project, &mut self.ui, waker, escape);
         let engine = self.sync.as_mut().map(|s| &mut s.engine);
         loops::preview::drive(&self.project, &mut self.ui, engine);
-        if loops::place::poll(&mut self.project, &mut self.ui, waker, pointer_down) || movie_added {
+        if loops::place::poll(&mut self.project, &mut self.ui, waker, pointer_down)
+            || movie_added
+            || cells_added && !pointer_down
+        {
             self.history.record(&self.project);
         }
         self.watch_audio(waker);

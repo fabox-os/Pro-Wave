@@ -19,7 +19,7 @@ pub(crate) fn pick(ask: FileAsk, p: &Project) -> Option<PathBuf> {
     pick_spec(ask.dialog(p))
 }
 
-/// Puts up the dialog `spec` describes.
+/// Puts up the dialog `spec` and returns the path chosen, `None` if cancelled.
 pub(crate) fn pick_spec(spec: FileDialogSpec) -> Option<PathBuf> {
     let mut dialog = FileDialog::new();
     for (name, extensions) in &spec.filters {

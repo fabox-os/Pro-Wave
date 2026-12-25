@@ -5,19 +5,15 @@ use crate::egui_edge::ContextWaker;
 use crate::i18n::tr;
 use crate::model::Project;
 use crate::movie::{self, MAX_START};
-use crate::movie_decode::{self, Decoder, Frame, Info, Tools, THUMB_BOX};
+use crate::movie_decode::{Frame, Info};
 use crate::picture::Picture;
-use crate::waker::Waker;
 use crate::widgets::{TEXT, TEXT_DIM};
 use crate::UiState;
 use egui::{
     pos2, vec2, Color32, ColorImage, Context, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
-const THUMBS: usize = 12;
 const PLAYHEAD: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf2);
 
 fn texture(ctx: &Context, name: &str, frame: &Frame) -> TextureHandle {
@@ -26,69 +22,11 @@ fn texture(ctx: &Context, name: &str, frame: &Frame) -> TextureHandle {
     ctx.load_texture(name, image, TextureOptions::LINEAR)
 }
 
-fn strip(waker: &Waker, tools: &Tools, path: &std::path::Path, info: Info) -> Thumbs {
-    let made = Arc::new(Mutex::new(Vec::new()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let (theirs, stopped, waker) = (made.clone(), stop.clone(), waker.clone());
-    let (tools, path) = (tools.clone(), path.to_path_buf());
-    let _ = std::thread::Builder::new()
-        .name("movie-thumbs".into())
-        .spawn(move || {
-            let size = info.fit(THUMB_BOX);
-            for i in 0..THUMBS {
-                if stopped.load(Ordering::Relaxed) {
-                    return;
-                }
-                let at = info.seconds * i as f64 / THUMBS as f64;
-                let Some(frame) = movie_decode::still(&tools, &path, at, size, info.play_fps())
-                else {
-                    continue;
-                };
-                theirs.lock().unwrap_or_else(|e| e.into_inner()).push(frame);
-                waker.wake();
-            }
-        });
-    Thumbs {
-        made,
-        textures: Vec::new(),
-        stop,
-    }
-}
-
 /// Asks for the picture at movie time `at` and takes the newest one.
 fn follow(ctx: &Context, s: &mut MovieState, info: Info, at: f64) {
-    let (Some(loaded), Some(Some(tools))) = (s.loaded.as_mut(), s.tools.as_ref()) else {
-        return;
-    };
-    let decoder = loaded.decoder.get_or_insert_with(|| {
-        let ctx = ctx.clone();
-        Decoder::new(tools.clone(), loaded.path.clone(), info, move || {
-            ctx.request_repaint()
-        })
+    s.follow(&ctx.waker(), info, at, |frame| {
+        Picture::new(texture(ctx, "movie-frame", frame))
     });
-    if (0.0..info.seconds).contains(&at) {
-        decoder.want(at);
-    }
-    let (serial, frame) = decoder.frame();
-    if let Some(frame) = frame.filter(|_| serial != loaded.serial) {
-        loaded.serial = serial;
-        loaded.picture = Some(Picture::new(texture(ctx, "movie-frame", &frame)));
-    }
-}
-
-/// `hh:mm:ss:ff` of `seconds` at `fps`, with a minus sign before the movie starts.
-fn timecode(seconds: f64, fps: f64) -> String {
-    let sign = if seconds < 0.0 { "-" } else { "" };
-    let per_second = (fps.round() as u64).max(1);
-    let frames = (seconds.abs() * fps + 1e-6).floor() as u64;
-    let secs = frames / per_second;
-    format!(
-        "{sign}{:02}:{:02}:{:02}:{:02}",
-        secs / 3600,
-        secs / 60 % 60,
-        secs % 60,
-        frames % per_second
-    )
 }
 
 /// The picture at the playhead, black outside the movie, fitted into `area`.
@@ -120,11 +58,8 @@ fn buttons(ui: &mut Ui, p: &mut Project, s: &mut UiState, missing: Option<&Missi
     if p.movie.is_some() && ui.button(tr("Remove Movie")).clicked() {
         crate::menus::apply("Remove Movie", p, s);
     }
-    if matches!(missing, Some(Missing::NoTools | Missing::Unreadable))
-        && ui.button(tr("Try Again")).clicked()
-    {
-        s.movie.tools = None;
-        s.movie.loaded = None;
+    if missing.is_some_and(Missing::can_retry) && ui.button(tr("Try Again")).clicked() {
+        s.movie.retry();
     }
 }
 
@@ -184,21 +119,11 @@ fn contents(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
 /// The filmstrip: pictures along the movie, the playhead over them; a click moves it there.
 fn filmstrip(ui: &mut Ui, p: &mut Project, s: &mut MovieState, info: Info, at: f64, area: Rect) {
     let ctx = ui.ctx().clone();
-    let (Some(loaded), Some(Some(tools))) = (s.loaded.as_mut(), s.tools.as_ref()) else {
+    let upload =
+        |i: usize, frame: &Frame| Picture::new(texture(&ctx, &format!("movie-thumb-{i}"), frame));
+    let Some(thumbs) = s.filmstrip(&ctx.waker(), info, upload) else {
         return;
     };
-    let thumbs = loaded
-        .thumbs
-        .get_or_insert_with(|| strip(&ctx.waker(), tools, &loaded.path, info));
-    {
-        let made = thumbs.made.lock().unwrap_or_else(|e| e.into_inner());
-        for frame in made.iter().skip(thumbs.textures.len()) {
-            let name = format!("movie-thumb-{}", thumbs.textures.len());
-            thumbs
-                .textures
-                .push((Picture::new(texture(&ctx, &name, frame)), frame.seconds));
-        }
-    }
     let resp = ui.interact(area, Id::unique("filmstrip"), Sense::click_and_drag());
     let g = ui.painter_at(area);
     g.rect_filled(area, 3.0, Color32::from_rgb(0x1c, 0x1c, 0x1e));
@@ -285,10 +210,6 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
         let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
         if let Some(path) = crate::file_commands::pick(ask, p) {
             prowave_studio::movie_view::picked(p, s, &path);
-            // As in Logic, the movie opens in its window.
-            if p.movie.is_some() {
-                s.movie.open_window();
-            }
         }
     }
     crate::movie_jobs::run_asked(p, s);
@@ -297,9 +218,8 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
     }
     if !s.movie.window {
         // Nothing shows the movie any more: stop its ffmpeg.
-        if !s.movie.track_shown && !crate::editor_pane::docked(s, crate::editor_pane::Pane::Movie) {
-            s.movie.loaded = None;
-        }
+        let docked = crate::editor_pane::docked(s, crate::editor_pane::Pane::Movie);
+        s.movie.let_go_unshown(docked);
         return;
     }
     let id = Id::unique("video_window");
@@ -320,6 +240,7 @@ pub(crate) fn show(ctx: &Context, p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::movie::MovieRef;
+    use crate::movie_decode;
     use std::time::{Duration, Instant};
 
     #[test]

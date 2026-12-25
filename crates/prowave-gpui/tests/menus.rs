@@ -224,9 +224,16 @@ fn a_command_from_the_system_menu_bar_runs(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(read(&shell, cx, |s| s.project.tracks.len()), 2);
-    // Without a bar, the status line lies over the foot of the window.
     cx.dispatch_action(MenuCommand {
         id: "Show Live Loops".into(),
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "live-loops"));
+    // Without a bar, the status line lies over the foot of the window.
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.change(|s| s.ui.status = Some("Saved".into()), window, cx);
+        });
     });
     cx.run_until_parked();
     assert!(drawn(cx, "status"));

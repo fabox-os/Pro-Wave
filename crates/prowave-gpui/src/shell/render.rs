@@ -24,9 +24,9 @@ use super::layout::Layout;
 use super::meters::Meters;
 use super::toolbars::Toolbar;
 use super::{
-    audio, control_bar, dialogs, editors, file_menu, inspector, lists, mixer, naming, panes,
-    performers, piano, plugins, print, prompts, rename, score, smart, steps, tempo, toolbar_row,
-    tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
+    audio, control_bar, dialogs, editors, file_menu, inspector, lists, live, mixer, movie, naming,
+    panes, performers, piano, plugins, print, prompts, rename, score, smart, steps, tempo,
+    toolbar_row, tracks, Pane, Scrolls, Shell, SlotKind, StripKey,
 };
 
 /// What every part of the shell draws with: the look, the session and the way back to the shell.
@@ -214,6 +214,7 @@ impl Render for Shell {
             Bottom::Pane(EditorPane::Performers) => Some(Pane::Performers),
             Bottom::Pane(EditorPane::SmartTempo) => Some(Pane::SmartTempo),
             Bottom::Pane(EditorPane::AudioEditor) => Some(Pane::AudioEditor),
+            Bottom::Pane(EditorPane::Movie) => Some(Pane::Movie),
             _ => ui.show_mixer.then_some(Pane::Mixer),
         };
         let (least, most) = Layout::editor_range(height, &m);
@@ -282,6 +283,7 @@ impl Render for Shell {
             }
             Pane::SmartTempo => tempo::pane(&look),
             Pane::AudioEditor => audio::pane(&look),
+            Pane::Movie => editors::pane(&look, EditorPane::Movie, movie::pane(&look)),
         });
         let chooser = chooser::screen(&look, width, &self.chooser_scroll);
         let chartroom = chartroom::overlay(&look, &self.chartroom);
@@ -345,7 +347,7 @@ impl Render for Shell {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(tracks::tracks(&look))
+                            .child(live::beside(&look, cx))
                             .children(divider)
                             .children(pane),
                     )

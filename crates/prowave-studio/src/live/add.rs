@@ -6,6 +6,8 @@ use std::sync::mpsc::Receiver;
 use super::set_cell;
 use super::LiveCell;
 use super::Mode;
+use crate::file_dialog::FileDialogSpec;
+use crate::file_dialog::Picker;
 use crate::i18n::tr;
 use crate::i18n::trf;
 pub use crate::model::Project;
@@ -27,6 +29,9 @@ pub struct CellJob {
 
 /// The longest loop a file gives, in beats.
 const MAX_BEATS: f64 = 4096.0;
+
+/// The audio files "Add Loop or Audio File…" offers.
+const EXTENSIONS: [&str; 8] = ["wav", "aif", "aiff", "caf", "flac", "mp3", "m4a", "ogg"];
 
 /// Whether `region` can be a loop on `track`: audio on audio tracks, notes on the others.
 fn fits(p: &Project, track: usize, region: &Region) -> bool {
@@ -58,6 +63,11 @@ pub fn add_selected(p: &mut Project, s: &mut ViewState, track: usize, scene: u8)
         beats,
     };
     set_cell(p, track, scene, Some(cell));
+}
+
+/// The dialog of "Add Loop or Audio File…".
+pub fn dialog() -> FileDialogSpec {
+    FileDialogSpec::new(Picker::OpenFile).filter(tr("Audio"), &EXTENSIONS)
 }
 
 /// Starts putting the audio file `path` in a cell.
@@ -135,8 +145,9 @@ fn insert(
     Ok(())
 }
 
-/// Once per frame: fills the cells whose files are ready.
-pub fn poll(p: &mut Project, s: &mut ViewState, waker: &Waker) {
+/// Once per tick: fills the cells whose files are ready. Says whether the song changed.
+pub fn poll(p: &mut Project, s: &mut ViewState, waker: &Waker) -> bool {
+    let mut changed = false;
     for job in std::mem::take(&mut s.live.jobs) {
         let finished = match job.result.try_recv() {
             Err(TryRecvError::Empty) => {
@@ -146,12 +157,15 @@ pub fn poll(p: &mut Project, s: &mut ViewState, waker: &Waker) {
             Err(TryRecvError::Disconnected) => Err("the loop could not be read".to_string()),
             Ok(result) => result,
         };
-        let added = finished.and_then(|(file, beats)| insert(p, waker, &job, &file, beats));
-        if let Err(e) = added {
-            s.status = Some(trf("cannot import {}: {}", &[&job.source.display(), &e]));
+        match finished.and_then(|(file, beats)| insert(p, waker, &job, &file, beats)) {
+            Ok(()) => changed = true,
+            Err(e) => {
+                s.status = Some(trf("cannot import {}: {}", &[&job.source.display(), &e]));
+            }
         }
     }
     if !s.live.jobs.is_empty() {
         waker.wake_after(std::time::Duration::from_millis(50));
     }
+    changed
 }

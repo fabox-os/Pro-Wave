@@ -108,6 +108,12 @@ impl State {
         self.rows.iter().any(|r| r.owned)
     }
 
+    /// With the grid hidden nothing is held, and no pad stays on.
+    pub fn let_go(&mut self, p: &Project) {
+        self.release(p);
+        self.remix = Default::default();
+    }
+
     /// Forgets what plays (another project was opened): the engine is told to let go.
     pub fn reset(&mut self) {
         let owned = self.rows.iter().enumerate().filter(|(_, r)| r.owned);

@@ -15,6 +15,8 @@ pub mod control;
 
 pub mod feed;
 
+pub mod look;
+
 pub mod record;
 use crate::keys::Key;
 use crate::keys::Modifiers;

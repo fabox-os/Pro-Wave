@@ -9,17 +9,6 @@ use prowave_engine::live::Pad;
 
 const SIDE: f32 = 112.0;
 
-/// The pad after a frame: `at` is where it is held (0 to 1 across and up), if it is.
-fn next(pad: Pad, at: Option<(f32, f32)>, latch: bool) -> Pad {
-    match at {
-        Some((x, y)) => Pad { on: true, x, y },
-        None => Pad {
-            on: pad.on && latch,
-            ..pad
-        },
-    }
-}
-
 pub(super) fn show(ui: &mut Ui, s: &mut UiState) {
     let live = &mut s.live;
     ui.horizontal(|ui| {
@@ -29,13 +18,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut UiState) {
     let latch = live.latch;
     let mut remix = live.remix;
     ui.horizontal(|ui| {
-        let pads = [
-            &mut remix.gate,
-            &mut remix.filter,
-            &mut remix.repeater,
-            &mut remix.reverse,
-        ];
-        for (pad, name) in pads.into_iter().zip(NAMES) {
+        for (pad, name) in pads(&mut remix).into_iter().zip(NAMES) {
             ui.vertical(|ui| {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::click_and_drag());
@@ -81,19 +64,5 @@ fn paint(ui: &Ui, rect: Rect, pad: Pad) {
         g.line_segment([pos2(at.x, rect.top()), pos2(at.x, rect.bottom())], line);
         g.line_segment([pos2(rect.left(), at.y), pos2(rect.right(), at.y)], line);
         g.circle_filled(at, 5.0, Color32::WHITE);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pad_is_on_while_held_and_latch_keeps_it() {
-        let held = next(Pad::default(), Some((0.25, 0.75)), false);
-        assert!(held.on && held.x == 0.25 && held.y == 0.75);
-        assert!(!next(held, None, false).on);
-        assert!(next(held, None, true).on);
-        assert!(!next(Pad::default(), None, true).on, "never on by itself");
     }
 }

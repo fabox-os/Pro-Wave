@@ -13,8 +13,7 @@ use prowave_ui_kit::{dp, set_ui_scale, system_menus, Metrics, PanelSpec, Theme};
 
 use super::plugin_manager::{ChoseUi, Dismissed};
 use super::{
-    menubar, mixer, plugin_manager, unported, PanelKind, PluginManager, Shell, ShellPanel,
-    StripKey, Tool,
+    menubar, mixer, plugin_manager, PanelKind, PluginManager, Shell, ShellPanel, StripKey, Tool,
 };
 
 /// How often the Plugin Manager looks at a running scan.
@@ -54,7 +53,6 @@ impl Shell {
             let ask = prowave_studio::file_dialog::FileAsk::OpenMovie;
             self.ask(ask, None, window, cx);
         }
-        unported::report(&mut self.session.ui);
         // Smart Controls' Learn takes the first control moved.
         prowave_studio::smart_mapping::poll(&mut self.session.project, &mut self.session.ui);
         self.follow_lists(cx);
@@ -67,6 +65,8 @@ impl Shell {
         self.follow_menu_look(cx);
         self.follow_tracks(window, cx);
         self.follow_global(window, cx);
+        self.follow_live();
+        self.follow_movie(window, cx);
     }
 
     fn follow_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {

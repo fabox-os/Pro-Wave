@@ -1276,6 +1276,24 @@ The releases hold the egui app under the name `prowave`. A program under another
 (`prowave-gpui` today) checks only when asked, offers the download page and replaces nothing.
 Built as `prowave`, it installs updates and checks at startup as the egui app does.
 
+## What lot V16 built (Live Loops and the movie)
+
+- **Live Loops** (`shell/live/`, View > Show Live Loops and the control bar's grid button): the grid is in the
+  main window, left of the Tracks area, with a divider, as in Logic Pro. The egui app floats it; here it
+  cannot be a panel, because nothing is dragged from one window of the desktop into another. It has the
+  toolbar, the scene buttons, each track's name and stop button, the cells (painted on one canvas) with their
+  menu, and the Remix FX pads with Latch.
+- Loops and files from the browsers are dropped on a cell. So are audio files from the desktop, which the
+  egui app imports to the Tracks area instead: several fill the next cells of the row.
+- **The movie** (`shell/movie.rs`): the Video window (a `special::Tool`), the Movie pane (View > Show Movie),
+  and File > Movie's Import Audio, Detect Cuts and Export. The Movie track was lot V2c's.
+- In `prowave-studio`, for both apps: what a cell shows (`live/look.rs`), the pads' rule, the filmstrip's
+  thread, the decoder's feed, the timecode and the export's dialog. A cell's file is now taken in by the
+  session's tick (`live::add::poll`), not by the egui window.
+
+Not done: nothing was run or tested, only compiled. A cell has no screen reader node (the scene and stop
+buttons have one), and nothing marks the cell under a drag.
+
 ## What N3 did differently from the plan
 
 - **More logic moved than "`ViewState`, commands and menu data".** Commands and the menus' `enabled` and

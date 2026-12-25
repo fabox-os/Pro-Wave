@@ -2,12 +2,11 @@
 //! the studio's thread; this uploads them and draws those in view.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use gpui::{Corners, RenderImage, Window};
+use gpui::{Corners, Window};
 use prowave_document::i18n::tr;
 use prowave_document::waker::Waker;
-use prowave_studio::movie_decode::{self, Frame};
+use prowave_studio::movie_decode;
 use prowave_studio::movie_track::{Lane as Cells, Strip};
 use prowave_studio::movie_view;
 use prowave_studio::picture::Picture;
@@ -15,23 +14,13 @@ use prowave_ui_kit::Theme;
 
 use super::Across;
 use crate::shell::canvas::{Area, Canvas};
+use crate::shell::movie::{image_in, image_of};
 use crate::shell::Shell;
-
-/// The picture as the renderer takes it: blue, green, red, alpha.
-fn image_of(frame: &Frame) -> Option<Arc<RenderImage>> {
-    let (w, h) = frame.size;
-    let mut bgra = Vec::with_capacity(w * h * 4);
-    for rgb in frame.rgb.as_chunks::<3>().0 {
-        bgra.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
-    }
-    let buffer = image::RgbaImage::from_raw(u32::try_from(w).ok()?, u32::try_from(h).ok()?, bgra)?;
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
-}
 
 /// Frees what a picture took on the graphics card.
 fn release(window: &mut Window, pictures: impl IntoIterator<Item = Picture>) {
     for picture in pictures {
-        if let Some(Some(image)) = picture.get::<Option<Arc<RenderImage>>>() {
+        if let Some(image) = image_in(&picture) {
             // It was never drawn when this fails: there is nothing to free then.
             let _ = window.drop_image(image.clone());
         }
@@ -39,18 +28,13 @@ fn release(window: &mut Window, pictures: impl IntoIterator<Item = Picture>) {
 }
 
 impl Shell {
-    /// Without the Movie track its pictures are let go, and without any view of the movie
-    /// what was read of it, as the egui app does.
+    /// Without the Movie track its pictures are let go, as the egui app does.
     pub(super) fn follow_movie_track(&mut self, shown: bool, window: &mut Window) {
-        let movie = &mut self.session.ui.movie;
         if shown {
             return;
         }
-        if let Some(mut strip) = movie.strip.take() {
+        if let Some(mut strip) = self.session.ui.movie.strip.take() {
             release(window, std::mem::take(&mut strip.pictures).into_values());
-        }
-        if !movie.window {
-            movie.loaded = None;
         }
     }
 }
@@ -109,8 +93,7 @@ pub(super) fn paint(
             cell.right - cell.left,
             area.h - 2.0,
         );
-        let made = strip.pictures.get(&cell.ms);
-        if let Some(Some(image)) = made.and_then(|p| p.get::<Option<Arc<RenderImage>>>()) {
+        if let Some(image) = strip.pictures.get(&cell.ms).and_then(image_in) {
             let image = image.clone();
             // A narrow cell shows the middle of its picture rather than a squeezed one.
             let whole = Area::new(face.x - (width - face.w) / 2.0, face.y, width, face.h);
