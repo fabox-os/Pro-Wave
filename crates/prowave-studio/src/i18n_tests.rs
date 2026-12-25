@@ -234,6 +234,14 @@ fn interface_texts() -> Vec<String> {
     for part in crate::mixer::components::Part::ALL {
         add(part.name());
     }
+    // The Compressor's face translates these parameter names as it draws them.
+    for i in [
+        prowave_fx::compressor::idx::AUTO_GAIN,
+        prowave_fx::compressor::idx::DETECTOR,
+        prowave_fx::compressor::idx::DISTORTION,
+    ] {
+        add(prowave_fx::compressor::PARAMS[i].name);
+    }
     crate::plugin_picker::CATEGORIES
         .into_iter()
         .for_each(&mut add);
