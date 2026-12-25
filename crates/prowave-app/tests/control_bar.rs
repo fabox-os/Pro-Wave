@@ -3,7 +3,7 @@
 
 mod support;
 
-use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{px, size, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use prowave_document::i18n::tr;
 use prowave_document::model::TrackKind;
 use prowave_engine::SmpteRate;
@@ -337,4 +337,44 @@ fn a_drag_on_the_master_volume_sets_the_output_level(cx: &mut TestAppContext) {
     let level = read(&shell, cx, volume);
     assert!(level > 0.15 && level < 0.35, "{level}");
     assert_eq!(undo_steps(&shell, cx), 1);
+}
+
+#[gpui::test]
+fn at_no_width_does_a_control_of_the_bar_cover_another(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    resize(cx, 1920.0, 800.0);
+    // Left to right as the widest bar has them: every button, the display and the volume.
+    let mut parts: Vec<&str> = BUTTONS.to_vec();
+    parts.extend(["lcd", "master-volume"]);
+    parts.sort_by_key(|part| f32::from(bounds(cx, part).left()) as i32);
+    for width in (1024..=1920).step_by(32) {
+        resize(cx, width as f32, 800.0);
+        let mut right = px(0.0);
+        for part in &parts {
+            if !drawn(cx, part) {
+                continue;
+            }
+            let at = bounds(cx, part);
+            assert!(at.left() >= right, "{width}: {part} covers its neighbour");
+            right = at.right();
+        }
+        assert!(right <= px(width as f32), "{width}: the bar runs out");
+    }
+}
+
+#[gpui::test]
+fn a_slow_drag_of_the_signature_adds_up_to_whole_steps(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx);
+    let beats = |s: &Session| s.project.signature_of_bar(0).0;
+    let at = center(cx, "lcd-beats");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    // A point at a time, ten points a step: no move alone is worth anything.
+    for moved in 1..=22 {
+        let to = gpui::point(at.x, at.y - px(moved as f32));
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    }
+    let to = gpui::point(at.x, at.y - px(22.0));
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(read(&shell, cx, beats), 6);
 }
