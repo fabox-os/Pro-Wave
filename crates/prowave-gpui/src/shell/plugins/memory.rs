@@ -1,6 +1,6 @@
 //! What a face remembers of its effect that is no setting of it: the view of Delay Designer and
 //! its selected tap, the envelope Space Designer shows and the response it drew, what Match EQ
-//! is learning. It goes with the insert, so a window opened again shows it as it was left, and
+//! is learning, whether Hornet is folded and the pitches Plumbline has seen. It goes with the insert, so a window opened again shows it as it was left, and
 //! it is what a tick keeps going while a window is open.
 
 use gpui::{Context, Window};
@@ -13,6 +13,7 @@ use prowave_studio::fxp_delay_designer::{TapField, View as TapView};
 use prowave_studio::fxp_match_eq::{recompute, Learn};
 use prowave_studio::mixer::MASTER_STRIP;
 use prowave_studio::plugin_windows::PluginWindow;
+use prowave_studio::plumbline_ui::Ring;
 use prowave_studio::session::Session;
 use prowave_studio::space_designer_ui::Preview;
 
@@ -45,6 +46,10 @@ pub(crate) struct Memory {
     pub zoom: u32,
     pub preview: Option<Preview>,
     pub learn: Option<Learn>,
+    /// The Hornet's faceplate shows its title row only.
+    pub folded: bool,
+    /// The pitches Plumbline's graph shows, one more each tick.
+    pub pitch: Option<Ring>,
 }
 
 impl Default for Memory {
@@ -58,6 +63,8 @@ impl Default for Memory {
             zoom: 100,
             preview: None,
             learn: None,
+            folded: false,
+            pitch: None,
         }
     }
 }
@@ -152,6 +159,15 @@ impl Shell {
         self.remember(key, change, window, cx);
     }
 
+    /// Fills the graph of the Plumbline window in use with a made-up voice, for a scene.
+    pub(crate) fn show_pitches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.session.ui.mixer.plugin_windows.current() else {
+            return;
+        };
+        let change = |m: &mut Memory| m.pitch = Some(Ring::seeded());
+        self.remember(key, change, window, cx);
+    }
+
     /// Before the window `shown` draws its face.
     pub(super) fn prepare_face(
         &mut self,
@@ -170,6 +186,11 @@ impl Shell {
                 }
             }
             FxKind::MatchEq => follow_curve(&mut self.session, shown.strip, shown.slot),
+            FxKind::Plumbline => {
+                let heard = self.meters.pitch(shown.strip);
+                let memory = self.plugins.memories.of_mut(insert.id);
+                memory.pitch.get_or_insert_with(Ring::default).push(heard);
+            }
             _ => {}
         }
     }

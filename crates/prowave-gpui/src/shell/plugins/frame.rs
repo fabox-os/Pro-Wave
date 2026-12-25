@@ -390,6 +390,7 @@ pub(super) fn window(
                 shell: look.shell.clone(),
                 theme: look.theme,
                 key,
+                strip: super::strip_name(look.project(), strip),
                 values: Values {
                     insert: head.insert,
                     track,

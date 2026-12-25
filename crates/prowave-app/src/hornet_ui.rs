@@ -17,8 +17,12 @@ use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui,
 };
-use prowave_engine::hornet::{idx, static_out_db, THRESHOLD_DB};
+use prowave_engine::hornet::{idx, static_out_db};
 use prowave_engine::{FxKind, ParamInfo};
+use prowave_studio::hornet_ui::{
+    dial_norm, metered, sensitivity, settle, threshold as threshold_db, turn_of, Turn, DIALS,
+    DIAL_Y, GROUPS, SEGMENTS,
+};
 
 /// Points per design unit: the window is 640 points wide.
 const S: f32 = 0.625;
@@ -38,77 +42,6 @@ const EDGE_LIGHT: Color32 = Color32::from_rgb(0x44, 0x48, 0x50);
 const TEXT: Color32 = Color32::from_rgb(0xee, 0xec, 0xe6);
 const SOFT: Color32 = Color32::from_rgb(0xb4, 0xb8, 0xc0);
 const FAINT: Color32 = Color32::from_rgb(0x6d, 0x72, 0x7c);
-
-/// A dial of the faceplate: its parameter, its label and where it sits (design units).
-struct Dial {
-    param: usize,
-    label: &'static str,
-    x: f32,
-}
-
-const DIALS: [Dial; 7] = [
-    Dial {
-        param: idx::INPUT,
-        label: "INPUT",
-        x: 96.0,
-    },
-    Dial {
-        param: idx::MIX,
-        label: "MIX",
-        x: 214.0,
-    },
-    Dial {
-        param: idx::ATTACK,
-        label: "ATTACK",
-        x: 358.0,
-    },
-    Dial {
-        param: idx::RELEASE,
-        label: "RELEASE",
-        x: 497.0,
-    },
-    Dial {
-        param: idx::RATIO,
-        label: "RATIO",
-        x: 636.0,
-    },
-    Dial {
-        param: idx::OUTPUT,
-        label: "OUTPUT",
-        x: 808.0,
-    },
-    Dial {
-        param: idx::LINK,
-        label: "STEREO LINK",
-        x: 927.0,
-    },
-];
-const DIAL_Y: f32 = 572.0;
-
-/// The three groups: title, body span, and the span of the tab that carries the title.
-const GROUPS: [(&str, f32, f32, f32, f32); 3] = [
-    ("INPUT & DRIVE", 28.0, 283.0, 48.0, 262.0),
-    ("DYNAMICS & TIMING", 305.0, 718.0, 392.0, 630.0),
-    ("OUTPUT & STEREO", 740.0, 996.0, 760.0, 975.0),
-];
-
-/// How a dial turns.
-#[derive(Clone, Copy, PartialEq)]
-enum Turn {
-    Smooth,
-    /// Whole numbers: Ratio's five settings.
-    Steps,
-    /// Off or on: Stereo Link.
-    Switch,
-}
-
-fn turn_of(param: usize) -> Turn {
-    match param {
-        idx::RATIO => Turn::Steps,
-        idx::LINK => Turn::Switch,
-        _ => Turn::Smooth,
-    }
-}
 
 /// A point of the design grid, in points, for a window whose top left is `o`.
 fn at(o: Pos2, x: f32, y: f32) -> Pos2 {
@@ -550,7 +483,7 @@ fn curve(ui: &mut Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], re
     }
     pg.add(Shape::line(pts, Stroke::new(2.2, AMBER)));
     // The threshold: it does not move; Input moves the sound towards it.
-    let threshold = THRESHOLD_DB - params[idx::INPUT];
+    let threshold = threshold_db(params[idx::INPUT]);
     let tx = x_of(threshold);
     pg.line_segment(
         [pos2(tx, plot.top()), pos2(tx, plot.bottom())],
@@ -588,9 +521,8 @@ fn curve(ui: &mut Ui, o: Pos2, params: &[f32; prowave_engine::MAX_FX_PARAMS], re
         FontId::proportional(9.0),
         FAINT,
     );
-    let gr = reduction.clamp(0.0, 24.0);
-    let lit = ((gr / 24.0) * 18.0).ceil() as usize;
-    for i in 0..18usize {
+    let (gr, lit) = metered(reduction);
+    for i in 0..SEGMENTS {
         let y1 = 355.0 - i as f32 * 9.4;
         let seg = span(o, 930.0, y1 - 6.6, 958.0, y1);
         let colour = if i < lit {
@@ -712,13 +644,7 @@ fn dial_widget(
         FontId::proportional(9.2),
         tint,
     );
-    // A stepped dial rests in the middle of its step, so its first setting already shows a
-    // little of the arc.
-    let norm = if turn == Turn::Steps {
-        (shown.round().clamp(info.min, info.max) - info.min + 0.5) / (info.max - info.min + 1.0)
-    } else {
-        info.to_norm(shown)
-    };
+    let norm = dial_norm(turn, info, shown);
     paint_knob(g, c, norm, response.hovered() || response.dragged(), locked);
     if automated {
         g.circle_filled(c + vec2(-24.0, -22.0), 2.4, AMBER);
@@ -732,36 +658,6 @@ fn dial_widget(
         if locked { FAINT } else { TEXT },
     );
     change
-}
-
-/// How far a dial turns (of its whole range) for each point the pointer moves; Shift is the
-/// fine setting.
-fn sensitivity(turn: Turn, fine: bool) -> f32 {
-    let normal = match turn {
-        Turn::Smooth => 0.006,
-        Turn::Steps => 0.012,
-        Turn::Switch => 0.02,
-    };
-    if fine {
-        normal * 0.2
-    } else {
-        normal
-    }
-}
-
-/// The value a gesture lands on: whole numbers for Ratio, 0 or 1 for Stereo Link.
-fn settle(turn: Turn, info: &ParamInfo, v: f32) -> f32 {
-    match turn {
-        Turn::Smooth => v,
-        Turn::Steps => v.round().clamp(info.min, info.max),
-        Turn::Switch => {
-            if v >= 0.5 {
-                1.0
-            } else {
-                0.0
-            }
-        }
-    }
 }
 
 /// A knob with its amber arc: dark metal, a pointer, and a track that fills as it turns up.

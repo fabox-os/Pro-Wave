@@ -123,6 +123,38 @@ pub(super) fn controls(window: &mut Window, cx: &mut App) -> AnyView {
     view(session, Vec::new(), window, cx)
 }
 
+pub(super) fn tape_delay(window: &mut Window, cx: &mut App) -> AnyView {
+    one(Insert::new(FxKind::Delay), window, cx)
+}
+
+pub(super) fn chorus(window: &mut Window, cx: &mut App) -> AnyView {
+    one(Insert::new(FxKind::Chorus), window, cx)
+}
+
+pub(super) fn hornet(window: &mut Window, cx: &mut App) -> AnyView {
+    let mut insert = Insert::new(FxKind::FetComp);
+    insert.params[prowave_engine::hornet::idx::INPUT] = 18.0;
+    one(insert, window, cx)
+}
+
+pub(super) fn vortex(window: &mut Window, cx: &mut App) -> AnyView {
+    one(Insert::new(FxKind::VortexPulse), window, cx)
+}
+
+/// Plumbline with four seconds of a made-up voice in its graph.
+pub(super) fn plumbline(window: &mut Window, cx: &mut App) -> AnyView {
+    let session = session(vec![Insert::new(FxKind::Plumbline)]);
+    let shell = cx.new(|cx| Shell::new(session, cx));
+    let opened = shell.clone();
+    window.defer(cx, move |window, cx| {
+        opened.update(cx, |shell, cx| {
+            shell.change(|_| {}, window, cx);
+            shell.show_pitches(window, cx);
+        });
+    });
+    shell.into()
+}
+
 /// Link off: a window for each.
 pub(super) fn two(window: &mut Window, cx: &mut App) -> AnyView {
     let mut session = session(vec![

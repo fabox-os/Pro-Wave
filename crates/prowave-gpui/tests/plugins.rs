@@ -252,8 +252,8 @@ fn the_hornet_window_draws_names_its_dials_and_survives_a_save(cx: &mut TestAppC
     insert.params[idx::RATIO] = 4.0;
     insert.params[idx::INPUT] = 12.0;
     let key = one(&shell, cx, insert);
-    // Its faceplate is not ported: the Controls show.
-    assert!(drawn(cx, &format!("fx{key}-slider{}", idx::INPUT)));
+    assert!(drawn(cx, &format!("fx{key}-plate")), "its faceplate");
+    assert!(drawn(cx, &format!("fx{key}-knob{}", idx::INPUT)));
     let kept = read(&shell, cx, |s| s.project.tracks[0].inserts.clone());
     assert_eq!(saved_and_read(&shell, cx), kept);
 }
