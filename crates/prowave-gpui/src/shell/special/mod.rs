@@ -50,10 +50,12 @@ pub enum Tool {
     StemSplitter,
     UndoHistory,
     WebRemote,
+    /// The movie's window (`shell::movie`).
+    Video,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Lantern,
         Tool::Tidegauge,
         Tool::Capstone,
@@ -64,6 +66,7 @@ impl Tool {
         Tool::StemSplitter,
         Tool::UndoHistory,
         Tool::WebRemote,
+        Tool::Video,
     ];
 
     /// What the panel is known by.
@@ -79,6 +82,7 @@ impl Tool {
             Tool::StemSplitter => "stem-splitter",
             Tool::UndoHistory => "undo-history",
             Tool::WebRemote => "web-remote",
+            Tool::Video => "video",
         }
     }
 
@@ -96,6 +100,7 @@ impl Tool {
             Tool::StemSplitter => when(s.stems.is_open(), "Stem Splitter"),
             Tool::UndoHistory => when(s.show_undo_history, "Undo History…"),
             Tool::WebRemote => when(s.remote.open, "Web Remote"),
+            Tool::Video => when(s.movie.window, "Video"),
         }
     }
 
@@ -115,6 +120,7 @@ impl Tool {
             Tool::StemSplitter => stem_splitter::close(&mut s.stems),
             Tool::UndoHistory => s.show_undo_history = false,
             Tool::WebRemote => s.remote.open = false,
+            Tool::Video => s.movie.window = false,
         }
     }
 
@@ -131,6 +137,7 @@ impl Tool {
             Tool::StemSplitter => ((400.0, 210.0), (380.0, 190.0)),
             Tool::UndoHistory => ((240.0, 320.0), (200.0, 160.0)),
             Tool::WebRemote => ((360.0, 320.0), (340.0, 300.0)),
+            Tool::Video => ((480.0, 340.0), (360.0, 260.0)),
         }
     }
 }
@@ -233,6 +240,7 @@ pub(super) fn content(
         Tool::StemSplitter => stems::content(look),
         Tool::UndoHistory => small::undo_history(look, panel),
         Tool::WebRemote => small::web_remote(look),
+        Tool::Video => super::movie::window(look, size),
     };
     div()
         .flex()

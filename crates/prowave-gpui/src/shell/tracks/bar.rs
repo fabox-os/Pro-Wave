@@ -62,7 +62,7 @@ pub(super) fn bar(look: &Look) -> Div {
         .child(look.pull_down("tracks-edit", "Edit", Toolbar::TracksEdit))
         .child(look.pull_down("tracks-functions", "Functions", Toolbar::TracksFunctions))
         .child(look.pull_down("tracks-view-menu", "View", Toolbar::TracksView))
-        .child(pair(look.entry(live, "Show Live Loops").on(false), tracks))
+        .child(pair(look.entry(live, "Show Live Loops"), tracks))
         .children(advanced.then(|| {
             pair(
                 look.entry(automation, "Show Track Automation"),

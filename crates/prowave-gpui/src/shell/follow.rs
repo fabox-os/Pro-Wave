@@ -65,6 +65,8 @@ impl Shell {
         self.follow_menu_look(cx);
         self.follow_tracks(window, cx);
         self.follow_global(window, cx);
+        self.follow_live();
+        self.follow_movie(window, cx);
     }
 
     fn follow_plugin_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {

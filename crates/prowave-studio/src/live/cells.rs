@@ -8,7 +8,7 @@ pub use crate::model::Project;
 use crate::ViewState;
 
 /// How many scenes the grid has, counting every cell.
-fn scenes(p: &Project) -> u8 {
+pub fn scenes(p: &Project) -> u8 {
     let used = p.tracks.iter().map(|t| t.live.len()).max().unwrap_or(0);
     p.live.scenes.max(used.min(usize::from(MAX_SCENES)) as u8)
 }
@@ -96,6 +96,22 @@ pub fn select_playing(p: &mut Project, s: &mut ViewState) {
             p.selected_track = track;
         }
     }
+}
+
+/// Add Scene: one more empty column.
+pub fn add_scene(p: &mut Project) {
+    if p.live.scenes < MAX_SCENES {
+        p.live.scenes += 1;
+    }
+}
+
+/// Play Mode of a cell's menu.
+pub fn set_mode(p: &mut Project, track: usize, scene: u8, mode: Mode) {
+    let changed = cell(p, track, scene).cloned().map(|mut c| {
+        c.mode = mode;
+        c
+    });
+    set_cell(p, track, scene, changed);
 }
 
 /// Starts or ends writing the performance to the Tracks area.

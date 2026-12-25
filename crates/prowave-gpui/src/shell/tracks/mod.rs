@@ -66,6 +66,8 @@ pub(super) struct State {
     /// The field renaming a region.
     pub(in crate::shell) field: Option<field::RegionField>,
     pub(in crate::shell) global: global::State,
+    /// The Live Loops grid beside it.
+    pub(in crate::shell) live: super::live::State,
 }
 
 impl State {

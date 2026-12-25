@@ -9,14 +9,18 @@ use crate::model::Project;
 use crate::project_io;
 use crate::{egui_edge::ContextWaker, App};
 pub use prowave_document::project_io::content;
-use prowave_studio::file_dialog::{revert_prompt, save_prompt, FileAsk, Picker};
+use prowave_studio::file_dialog::{revert_prompt, save_prompt, FileAsk, FileDialogSpec, Picker};
 pub use reveal::reveal;
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
 
 /// Puts up the dialog `ask` describes and returns the path chosen, `None` if cancelled.
 pub(crate) fn pick(ask: FileAsk, p: &Project) -> Option<PathBuf> {
-    let spec = ask.dialog(p);
+    pick_spec(ask.dialog(p))
+}
+
+/// Puts up the dialog `spec` and returns the path chosen, `None` if cancelled.
+pub(crate) fn pick_spec(spec: FileDialogSpec) -> Option<PathBuf> {
     let mut dialog = FileDialog::new();
     for (name, extensions) in &spec.filters {
         dialog = dialog.add_filter(name, extensions);

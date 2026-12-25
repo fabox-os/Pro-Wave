@@ -24,11 +24,13 @@ mod inspector;
 mod keys;
 mod layout;
 mod lists;
+mod live;
 mod media;
 mod menubar;
 mod meters;
 mod midi_fx;
 mod mixer;
+mod movie;
 mod naming;
 mod open;
 mod panel_view;
@@ -106,6 +108,7 @@ pub enum Pane {
     Performers,
     SmartTempo,
     AudioEditor,
+    Movie,
 }
 
 /// The main window's view.
@@ -129,6 +132,8 @@ pub struct Shell {
     score: score::State,
     /// The Step Sequencer, Audio Track Editor, Smart Tempo and Step Editor.
     editors: editors::State,
+    /// The pictures of the movie's window and pane on the graphics card.
+    movie_images: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The field of the window that asks for a name or a number.
     naming: Option<naming::Field>,
     /// The field over a figure of Project Settings or New Tracks that is being typed.
@@ -232,6 +237,7 @@ impl Shell {
             piano: piano::State::default(),
             score: score::State::default(),
             editors: Default::default(),
+            movie_images: Vec::new(),
             naming: None,
             typing_figure: None,
             browse: browse::State::default(),
@@ -352,6 +358,7 @@ impl Shell {
             Bottom::Pane(prowave_studio::editor_pane::Pane::Performers) => Pane::Performers,
             Bottom::Pane(prowave_studio::editor_pane::Pane::SmartTempo) => Pane::SmartTempo,
             Bottom::Pane(prowave_studio::editor_pane::Pane::AudioEditor) => Pane::AudioEditor,
+            Bottom::Pane(prowave_studio::editor_pane::Pane::Movie) => Pane::Movie,
             _ => Pane::Mixer,
         }
     }

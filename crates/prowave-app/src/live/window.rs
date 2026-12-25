@@ -1,7 +1,5 @@
 //! The Live Loops window: the toolbar, the grid and the Remix FX pads.
-use super::control::Queued;
-use super::{add, cell, pads, set_cell, Mode, Quantize, MAX_SCENES};
-use crate::egui_edge::ContextWaker;
+use super::{add, cell, cells, look, pads, set_cell, Mode, Quantize, MAX_SCENES};
 use crate::egui_edge::ToColor32;
 use crate::i18n::{tr, trf};
 use crate::model::Project;
@@ -21,9 +19,8 @@ fn cell_width(s: &UiState) -> f32 {
 }
 
 pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
-    add::poll(p, s, &ctx.waker());
     if !s.live.open {
-        release_all(p, s);
+        s.live.let_go(p);
         return;
     }
     let mut open = true;
@@ -54,12 +51,6 @@ pub(crate) fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     }
 }
 
-/// With the window closed nothing is held, and no pad stays on.
-fn release_all(p: &Project, s: &mut UiState) {
-    s.live.release(p);
-    s.live.remix = Default::default();
-}
-
 fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("Quantize Start:"));
@@ -70,18 +61,11 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
                     ui.selectable_value(&mut p.live.quantize, q, q.shown());
                 }
             });
-        let recording = s.live.recording();
         if ui
-            .selectable_label(recording, tr("Record Performance"))
+            .selectable_label(s.live.recording(), tr("Record Performance"))
             .clicked()
         {
-            if recording {
-                if s.live.end_record(p) {
-                    s.tracks.clear_selection();
-                }
-            } else {
-                s.live.record(p);
-            }
+            cells::toggle_recording(p, s);
         }
         if ui.button(tr("Stop All")).clicked() {
             s.live.stop_all(p);
@@ -102,15 +86,14 @@ fn toolbar(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
             )
             .clicked()
         {
-            p.live.scenes += 1;
+            cells::add_scene(p);
         }
     });
 }
 
 fn grid(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     // Every scene with a loop is shown, whatever the setting says.
-    let used = p.tracks.iter().map(|t| t.live.len()).max().unwrap_or(0);
-    let scenes = p.live.scenes.max(used.min(usize::from(MAX_SCENES)) as u8);
+    let scenes = cells::scenes(p);
     ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
     ui.horizontal(|ui| {
         ui.allocate_exact_size(vec2(NAME_WIDTH, 22.0), Sense::hover());
@@ -184,52 +167,40 @@ fn slot(ui: &mut Ui, p: &mut Project, s: &mut UiState, track: usize, scene: u8) 
 
 fn paint(ui: &Ui, p: &Project, s: &UiState, rect: Rect, track: usize, scene: u8) {
     let g = ui.painter_at(rect);
-    let Some(loop_cell) = cell(p, track, scene) else {
+    let Some(found) = look::look(p, &s.live, track, scene) else {
         g.rect_filled(rect, 3.0, crate::theme::GRID_BG);
         return;
     };
-    let row = s.live.row(track);
-    let playing = row.playing.filter(|(playing, _)| *playing == scene);
-    let queued = match row.queued {
-        Some(Queued::Start { scene: queued, .. }) => queued == scene,
-        Some(Queued::Stop { .. }) => playing.is_some(),
-        None => false,
-    };
-    let color = loop_cell
-        .region
-        .params
+    let color = found
         .color
-        .or_else(|| p.tracks.get(track).map(|t| t.color))
         .map_or(crate::theme::ACCENT_BLUE, ToColor32::color32);
-    let dim = if playing.is_some() { 0.85 } else { 0.55 };
+    let dim = if found.playing { 0.85 } else { 0.55 };
     g.rect_filled(rect, 3.0, color.gamma_multiply(dim));
     g.text(
         rect.left_top() + vec2(5.0, 4.0),
         Align2::LEFT_TOP,
-        &loop_cell.region.name,
+        found.name,
         FontId::proportional(11.0),
         Color32::WHITE,
     );
     g.text(
         rect.left_bottom() + vec2(5.0, -4.0),
         Align2::LEFT_BOTTOM,
-        tr(loop_cell.mode.label()),
+        tr(found.mode.label()),
         FontId::proportional(10.0),
         Color32::from_white_alpha(150),
     );
-    if let Some((_, origin)) = playing.filter(|_| p.playing) {
-        let done = (p.position_beats - origin).rem_euclid(loop_cell.beats) / loop_cell.beats;
+    if let Some(done) = found.progress {
         let bar = Rect::from_min_size(
             pos2(rect.left(), rect.bottom() - 3.0),
-            vec2(rect.width() * done as f32, 3.0),
+            vec2(rect.width() * done, 3.0),
         );
         g.rect_filled(bar, 0.0, Color32::WHITE);
     }
     // A queued cell blinks until it takes over.
-    let blink = queued && (ui.input(|i| i.time) * 4.0).fract() < 0.5;
-    let edge = if blink {
+    let edge = if found.queued && look::blink_on(ui.input(|i| i.time)) {
         Stroke::new(2.0, Color32::from_rgb(0xff, 0xd0, 0x40))
-    } else if playing.is_some() {
+    } else if found.playing {
         Stroke::new(2.0, Color32::from_rgb(0x60, 0xe0, 0x60))
     } else {
         Stroke::new(1.0, Color32::from_black_alpha(120))
@@ -249,13 +220,7 @@ fn menu(response: &egui::Response, p: &mut Project, s: &mut UiState, track: usiz
         }
         if ui.button(tr("Add Loop or Audio File…")).clicked() {
             ui.close();
-            let picked = rfd::FileDialog::new()
-                .add_filter(
-                    tr("Audio"),
-                    &["wav", "aif", "aiff", "caf", "flac", "mp3", "m4a", "ogg"],
-                )
-                .pick_file();
-            if let Some(path) = picked {
+            if let Some(path) = crate::file_commands::pick_spec(add::dialog()) {
                 add::add_file(p, s, track, scene, &path);
             }
         }
@@ -266,11 +231,7 @@ fn menu(response: &egui::Response, p: &mut Project, s: &mut UiState, track: usiz
         ui.label(tr("Play Mode"));
         for choice in Mode::ALL {
             if ui.radio(mode == choice, tr(choice.label())).clicked() {
-                let changed = cell(p, track, scene).cloned().map(|mut c| {
-                    c.mode = choice;
-                    c
-                });
-                set_cell(p, track, scene, changed);
+                cells::set_mode(p, track, scene, choice);
                 ui.close();
             }
         }

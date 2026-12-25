@@ -1,8 +1,10 @@
 //! What is done with a movie beyond showing it: File > Movie > Import Audio from Movie,
 //! Export Audio to Movie and Detect Cuts. Each runs ffmpeg on a thread of its own and hands its
 //! result to the interface, which adds it to the song. Escape cancels.
+use crate::file_dialog::{FileDialogSpec, Picker};
 use crate::i18n::{tr, trf};
 use crate::model::{Project, TrackKind};
+use crate::movie::EXTENSIONS;
 use crate::movie_decode::{self, Tools};
 use crate::movie_ffmpeg::{self, Failure};
 use crate::waker::Waker;
@@ -165,15 +167,41 @@ pub fn start(p: &Project, s: &mut ViewState, kind: Kind, out: Option<PathBuf>) {
     }
 }
 
-/// Where an export goes by default: beside the movie, and its ending.
-pub fn suggested(p: &Project, movie: &Path) -> (String, String) {
-    let stem = movie.file_stem().unwrap_or_default().to_string_lossy();
-    let ending = movie
+/// The ending of the project's movie, which an export keeps.
+fn ending(movie: &Path) -> String {
+    movie
         .extension()
         .unwrap_or_default()
         .to_string_lossy()
-        .into_owned();
-    (format!("{stem} - {}.{ending}", p.name), ending)
+        .into_owned()
+}
+
+/// The dialog of File > Movie > Export Audio to Movie…: beside the movie, with its ending.
+/// `None` without a movie.
+pub fn export_dialog(p: &Project) -> Option<FileDialogSpec> {
+    let movie = Path::new(&p.movie.as_ref()?.path);
+    let stem = movie.file_stem().unwrap_or_default().to_string_lossy();
+    let ending = ending(movie);
+    let spec = FileDialogSpec::new(Picker::SaveFile).name(format!("{stem} - {}.{ending}", p.name));
+    let known = EXTENSIONS
+        .iter()
+        .position(|e| e.eq_ignore_ascii_case(&ending));
+    Some(match known {
+        Some(i) => spec.filter(tr("Movie"), &EXTENSIONS[i..=i]),
+        None => spec,
+    })
+}
+
+/// Starts the export into the file chosen, which gets the movie's ending if it has none.
+pub fn export_to(p: &Project, s: &mut ViewState, path: PathBuf) {
+    let Some(movie) = &p.movie else {
+        return;
+    };
+    let path = match path.extension() {
+        Some(_) => path,
+        None => path.with_extension(ending(Path::new(&movie.path))),
+    };
+    start(p, s, Kind::Export, Some(path));
 }
 
 fn add_audio(

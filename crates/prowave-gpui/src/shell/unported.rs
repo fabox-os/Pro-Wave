@@ -3,8 +3,7 @@
 //! and nothing happens silently.
 
 use prowave_document::i18n::{tr, trf};
-use prowave_studio::editor_pane::Pane;
-use prowave_studio::{Bottom, ViewState};
+use prowave_studio::ViewState;
 
 /// A window or view: whether the view state asks for it, and how to take the request back.
 struct Gap {
@@ -81,9 +80,6 @@ const GAPS: &[Gap] = &[
     option!("Bounce", file_menu.bounce.window),
     option!("AAF Export", file_menu.aaf.dialog),
     option!("ADM Export", file_menu.adm.dialog),
-    flag!("Video", movie.window),
-    option!("Video", movie.ask),
-    flag!("Live Loops", live.open),
 ];
 
 /// Takes back every request for something the shell cannot show and says in the status line
@@ -94,24 +90,6 @@ pub(super) fn report(s: &mut ViewState) {
         if (gap.open)(s) {
             (gap.close)(s);
             named.get_or_insert(gap.name);
-        }
-    }
-    // An editor docked in the bottom pane that is not ported.
-    match s.bottom {
-        Bottom::Pane(
-            Pane::SmartControls
-            | Pane::Score
-            | Pane::Steps
-            | Pane::Session
-            | Pane::Performers
-            | Pane::SmartTempo
-            | Pane::AudioEditor,
-        )
-        | Bottom::Mixer
-        | Bottom::PianoRoll => {}
-        Bottom::Pane(pane) => {
-            s.bottom = Bottom::Mixer;
-            named.get_or_insert(pane.title());
         }
     }
     if let Some(name) = named {
@@ -142,14 +120,12 @@ mod tests {
     #[test]
     fn a_window_asked_for_is_taken_back_and_named() {
         let mut s = ViewState::new();
-        s.live.open = true;
-        s.bottom = Bottom::Pane(Pane::Movie);
+        s.show_drum_machine = Some(0);
         report(&mut s);
-        assert!(!s.live.open);
-        assert_eq!(s.bottom, Bottom::Mixer);
+        assert_eq!(s.show_drum_machine, None);
         assert_eq!(
             s.status.as_deref(),
-            Some("Live Loops is not available in this version yet")
+            Some("Drum Machine is not available in this version yet")
         );
     }
 }
