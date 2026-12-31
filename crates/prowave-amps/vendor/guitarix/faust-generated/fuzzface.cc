@@ -238,7 +238,7 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *outpu
 		}
 	}
 
-	FAUSTFLOAT bufCl[smpCl.max_out_count(count)];
+	FAUSTFLOAT_BUF(bufCl, smpCl.max_out_count(count));
 	int ReCount = smpCl.up(count, output0, bufCl);
 	for (int i0 = 0; i0 < ReCount; i0 = i0 + 1) {
 		bufCl[i0] = FAUSTFLOAT(asymclip4(double(bufCl[i0])));

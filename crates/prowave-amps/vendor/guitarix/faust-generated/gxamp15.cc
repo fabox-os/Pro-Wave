@@ -357,7 +357,7 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *outpu
 #define fVslider2 (*fVslider2_)
 #define fCheckbox1 (*fCheckbox1_)
 #define fVslider3 (*fVslider3_)
-	FAUSTFLOAT buf[smp.max_out_count(count)];
+	FAUSTFLOAT_BUF(buf, smp.max_out_count(count));
 	int ReCount = smp.up(count, input0, buf);
 	int iSlow0 = int(double(fCheckbox0));
 	double fSlow1 = 0.0010000000000000009 * std::pow(1e+01, 0.05 * double(fVslider0));
