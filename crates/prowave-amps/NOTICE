@@ -11,6 +11,8 @@ vendor/nam/Dependencies/eigen      Eigen, MPL 2.0 (see the COPYING files there).
 vendor/nam/Dependencies/nlohmann   nlohmann/json, MIT.
 tests/models     Example models from NeuralAmpModelerCore, MIT.
 
-The upstream files are unchanged except zita-resampler's resampler-table.h, which uses
-std::mutex instead of pthread when built with MSVC. cpp/ (the bridges and one wrapper per unit) and src/ are
+The upstream files are unchanged except for what MSVC cannot build: zita-resampler's
+resampler-table.h uses std::mutex there instead of pthread, and the resampling buffers of 26
+Faust units are made with Guitarix's own FAUSTFLOAT_BUF instead of variable-length arrays.
+cpp/ (the bridges and one wrapper per unit) and src/ are
 Pro Wave's own. No model captured from a real amplifier is shipped.

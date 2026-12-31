@@ -266,8 +266,8 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *input
 {
 #define fCheckbox0 (*fCheckbox0_)
 #define fCheckbox1 (*fCheckbox1_)
-	FAUSTFLOAT buf[smp.max_out_count(count)];
-	FAUSTFLOAT bufs[smps.max_out_count(count)];
+	FAUSTFLOAT_BUF(buf, smp.max_out_count(count));
+	FAUSTFLOAT_BUF(bufs, smps.max_out_count(count));
 	smps.up(count, input1, bufs);
 	int ReCount = smp.up(count, input0, buf);
 	int iSlow0 = int(double(fCheckbox0));
