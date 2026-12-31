@@ -62,7 +62,7 @@ footer p{margin:6px 0;max-width:780px}.frow{display:flex;justify-content:space-b
 </div></nav>
 
 <header class="hero" id="top"><div class="wrap">
-  <img class="hero-logo" src="logo.png" alt="Pro Wave logo"><br><br><div class="badge"><b>ALPHA</b> v0.3.3 is out · Open source · GPL-3.0</div>
+  <img class="hero-logo" src="logo.png" alt="Pro Wave logo"><br><br><div class="badge"><b>ALPHA</b> v0.4.0 is out · Open source · GPL-3.0</div>
   <h1>Make music.<span>Not excuses.</span></h1>
   <p class="lead">Pro Wave is a <b>Logic Pro–style DAW</b> written in pure Rust. Tracks, MIDI, audio, a Mixer with real effects and automation — drawn with egui and played through cpal. No Electron. No JUCE.</p>
   <div class="cta">
@@ -84,28 +84,28 @@ footer p{margin:6px 0;max-width:780px}.frow{display:flex;justify-content:space-b
     <div class="card"><em>Edit</em><h3>Piano Roll, Score and more</h3><p>Quantize with strength and swing, scale quantize, velocity lane, Event List, Step Sequencer, MIDI Transform, and a Score view with MusicXML export.</p></div>
     <div class="card"><em>Mix</em><h3>Mixer and automation</h3><p>Channel strips with sends, buses, groups and VCA. Automation for faders, pan, sends and every effect parameter in Read, Touch, Latch and Write.</p></div>
     <div class="card"><em>Effects</em><h3>Real DSP</h3><p>Channel EQ, Multi-Band EQ, Compressor, Multi-Band Compressor, Noise Gate, Limiter, Space Designer convolution reverb, Tape Delay, Chorus, Phaser, Overdrive, Filter and Amp Designer. On any strip, even the Stereo Out.</p></div>
-    <div class="card"><em>Sound</em><h3>Instruments</h3><p>A 48-voice subtractive synth with drum-kit modes, SoundFont (.sf2) instruments, Hydrogen drum kits and Library patches.</p></div>
+    <div class="card"><em>Sound</em><h3>Instruments</h3><p>Synthesizers, a Drawbar Organ, Electric Piano, Drum Machine and Sampler, SoundFont (.sf2) instruments, Hydrogen drum kits and Library patches.</p></div>
     <div class="card"><em>Flex</em><h3>Flex Time, Flex Pitch, Smart Tempo</h3><p>Warp and re-pitch audio, detect tempo, and make a project follow a recording.</p></div>
     <div class="card"><em>Audio</em><h3>Non-destructive regions</h3><p>WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk. Gain, fades, crossfades, reverse and normalize never touch the file.</p></div>
     <div class="card"><em>Share</em><h3>Bounce and export</h3><p>Bounce the project or a cycle section to a 32-bit WAV, export one track, or write the selection as a MIDI file.</p></div>
-    <div class="card"><em>Import</em><h3>Open formats</h3><p>.prowave projects, MIDI files (SMPTE time and markers too), audio files and the audio of GarageBand projects.</p></div>
-    <div class="card"><em>Everywhere</em><h3>Linux, macOS, Windows</h3><p>.deb, .rpm, AppImage, Flatpak, a macOS app and a Windows zip. A program of about 15 MB that starts in a few hundred milliseconds.</p></div>
+    <div class="card"><em>Import</em><h3>Open formats</h3><p>.prowave projects, MIDI files (SMPTE time and markers too), audio files, GarageBand and Logic Pro projects and DAWproject.</p></div>
+    <div class="card"><em>Everywhere</em><h3>Linux, macOS, Windows</h3><p>.deb, .rpm, AppImage, Flatpak, a macOS app and a Windows zip. A program of about 40 MB that starts in a few hundred milliseconds.</p></div>
   </div>
 </div></section>
 
 <section id="new"><div class="wrap">
-  <h2>What's new in 0.3.0</h2>
-  <p class="sub">Pro Wave's biggest update so far: plug-in hosting, new instruments and effects, Logic Pro project import and faster bounces. Thanks to everyone who contributed.</p>
+  <h2>What's new in 0.4.0</h2>
+  <p class="sub">The biggest update so far: new instruments, redesigned effects and studio tools, plug-in instruments and better project import. Thanks to everyone who contributed.</p>
   <div class="grid">
-    <div class="card"><em>Plug-ins</em><h3>One plug-in system</h3><p>CLAP, VST3, Audio Units and LADSPA in the same FX slot and one Plugin Manager. On macOS and Linux they run in a process of their own, so a crashing plug-in does not close Pro Wave.</p></div>
-    <div class="card"><em>Instruments</em><h3>Five new instruments</h3><p>Drum Machine with 16 pads, Sampler (SFZ and EXS), a modelled Electric Piano, a drawbar Vintage B3 organ and Hydrogen drum kits.</p></div>
-    <div class="card"><em>Effects</em><h3>New effects</h3><p>Pult EQ, Multi-Band Compressor and a Logic-style Space Designer that loads your own impulse responses. Effects now work on the Stereo Out strip too.</p></div>
-    <div class="card"><em>Import</em><h3>Logic Pro and more</h3><p>Open Logic Pro .logicx projects with their tracks, MIDI, audio regions and plug-ins. Also GarageBand audio, MusicXML, Guitar Pro, Hydrogen and REX loops.</p></div>
-    <div class="card"><em>Bounce</em><h3>FLAC and offline bounce</h3><p>Bounce to WAV or lossless FLAC, much faster than real time, plus Bounce in Place and export of a track or the score as MusicXML.</p></div>
-    <div class="card"><em>Edit</em><h3>Faster editing</h3><p>Pencil tool, Split and Join on every region type, Paste Replace, Undo History, Flex markers by mouse, and the Piano Roll and Score follow the playhead.</p></div>
-    <div class="card"><em>Mix</em><h3>Track Stacks and automation</h3><p>Folder and Summing stacks, send automation, Edit Groups, 15 effects and 8 sends per strip, and a Create New Track dialog like Logic's.</p></div>
-    <div class="card"><em>Play</em><h3>Musical Typing</h3><p>Turn the computer keyboard into a MIDI keyboard (Ctrl or Cmd+K) with octave, velocity, pitch bend and sustain.</p></div>
-    <div class="card"><em>System</em><h3>Audio settings</h3><p>Choose the output device and I/O buffer size, watch the disk load on the HD meter, and update more safely.</p></div>
+    <div class="card"><em>Effects</em><h3>30 effects, each with its own window</h3><p>Channel EQ, Compressor, Noise Gate, Tape Delay, Amp Designer and more, redrawn. Six are new: Gain, Tremolo, Sample Delay, Stereo Spread, Expander and De-Esser.</p></div>
+    <div class="card"><em>Guitar</em><h3>113 amps and pedals</h3><p>Preamps, power amps, pedals and cabinets from Guitarix, and Neural Amp Modeler captures, built in.</p></div>
+    <div class="card"><em>Instruments</em><h3>New sounds</h3><p>A two-oscillator and FM synthesizer, a Drawbar Organ, the Deepwater sub bass and Aria, a track that sings your lyrics.</p></div>
+    <div class="card"><em>Perform</em><h3>Scene Launcher</h3><p>Launch clips and scenes from a grid, let them loop, capture what you play and append it to the arrangement.</p></div>
+    <div class="card"><em>Master</em><h3>Mastering tools</h3><p>A Mastering Assistant that measures your mix, Capstone to match a reference track, and the Tidegauge loudness meter.</p></div>
+    <div class="card"><em>Plug-ins</em><h3>Plug-in instruments</h3><p>VST3 instruments, and CLAP instruments on Linux, each in a process of its own. LV2 effects on Linux.</p></div>
+    <div class="card"><em>Edit</em><h3>Audio Track Editor</h3><p>A waveform editor with splits, fades and Flex, note editing for recordings, and a spectrogram of any region.</p></div>
+    <div class="card"><em>Import</em><h3>GarageBand, Logic and DAWproject</h3><p>Open GarageBand and Logic Pro projects and exchange audio and MIDI with other DAWs through DAWproject.</p></div>
+    <div class="card"><em>Safety</em><h3>Your work is kept</h3><p>Recovery copies of unsaved changes, project and track alternatives, and a question before closing an unsaved project.</p></div>
   </div>
   <p style="margin-top:26px"><a class="btn" href="https://github.com/fabox-os/Pro-Wave/blob/main/CHANGELOG.md">Read the full changelog</a></p>
 </div></section>
@@ -114,8 +114,22 @@ footer p{margin:6px 0;max-width:780px}.frow{display:flex;justify-content:space-b
   <h2>See it</h2>
   <p class="sub">The look and workflow follow Logic Pro: dark panels, Library, Inspector, Tracks area and Mixer.</p>
   <div class="two">
-    <div><img src="screenshots/piano-roll.webp" alt="Piano Roll with Time Quantize, Scale Quantize and the velocity lane"><p class="cap">Piano Roll with quantize and velocity lane</p></div>
-    <div><img src="screenshots/playback.webp" alt="Playback with moving playhead and live meters"><p class="cap">Playback with live channel meters</p></div>
+    <div><a href="screenshots/piano-roll.webp"><img loading="lazy" src="screenshots/piano-roll.webp" alt="Piano Roll with quantize and velocity lane"></a><p class="cap">Piano Roll with quantize and velocity lane</p></div>
+    <div><a href="screenshots/0.4.0/fx-channel-eq.webp"><img loading="lazy" src="screenshots/0.4.0/fx-channel-eq.webp" alt="Channel EQ"></a><p class="cap">Channel EQ</p></div>
+    <div><a href="screenshots/0.4.0/scene-launcher.webp"><img loading="lazy" src="screenshots/0.4.0/scene-launcher.webp" alt="Scene Launcher: launch clips and scenes, capture and append them"></a><p class="cap">Scene Launcher: launch clips and scenes, capture and append them</p></div>
+    <div><a href="screenshots/0.4.0/mastering-analysis-result.webp"><img loading="lazy" src="screenshots/0.4.0/mastering-analysis-result.webp" alt="Mastering Assistant: measured loudness and a suggested chain"></a><p class="cap">Mastering Assistant: measured loudness and a suggested chain</p></div>
+    <div><a href="screenshots/0.4.0/native-synth.webp"><img loading="lazy" src="screenshots/0.4.0/native-synth.webp" alt="The two-oscillator and FM synthesizer"></a><p class="cap">The two-oscillator and FM synthesizer</p></div>
+    <div><a href="screenshots/0.4.0/drawbar-organ.webp"><img loading="lazy" src="screenshots/0.4.0/drawbar-organ.webp" alt="Drawbar Organ with registrations and rotor"></a><p class="cap">Drawbar Organ with registrations and rotor</p></div>
+    <div><a href="screenshots/0.4.0/fx-noise-gate.webp"><img loading="lazy" src="screenshots/0.4.0/fx-noise-gate.webp" alt="Adaptive Noise Gate"></a><p class="cap">Adaptive Noise Gate</p></div>
+    <div><a href="screenshots/0.4.0/fx-tape-delay.webp"><img loading="lazy" src="screenshots/0.4.0/fx-tape-delay.webp" alt="Tape Delay"></a><p class="cap">Tape Delay</p></div>
+    <div><a href="screenshots/0.4.0/fx-breakwater.webp"><img loading="lazy" src="screenshots/0.4.0/fx-breakwater.webp" alt="Breakwater, a soft clipper"></a><p class="cap">Breakwater, a soft clipper</p></div>
+    <div><a href="screenshots/0.4.0/fx-vortex-pulse.webp"><img loading="lazy" src="screenshots/0.4.0/fx-vortex-pulse.webp" alt="Vortex Pulse, a compression pedal"></a><p class="cap">Vortex Pulse, a compression pedal</p></div>
+    <div><a href="screenshots/0.4.0/drum-machine.webp"><img loading="lazy" src="screenshots/0.4.0/drum-machine.webp" alt="Drum Machine"></a><p class="cap">Drum Machine</p></div>
+    <div><a href="screenshots/0.4.0/ripplegrid-step-sequencer.webp"><img loading="lazy" src="screenshots/0.4.0/ripplegrid-step-sequencer.webp" alt="Ripplegrid, a step grid for the Drum Machine"></a><p class="cap">Ripplegrid, a step grid for the Drum Machine</p></div>
+    <div><a href="screenshots/0.4.0/audio-track-editor.webp"><img loading="lazy" src="screenshots/0.4.0/audio-track-editor.webp" alt="Audio Track Editor"></a><p class="cap">Audio Track Editor</p></div>
+    <div><a href="screenshots/0.4.0/lookout-spectrogram.webp"><img loading="lazy" src="screenshots/0.4.0/lookout-spectrogram.webp" alt="Lookout, a spectrogram of any audio region"></a><p class="cap">Lookout, a spectrogram of any audio region</p></div>
+    <div><a href="screenshots/0.4.0/smart-controls.webp"><img loading="lazy" src="screenshots/0.4.0/smart-controls.webp" alt="Smart Controls"></a><p class="cap">Smart Controls</p></div>
+    <div><a href="screenshots/0.4.0/tidegauge-loudness-meter.webp"><img loading="lazy" src="screenshots/0.4.0/tidegauge-loudness-meter.webp" alt="Tidegauge, a loudness meter"></a><p class="cap">Tidegauge, a loudness meter</p></div>
   </div>
 </div></section>
 
@@ -123,7 +137,7 @@ footer p{margin:6px 0;max-width:780px}.frow{display:flex;justify-content:space-b
   <h2>Light and real-time</h2>
   <p class="sub">The audio thread never locks, allocates or touches the disk. The UI talks to the engine only through a lock-free command queue.</p>
   <div class="grid">
-    <div class="card"><h3>~15 MB program</h3><p>Starts in a few hundred milliseconds and idles around 120 MB of memory.</p></div>
+    <div class="card"><h3>~40 MB program</h3><p>Starts in a few hundred milliseconds and idles around 120 MB of memory.</p></div>
     <div class="card"><h3>Sample-accurate</h3><p>Transport, tempo map and automation run on the audio clock, with plug-in delay compensation.</p></div>
     <div class="card"><h3>64-bit summing</h3><p>Tracks are summed in double precision before the master fader.</p></div>
   </div>
@@ -131,7 +145,7 @@ footer p{margin:6px 0;max-width:780px}.frow{display:flex;justify-content:space-b
 
 <section id="status"><div class="wrap">
   <h2>Honest status</h2>
-  <p class="sub">Pro Wave is alpha software. Plug-in instruments, Live Loops and much of Logic's instrument list are still to come, and the new screens are not yet tried by hand on Windows and macOS. Every release lists what was tested and what was not.</p>
+  <p class="sub">Pro Wave is alpha software. Full Live Loops, many of Logic's instruments and tests with commercial plug-ins are still to come, and the new screens are not yet tried by hand on Windows and macOS. Every release lists what was tested and what was not.</p>
   <a class="btn" href="https://github.com/fabox-os/Pro-Wave/blob/main/ROADMAP.md">Read the roadmap</a>
   <a class="btn" href="https://github.com/fabox-os/Pro-Wave/blob/main/CHANGELOG.md">Changelog</a>
 </div></section>
@@ -151,7 +165,7 @@ $ ./ProWave-*.AppImage</pre></div>
   "/Applications/Pro Wave.app"</pre></div>
     <div class="card dc"><h3>Windows</h3><p>Windows 10 and 11, x86-64. Unzip and run prowave.exe. SmartScreen warns because the file is not code signed.</p>
       <div class="row"><a class="btn p" href="https://github.com/fabox-os/Pro-Wave/releases/latest">Windows (.zip)</a></div></div>
-    <div class="card dc"><h3>From source</h3><p>Rust stable, plus ALSA development files on Linux. The README has the packages for every distribution.</p>
+    <div class="card dc"><h3>From source</h3><p>Rust stable, plus ALSA and lilv development files on Linux. The README has the packages for every distribution.</p>
       <div class="row"><a class="btn" href="https://github.com/fabox-os/Pro-Wave#building">Build instructions →</a></div>
       <pre>$ cargo run --release -p prowave-app</pre></div>
   </div>

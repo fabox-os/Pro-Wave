@@ -21,6 +21,7 @@ use crate::model::{
 };
 use prowave_engine::{AudioFile, FxKind};
 use prowave_logicx_import as logic;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -34,6 +35,8 @@ const AU_INSTRUMENT: [[u8; 4]; 2] = [*b"aumu", *b"aumi"];
 /// What an import did, for the Logic Pro Import window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Whether this report describes a GarageBand project.
+    pub garageband: bool,
     /// The tracks made.
     pub tracks: usize,
     /// The Audio Units imported with the settings the project saved.
@@ -54,6 +57,9 @@ struct Unread {
     volumes: bool,
     mute_solo_bypass: bool,
     positions: bool,
+    audio_offsets: bool,
+    audio_clamped: bool,
+    audio_empty: bool,
 }
 
 /// Whether `path` is a Logic Pro project bundle, by its extension.
@@ -82,6 +88,43 @@ pub fn import_into(p: &mut Project, path: &Path, ctx: &egui::Context) -> Result<
     Ok(report)
 }
 
+/// Import a known compatible chunk from a legacy GarageBand projectData wrapper.
+pub(crate) fn import_legacy_chunk(
+    p: &mut Project,
+    mut info: logic::Project,
+    bytes: &[u8],
+    root: &Path,
+    has_tempo: bool,
+    ctx: &egui::Context,
+) -> Result<Report, String> {
+    info.project_data_bytes = bytes.len() as u64;
+    // The reader matches a region's recorded name against a unique file stem, never positional
+    // ordering. Supply only actual files in the selected bundle, not arbitrary archive strings.
+    let media = media_dir(root);
+    let names = media
+        .as_deref()
+        .map_or_else(Vec::new, logic::local_audio_files);
+    let mut full =
+        logic::read_embedded_project_data(info, bytes, &names).map_err(|e| e.to_string())?;
+    check_resolution(full.ticks_per_quarter)?;
+    if !full.tracks.iter().any(importable)
+        && !full
+            .audio_regions
+            .iter()
+            .any(|r| r.file.is_some() && r.start_tick.is_some())
+    {
+        return Err("no importable tracks in the embedded GarageBand arrangement".into());
+    }
+    if !has_tempo {
+        if let Some(tempo) = full.song_tempo.filter(|t| t.is_finite() && *t > 0.0) {
+            full.info.tempo = tempo;
+        }
+    }
+    let mut report = map_into(p, &full, media.as_deref(), ctx, &hosted_plugins::find);
+    report.notes.push("Recovered compatible arrangement records from the GarageBand archive; unknown records are not reconstructed.".into());
+    Ok(report)
+}
+
 /// A new project made from the Logic Pro project at `path`. It has no file yet, so Save asks
 /// where to put it: the bundle itself is never written.
 pub fn new_project(path: &Path, ctx: &egui::Context) -> Result<(Project, Report), String> {
@@ -99,7 +142,12 @@ pub fn new_project(path: &Path, ctx: &egui::Context) -> Result<(Project, Report)
 fn read(path: &Path) -> Result<logic::FullProject, String> {
     let full = logic::read_full(path).map_err(|e| e.to_string())?;
     check_resolution(full.ticks_per_quarter)?;
-    if !full.tracks.iter().any(importable) {
+    if !full.tracks.iter().any(importable)
+        && !full
+            .audio_regions
+            .iter()
+            .any(|r| r.file.is_some() && r.start_tick.is_some())
+    {
         return Err(tr("the Logic Pro project has no track Pro Wave can import").to_string());
     }
     Ok(full)
@@ -121,16 +169,25 @@ fn check_resolution(ticks_per_quarter: u32) -> Result<(), String> {
 /// folder). The reader names audio files relative to it, as `Audio Files/Take 1.wav`. `None` when
 /// there is no bundle to look in.
 fn media_dir(path: &Path) -> Option<PathBuf> {
-    let bundle = if path.join("Alternatives").is_dir() {
+    let bundle = if path.join("Alternatives").is_dir() || path.join("projectData").is_file() {
         path.to_path_buf()
     } else {
-        std::fs::read_dir(path)
+        let mut candidates = std::fs::read_dir(path)
             .ok()?
+            .take(200_001)
             .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
             .map(|entry| entry.path())
-            .find(|candidate| is_bundle(candidate) && candidate.join("Alternatives").is_dir())?
+            .filter(|candidate| is_bundle(candidate) && candidate.join("Alternatives").is_dir());
+        let candidate = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        candidate
     };
-    Some(bundle.join("Media"))
+    prowave_garageband_import::media_directory(&bundle)
+        .ok()
+        .flatten()
 }
 
 /// Whether a channel strip becomes a track: an active instrument, audio or aux strip. Masters,
@@ -185,9 +242,9 @@ fn map_into(
             &[&record.name],
         ));
     }
-    // The audio regions that an imported track owns, and the files those tracks play.
-    let mut owned: Vec<&logic::AudioRegion> = Vec::new();
-    let mut played: Vec<String> = Vec::new();
+    // Count exact placement records assigned to imported tracks. Do not deduplicate a different
+    // placement just because it uses the same source file, including repeated/aliased regions.
+    let mut owned: HashMap<&logic::AudioRegion, usize> = HashMap::new();
     for strip in full.tracks.iter().filter(|t| importable(t)) {
         let Some(kind) = track_kind(strip.kind) else {
             continue;
@@ -205,8 +262,10 @@ fn map_into(
             None => unread.volumes = true,
         }
         if let Some(pan) = strip.pan.filter(|v| v.is_finite()) {
-            // Logic's pan runs from -64 (hard left) to +63 (hard right), Pro Wave's from -1 to 1.
-            track.pan = (pan / 64.0).clamp(-1.0, 1.0);
+            // The documented Logic control has asymmetric endpoints: -64 (hard left),
+            // 0 (centre), +63 (hard right). Preserve both endpoints in Pro Wave's -1..1.
+            let extent = if pan < 0.0 { 64.0 } else { 63.0 };
+            track.pan = (pan / extent).clamp(-1.0, 1.0);
         }
         match strip.mute {
             Some(mute) => track.mute = mute,
@@ -227,17 +286,16 @@ fn map_into(
             track.regions = midi_regions(p, strip, tpq, &mut unread);
         }
         for record in &strip.audio_regions {
-            owned.push(record);
+            *owned.entry(record).or_default() += 1;
             let Some(rel) = record.file.as_deref() else {
                 continue;
             };
             let Some(audio) = open_audio(rel, media, &mut report) else {
                 continue;
             };
-            track
-                .regions
-                .push(audio_region_of(p, record, audio, tpq, ctx, &mut unread));
-            played.push(rel.to_string());
+            if let Some(region) = audio_region_of(p, record, audio, tpq, ctx, &mut unread) {
+                track.regions.push(region);
+            }
         }
         regions_made |= !track.regions.is_empty();
         p.tracks.push(track);
@@ -245,8 +303,10 @@ fn map_into(
     }
     // The audio regions whose owner is not an imported track: placed ones get a track per file,
     // and an unplaced one is left out, because the project does not play it.
+    let mut recovery_tracks: HashMap<&str, usize> = HashMap::new();
     for record in full.audio_regions.iter().filter(|r| r.file.is_some()) {
-        if owned.contains(&record) {
+        if let Some(count) = owned.get_mut(record).filter(|count| **count > 0) {
+            *count -= 1;
             continue;
         }
         let Some(file) = record.file.as_deref() else {
@@ -259,18 +319,29 @@ fn map_into(
             ));
             continue;
         }
-        if played.iter().any(|f| f == file) {
-            continue;
-        }
-        if p.tracks.len() >= prowave_engine::MAX_TRACKS {
+        if !recovery_tracks.contains_key(file) && p.tracks.len() >= prowave_engine::MAX_TRACKS {
+            report
+                .notes
+                .push("Track limit reached; remaining unassigned audio was skipped.".into());
             break;
         }
-        if let Some(track) = audio_track(p, record, file, tpq, media, ctx, &mut report) {
-            played.push(file.to_string());
-            regions_made = true;
+        let Some(audio) = open_audio(file, media, &mut report) else {
+            continue;
+        };
+        let Some(region) = audio_region_of(p, record, audio, tpq, ctx, &mut unread) else {
+            continue;
+        };
+        if let Some(&index) = recovery_tracks.get(file) {
+            p.tracks[index].regions.push(region);
+        } else {
+            report.notes.push(trf("The audio file {} plays on no track that is imported, so it is on a track of its own", &[&file]));
+            let mut track = Track::new(file_stem(file), TrackKind::Audio);
+            track.regions.push(region);
+            recovery_tracks.insert(file, p.tracks.len());
             p.tracks.push(track);
             report.tracks += 1;
         }
+        regions_made = true;
     }
     if unread.volumes {
         report.notes.push(
@@ -289,6 +360,17 @@ fn map_into(
             tr("The positions of the regions were not read from the Logic Pro project, so each one starts at bar 1")
                 .to_string(),
         );
+    }
+    if unread.audio_offsets {
+        report.notes.push("Some audio regions have a known trim length but no decoded source offset; they play from the beginning of the file until that length.".into());
+    }
+    if unread.audio_clamped {
+        report.notes.push("Some audio-region lengths exceeded their source media and were limited to available frames.".into());
+    }
+    if unread.audio_empty {
+        report
+            .notes
+            .push("Zero-length audio regions were not imported.".into());
     }
     if report.tracks > 0 {
         p.selected_track = p.tracks.len() - 1;
@@ -309,6 +391,24 @@ fn apply_timing(p: &mut Project, info: &logic::Project) {
     if let Some(sig) = info.time_signature.as_deref().and_then(parse_signature) {
         p.sig = sig;
     }
+    if let Some(key) = info.key_signature.as_deref().and_then(parse_key) {
+        p.key = key;
+    }
+}
+
+/// The exact native equivalent of a named major/minor key; unknown or incomplete modes
+/// are left unchanged rather than guessed. Normalize the typographic accidental symbols.
+pub(crate) fn parse_key(text: &str) -> Option<&'static str> {
+    let normalized = text
+        .trim()
+        .replace('♯', "#")
+        .replace('♭', "b")
+        .to_ascii_lowercase()
+        .replace(' ', "");
+    crate::score::KEYS.iter().map(|(key, _)| *key).find(|key| {
+        let name = key.to_ascii_lowercase();
+        normalized == name || normalized == name.replace("maj", "major").replace("min", "minor")
+    })
 }
 
 /// A signature such as `3/4`, when its numerator and denominator are ones Pro Wave has.
@@ -452,7 +552,7 @@ fn midi_regions(p: &Project, strip: &logic::Track, tpq: u32, unread: &mut Unread
             let notes_end = region
                 .notes
                 .iter()
-                .map(|n| beats_of(n.start_tick + n.length_ticks, tpq))
+                .map(|n| beats_of(n.start_tick.saturating_add(n.length_ticks), tpq))
                 .fold(0.0, f64::max);
             let bars = p.beats_to_bar(notes_end).ceil().max(1.0);
             let start = region.start_tick.map_or(0.0, |t| beats_of(t, tpq));
@@ -509,58 +609,46 @@ fn audio_region_of(
     tpq: u32,
     ctx: &egui::Context,
     unread: &mut Unread,
-) -> Region {
+) -> Option<Region> {
     if record.start_tick.is_none() {
         unread.positions = true;
     }
     let start = record.start_tick.map_or(0.0, |t| beats_of(t, tpq));
-    let length = match record.length_ticks {
-        Some(ticks) => beats_of(ticks, tpq),
-        None => {
-            let seconds = record.length_frames.map_or_else(
-                || audio.duration_secs(),
-                |frames| f64::from(frames) / f64::from(audio.sample_rate.max(1)),
-            );
-            p.tempo_map().advance(start, seconds) - start
-        }
-    };
+    let known_frames = record.length_frames.map(u64::from);
+    let frames = known_frames.unwrap_or(audio.frames).min(audio.frames);
+    if frames == 0 {
+        unread.audio_empty = true;
+        return None;
+    }
+    if known_frames.is_some_and(|n| n > audio.frames) {
+        unread.audio_clamped = true;
+    }
+    if known_frames.is_some_and(|n| n < audio.frames) {
+        unread.audio_offsets = true;
+    }
+    let length = record.length_ticks.map_or_else(
+        || {
+            p.tempo_map()
+                .advance(start, frames as f64 / f64::from(audio.sample_rate.max(1)))
+                - start
+        },
+        |ticks| beats_of(ticks, tpq),
+    );
     let (start_bar, len_bars) = region_bars(p, start, length);
-    Region {
+    let mut source = crate::import::audio_region(audio, ctx);
+    source.len_frames = known_frames.map(|_| frames);
+    Some(Region {
         name: record.name.clone(),
         start_bar,
         len_bars,
         notes: Vec::new(),
         controls: Vec::new(),
         folder: None,
-        audio: Some(crate::import::audio_region(audio, ctx)),
+        audio: Some(source),
         params: RegionParams::default(),
         generated: None,
         aria: None,
-    }
-}
-
-/// The track for an audio file that no imported track plays: a new audio track named after the
-/// file, with the region the reader placed. The report says why it is on a track of its own.
-fn audio_track(
-    p: &Project,
-    record: &logic::AudioRegion,
-    file: &str,
-    tpq: u32,
-    media: Option<&Path>,
-    ctx: &egui::Context,
-    report: &mut Report,
-) -> Option<Track> {
-    let audio = open_audio(file, media, report)?;
-    report.notes.push(trf(
-        "The audio file {} plays on no track that is imported, so it is on a track of its own",
-        &[&file],
-    ));
-    let name = file_stem(file);
-    let mut track = Track::new(name, TrackKind::Audio);
-    // Only a record the reader placed gets here (see `map_into`), so no position is unread.
-    let mut placed = Unread::default();
-    track.regions = vec![audio_region_of(p, record, audio, tpq, ctx, &mut placed)];
-    Some(track)
+    })
 }
 
 /// The name of an audio file without its folder and extension (`Audio Files/Inst 1_bip.wav`
@@ -581,8 +669,24 @@ fn safe_media_file(dir: &Path, rel: &str) -> Option<PathBuf> {
         return None;
     }
     let root = std::fs::canonicalize(dir).ok()?;
-    let target = std::fs::canonicalize(dir.join(rel)).ok()?;
-    target.starts_with(&root).then_some(target)
+    if let Ok(target) = std::fs::canonicalize(root.join(rel)) {
+        return (target.is_file() && target.starts_with(&root)).then_some(target);
+    }
+    // A basename-only AudioFiles entry is often stored in Media/Audio Files. Resolve only
+    // that exact basename and only if a unique physical file exists within the bundle.
+    if rel.components().count() != 1 {
+        return None;
+    }
+    let name = rel.file_name()?;
+    let mut matches = logic::local_audio_files(&root)
+        .into_iter()
+        .filter(|path| Path::new(path).file_name() == Some(name));
+    let matching = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let target = root.join(matching).canonicalize().ok()?;
+    (target.is_file() && target.starts_with(&root)).then_some(target)
 }
 
 /// Quarter notes for a time in ticks, at the reader's ticks per quarter note.
@@ -605,7 +709,7 @@ pub fn show_report(ctx: &egui::Context, report: &mut Option<Report>) {
     };
     let mut open = true;
     let mut close = false;
-    egui::Window::new(tr("Logic Pro Import"))
+    egui::Window::new(if shown.garageband { tr("GarageBand Import") } else { tr("Logic Pro Import") })
         .id(egui::Id::unique("logicx_import_report"))
         .open(&mut open)
         .resizable(false)
@@ -756,6 +860,8 @@ mod tests {
 
     fn project(tracks: Vec<logic::Track>) -> logic::FullProject {
         logic::FullProject {
+            referenced_files: Vec::new(),
+            song_tempo: None,
             info: logic::Project {
                 name: "Song".into(),
                 tempo: 120.0,
@@ -854,11 +960,7 @@ mod tests {
         assert!(!p.tracks[0].solo);
         assert_eq!(p.tracks[0].pan, 0.0, "no pan read: centre");
         assert_eq!(p.tracks[1].pan, -1.0, "-64 is hard left");
-        assert_eq!(
-            p.tracks[2].pan,
-            63.0 / 64.0,
-            "+63 is just short of hard right"
-        );
+        assert_eq!(p.tracks[2].pan, 1.0, "+63 is hard right");
         assert_eq!((p.tracks[3].volume_db, p.tracks[3].pan), (0.0, 0.0));
         assert!(!p.tracks[3].mute);
     }
@@ -1001,16 +1103,23 @@ mod tests {
         let mut p = empty();
         let report = map(&mut p, &project(vec![inst]));
         let kinds: Vec<FxKind> = p.tracks[0].inserts.iter().map(|i| i.kind).collect();
-        assert_eq!(kinds, [FxKind::Compressor, FxKind::ChannelEq]);
-        assert_eq!(p.tracks[0].inserts[0].params, FxKind::Compressor.defaults());
+        assert_eq!(
+            kinds,
+            [FxKind::SampleDelay, FxKind::Compressor, FxKind::ChannelEq]
+        );
+        assert_eq!(
+            p.tracks[0].inserts[0].params,
+            FxKind::SampleDelay.defaults()
+        );
+        assert_eq!(p.tracks[0].inserts[1].params, FxKind::Compressor.defaults());
         assert_eq!(
             report.stock,
             ["Sampler", "Sample Delay", "Compressor", "Channel EQ"]
         );
         assert_eq!(
             p.tracks[0].inserts.len(),
-            2,
-            "Sampler and Sample Delay have no effect here"
+            3,
+            "Sample Delay now maps to a native effect; Sampler is still not an insert"
         );
         assert_eq!(report.missing.len(), 0);
     }
@@ -1072,6 +1181,35 @@ mod tests {
         assert_eq!(region.notes[1].len, 0.25);
         assert_eq!(region.notes[1].pitch, 64);
         assert_eq!(region.notes[1].vel, 90);
+    }
+
+    #[test]
+    fn imported_logic_midi_can_be_edited_and_saved_as_a_native_project() {
+        let mut inst = strip("Inst 1", L::Instrument);
+        inst.midi_regions.push(midi_region(
+            Some("Editable"),
+            Some(0),
+            Some(4 * u64::from(TPQ)),
+            vec![note(60, 100, 0, 480)],
+        ));
+        let mut p = empty();
+        assert_eq!(map(&mut p, &project(vec![inst])).tracks, 1);
+        let region = &mut p.tracks[0].regions[0];
+        assert_eq!(
+            crate::note_edit::move_selection(&mut region.notes, &[(0, 0.0, 60)], 1.0, 2),
+            (2, true)
+        );
+        region.start_bar = 3.0;
+        p.tracks[0].volume_db = -4.0;
+        let dir = tempfile::tempdir().unwrap();
+        let saved = crate::project_io::save_project(&p, &dir.path().join("Edited")).unwrap();
+        let (reopened, _) =
+            crate::project_io::open_project(&saved, &egui::Context::default()).unwrap();
+        let track = &reopened.tracks[0];
+        assert_eq!(track.volume_db, -4.0);
+        let region = &track.regions[0];
+        assert_eq!(region.start_bar, 3.0);
+        assert_eq!((region.notes[0].start, region.notes[0].pitch), (1.0, 62));
     }
 
     #[test]
@@ -1244,6 +1382,7 @@ mod tests {
                 ("Audio 3", "Take 1_bip", 2.0),
                 ("Audio 4", "Take 1_bip.2", 1.0),
                 ("Take 2", "Take 2_bip", 1.0),
+                ("Take 2", "Take 2_bip.1", 1.25),
             ],
             "{:?}",
             report.notes
@@ -1266,6 +1405,60 @@ mod tests {
             "only the unplaced Audio 4 region: {:?}",
             report.notes
         );
+    }
+
+    #[test]
+    fn known_audio_trim_is_playback_span_and_survives_edit_native_reopen() {
+        let d = tempfile::tempdir().unwrap();
+        let media = d.path().join("Media");
+        std::fs::create_dir(&media).unwrap();
+        let wav = media.join("Take.wav");
+        crate::project_io::tests::write_wav(&wav);
+        let original = std::fs::read(&wav).unwrap();
+        let mut strip = strip("Trimmed", L::Audio);
+        strip.audio_regions.push(audio_record(
+            "Take",
+            Some("Take.wav"),
+            Some(3840),
+            Some(11025),
+        ));
+        let mut full = project(vec![strip]);
+        full.info.key_signature = Some("F♯ minor".into());
+        let ctx = egui::Context::default();
+        let mut p = empty();
+        let report = map_into(&mut p, &full, Some(&media), &ctx, &nothing);
+        assert_eq!(p.key, "F#min");
+        assert_eq!(p.tracks[0].regions[0].start_bar, 2.0);
+        assert!(report.notes.iter().any(|n| n.contains("source offset")));
+        let r = &mut p.tracks[0].regions[0];
+        assert!((r.len_bars - 0.125).abs() < 1e-5);
+        let a = r.audio.as_mut().unwrap();
+        assert_eq!(a.part(), (0, 11025));
+        a.start_frame = 1000;
+        a.len_frames = Some(9000);
+        r.start_bar = 3.0;
+        r.params.gain_db = -4.0;
+        let path = crate::project_io::save_project(&p, &d.path().join("Edited")).unwrap();
+        let (p, w) = crate::project_io::open_project(&path, &ctx).unwrap();
+        assert!(w.is_empty());
+        let r = &p.tracks[0].regions[0];
+        assert_eq!(r.audio.as_ref().unwrap().part(), (1000, 9000));
+        assert_eq!(r.start_bar, 3.0);
+        assert_eq!(r.params.gain_db, -4.0);
+        assert_eq!(p.key, "F#min");
+        assert_eq!(std::fs::read(wav).unwrap(), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logic_bundle_media_link_cannot_point_outside_selected_project() {
+        let d = tempfile::tempdir().unwrap();
+        let bundle = d.path().join("Project.logicx");
+        std::fs::create_dir_all(bundle.join("Alternatives")).unwrap();
+        let outside = d.path().join("Outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, bundle.join("Media")).unwrap();
+        assert!(media_dir(&bundle).is_none());
     }
 
     #[test]
@@ -1292,11 +1485,204 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the project at /Users/maximerandazzo/Downloads/Projet.logicx"]
-    fn the_real_project_keeps_its_notes_audio_plug_in_and_settings() {
-        let path = Path::new("/Users/maximerandazzo/Downloads/Projet.logicx");
+    fn original_synthetic_logic_bundle_imports_midi_audio_pan_and_opaque_au_state() {
+        // Independent, known record layouts only: a single original test note, one PCM
+        // source, documented pan/fader bytes, and a synthetic unavailable AU descriptor.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Synthetic.logicx");
+        let alternative = path.join("Alternatives/000");
+        let resources = path.join("Resources");
+        let media = path.join("Media/Audio Files");
+        for folder in [&alternative, &resources, &media] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(alternative.join("MetaData.plist"),
+            br#"<plist version="1.0"><dict><key>tempo</key><real>120</real><key>AudioFiles</key><array><string>Audio Files/Take.wav</string></array></dict></plist>"#).unwrap();
+        std::fs::write(resources.join("ProjectInformation.plist"),
+            br#"<plist version="1.0"><dict><key>activeAlternative</key><integer>0</integer></dict></plist>"#).unwrap();
+        let source = media.join("Take.wav");
+        crate::project_io::tests::write_wav(&source);
+        let mut wav = std::fs::read(&source).unwrap();
+        wav[44..46].copy_from_slice(&1234i16.to_le_bytes());
+        std::fs::write(&source, &wav).unwrap();
+
+        let mut payload = Vec::new();
+        let strip = |name: &str, descriptor: [u8; 8], raw: u8, pan: u8| {
+            let mut r = vec![0u8; 160];
+            r[..4].copy_from_slice(b"OCuA");
+            r[96] = b' ';
+            r[97..97 + name.len()].copy_from_slice(name.as_bytes());
+            r[112..120].copy_from_slice(&descriptor);
+            r[121] = raw;
+            r[125] = pan;
+            r
+        };
+        payload.extend(strip(
+            "Tone 1",
+            [0x29, 0xf5, 0xf7, 0xcf, 8, 0, 0, 0],
+            100,
+            127,
+        ));
+        let mut au_name = b"Fixture EQ".to_vec();
+        au_name.resize(12, 0);
+        payload.extend(au_name);
+        let (manufacturer, kind, subtype) = (*b"PWav", *b"aumf", *b"zz99");
+        for code in [manufacturer, kind, subtype] {
+            payload.extend(code.into_iter().rev());
+        }
+        let state = format!(
+            r#"<?xml version="1.0"?><plist version="1.0"><dict>
+<key>manufacturer</key><integer>{}</integer><key>type</key><integer>{}</integer>
+<key>subtype</key><integer>{}</integer><key>name</key><string>Fixture state</string>
+<key>data</key><data>AQIDBA==</data></dict></plist>"#,
+            u32::from_be_bytes(manufacturer),
+            u32::from_be_bytes(kind),
+            u32::from_be_bytes(subtype)
+        );
+        payload.extend(state.as_bytes());
+        payload.extend(strip(
+            "Audio 1",
+            [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0],
+            117,
+            0,
+        ));
+
+        for (ordinal, name) in [(0u8, "Tone 1"), (1, "Audio 1")] {
+            let index = (u32::from(ordinal) + 1) * 0x40000;
+            let mut channel = vec![0u8; 0xc4 + name.len()];
+            channel[..4].copy_from_slice(b"ivnE");
+            channel[8..12].copy_from_slice(&index.to_le_bytes());
+            channel[0xc2..0xc4].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            channel[0xc4..].copy_from_slice(name.as_bytes());
+            payload.extend(channel);
+            let mut row = vec![0u8; 93];
+            row[..4].copy_from_slice(b"karT");
+            row[0x12] = ordinal;
+            row[0x2a..0x2e].copy_from_slice(&index.to_le_bytes());
+            payload.extend(row);
+        }
+        let mut sequence = vec![0u8; 0x80];
+        sequence[..4].copy_from_slice(b"qeSM");
+        sequence[0x34..0x36].copy_from_slice(&6u16.to_le_bytes());
+        sequence[0x36..0x3c].copy_from_slice(b"Tone 1");
+        sequence[0x78..0x7c].copy_from_slice(&3840u32.to_le_bytes());
+        payload.extend(sequence);
+        let mut note = vec![0u8; 32];
+        note[..4].copy_from_slice(&0x90u32.to_le_bytes());
+        note[4..8].copy_from_slice(&(38_400u32 + 240).to_le_bytes());
+        note[0x0b] = 91;
+        note[0x0c] = 69;
+        note[0x17] = 0x89;
+        note[0x1c..0x20].copy_from_slice(&480u32.to_le_bytes());
+        payload.extend(note);
+        let mut audio = vec![0u8; 248];
+        audio[..4].copy_from_slice(b"gRuA");
+        audio[4..6].copy_from_slice(&[2, 0]);
+        audio[0x3a..0x3e].copy_from_slice(&11_025u32.to_le_bytes());
+        audio[0x6e..0x70].copy_from_slice(&4u16.to_le_bytes());
+        audio[0x70..0x74].copy_from_slice(b"Take");
+        payload.extend(audio);
+        for (marker, track, tick) in [(0x20u32, 1u8, 0u32), (0x24, 2, 3840)] {
+            let mut placement = vec![0u8; 0x30];
+            placement[..4].copy_from_slice(&marker.to_le_bytes());
+            placement[4..8].copy_from_slice(&(34560 + tick).to_le_bytes());
+            placement[0x14] = track;
+            placement[0x17] = 0x89;
+            payload.extend(placement);
+        }
+        let mut data = vec![
+            0x23, 0x47, 0xc0, 0xab, 0xcd, 9, 3, 0, 4, 0, 0, 0, 1, 0, 8, 0,
+        ];
+        data.extend((payload.len() as u32).to_le_bytes());
+        data.extend([0; 4]);
+        data.extend(payload);
+        std::fs::write(alternative.join("ProjectData"), &data).unwrap();
         let ctx = egui::Context::default();
-        let (p, report) = new_project(path, &ctx).unwrap_or_else(|e| panic!("{e}"));
+        let (mut p, report) = new_project(&path, &ctx).unwrap();
+        assert_eq!(report.tracks, 2);
+        let inst = p.tracks.iter().position(|t| t.name == "Tone 1").unwrap();
+        let audio = p.tracks.iter().position(|t| t.name == "Audio 1").unwrap();
+        assert_eq!((p.tracks[inst].pan, p.tracks[audio].pan), (1.0, -1.0));
+        assert_eq!(
+            (p.tracks[inst].volume_db, p.tracks[audio].volume_db),
+            (0.0, 0.0)
+        );
+        assert!(report.notes.iter().any(|n| n.contains("volumes")));
+        let r = &p.tracks[inst].regions[0];
+        assert_eq!(r.start_bar, 1.0);
+        assert_eq!(
+            (
+                r.notes[0].pitch,
+                r.notes[0].vel,
+                r.notes[0].start,
+                r.notes[0].len
+            ),
+            (69, 91, 0.25, 0.5)
+        );
+        assert_eq!(p.tracks[audio].regions[0].start_bar, 2.0);
+        assert_eq!(
+            p.tracks[audio].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .len_frames,
+            Some(11_025)
+        );
+        let insert = p.tracks[inst]
+            .inserts
+            .iter()
+            .find(|i| i.hosted != 0)
+            .unwrap();
+        let info = hosted_plugins::info(insert.hosted).unwrap();
+        assert_eq!(info.id, "61756d66:7a7a3939:50576176");
+        assert!(report.missing.iter().any(|(name, _)| name == "Fixture EQ"));
+        let state = hosted_plugins::state(insert.hosted).unwrap();
+        assert!(!state.is_empty());
+        assert!(String::from_utf8_lossy(&state).contains("AQIDBA=="));
+        p.tracks[inst].regions[0].notes[0].pitch = 71;
+        p.tracks[inst].volume_db = -4.0;
+        p.tracks[audio].regions[0].start_bar = 3.0;
+        let saved = crate::project_io::save_project(&p, &dir.path().join("Edited")).unwrap();
+        assert_eq!(
+            std::fs::read(alternative.join("ProjectData")).unwrap(),
+            data
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), wav);
+        std::fs::remove_file(source).unwrap();
+        let (back, warnings) = crate::project_io::open_project(&saved, &ctx).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back.tracks[inst].regions[0].notes[0].pitch, 71);
+        assert_eq!(back.tracks[inst].volume_db, -4.0);
+        assert_eq!((back.tracks[inst].pan, back.tracks[audio].pan), (1.0, -1.0));
+        assert_eq!(back.tracks[audio].regions[0].start_bar, 3.0);
+        assert_eq!(
+            std::fs::read(
+                &back.tracks[audio].regions[0]
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .file
+                    .path
+            )
+            .unwrap(),
+            wav
+        );
+        let insert = back.tracks[inst]
+            .inserts
+            .iter()
+            .find(|i| i.hosted != 0)
+            .unwrap();
+        assert_eq!(hosted_plugins::state(insert.hosted), Some(state));
+    }
+
+    #[test]
+    #[ignore = "needs the original Logic project with its audio; set PROWAVE_LOGIC_PROJECT_FIXTURE"]
+    fn the_real_project_keeps_its_notes_audio_plug_in_and_settings() {
+        let path = std::env::var_os("PROWAVE_LOGIC_PROJECT_FIXTURE")
+            .map(PathBuf::from)
+            .expect("PROWAVE_LOGIC_PROJECT_FIXTURE names the Logic project");
+        let ctx = egui::Context::default();
+        let (p, report) = new_project(&path, &ctx).unwrap_or_else(|e| panic!("{e}"));
         // Checks the imported tracks and returns the plug-in settings of Inst 1.
         let check = |p: &Project| -> Vec<u8> {
             let inst = p

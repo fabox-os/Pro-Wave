@@ -470,7 +470,11 @@ mod tests {
         let (gtx, _grx) = Ring::new(16);
         let shared = Arc::new(Shared::new());
         let core = EngineCore::new(f.rate, rx, gtx, shared.clone());
-        Bridge::new(Renderer::new(core, shared, f.out_channels, f.rate), f)
+        let (_preview, preview_rt) = crate::preview::preview_channel();
+        Bridge::new(
+            Renderer::new(core, shared, f.out_channels, f.rate, preview_rt),
+            f,
+        )
     }
 
     #[test]

@@ -1,0 +1,13 @@
+prowave-ctlra builds these from their C sources.
+
+vendor/ctlra    OpenAV Ctlra (https://github.com/openAVproductions/openAV-Ctlra, commit 8b6cf95),
+                BSD 3-Clause; see vendor/ctlra/LICENSE.txt. Unchanged. The generic MIDI, Firmata
+                and virtual-device (AVTKA) parts are left out.
+vendor/libusb   libusb.h from libusb 1.0.27 (https://github.com/libusb/libusb), LGPL 2.1 or
+                later; see vendor/libusb/COPYING. The library itself is loaded from the system
+                when the program runs.
+vendor/80-native-instruments.rules
+                Ctlra's udev rules: without them, or something like them, a user may not open
+                the devices.
+
+csrc/ and src/ are Pro Wave's own.

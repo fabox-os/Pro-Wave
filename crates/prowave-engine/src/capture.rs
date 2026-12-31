@@ -346,6 +346,22 @@ impl Rec {
         }
     }
 
+    fn finish_at(mut self, end_frame: u64) -> Result<Recorded, CaptureError> {
+        let expected = end_frame.saturating_sub(self.from_frame);
+        if self.frames > expected {
+            // The writer may already have drained another callback after Stop was requested.
+            // Truncate only the file created by this capture, then refresh its WAV header.
+            self.file.out.flush()?;
+            let bytes = expected * u64::from(self.file.channels) * 4;
+            self.file.out.get_mut().set_len(44 + bytes)?;
+            self.file.data_bytes = bytes;
+            self.frames = expected;
+        } else if self.frames < expected {
+            self.lost = true;
+        }
+        self.finish()
+    }
+
     fn finish(self) -> Result<Recorded, CaptureError> {
         let (path, frames, lost) = (self.path, self.frames, self.lost);
         let latency_frames = self.latency_frames;
@@ -373,7 +389,7 @@ enum Ctl {
     },
     Stop {
         id: u32,
-        up_to: u64,
+        through_frame: u64,
         reply: Sender<Result<Recorded, CaptureError>>,
     },
 }
@@ -465,15 +481,22 @@ fn writer_loop(
                 });
                 let _ = reply.send(result);
             }
-            Some(Ctl::Stop { id, up_to, reply }) => {
-                // Drain the ring up to the frames the device had delivered when Stop was
-                // requested, so a writer thread that fell behind does not lose the end of the
-                // take (or all of it). If the device stopped, the ring empties and we stop.
-                while consumed < up_to {
-                    let n = ring.slots() / channels * channels;
-                    if n == 0 {
-                        break;
-                    }
+            Some(Ctl::Stop {
+                id,
+                through_frame,
+                reply,
+            }) => {
+                // A callback can put audio in the ring while the writer waits on the control
+                // channel. Drain all frames already published when Stop was requested, even
+                // when the ring was empty at the top of this iteration.
+                let pending = through_frame.saturating_sub(consumed);
+                let n = ring.slots().min(
+                    usize::try_from(pending)
+                        .unwrap_or(usize::MAX)
+                        .saturating_mul(channels),
+                ) / channels
+                    * channels;
+                if n > 0 {
                     scratch.clear();
                     if let Ok(chunk) = ring.read_chunk(n) {
                         let (a, b) = chunk.as_slices();
@@ -490,7 +513,7 @@ fn writer_loop(
                     history.drain(..extra);
                 }
                 let result = match recs.iter().position(|(i, _)| *i == id) {
-                    Some(at) => recs.remove(at).1.finish(),
+                    Some(at) => recs.remove(at).1.finish_at(through_frame),
                     None => Err(CaptureError::Closed),
                 };
                 let _ = reply.send(result);
@@ -796,14 +819,61 @@ impl Capture {
     pub fn stop(&mut self, id: u32) -> Result<Recorded, CaptureError> {
         // What the callback has delivered up to now reaches the file before it closes: the
         // writer thread empties the ring up to this frame count before it finishes the file.
-        let up_to = self.shared.frames_pushed.load(Ordering::Acquire);
         let (reply, answer) = mpsc::channel();
         self.ctl
             .as_ref()
             .ok_or(CaptureError::Closed)?
-            .send(Ctl::Stop { id, up_to, reply })
+            .send(Ctl::Stop {
+                id,
+                through_frame: self.shared.frames_pushed.load(Ordering::Acquire),
+                reply,
+            })
             .map_err(|_| CaptureError::Closed)?;
         answer.recv().map_err(|_| CaptureError::Closed)?
+    }
+}
+
+/// A deterministic device-free source for downstream application regression tests. The
+/// callback's actual input and monitoring rings, peak meters, capture writer, and WAV encoder
+/// remain in use. This fixture is not enabled in the released application.
+#[cfg(feature = "test-fixtures")]
+pub struct SyntheticInput {
+    producer: Producer<f32>,
+    monitor: Producer<f32>,
+    shared: Arc<Shared>,
+    channels: usize,
+}
+
+#[cfg(feature = "test-fixtures")]
+impl SyntheticInput {
+    pub fn new(channels: u16, rate: u32) -> (Capture, Self) {
+        assert!(channels > 0 && usize::from(channels) <= MAX_INPUT_CHANNELS);
+        assert!(rate > 0 && rate <= 192_000);
+        let channels_usize = usize::from(channels);
+        let (producer, consumer) =
+            RingBuffer::<f32>::new((rate as usize * channels_usize * RING_SECONDS).max(4096));
+        let (monitor, monitor_rx) =
+            RingBuffer::<f32>::new((rate as usize * channels_usize / 4).max(4096));
+        let shared = Arc::new(Shared::new());
+        let mut capture = Capture::with_ring(consumer, shared.clone(), channels, rate);
+        capture.device_id = "synthetic-test-input".into();
+        capture.device_name = "Synthetic Test Input".into();
+        capture.monitor = Some(Box::new(InputFeed::new(monitor_rx, channels_usize, rate)));
+        (
+            capture,
+            Self {
+                producer,
+                monitor,
+                shared,
+                channels: channels_usize,
+            },
+        )
+    }
+
+    pub fn push(&mut self, data: &[f32]) {
+        assert_eq!(data.len() % self.channels, 0);
+        push(data, self.channels, &mut self.producer, &self.shared);
+        push_monitor(data, &mut self.monitor);
     }
 }
 
@@ -924,6 +994,26 @@ mod tests {
             (48_000, 48_000, 1)
         );
         assert_eq!(read_back(&path), wave);
+    }
+
+    #[test]
+    fn immediate_stop_keeps_every_published_frame_on_all_active_takes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut cap, mut tx, shared) = fake(2, 48_000);
+        let a = dir.path().join("a.wav");
+        let b = dir.path().join("b.wav");
+        let first = cap.start(&a, InputSource::Mono(0), 0).unwrap();
+        let second = cap.start(&b, InputSource::Mono(1), 0).unwrap();
+        let block = [0.125, -0.5].repeat(480);
+        for _ in 0..100 {
+            push(&block, 2, &mut tx, &shared);
+        }
+        let a_done = cap.stop(first).unwrap();
+        let b_done = cap.stop(second).unwrap();
+        assert_eq!((a_done.frames, b_done.frames), (48_000, 48_000));
+        assert!(!a_done.lost && !b_done.lost);
+        assert!(read_back(&a).iter().all(|&s| s == 0.125));
+        assert!(read_back(&b).iter().all(|&s| s == -0.5));
     }
 
     #[test]

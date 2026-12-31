@@ -6,7 +6,6 @@ use crate::start_screen::Template;
 use crate::{project_io, App};
 use egui::{Key, KeyboardShortcut, Modifiers};
 use prowave_project::ProjectDoc;
-use rfd::FileDialog;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,18 +14,26 @@ pub enum FileCmd {
     /// Closes the project and leaves a new, empty one.
     Close,
     Open,
+    OpenFolder,
+    ExportDawproject,
+    Alternatives(crate::project_alternatives::Mode),
     Save,
     SaveAs,
     /// Writes the project to another file, which does not become the current one.
     SaveCopy,
+    /// Writes a new standalone template archive without changing the open project.
+    SaveTemplate,
+    /// Choose a native project archive to instantiate as an untitled project.
+    OpenTemplate,
+    NewFromUserTemplate,
     /// Reloads the project from its file, after asking.
     Revert,
+    /// Closes the window, after the "save changes?" question (see `tidemark`).
+    Quit,
     /// Opens `UiState::recent_pick` (File > Open Recent).
     OpenRecent,
     /// Starts a new project from a template (Project Chooser).
     NewFrom(Template),
-    /// Closes the window, after the "save changes?" question (see `tidemark`).
-    Quit,
 }
 
 impl FileCmd {
@@ -41,8 +48,14 @@ impl FileCmd {
             FileCmd::Open => (Modifiers::COMMAND, Key::O),
             FileCmd::Save => (Modifiers::COMMAND, Key::S),
             FileCmd::SaveAs => (Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
-            FileCmd::Close
+            FileCmd::OpenFolder
+            | FileCmd::ExportDawproject
+            | FileCmd::Alternatives(_)
+            | FileCmd::Close
             | FileCmd::SaveCopy
+            | FileCmd::SaveTemplate
+            | FileCmd::OpenTemplate
+            | FileCmd::NewFromUserTemplate
             | FileCmd::Revert
             | FileCmd::OpenRecent
             | FileCmd::NewFrom(_)
@@ -57,10 +70,25 @@ impl FileCmd {
             "New…" => Some(FileCmd::New),
             "Close Project" => Some(FileCmd::Close),
             "Open…" => Some(FileCmd::Open),
+            "Open Project Folder…" => Some(FileCmd::OpenFolder),
+            "DAWproject (Audio/MIDI)…" => Some(FileCmd::ExportDawproject),
             "Save" => Some(FileCmd::Save),
             "Save As…" => Some(FileCmd::SaveAs),
             "Save A Copy As…" => Some(FileCmd::SaveCopy),
+            "Save as Template…" => Some(FileCmd::SaveTemplate),
             "Revert to Saved" => Some(FileCmd::Revert),
+            "Project Alternatives…" => Some(FileCmd::Alternatives(
+                crate::project_alternatives::Mode::Manage,
+            )),
+            "New Alternative…" => Some(FileCmd::Alternatives(
+                crate::project_alternatives::Mode::New,
+            )),
+            "Rename Alternative…" => Some(FileCmd::Alternatives(
+                crate::project_alternatives::Mode::Rename,
+            )),
+            "Delete Alternative" => Some(FileCmd::Alternatives(
+                crate::project_alternatives::Mode::Delete,
+            )),
             _ => None,
         }
     }
@@ -85,16 +113,24 @@ pub fn content_with_media(p: &Project) -> (ProjectDoc, Vec<prowave_project::Medi
     let (mut doc, media) = project_io::to_doc(p);
     doc.position_beats = 0.0;
     doc.selected_track = 0;
+    for alternative in &mut doc.alternatives {
+        alternative.arrangement.position_beats = 0.0;
+        alternative.arrangement.selected_track = 0;
+    }
     (doc, media)
 }
 
-fn dialog() -> FileDialog {
-    FileDialog::new().add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
+fn save_dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new().add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
 }
 
 /// File > Open's picker: Pro Wave projects, and Logic Pro bundles (which open as a new project).
-fn open_dialog() -> FileDialog {
-    dialog().add_filter(tr("Logic Pro Project"), &["logicx"])
+fn open_dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new()
+        .add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
+        .add_filter(tr("Logic Pro Project"), &["logicx"])
+        .add_filter(tr("GarageBand Project"), &["band", "zip"])
+        .add_filter("DAWproject", &["dawproject"])
 }
 
 /// Opens the system's file manager with `path` (the project file) selected.
@@ -141,13 +177,28 @@ impl App {
     /// Runs a File menu command. New / Open / Open Recent first ask what to do with unsaved
     /// changes, and Revert asks before throwing them away.
     pub fn run_file_cmd(&mut self, cmd: FileCmd, ctx: &egui::Context) {
+        if self.picker.busy() {
+            self.ui.status = Some(tr("Complete or cancel the open file dialog.").into());
+            return;
+        }
+        // Open first asks for the path. Unsaved changes are considered only after a selection.
+        if matches!(
+            cmd,
+            FileCmd::Open | FileCmd::OpenFolder | FileCmd::OpenTemplate
+        ) {
+            self.do_file_cmd(cmd, ctx);
+            ctx.request_repaint();
+            return;
+        }
         let discards = matches!(
             cmd,
             FileCmd::New
                 | FileCmd::Close
                 | FileCmd::Open
+                | FileCmd::OpenFolder
                 | FileCmd::OpenRecent
                 | FileCmd::NewFrom(_)
+                | FileCmd::NewFromUserTemplate
         );
         if cmd == FileCmd::Revert {
             self.request_revert();
@@ -163,20 +214,50 @@ impl App {
         match cmd {
             FileCmd::New | FileCmd::Close => self.replace(Project::empty(), None),
             FileCmd::NewFrom(t) => self.replace(t.project(), None),
-            FileCmd::Open => {
-                if let Some(path) = open_dialog().set_title(tr("Open Project")).pick_file() {
-                    self.open(&path, ctx);
+            FileCmd::NewFromUserTemplate => {
+                if let Some(path) = self.ui.recent_pick.take() {
+                    self.open_template(&path, ctx);
+                }
+            }
+            FileCmd::OpenTemplate => {
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title(tr("Open template file…"))
+                    .add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION]);
+                if let Some(dir) = crate::start_screen::template_dir().filter(|d| d.is_dir()) {
+                    dialog = dialog.set_directory(dir);
+                }
+                self.request_picker(
+                    crate::file_picker::Action::OpenTemplate,
+                    crate::file_picker::Mode::File,
+                    dialog,
+                );
+            }
+            FileCmd::SaveTemplate => self.request_save_template(),
+            FileCmd::Open => self.request_picker(
+                crate::file_picker::Action::Open,
+                crate::file_picker::Mode::File,
+                open_dialog().set_title(tr("Open Project")),
+            ),
+            FileCmd::OpenFolder => self.request_picker(
+                crate::file_picker::Action::Open,
+                crate::file_picker::Mode::Folder,
+                rfd::AsyncFileDialog::new().set_title(tr("Open Project Folder…")),
+            ),
+            FileCmd::ExportDawproject => self.export_dawproject(),
+            FileCmd::Alternatives(mode) => {
+                if self.can_edit_alternatives() {
+                    self.ui.alternatives.open(&self.project, mode);
                 }
             }
             FileCmd::Save => {
-                self.save();
+                if let Some(path) = self.path.clone() {
+                    self.save_to(&path);
+                } else {
+                    self.request_project_save(None);
+                }
             }
-            FileCmd::SaveAs => {
-                self.save_as();
-            }
-            FileCmd::SaveCopy => {
-                self.save_copy();
-            }
+            FileCmd::SaveAs => self.request_project_save(None),
+            FileCmd::SaveCopy => self.request_save_copy(),
             FileCmd::OpenRecent => {
                 if let Some(path) = self.ui.recent_pick.take() {
                     self.open(&path, ctx);
@@ -229,7 +310,17 @@ impl App {
         };
         self.ui.ask_save = None;
         let proceed = match answer {
-            Answer::Save => self.save(),
+            Answer::Save => {
+                if let Some(path) = self.path.clone() {
+                    self.save_to(&path)
+                } else {
+                    // The user's follow-on command is carried by this picker, not executed
+                    // until a native archive was written successfully. Cancel is non-destructive.
+                    self.request_project_save(Some(cmd));
+                    ctx.request_repaint();
+                    return;
+                }
+            }
             Answer::DontSave => true,
             Answer::Cancel => false,
         };
@@ -301,8 +392,27 @@ impl App {
     /// Opens `path`, replacing the current project (no prompt; callers ask first). A Logic Pro
     /// bundle opens as a new project that has no file yet.
     pub fn open(&mut self, path: &Path, ctx: &egui::Context) {
+        if crate::dawproject_ui::is_project(path) {
+            self.open_dawproject(path, ctx);
+            return;
+        }
         if crate::logicx::is_bundle(path) {
             self.open_logicx(path, ctx);
+            return;
+        }
+        if crate::garageband::is_bundle(path) || path.is_dir() {
+            match crate::garageband::new_project(path, ctx) {
+                Ok((p, report)) => {
+                    let tracks = report.tracks;
+                    self.replace(p, None);
+                    self.ui.logicx_report = Some(report);
+                    self.ui.status = Some(trf(
+                        "imported {} tracks from {}",
+                        &[&tracks, &path.display()],
+                    ));
+                }
+                Err(e) => self.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &e])),
+            }
             return;
         }
         match project_io::open_project(path, ctx) {
@@ -337,37 +447,126 @@ impl App {
         }
     }
 
-    /// Save to the current file, or ask for one. Returns false if cancelled or failed.
-    fn save(&mut self) -> bool {
-        match self.path.clone() {
-            Some(path) => self.save_to(&path),
-            None => self.save_as(),
+    /// Open a template without ever making its archive the destination of Save. Each open
+    /// extracts its embedded media into a distinct session folder, just like a native project.
+    fn open_template(&mut self, path: &Path, ctx: &egui::Context) {
+        match project_io::open_project(path, ctx) {
+            Ok((mut p, warnings)) => {
+                p.name = "Untitled".into();
+                p.position_beats = 0.0;
+                p.selected_track = 0;
+                p.playing = false;
+                p.recording = false;
+                p.counting_in = false;
+                self.replace(p, None);
+                self.ui.status = if warnings.is_empty() {
+                    None
+                } else {
+                    Some(trf("missing media: {}", &[&warnings.join(", ")]))
+                };
+            }
+            Err(e) => self.ui.status = Some(trf("cannot open {}: {}", &[&path.display(), &e])),
         }
     }
 
-    fn save_as(&mut self) -> bool {
+    fn request_save_template(&mut self) {
+        let title = format!("{}.{}", self.project.name, prowave_project::EXTENSION);
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title(tr("Save as Template…"))
+            .add_filter(tr("Pro Wave Project"), &[prowave_project::EXTENSION])
+            .set_file_name(title);
+        if let Some(dir) = crate::start_screen::template_dir() {
+            if std::fs::create_dir_all(&dir).is_ok() {
+                dialog = dialog.set_directory(dir);
+            }
+        }
+        self.request_picker(
+            crate::file_picker::Action::SaveTemplate,
+            crate::file_picker::Mode::Save,
+            dialog,
+        );
+    }
+
+    /// Publish an independent native archive, preserving embedded media and the current
+    /// project's dirty state, path, title and recent list. No clobber even if the native
+    /// picker supplied a path with the wrong extension or another process created it.
+    pub(crate) fn save_template_to(&mut self, path: &Path) -> bool {
+        let mut path = path.to_path_buf();
+        if path.extension().and_then(|e| e.to_str()) != Some(prowave_project::EXTENSION) {
+            path.set_extension(prowave_project::EXTENSION);
+        }
+        let result = (|| -> Result<(), String> {
+            if path.exists() || std::fs::symlink_metadata(&path).is_ok() {
+                return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string());
+            }
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+            let archive = stage.path().join("template.prowave");
+            let (mut doc, media) = content_with_media(&self.project);
+            doc.name = "Untitled".into();
+            prowave_project::save(&archive, &doc, &media).map_err(|e| e.to_string())?;
+            tempfile::TempPath::try_from_path(archive)
+                .map_err(|e| e.to_string())?
+                .persist_noclobber(&path)
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.ui.status = Some(trf("saved {}", &[&path.display()]));
+                if let Some(chooser) = &mut self.ui.chooser {
+                    chooser.refresh_user_templates();
+                }
+                true
+            }
+            Err(e) => {
+                self.ui.status = Some(trf("cannot save {}: {}", &[&path.display(), &e]));
+                false
+            }
+        }
+    }
+
+    /// Queue the Save As picker without blocking the GUI. A pending action (e.g. opening
+    /// another project) is authorized only after the actual save succeeds.
+    fn request_project_save(&mut self, after: Option<FileCmd>) {
         let name = format!("{}.{}", self.project.name, prowave_project::EXTENSION);
-        match dialog()
-            .set_title(tr("Save As"))
-            .set_file_name(name)
-            .save_file()
-        {
-            Some(path) => self.save_to(&path),
-            None => false,
-        }
+        self.request_picker(
+            crate::file_picker::Action::SaveProject(after),
+            crate::file_picker::Mode::Save,
+            save_dialog().set_title(tr("Save As")).set_file_name(name),
+        );
     }
 
-    /// Save A Copy As…: writes the project elsewhere and keeps working in the current file.
-    fn save_copy(&mut self) -> bool {
-        let name = format!("{} copy.{}", self.project.name, prowave_project::EXTENSION);
-        match dialog()
-            .set_title(tr("Save A Copy As"))
-            .set_file_name(name)
-            .save_file()
-        {
-            Some(path) => self.save_copy_to(&path),
-            None => false,
+    pub(crate) fn complete_project_save(
+        &mut self,
+        path: Option<PathBuf>,
+        after: Option<FileCmd>,
+        ctx: &egui::Context,
+    ) {
+        let saved = path.as_deref().is_some_and(|path| self.save_to(path));
+        if let Some(cmd) = after {
+            if saved {
+                self.do_file_cmd(cmd, ctx);
+            } else {
+                self.ui.recent_pick = None;
+            }
         }
+        ctx.request_repaint();
+    }
+
+    /// The copy is a separate archive and never changes the current project's path.
+    fn request_save_copy(&mut self) {
+        let name = format!("{} copy.{}", self.project.name, prowave_project::EXTENSION);
+        self.request_picker(
+            crate::file_picker::Action::SaveCopy,
+            crate::file_picker::Mode::Save,
+            save_dialog()
+                .set_title(tr("Save A Copy As"))
+                .set_file_name(name),
+        );
     }
 
     /// Writes the project to `path` without making it the current file: the title, the unsaved
@@ -409,6 +608,12 @@ impl App {
     pub(crate) fn replace(&mut self, mut p: Project, path: Option<PathBuf>) {
         // A new song revision makes `EngineSync` rebuild and swap the engine's song.
         p.song_rev = self.project.song_rev.wrapping_add(1);
+        // An AI client opted in to the previous project only.
+        self.mcp_bridge = None;
+        self.ui.mcp_enabled = false;
+        if let Some(sync) = self.sync.as_mut() {
+            sync.reset_vst3_instruments();
+        }
         self.project = p;
         self.path = path;
         self.saved = content(&self.project);
@@ -469,6 +674,8 @@ pub(crate) mod tests {
     pub(crate) fn app() -> App {
         let project = Project::demo();
         App {
+            mcp_bridge: None,
+            picker: crate::file_picker::Picker::default(),
             saved: content(&project),
             semaphore: crate::semaphore::Semaphore::default(),
             tidemark: crate::tidemark::Tidemark::off(),
@@ -486,6 +693,8 @@ pub(crate) mod tests {
             shot_exit: Default::default(),
             frames_since_record: 0,
             midi: None,
+            controllers: Default::default(),
+            edisyn: Default::default(),
             midi_out: None,
             mtc_in: None,
             clock_in: crate::clock_in::ClockIn::default(),
@@ -520,6 +729,89 @@ pub(crate) mod tests {
         );
         assert_eq!(FileCmd::from_menu("Revert to Saved"), Some(FileCmd::Revert));
         assert!(FileCmd::SaveCopy.shortcut().is_none() && FileCmd::OpenRecent.shortcut().is_none());
+    }
+
+    #[test]
+    fn user_template_menu_save_reopen_embeds_media_and_does_not_replace_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let wav = dir.path().join("template-audio.wav");
+        crate::project_io::tests::write_wav(&wav);
+        crate::import::import_audio(&mut a.project, &wav, &ctx).unwrap();
+        let source = dir.path().join("Source.prowave");
+        assert!(a.save_to(&source));
+        let original = std::fs::read(&source).unwrap();
+        a.project.tempo = 111.0;
+        a.project.position_beats = 12.0;
+        let current = content(&a.project);
+        let saved = a.saved.clone();
+        let recent = a.ui.recent.paths().to_vec();
+        assert!(crate::menus::enabled(
+            "Save as Template…",
+            &a.project,
+            &a.ui
+        ));
+        crate::menus::apply("Save as Template…", &mut a.project, &mut a.ui);
+        assert_eq!(a.ui.file_cmd.take(), Some(FileCmd::SaveTemplate));
+        // Simulate the native picker's completion; the OS dialog itself needs a desktop.
+        let template = dir.path().join("My Template.prowave");
+        a.complete_picker(
+            crate::file_picker::Action::SaveTemplate,
+            Some(template.clone()),
+            &ctx,
+        );
+        let archive = std::fs::read(&template).unwrap();
+        assert_eq!(a.path.as_deref(), Some(source.as_path()));
+        assert_eq!(a.saved, saved);
+        assert_eq!(content(&a.project), current);
+        assert_eq!(a.ui.recent.paths(), recent);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        // Extension normalization is also covered by no-clobber.
+        assert!(!a.save_template_to(&dir.path().join("Source.other")));
+        assert!(!a.save_template_to(&template));
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(std::fs::read(&template).unwrap(), archive);
+
+        // A selected template still goes through the unsaved-changes gate.
+        a.complete_picker(crate::file_picker::Action::OpenTemplate, None, &ctx);
+        assert_eq!(a.ui.ask_save, None);
+        a.complete_picker(
+            crate::file_picker::Action::OpenTemplate,
+            Some(template.clone()),
+            &ctx,
+        );
+        assert_eq!(a.ui.ask_save, Some(FileCmd::NewFromUserTemplate));
+        assert_eq!(content(&a.project), current);
+        a.ui.ask_save = None; // Answer Don't Save.
+        a.do_file_cmd(FileCmd::NewFromUserTemplate, &ctx);
+        assert_eq!(a.project.tempo, 111.0);
+        assert_eq!(a.project.position_beats, 0.0);
+        assert_eq!(a.project.name, "Untitled");
+        assert!(a.path.is_none());
+        assert_eq!(a.ui.recent.paths(), recent);
+        assert_eq!(
+            a.project.tracks[0].regions[0].notes.len(),
+            current.tracks[0].regions[0].notes.len()
+        );
+        let audio = a.project.tracks.last().unwrap().regions[0]
+            .audio
+            .as_ref()
+            .unwrap();
+        assert_eq!(audio.file.read_stereo().unwrap().len(), 44_100);
+        let first = crate::project_io::to_doc(&a.project).1[0].source.clone();
+        assert_ne!(first, wav);
+        a.open_template(&template, &ctx);
+        assert_ne!(
+            crate::project_io::to_doc(&a.project).1[0].source,
+            first,
+            "a new extraction per project"
+        );
+        assert!(a.path.is_none());
+        a.project.tempo = 112.0;
+        assert!(a.save_to(&dir.path().join("New Song.prowave")));
+        assert_eq!(std::fs::read(&template).unwrap(), archive);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
     }
 
     #[test]
@@ -571,6 +863,38 @@ pub(crate) mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(dirty.ui.ask_save, Some(FileCmd::New));
+    }
+
+    #[test]
+    fn unnamed_dirty_project_saves_before_discarding_and_cancel_or_failure_do_not_discard() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.path = None;
+        a.project.tempo = 117.0;
+        a.project.name = "saved".into();
+        let original = content(&a.project);
+        a.run_file_cmd(FileCmd::Close, &ctx);
+        assert_eq!(a.ui.ask_save, Some(FileCmd::Close));
+        // Same pending action used by the Save answer of the modal.
+        a.ui.ask_save = None;
+        a.complete_project_save(None, Some(FileCmd::Close), &ctx);
+        assert_eq!(content(&a.project), original);
+        assert!(a.path.is_none());
+        // A path below an ordinary file is guaranteed to fail the actual write.
+        let blocker = dir.path().join("not-a-directory");
+        std::fs::write(&blocker, b"x").unwrap();
+        a.complete_project_save(Some(blocker.join("no.prowave")), Some(FileCmd::Close), &ctx);
+        assert_eq!(content(&a.project), original);
+        assert!(a.path.is_none());
+        let path = dir.path().join("saved.prowave");
+        a.complete_project_save(Some(path.clone()), Some(FileCmd::Close), &ctx);
+        assert!(path.is_file());
+        assert!(a.project.tracks.iter().all(|t| t.regions.is_empty()));
+        assert!(a.path.is_none());
+        // Reopening yields the original dirty project's content, not the new empty project.
+        a.open(&path, &ctx);
+        assert_eq!(content(&a.project), original);
     }
 
     #[test]

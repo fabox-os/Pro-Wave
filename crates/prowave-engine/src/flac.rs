@@ -214,7 +214,6 @@ fn frame(number: u64, left: &[i32], right: &[i32]) -> Vec<u8> {
 
 /// The bytes of a 24-bit stereo FLAC file for the interleaved `stereo` samples.
 pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
-    let frames = stereo.len() / 2;
     let to_int = |s: f32| -> i32 {
         let v = if s.is_finite() {
             s.clamp(-1.0, 1.0)
@@ -230,6 +229,23 @@ pub fn encode_flac(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
         .step_by(2)
         .map(|&s| to_int(s))
         .collect();
+    encode_channels(&left, &right, sample_rate)
+}
+
+fn encode_flac_dithered(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
+    use crate::pcm_export::{PcmDepth, Quantizer};
+    let mut quantizer = Quantizer::new(PcmDepth::Pcm24, true, true);
+    let mut left = Vec::with_capacity(stereo.len() / 2);
+    let mut right = Vec::with_capacity(stereo.len() / 2);
+    for frame in stereo.as_chunks::<2>().0 {
+        left.push(quantizer.sample(frame[0], 0));
+        right.push(quantizer.sample(frame[1], 1));
+    }
+    encode_channels(&left, &right, sample_rate)
+}
+
+fn encode_channels(left: &[i32], right: &[i32], sample_rate: u32) -> Vec<u8> {
+    let frames = left.len().min(right.len());
     let mut frames_out = Vec::new();
     let (mut min_size, mut max_size) = (u32::MAX, 0u32);
     for (i, start) in (0..frames).step_by(BLOCK).enumerate() {
@@ -266,9 +282,21 @@ pub fn write_flac(path: &Path, stereo: &[f32], sample_rate: u32) -> std::io::Res
     if !(1..=655_350).contains(&sample_rate) {
         return Err(std::io::Error::other("sample rate out of range for FLAC"));
     }
-    let bytes = encode_flac(stereo, sample_rate);
+    write_flac_bytes(path, &encode_flac(stereo, sample_rate))
+}
+
+/// Writes a 24-bit FLAC with independent, deterministic TPDF dither immediately before PCM
+/// quantization. Existing undithered FLAC encoding is unchanged.
+pub fn write_flac_dithered(path: &Path, stereo: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    if !(1..=655_350).contains(&sample_rate) {
+        return Err(std::io::Error::other("sample rate out of range for FLAC"));
+    }
+    write_flac_bytes(path, &encode_flac_dithered(stereo, sample_rate))
+}
+
+fn write_flac_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("flac.part");
-    std::fs::File::create(&tmp)?.write_all(&bytes)?;
+    std::fs::File::create(&tmp)?.write_all(bytes)?;
     std::fs::rename(&tmp, path)
 }
 
@@ -282,6 +310,28 @@ mod tests {
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
+
+    #[test]
+    fn tpdf_flac_encodes_independent_bounded_deterministic_channels() {
+        let silent = vec![0.0; 8192 * 2];
+        let bytes = encode_flac_dithered(&silent, 48000);
+        assert_eq!(bytes, encode_flac_dithered(&silent, 48000));
+        assert_ne!(bytes, encode_flac(&silent, 48000));
+        let (samples, sr) = decode(bytes);
+        assert_eq!(sr, 48000);
+        assert_eq!(samples.len(), silent.len());
+        let lsb = 1.0 / 8388608.0;
+        assert!(samples.iter().all(|v| v.abs() <= lsb * 1.01));
+        assert!(
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter(|f| f[0] != f[1])
+                .count()
+                > 1000
+        );
+    }
 
     /// Decodes a FLAC file back into interleaved f32 and its sample rate.
     fn decode(bytes: Vec<u8>) -> (Vec<f32>, u32) {

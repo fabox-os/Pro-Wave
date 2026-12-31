@@ -19,14 +19,26 @@
 use crate::{Error, ParamInfo, PluginInfo, MAX_CHANGES};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
-use std::ffi::{CString, OsString};
+#[cfg(unix)]
+use std::ffi::CString;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(unix)]
+use std::process::ChildStdin;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+#[cfg(target_pointer_width = "64")]
+pub(crate) mod instrument;
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+use win::{Map, PipeWriter, Wake};
 
 /// The largest block that crosses in one exchange.
 pub(crate) const MAX_BLOCK: usize = 1024;
@@ -59,9 +71,19 @@ struct Shared {
     audio: [[AtomicU32; MAX_BLOCK]; 2],
     /// Where the song is at the block's first frame ([`crate::SongPosition::to_words`]).
     position: [AtomicU64; crate::song_position::WORDS],
+    #[cfg(target_pointer_width = "64")]
+    note_count: AtomicU32,
+    /// Packed instrument events: kind/channel/pitch/live, offset, velocity, note ID.
+    #[cfg(target_pointer_width = "64")]
+    notes: [[AtomicU32; 4]; crate::MAX_INSTRUMENT_EVENTS],
+    #[cfg(target_pointer_width = "64")]
+    control_count: AtomicU32,
+    #[cfg(target_pointer_width = "64")]
+    controls: [[AtomicU32; 3]; crate::MAX_INSTRUMENT_CONTROLS],
 }
 
 /// The shared memory, mapped. `owner` made it and takes its name away at the end.
+#[cfg(unix)]
 struct Map {
     shared: *mut Shared,
     name: CString,
@@ -69,10 +91,13 @@ struct Map {
 }
 
 // SAFETY: `shared` points to a mapping that lives as long as `Map`, and `Shared` is all atomics.
+#[cfg(unix)]
 unsafe impl Send for Map {}
 // SAFETY: as above.
+#[cfg(unix)]
 unsafe impl Sync for Map {}
 
+#[cfg(unix)]
 impl Map {
     fn open(name: &str, create: bool) -> Option<Map> {
         let name = CString::new(name).ok()?;
@@ -124,6 +149,7 @@ impl Map {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Map {
     fn drop(&mut self) {
         // SAFETY: the mapping was made by `open` with this size; the name is ours to remove.
@@ -137,6 +163,7 @@ impl Drop for Map {
 }
 
 /// The named semaphore that wakes the plug-in's audio thread.
+#[cfg(unix)]
 struct Wake {
     sem: *mut libc::sem_t,
     name: CString,
@@ -144,10 +171,13 @@ struct Wake {
 }
 
 // SAFETY: a POSIX semaphore may be posted and waited on from any thread.
+#[cfg(unix)]
 unsafe impl Send for Wake {}
 // SAFETY: as above.
+#[cfg(unix)]
 unsafe impl Sync for Wake {}
 
+#[cfg(unix)]
 impl Wake {
     fn open(name: &str, create: bool) -> Option<Wake> {
         let name = CString::new(name).ok()?;
@@ -188,6 +218,7 @@ impl Wake {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Wake {
     fn drop(&mut self) {
         // SAFETY: `sem` came from `sem_open`; the name is ours to remove.
@@ -281,7 +312,10 @@ struct Mirror {
 
 struct Pipes {
     child: Child,
+    #[cfg(unix)]
     input: ChildStdin,
+    #[cfg(windows)]
+    input: PipeWriter,
     answers: Receiver<String>,
 }
 
@@ -296,6 +330,31 @@ struct AudioSide {
     offline: bool,
     /// Where the song is at the next block's first frame.
     position: crate::SongPosition,
+}
+
+/// Write to an already nonblocking child pipe, bounded by the request's absolute deadline.
+#[cfg(target_pointer_width = "64")]
+fn write_deadline(
+    input: &mut impl Write,
+    mut bytes: &[u8],
+    deadline: Instant,
+    dead: &AtomicBool,
+) -> Option<()> {
+    while !bytes.is_empty() {
+        if dead.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return None;
+        }
+        match input.write(bytes) {
+            Ok(0) => return None,
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            Err(_) => return None,
+        }
+    }
+    Some(())
 }
 
 /// A plug-in running in its own process, seen from Pro Wave.
@@ -332,6 +391,15 @@ impl Remote {
         block: usize,
         program: &Path,
     ) -> Result<Arc<Remote>, Error> {
+        Self::start_kind(info, rate, block, program, false)
+    }
+    fn start_kind(
+        info: &PluginInfo,
+        rate: f64,
+        block: usize,
+        program: &Path,
+        instrument: bool,
+    ) -> Result<Arc<Remote>, Error> {
         let fail = |why: &str| Error::Process(why.to_string());
         // macOS allows 31 characters in these names.
         let tag = format!("{}-{}", std::process::id(), next_number());
@@ -348,6 +416,7 @@ impl Remote {
             .arg(&wake_name)
             .arg(&info.name)
             .arg(&info.path)
+            .arg(if instrument { "instrument" } else { "effect" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -357,6 +426,21 @@ impl Remote {
             let _ = child.kill();
             return Err(fail("no pipes"));
         };
+        #[cfg(unix)]
+        if instrument {
+            use std::os::fd::AsRawFd;
+            let fd = input.as_raw_fd();
+            // SAFETY: fd is an open, owned child stdin pipe. Only its flags are changed.
+            let nonblocking = unsafe {
+                let flags = libc::fcntl(fd, libc::F_GETFL);
+                flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+            };
+            if !nonblocking {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(fail("cannot make instrument pipe nonblocking"));
+            }
+        }
         let mirror = Arc::new(Mirror {
             values: Mutex::new(Vec::new()),
             latency: AtomicUsize::new(0),
@@ -369,6 +453,8 @@ impl Remote {
         std::thread::spawn(move || read_output(output, &for_reader, &tx));
 
         // The process says what it loaded: `ready`, its parameters, `end`; or `fail`.
+        #[cfg(windows)]
+        let input = PipeWriter::new(input);
         let mut pipes = Pipes {
             child,
             input,
@@ -447,16 +533,54 @@ impl Remote {
         if self.crashed() {
             return None;
         }
-        let mut pipes = self.pipes.lock().ok()?;
+        let pipes = self.pipes.lock().ok()?;
+        #[cfg(unix)]
+        let mut pipes = pipes;
         // An answer that came too late for its request is not this one's.
         while pipes.answers.try_recv().is_ok() {}
-        writeln!(pipes.input, "{line}").ok()?;
-        pipes.input.flush().ok()?;
+        #[cfg(unix)]
+        {
+            writeln!(pipes.input, "{line}").ok()?;
+            pipes.input.flush().ok()?;
+        }
+        #[cfg(windows)]
+        pipes.input.write_line(line, Instant::now() + ANSWER)?;
         if answer {
             pipes.answers.recv_timeout(ANSWER).ok()
         } else {
             None
         }
+    }
+
+    /// Instrument requests use an O_NONBLOCK pipe; the same deadline covers the entire write
+    /// and wait for its response. A partial/time-out request invalidates the session, never
+    /// retrying a truncated protocol message against the same child.
+    #[cfg(target_pointer_width = "64")]
+    fn send_instrument(&self, line: &str) -> Option<String> {
+        if self.crashed() {
+            return None;
+        }
+        let pipes = self.pipes.try_lock().ok()?;
+        #[cfg(unix)]
+        let mut pipes = pipes;
+        while pipes.answers.try_recv().is_ok() {}
+        let deadline = Instant::now() + ANSWER;
+        #[cfg(unix)]
+        {
+            write_deadline(
+                &mut pipes.input,
+                line.as_bytes(),
+                deadline,
+                &self.mirror.dead,
+            )?;
+            write_deadline(&mut pipes.input, b"\n", deadline, &self.mirror.dead)?;
+        }
+        #[cfg(windows)]
+        pipes.input.write_line(line, deadline)?;
+        pipes
+            .answers
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
     }
 
     pub(crate) fn info(&self) -> &PluginInfo {
@@ -557,8 +681,13 @@ impl Drop for Remote {
         self.map.get().quit.store(1, Ordering::Release);
         self.wake.post();
         if let Ok(pipes) = self.pipes.get_mut() {
-            let _ = writeln!(pipes.input, "quit");
-            let _ = pipes.input.flush();
+            #[cfg(unix)]
+            {
+                let _ = writeln!(pipes.input, "quit");
+                let _ = pipes.input.flush();
+            }
+            // Windows stdin is owned by a writer thread. Never wait for its pipe here; the
+            // shared quit+wake already signals the child and kill closes any blocked write.
             // A plug-in may take its time to close, or never do: it gets a moment, not more.
             let until = Instant::now() + Duration::from_millis(500);
             while Instant::now() < until && matches!(pipes.child.try_wait(), Ok(None)) {
@@ -743,6 +872,7 @@ struct Out(Mutex<std::fs::File>);
 impl Out {
     /// Takes the process's standard output for the protocol and points the plug-in's prints at
     /// standard error instead.
+    #[cfg(unix)]
     fn take() -> Out {
         use std::os::fd::FromRawFd;
         // SAFETY: descriptors 1 and 2 are open in a process started with pipes; the copy of 1
@@ -755,6 +885,13 @@ impl Out {
         Out(Mutex::new(file))
     }
 
+    #[cfg(windows)]
+    fn take() -> Out {
+        match win::protocol_output() {
+            Some(file) => Out(Mutex::new(file)),
+            None => std::process::exit(1),
+        }
+    }
     fn line(&self, text: &str) {
         if let Ok(mut file) = self.0.lock() {
             let _ = writeln!(file, "{text}");
@@ -1007,6 +1144,8 @@ impl Server {
 /// The plug-in's process: loads the plug-in named by `args` (what [`Remote::start`] passes) and
 /// serves it until Pro Wave closes the pipe. Never returns.
 pub(crate) fn serve(args: &[OsString]) -> ! {
+    #[cfg(windows)]
+    win::suppress_error_dialogs();
     let out = Arc::new(Out::take());
     let text = |i: usize| {
         args.get(i)
@@ -1035,6 +1174,10 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     let (Some(map), Some(wake)) = (Map::open(&text(4), false), Wake::open(&text(5), false)) else {
         fail("the shared memory is not there")
     };
+    #[cfg(target_pointer_width = "64")]
+    if text(8) == "instrument" {
+        instrument::serve(&info, rate, block, map, wake, out);
+    }
     let instance = match crate::load(&info, rate, block) {
         Ok(instance) => instance,
         Err(error) => fail(&error.to_string()),
@@ -1096,6 +1239,43 @@ pub(crate) fn serve(args: &[OsString]) -> ! {
     loop {
         server.tick();
         std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+#[cfg(all(test, unix, target_pointer_width = "64"))]
+#[allow(clippy::unwrap_used)]
+mod instrument_pipe_tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    #[test]
+    fn full_unread_child_pipe_times_out_without_blocking() {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let fd = input.as_raw_fd();
+        // SAFETY: fd is owned by input and remains open for this test.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            assert!(flags >= 0);
+            assert_eq!(libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK), 0);
+        }
+        let bytes = vec![b'x'; 1024 * 1024];
+        let started = Instant::now();
+        let dead = AtomicBool::new(false);
+        assert!(write_deadline(
+            &mut input,
+            &bytes,
+            started + Duration::from_millis(50),
+            &dead
+        )
+        .is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(input);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 

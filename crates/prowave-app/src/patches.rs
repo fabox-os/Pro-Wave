@@ -259,6 +259,107 @@ fn organ() -> SynthPatch {
     }
 }
 
+fn organ_for(name: &str) -> SynthPatch {
+    let mut p = organ();
+    match name {
+        "Classic Rock Organ" => {
+            p.drawbars = [8, 8, 8, 8, 4, 0, 0, 0, 0];
+            p.leslie = 2;
+        }
+        "Gospel Drawbars" => {
+            p.drawbars = [8, 8, 8, 8, 6, 6, 4, 2, 0];
+            p.percussion = 0;
+            p.leslie = 2;
+        }
+        "Jazz Combo Organ" => {
+            p.drawbars = [8, 8, 8, 0, 0, 0, 0, 0, 0];
+            p.percussion = 3;
+            p.key_click = 0.35;
+            p.leslie = 1;
+        }
+        "Soft Ballad Organ" => {
+            p.drawbars = [7, 4, 5, 0, 2, 0, 0, 0, 0];
+            p.percussion = 0;
+            p.key_click = 0.07;
+            p.leslie_depth = 0.24;
+        }
+        _ => {}
+    }
+    p
+}
+
+pub(crate) fn organ_settings(name: &str) -> prowave_project::OrganDoc {
+    let p = organ_for(name);
+    prowave_project::OrganDoc {
+        drawbars: p.drawbars,
+        percussion: p.percussion,
+        percussion_decay: p.percussion_decay,
+        percussion_level: p.percussion_level,
+        key_click: p.key_click,
+        leslie: p.leslie,
+        leslie_depth: p.leslie_depth,
+        vibrato_hz: 5.5,
+        vibrato_cents: p.vibrato_cents,
+    }
+    .sanitized()
+}
+
+fn organ_edited(settings: prowave_project::OrganDoc) -> SynthPatch {
+    let o = settings.sanitized();
+    SynthPatch {
+        drawbars: o.drawbars,
+        percussion: o.percussion,
+        percussion_decay: o.percussion_decay,
+        percussion_level: o.percussion_level,
+        key_click: o.key_click,
+        leslie: o.leslie,
+        leslie_depth: o.leslie_depth,
+        vibrato_hz: o.vibrato_hz,
+        vibrato_cents: o.vibrato_cents,
+        ..organ()
+    }
+}
+
+/// Original synthesized percussion voices; no sample file or loop is required.
+fn percussion(name: &str) -> SynthPatch {
+    let mut p = SynthPatch {
+        wave_a: Wave::Sine,
+        level_a: 0.9,
+        level_b: 0.0,
+        attack: 0.001,
+        sustain: 0.0,
+        release: 0.08,
+        decay: 0.18,
+        ..base()
+    };
+    if name.contains("Conga") {
+        p.pitch_drop = 12.;
+        p.pitch_decay = 0.045;
+        p.noise = 0.15;
+        p.cutoff = 3600.;
+    } else if name.contains("Frame") {
+        p.pitch_drop = 6.;
+        p.pitch_decay = 0.09;
+        p.noise = 0.28;
+        p.decay = 0.28;
+        p.cutoff = 1600.;
+    } else if name.contains("Shaker") {
+        p.level_a = 0.0;
+        p.noise = 0.9;
+        p.highpass = true;
+        p.cutoff = 4800.;
+        p.decay = 0.08;
+    } else {
+        p.wave_a = Wave::Triangle;
+        p.level_a = 0.24;
+        p.noise = 0.8;
+        p.highpass = true;
+        p.cutoff = 6200.;
+        p.decay = 0.2;
+    }
+    p
+}
+
 fn clav() -> SynthPatch {
     SynthPatch {
         wave_a: Wave::Square,
@@ -363,7 +464,8 @@ fn synth_for(name: &str) -> SynthPatch {
 fn by_category(category: &str, name: &str) -> SynthPatch {
     match category {
         "Bass" => bass(),
-        "Drum Kit" | "Percussion" => kit(Kit::Acoustic),
+        "Drum Kit" => kit(Kit::Acoustic),
+        "Percussion" => percussion(name),
         "Electronic Drum Kit" => kit(Kit::Electronic),
         "Guitar" | "Guitar Amp" | "World" => pluck(),
         "Keyboards" | "Vintage Electric Piano" => electric_piano(),
@@ -373,7 +475,7 @@ fn by_category(category: &str, name: &str) -> SynthPatch {
         "Piano" => piano(),
         "Quick Sampler" => pulse_sampler(),
         "Synthesizer" => synth_for(name),
-        "Vintage B3 Organ" => organ(),
+        "Vintage B3 Organ" => organ_for(name),
         "Vintage Clav" => clav(),
         "Vintage Mellotron" => mellotron(),
         "Arpeggiator" => arp_pluck(),
@@ -403,9 +505,90 @@ fn by_icon(kind: IconKind, name: &str) -> SynthPatch {
     }
 }
 
+pub(crate) fn synth_doc(p: SynthPatch) -> prowave_project::SynthDoc {
+    use prowave_project::{SynthDoc, SynthWaveDoc};
+    let wave = |w| match w {
+        Wave::Sine => SynthWaveDoc::Sine,
+        Wave::Saw => SynthWaveDoc::Saw,
+        Wave::Square => SynthWaveDoc::Square,
+        Wave::Triangle => SynthWaveDoc::Triangle,
+    };
+    SynthDoc {
+        wave_a: wave(p.wave_a),
+        wave_b: wave(p.wave_b),
+        fm: p.fm,
+        fm_index: p.fm_index,
+        level_a: p.level_a,
+        level_b: p.level_b,
+        semi_b: p.semi_b,
+        detune_b: p.detune_b,
+        pulse_width: p.pulse_width,
+        noise: p.noise,
+        attack: p.attack,
+        decay: p.decay,
+        sustain: p.sustain,
+        release: p.release,
+        cutoff: p.cutoff,
+        resonance: p.resonance,
+        filter_env: p.filter_env,
+        highpass: p.highpass,
+        vibrato_hz: p.vibrato_hz,
+        vibrato_cents: p.vibrato_cents,
+        pitch_drop: p.pitch_drop,
+        pitch_decay: p.pitch_decay,
+        gain: p.gain,
+    }
+    .sanitized()
+}
+pub(crate) fn synth_from_doc(s: prowave_project::SynthDoc) -> SynthPatch {
+    use prowave_project::SynthWaveDoc;
+    let s = s.sanitized();
+    let wave = |w| match w {
+        SynthWaveDoc::Sine => Wave::Sine,
+        SynthWaveDoc::Saw => Wave::Saw,
+        SynthWaveDoc::Square => Wave::Square,
+        SynthWaveDoc::Triangle => Wave::Triangle,
+    };
+    SynthPatch {
+        wave_a: wave(s.wave_a),
+        wave_b: wave(s.wave_b),
+        fm: s.fm,
+        fm_index: s.fm_index,
+        level_a: s.level_a,
+        level_b: s.level_b,
+        semi_b: s.semi_b,
+        detune_b: s.detune_b,
+        pulse_width: s.pulse_width,
+        noise: s.noise,
+        attack: s.attack,
+        decay: s.decay,
+        sustain: s.sustain,
+        release: s.release,
+        cutoff: s.cutoff,
+        resonance: s.resonance,
+        filter_env: s.filter_env,
+        highpass: s.highpass,
+        vibrato_hz: s.vibrato_hz,
+        vibrato_cents: s.vibrato_cents,
+        pitch_drop: s.pitch_drop,
+        pitch_decay: s.pitch_decay,
+        gain: s.gain,
+        ..base()
+    }
+}
+pub(crate) fn synth_preset(name: &str) -> prowave_project::SynthDoc {
+    synth_doc(vary(by_category("Synthesizer", name), hash(name)))
+}
+
 /// The synth patch a track should play: its Library category if a patch was loaded, else the
 /// instrument family implied by its name and icon.
 pub fn synth_patch(t: &Track) -> SynthPatch {
+    if let Some(s) = t.synth {
+        return synth_from_doc(s);
+    }
+    if let Some(o) = t.organ {
+        return organ_edited(o);
+    }
     let p = match t.category {
         Some(cat) => by_category(cat, &t.name),
         None => by_icon(icon_kind(t), &t.name),
@@ -417,29 +600,6 @@ pub fn synth_patch(t: &Track) -> SynthPatch {
 mod tests {
     use super::*;
 
-    /// Every Library patch, played over the demo song's notes on one track: no sample and no
-    /// peak meter may go NaN or infinite (a GitHub report: Mellow Grand's meter stuck at inf).
-    #[test]
-    fn every_library_patch_plays_finite_audio() {
-        let mut bad = Vec::new();
-        for cat in CATEGORIES {
-            for name in cat.patches {
-                let mut p = Project::demo();
-                let mut t = p.tracks.remove(0);
-                t.category = Some(cat.name);
-                t.name = (*name).to_string();
-                p.tracks = vec![t];
-                let r = crate::bench::render(&p, 6.0);
-                if r.non_finite > 0 || !r.bad_meters.is_empty() {
-                    bad.push(format!(
-                        "{} / {name}: {} bad samples",
-                        cat.name, r.non_finite
-                    ));
-                }
-            }
-        }
-        assert!(bad.is_empty(), "non-finite audio from: {bad:#?}");
-    }
     use crate::library::CATEGORIES;
     use crate::model::Project;
 

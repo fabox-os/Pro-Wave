@@ -50,17 +50,112 @@ pub(crate) enum EditorParent {
 
 #[cfg(target_os = "macos")]
 mod au;
+mod bundled;
 mod clap;
 #[cfg(target_os = "linux")]
 mod lv2;
+#[cfg(target_pointer_width = "64")]
+pub use clap::ExperimentalClapInstrument;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, target_pointer_width = "64")))]
+#[cfg_attr(windows, allow(dead_code))]
 mod sandbox;
+pub use bundled::{group as bundled_group, list as bundled_effects, nam_model, nam_state, NAM_ID};
+#[cfg(all(any(unix, windows), target_pointer_width = "64"))]
+pub use sandbox::instrument::SandboxedVst3Instrument;
+/// Same isolated transport for CLAP and VST3 software instruments.
+#[cfg(all(any(unix, windows), target_pointer_width = "64"))]
+pub type SandboxedInstrument = SandboxedVst3Instrument;
 mod song_position;
-mod vst3;
-
 pub use song_position::SongPosition;
+mod vst3;
+#[cfg(target_pointer_width = "64")]
+pub use vst3::{
+    ExperimentalVst3Instrument, InstrumentBlockError, InstrumentControlEvent,
+    InstrumentControlKind, InstrumentNoteEvent, InstrumentNoteKind, MAX_INSTRUMENT_CONTROLS,
+    MAX_INSTRUMENT_EVENTS,
+};
+
+/// Exclusive local software instrument used by isolated child hosts and validation tools.
+/// Both formats expose the same musical block, parameter and opaque state API.
+#[cfg(target_pointer_width = "64")]
+pub enum ExperimentalInstrument {
+    Vst3(Box<ExperimentalVst3Instrument>),
+    Clap(Box<ExperimentalClapInstrument>),
+}
+#[cfg(target_pointer_width = "64")]
+impl ExperimentalInstrument {
+    pub fn scan(format: crate::Format, path: &Path) -> Result<Vec<PluginInfo>, Error> {
+        match format {
+            crate::Format::Vst3 => ExperimentalVst3Instrument::scan(path),
+            crate::Format::Clap => ExperimentalClapInstrument::scan(path),
+            _ => Err(Error::Unsupported),
+        }
+    }
+    pub fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Self, Error> {
+        match info.format {
+            crate::Format::Vst3 => ExperimentalVst3Instrument::load(info, rate, block)
+                .map(Box::new)
+                .map(Self::Vst3),
+            crate::Format::Clap => ExperimentalClapInstrument::load(info, rate, block)
+                .map(Box::new)
+                .map(Self::Clap),
+            _ => Err(Error::Unsupported),
+        }
+    }
+    pub fn parameters(&self) -> Vec<ParamInfo> {
+        match self {
+            Self::Vst3(x) => x.parameters(),
+            Self::Clap(x) => x.parameters(),
+        }
+    }
+    pub fn parameter(&self, index: usize) -> f32 {
+        match self {
+            Self::Vst3(x) => x.parameter(index),
+            Self::Clap(x) => x.parameter(index),
+        }
+    }
+    pub fn latency_samples(&self) -> usize {
+        match self {
+            Self::Vst3(x) => x.latency_samples(),
+            Self::Clap(x) => x.latency_samples(),
+        }
+    }
+    pub fn save_state(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Vst3(x) => x.save_state(),
+            Self::Clap(x) => x.save_state(),
+        }
+    }
+    pub fn load_state(&mut self, state: &[u8]) -> bool {
+        match self {
+            Self::Vst3(x) => x.load_state(state),
+            Self::Clap(x) => x.load_state(state),
+        }
+    }
+    pub fn configure(&mut self, changes: &[(u32, f32)]) -> bool {
+        match self {
+            Self::Vst3(x) => x.configure(changes),
+            Self::Clap(x) => x.configure(changes),
+        }
+    }
+    pub fn process_with_controls(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[InstrumentNoteEvent],
+        controls: &[InstrumentControlEvent],
+        changes: &[(u32, f32)],
+        pos: &SongPosition,
+    ) -> Result<(), InstrumentBlockError> {
+        match self {
+            Self::Vst3(x) => x.process_with_controls(l, r, notes, controls, changes, pos),
+            Self::Clap(x) => x.process_with_controls(l, r, notes, controls, changes, pos),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) mod x11;
 
@@ -77,6 +172,8 @@ pub enum Format {
     Clap,
     Vst3,
     AudioUnit,
+    /// An effect built into Pro Wave from C++ sources ([`bundled_effects`]).
+    Bundled,
     Lv2,
 }
 
@@ -87,15 +184,22 @@ impl Format {
             Format::Clap => "CLAP",
             Format::Vst3 => "VST3",
             Format::AudioUnit => "Audio Unit",
+            Format::Bundled => "Built-in",
             Format::Lv2 => "LV2",
         }
     }
 
     /// The format for a name written by [`Format::name`].
     pub fn from_name(name: &str) -> Option<Format> {
-        [Format::Clap, Format::Vst3, Format::AudioUnit, Format::Lv2]
-            .into_iter()
-            .find(|f| f.name() == name)
+        [
+            Format::Clap,
+            Format::Vst3,
+            Format::AudioUnit,
+            Format::Lv2,
+            Format::Bundled,
+        ]
+        .into_iter()
+        .find(|f| f.name() == name)
     }
 }
 
@@ -118,6 +222,24 @@ pub struct ParamInfo {
     pub name: String,
     /// The default position along the range, 0..=1.
     pub default: f32,
+}
+
+/// Actual editing control supplied by an integrated (Guitarix/NAM) backend. External
+/// plug-ins do not supply this metadata, so their native editors and controls are unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlStyle {
+    Continuous,
+    Stepped,
+    Switch,
+}
+
+/// Real control range from the bundled effect, not inferred from its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BundledControl {
+    pub style: ControlStyle,
+    pub min: f32,
+    pub max: f32,
+    pub logarithmic: bool,
 }
 
 /// Why a plug-in could not be scanned or loaded.
@@ -162,6 +284,15 @@ pub(crate) trait Backend {
     fn main_set_param(&self, _index: usize, _norm: f32) {}
     /// How the plug-in writes parameter `index` at position `norm` ("-3.0 dB").
     fn main_text(&self, index: usize, norm: f32) -> String;
+    fn main_bundled_control(&self, _index: usize) -> Option<BundledControl> {
+        None
+    }
+    fn main_bundled_canonical(&self, _index: usize, _norm: f32) -> Option<f32> {
+        None
+    }
+    fn main_bundled_step(&self, _index: usize, _norm: f32, _step: i32) -> Option<f32> {
+        None
+    }
     fn main_latency(&self) -> usize;
     fn main_save(&self) -> Option<Vec<u8>>;
     fn main_load(&self, state: &[u8]) -> bool;
@@ -498,6 +629,51 @@ impl Instance {
         each!(self, x => x.param_text(index))
     }
 
+    /// Bundled-only editing metadata; intentionally does not alter the external-host protocol.
+    pub fn bundled_control(&self, index: usize) -> Option<BundledControl> {
+        if self.info().format != Format::Bundled {
+            return None;
+        }
+        self.local()?.0.backend.main_bundled_control(index)
+    }
+
+    /// The real integrated effect's wording for a position, without changing its state. This
+    /// allows a displayed automation lane to show exactly the value that is playing.
+    pub fn bundled_text_at(&self, index: usize, norm: f32) -> Option<String> {
+        self.bundled_control(index)?;
+        if !norm.is_finite() {
+            return None;
+        }
+        Some(
+            self.local()?
+                .0
+                .backend
+                .main_text(index, norm.clamp(0.0, 1.0)),
+        )
+    }
+
+    /// Snap a switch or selector to its actual control position using its own mapping.
+    pub fn bundled_canonical(&self, index: usize, norm: f32) -> Option<f32> {
+        if self.info().format != Format::Bundled || !norm.is_finite() {
+            return None;
+        }
+        self.local()?
+            .0
+            .backend
+            .main_bundled_canonical(index, norm.clamp(0.0, 1.0))
+    }
+
+    /// Move a stepped control exactly one real increment; its backend knows the range/mapping.
+    pub fn bundled_step(&self, index: usize, norm: f32, step: i32) -> Option<f32> {
+        if self.info().format != Format::Bundled || !norm.is_finite() {
+            return None;
+        }
+        self.local()?
+            .0
+            .backend
+            .main_bundled_step(index, norm.clamp(0.0, 1.0), step)
+    }
+
     /// The plug-in's own delay in samples.
     pub fn latency_samples(&self) -> usize {
         each!(self, x => x.latency_samples())
@@ -658,7 +834,7 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
     let (dir, env) = match format {
         Format::Clap => ("CLAP", "CLAP_PATH"),
         Format::Vst3 => ("VST3", "VST3_PATH"),
-        Format::AudioUnit => return Vec::new(),
+        Format::AudioUnit | Format::Bundled => return Vec::new(),
         Format::Lv2 => {
             // LV2 bundles live in standard system paths; env LV2_PATH overrides.
             let mut out: Vec<PathBuf> = std::env::var_os("LV2_PATH")
@@ -698,35 +874,98 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
     out
 }
 
-/// The plug-in files and bundles of `format` under [`folders`] (two levels of sub-folders,
-/// since vendors make their own), sorted.
+/// The plug-in files and bundles of `format` under [`folders`], sorted.
 pub fn installed(format: Format) -> Vec<PathBuf> {
-    fn walk(dir: &Path, ext: &str, depth: usize, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some(ext) {
-                out.push(path);
-            } else if depth > 0 && path.is_dir() {
-                walk(&path, ext, depth - 1, out);
-            }
-        }
-    }
     let ext = match format {
         Format::Clap => "clap",
         Format::Vst3 => "vst3",
-        Format::AudioUnit => return Vec::new(),
+        Format::AudioUnit | Format::Bundled => return Vec::new(),
         Format::Lv2 => "lv2",
     };
+    installed_under(folders(format), ext)
+}
+
+fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
+    use std::collections::HashSet;
+    // Vendor folders may be nested or symlinked. Bound the depth and remember visited
+    // directories to avoid following a symlink cycle; never descend into a plug-in bundle.
+    fn walk(
+        path: &Path,
+        ext: &str,
+        depth: usize,
+        seen: &mut HashSet<PathBuf>,
+        out: &mut Vec<PathBuf>,
+    ) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        {
+            if path.is_file() || path.is_dir() {
+                let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                if seen.insert(canonical) {
+                    out.push(path.to_path_buf());
+                }
+            }
+            return;
+        }
+        if depth == 0 || !path.is_dir() {
+            return;
+        }
+        if let Ok(canonical) = path.canonicalize() {
+            if !seen.insert(canonical) {
+                return;
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(path) {
+            let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+            paths.sort();
+            for entry in paths {
+                walk(&entry, ext, depth - 1, seen, out);
+            }
+        }
+    }
     let mut out = Vec::new();
-    for dir in folders(format) {
-        walk(&dir, ext, 2, &mut out);
+    let mut seen = HashSet::new();
+    for root in roots.into_iter().filter(|p| !p.as_os_str().is_empty()) {
+        walk(&root, ext, 12, &mut seen, &mut out);
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// Fingerprint of the actual library file and bundle for the plug-in scan cache. Updating
+/// a binary in-place need not change its parent directory's modification time.
+pub fn file_stamp(format: Format, path: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let library = match format {
+        Format::Clap => Some(clap::library_file(path)),
+        Format::Vst3 => vst3::library_file(path),
+        Format::AudioUnit | Format::Bundled | Format::Lv2 => None,
+    };
+    // An LV2 bundle is a folder of its libraries and descriptions, any of which may change.
+    let mut inside: Vec<PathBuf> = if format == Format::Lv2 {
+        std::fs::read_dir(path)
+            .map(|dir| dir.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    inside.sort();
+    for entry in [Some(path.to_path_buf()), library]
+        .into_iter()
+        .flatten()
+        .chain(inside)
+    {
+        if let Ok(meta) = std::fs::metadata(&entry) {
+            entry.hash(&mut hash);
+            meta.len().hash(&mut hash);
+            meta.modified().ok().hash(&mut hash);
+        }
+    }
+    hash.finish()
 }
 
 /// The audio effects inside one CLAP or VST3 file. This loads the file and runs its code.
@@ -734,7 +973,7 @@ pub fn scan_file(format: Format, path: &Path) -> Result<Vec<PluginInfo>, Error> 
     match format {
         Format::Clap => clap::scan(path),
         Format::Vst3 => vst3::scan(path),
-        Format::AudioUnit => Err(Error::Unsupported),
+        Format::AudioUnit | Format::Bundled => Err(Error::Unsupported),
         #[cfg(target_os = "linux")]
         Format::Lv2 => lv2::scan(path),
         #[cfg(not(target_os = "linux"))]
@@ -766,6 +1005,7 @@ pub fn load(info: &PluginInfo, sample_rate: f64, max_block: usize) -> Result<Ins
     let backend: Box<dyn Backend> = match info.format {
         Format::Clap => Box::new(clap::load(&info.path, &info.id, rate, block)?),
         Format::Vst3 => Box::new(vst3::load(&info.path, &info.id, rate, block)?),
+        Format::Bundled => Box::new(bundled::load(&info.id, rate, block)?),
         #[cfg(target_os = "macos")]
         Format::AudioUnit => Box::new(au::load(&info.id, rate, block)?),
         #[cfg(not(target_os = "macos"))]
@@ -794,6 +1034,10 @@ pub fn load_sandboxed(
     max_block: usize,
     program: &Path,
 ) -> Result<Instance, Error> {
+    // Built-in effects are part of the program: nothing to isolate.
+    if info.format == Format::Bundled {
+        return load(info, sample_rate, max_block);
+    }
     #[cfg(unix)]
     {
         let block = max_block.clamp(1, sandbox::MAX_BLOCK);
@@ -810,8 +1054,12 @@ pub fn load_sandboxed(
 /// When the arguments are those of a plug-in's own process ([`HOST_ARG`]), runs it and never
 /// returns; otherwise returns at once. A program passed to [`load_sandboxed`] calls this first.
 pub fn serve_if_requested(args: &[std::ffi::OsString]) {
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, target_pointer_width = "64")))]
     if let Some(at) = args.iter().position(|a| a == HOST_ARG) {
+        #[cfg(windows)]
+        if args.get(at + 9).is_none_or(|a| a != "instrument") {
+            return;
+        }
         sandbox::serve(&args[at + 1..]);
     }
     let _ = args;
@@ -859,4 +1107,37 @@ pub(crate) unsafe fn c_text(ptr: *const std::os::raw::c_char) -> String {
 pub(crate) fn buffer_text(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).trim().to_string()
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn nested_vendor_folders_and_explicit_bundle_paths_are_discovered_once() -> std::io::Result<()>
+    {
+        let root = std::env::temp_dir().join(format!("prowave-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let vendor = root.join("Vendor/Series/Effects/Collection");
+        let bundle = vendor.join("MyPlugin.VST3");
+        std::fs::create_dir_all(bundle.join("Contents/other.vst3"))?;
+        let file = vendor.join("another.vst3");
+        std::fs::write(&file, b"fixture")?;
+        std::fs::write(vendor.join("unrelated.clap"), b"fixture")?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, vendor.join("cycle"))?;
+            std::os::unix::fs::symlink(&file, vendor.join("zAlias.vst3"))?;
+        }
+        let mut expected = vec![bundle.clone(), file.clone()];
+        expected.sort();
+        assert_eq!(
+            installed_under(vec![root.clone(), bundle.clone(), file.clone()], "vst3"),
+            expected
+        );
+        assert_eq!(installed_under(vec![bundle.clone()], "vst3"), vec![bundle]);
+        assert_eq!(installed_under(vec![file.clone()], "vst3"), vec![file]);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
 }

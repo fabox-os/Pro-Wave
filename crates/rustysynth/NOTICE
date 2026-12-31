@@ -1,0 +1,17 @@
+RustySynth (vendored, one change)
+
+Source:  https://github.com/sinshu/rustysynth, the crate rustysynth 1.3.8 as published on
+         crates.io (the repository's own LICENSE.txt is not in the published crate; it was read
+         from the repository's main branch and is LICENSE.txt here, unchanged)
+Author:  Nobuaki Tanaka
+Licence: MIT (LICENSE.txt)
+
+What is here: the crate's src/, Cargo.toml and README.md, as published.
+
+What was changed: a tuning for each key, so that a scale (Project Settings > Tuning) can reach
+SoundFont instruments. `Synthesizer::set_key_detune` takes 128 values in semitones; a note that
+starts is detuned by the value of its key for as long as it sounds (`Voice::start` takes it,
+`Voice::process` adds it to the pitch). The changes are in src/synthesizer.rs and src/voice.rs, about
+40 lines; the new parts carry a comment that says "Pro Wave". Without a
+table set, the values are 0 and the sound is the upstream's. The vendored copy exists because the
+upstream has no per-key tuning (its pitch is the key plus terms of the channel as a whole).

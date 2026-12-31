@@ -888,15 +888,14 @@ pub fn control_bar(
         _ => {}
     }
     // Smart Controls / Mixer / Editors.
-    let editors_on = s.bottom == Bottom::PianoRoll;
+    let editors_on = s.bottom != Bottom::Mixer;
     let mid = [
-        (icon_smart_controls as IconFn, s.light_menus),
+        (icon_smart_controls as IconFn, s.show_smart_controls),
         (icon_mixer, s.show_mixer && s.bottom == Bottom::Mixer),
         (icon_editors, editors_on),
     ];
     match segmented(ui, &g, bar.left() + PANES_LEFT, cy, "panes", &mid) {
-        // Switches the menu bar and its menus between dark and light (white).
-        Some(0) => s.light_menus = !s.light_menus,
+        Some(0) => s.show_smart_controls = !s.show_smart_controls,
         Some(1) => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
             s.bottom = Bottom::Mixer;
@@ -905,7 +904,7 @@ pub fn control_bar(
             s.bottom = if editors_on {
                 Bottom::Mixer
             } else {
-                Bottom::PianoRoll
+                crate::audio_editor::contextual_bottom(p, s)
             };
         }
         _ => {}

@@ -7,6 +7,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 plist = "1"
+serde_json = "1.0.154"
 
 [dev-dependencies]
 tempfile = "3.27.0"

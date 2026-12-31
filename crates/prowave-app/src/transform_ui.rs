@@ -4,7 +4,10 @@
 //! is selected, and one Undo takes it back.
 use crate::i18n::{tr, trf};
 use crate::model::Project;
-use crate::transform::{apply, LengthOp, PitchOp, PositionOp, Preset, Transform, VelocityOp};
+use crate::transform::{
+    apply, valid_preset_name, LengthOp, PitchOp, PositionOp, Preset, PresetStore, Transform,
+    VelocityOp,
+};
 use crate::UiState;
 use egui::{ComboBox, DragValue, Ui};
 
@@ -14,6 +17,10 @@ pub struct TransformView {
     pub t: Transform,
     /// Changes with every Apply, so a randomizing transform gives another take each time.
     seed: u32,
+    presets: PresetStore,
+    preset_name: String,
+    selected_preset: Option<String>,
+    preset_error: Option<String>,
 }
 
 impl Default for TransformView {
@@ -22,6 +29,10 @@ impl Default for TransformView {
             open: false,
             t: Preset::Transpose.transform(),
             seed: 1,
+            presets: PresetStore::load(),
+            preset_name: String::new(),
+            selected_preset: None,
+            preset_error: None,
         }
     }
 }
@@ -31,6 +42,8 @@ impl TransformView {
     pub fn open_with(&mut self, preset: Option<Preset>) {
         if let Some(p) = preset {
             self.t = p.transform();
+            self.preset_name.clear();
+            self.selected_preset = None;
         }
         self.open = true;
     }
@@ -259,6 +272,110 @@ pub fn apply_to(p: &mut Project, s: &mut UiState, ti: usize, ri: usize) {
     s.status = Some(trf("{} notes changed", &[&changed]));
 }
 
+/// Named, local custom presets. Selecting one only fills the editor; Apply remains explicit.
+fn custom_presets(ui: &mut Ui, view: &mut TransformView) {
+    ui.horizontal(|ui| {
+        ui.label(tr("User Presets"));
+        let mut picked = None;
+        let response = ComboBox::from_id_salt("transform_user_presets")
+            .selected_text(view.selected_preset.as_deref().unwrap_or(tr("None")))
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                for preset in &view.presets.presets {
+                    let choice = ui.selectable_label(
+                        view.selected_preset.as_ref() == Some(&preset.name),
+                        &preset.name,
+                    );
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(
+                            egui::Id::unique(("tf_user_preset", &preset.name)),
+                            choice.rect,
+                        )
+                    });
+                    if choice.clicked() {
+                        picked = Some((preset.name.clone(), preset.transform));
+                    }
+                }
+            })
+            .response;
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("tf_user_combo"), response.rect));
+        let _ = response;
+        if let Some((name, transform)) = picked {
+            view.selected_preset = Some(name.clone());
+            view.preset_name = name;
+            view.t = transform;
+            view.preset_error = None;
+        }
+        if ui.button(tr("Reload")).clicked() {
+            view.presets.reload();
+            view.selected_preset = None;
+            view.preset_name.clear();
+            view.preset_error = None;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Name"));
+        let name = ui.add(
+            egui::TextEdit::singleline(&mut view.preset_name)
+                .char_limit(64)
+                .desired_width(140.0),
+        );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("tf_user_name"), name.rect));
+        let _ = name;
+        let name = view.preset_name.trim();
+        let replaces = view.selected_preset.as_deref() == Some(name);
+        let exists = view.presets.presets.iter().any(|p| p.name == name);
+        let save = ui.add_enabled(
+            view.presets.error.is_none() && valid_preset_name(name) && (!exists || replaces),
+            egui::Button::new(if exists { tr("Save") } else { tr("Save As") }),
+        );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("tf_user_save"), save.rect));
+        if save.clicked() {
+            match view.presets.save(name, view.t, replaces) {
+                Ok(()) => {
+                    view.selected_preset = Some(name.to_string());
+                    view.preset_error = None;
+                }
+                Err(e) => view.preset_error = Some(e),
+            }
+        }
+        let delete = ui.add_enabled(
+            view.presets.error.is_none() && view.selected_preset.is_some(),
+            egui::Button::new(tr("Delete")),
+        );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("tf_user_delete"), delete.rect));
+        if delete.clicked() {
+            if let Some(name) = view.selected_preset.as_ref() {
+                match view.presets.delete(name) {
+                    Ok(()) => {
+                        view.selected_preset = None;
+                        view.preset_name.clear();
+                        view.preset_error = None;
+                    }
+                    Err(e) => view.preset_error = Some(e),
+                }
+            }
+        }
+    });
+    if let Some(error) = &view.presets.error {
+        ui.colored_label(egui::Color32::LIGHT_RED, tr("Could not be read"))
+            .on_hover_text(error);
+    }
+    if let Some(error) = &view.preset_error {
+        ui.colored_label(egui::Color32::LIGHT_RED, tr("Preset operation failed"))
+            .on_hover_text(error);
+    }
+}
+
 /// Draws the window when it is open.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     if !s.transform.open {
@@ -284,9 +401,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 for preset in Preset::ALL {
                     if ui.button(preset_name(preset)).clicked() {
                         s.transform.t = preset.transform();
+                        s.transform.selected_preset = None;
+                        s.transform.preset_name.clear();
                     }
                 }
             });
+            custom_presets(ui, &mut s.transform);
             ui.separator();
             ui.strong(tr("Notes that match"));
             let t = &mut s.transform.t;
@@ -327,6 +447,68 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
 mod tests {
     use super::*;
     use crate::ui_test::Harness;
+
+    #[test]
+    fn actual_custom_preset_ui_saves_loads_applies_and_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("midipresets.json");
+        let mut p = Project::demo();
+        let mut s = UiState::new();
+        s.tracks.selected = Some((0, 0));
+        s.transform.open_with(None);
+        s.transform.presets = PresetStore::from_file(Some(path.clone()));
+        let custom = Transform {
+            velocity_op: VelocityOp::Set(66),
+            ..Transform::default()
+        };
+        s.transform.t = custom;
+        let before = p.tracks[0].regions[0].notes.clone();
+        let rev = p.song_rev;
+        let mut h = Harness::new(900.0, 850.0);
+        h.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let name = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("tf_user_name")))
+            .unwrap();
+        h.click(name.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        h.frame(vec![egui::Event::Text("Soft touch".into())], |ui| {
+            show(ui.ctx(), &mut p, &mut s)
+        });
+        assert_eq!(s.transform.preset_name, "Soft touch");
+        let save = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("tf_user_save")))
+            .unwrap();
+        h.click(save.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert_eq!(s.transform.presets.presets[0].transform, custom);
+        assert_eq!(p.song_rev, rev);
+        assert_eq!(p.tracks[0].regions[0].notes, before);
+        s.transform.presets = PresetStore::from_file(Some(path.clone()));
+        s.transform.open_with(Some(Preset::Transpose));
+        h.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let combo = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("tf_user_combo")))
+            .unwrap();
+        h.click(combo.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        let preset = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(("tf_user_preset", "Soft touch"))))
+            .unwrap();
+        h.click(preset.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert_eq!(s.transform.t, custom);
+        assert_eq!(p.song_rev, rev);
+        apply_to(&mut p, &mut s, 0, 0);
+        assert!(p.tracks[0].regions[0].notes.iter().all(|n| n.vel == 66));
+        assert_eq!(p.song_rev, rev + 1);
+        let delete = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("tf_user_delete")))
+            .unwrap();
+        h.click(delete.center(), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert!(s.transform.presets.presets.is_empty());
+        assert!(PresetStore::from_file(Some(path)).presets.is_empty());
+    }
 
     #[test]
     fn the_window_draws_for_every_operation_and_applies() {

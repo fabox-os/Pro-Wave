@@ -15,7 +15,7 @@
 use crate::i18n::tr;
 use crate::midi_out::MidiOut;
 use crate::model::Project;
-use egui::{Color32, RichText, ScrollArea};
+use egui::{vec2, Align2, Color32, FontId, RichText, ScrollArea, Sense};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -30,6 +30,11 @@ const MAX_BYTES: usize = 32;
 const CLOCK_GAP: f64 = 1.0;
 /// How often the window asks the system for its ports again.
 const PORT_REFRESH: Duration = Duration::from_secs(3);
+const ACCENT: Color32 = Color32::from_rgb(0x67, 0xd8, 0xc6);
+const IN_BLUE: Color32 = Color32::from_rgb(0x85, 0xb9, 0xf6);
+const OUT_GREEN: Color32 = Color32::from_rgb(0x83, 0xdf, 0xb9);
+const INK: Color32 = Color32::from_rgb(0xe4, 0xef, 0xf5);
+const MUTED: Color32 = Color32::from_rgb(0x92, 0xa5, 0xb9);
 
 /// Which way a message went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -319,6 +324,8 @@ pub struct Lantern {
     /// The port and channel (1-16) the tools send to.
     test_port: Option<String>,
     test_channel: u8,
+    #[cfg(test)]
+    controls: HashMap<&'static str, egui::Rect>,
 }
 
 impl Default for Lantern {
@@ -332,6 +339,8 @@ impl Default for Lantern {
             refreshed: None,
             test_port: None,
             test_channel: 1,
+            #[cfg(test)]
+            controls: HashMap::new(),
         }
     }
 }
@@ -363,7 +372,360 @@ fn short(name: &str, width: usize) -> String {
     }
 }
 
-/// Draws the window while it is open.
+#[derive(Clone, Debug)]
+struct PortRow {
+    name: String,
+    connected: bool,
+    badges: Vec<String>,
+}
+
+/// Show both enumerated physical/virtual devices and project routes whose devices are absent.
+/// The latter cannot send a test message, but are useful diagnostics.
+fn routed_ports(p: &Project, state: &Lantern, dir: Dir) -> Vec<PortRow> {
+    let ports = if dir == Dir::In {
+        &state.in_ports
+    } else {
+        &state.out_ports
+    };
+    let mut names = ports.clone();
+    let mut remember = |port: Option<&str>| {
+        if let Some(port) = port.filter(|name| !name.is_empty()) {
+            if !names.iter().any(|name| name == port) {
+                names.push(port.into());
+            }
+        }
+    };
+    if dir == Dir::In {
+        remember(p.midi_in_port.as_deref());
+        remember(p.midi_clock_in.as_deref());
+        remember(p.mtc_in.as_deref());
+    } else {
+        remember(p.midi_clock_out.as_deref());
+        remember(p.mtc_out.as_deref());
+        for route in crate::midi_out::routes_of(p) {
+            remember(route.port.as_deref());
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let mut badges = Vec::new();
+            if dir == Dir::In {
+                if p.midi_in_port.as_deref() == Some(name.as_str()) {
+                    badges.push(tr("MIDI Input").into());
+                }
+                if p.midi_clock_in.as_deref() == Some(name.as_str()) {
+                    badges.push(tr("Clock").into());
+                }
+                if p.mtc_in.as_deref() == Some(name.as_str()) {
+                    badges.push("MTC".into());
+                }
+            } else {
+                if p.midi_clock_out.as_deref() == Some(name.as_str()) {
+                    badges.push(tr("Clock").into());
+                }
+                if p.mtc_out.as_deref() == Some(name.as_str()) {
+                    badges.push("MTC".into());
+                }
+                badges.extend(tracks_sending_to(p, &name));
+            }
+            let connected = ports.contains(&name);
+            PortRow {
+                name,
+                connected,
+                badges,
+            }
+        })
+        .collect()
+}
+
+fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.13))
+        .corner_radius(4)
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.40)))
+        .inner_margin(egui::Margin::symmetric(7, 4))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).small().color(color));
+        });
+}
+
+fn port_card(ui: &mut egui::Ui, rows: &[PortRow], dir: Dir) {
+    let (label, colour, arrow) = if dir == Dir::In {
+        (tr("Input"), IN_BLUE, "←")
+    } else {
+        (tr("Output"), OUT_GREEN, "→")
+    };
+    crate::studio_panel::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{arrow}  {label}"))
+                    .strong()
+                    .color(colour),
+            );
+            pill(
+                ui,
+                &rows.iter().filter(|r| r.connected).count().to_string(),
+                colour,
+            );
+        });
+        if rows.is_empty() {
+            ui.label(RichText::new(tr("No ports")).color(MUTED));
+            return;
+        }
+        ScrollArea::vertical()
+            .id_salt(("lantern_ports", dir))
+            .max_height(122.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for row in rows {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(short(&row.name, 45)).strong().color(INK))
+                            .on_hover_text(&row.name);
+                        if !row.connected {
+                            pill(ui, tr("Not connected"), Color32::from_rgb(0xea, 0xb0, 0x68));
+                        }
+                    });
+                    if !row.badges.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for name in &row.badges {
+                                ui.label(RichText::new(short(name, 35)).small().color(colour))
+                                    .on_hover_text(name);
+                            }
+                        });
+                    }
+                    ui.add_space(3.0);
+                }
+            });
+    });
+}
+
+fn ports_section(ui: &mut egui::Ui, p: &Project, state: &mut Lantern) {
+    let inputs = routed_ports(p, state, Dir::In);
+    let outputs = routed_ports(p, state, Dir::Out);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr("Ports and routing")).strong().color(INK));
+        let refresh = ui.button(tr("Refresh ports"));
+        #[cfg(test)]
+        state.controls.insert("refresh", refresh.rect);
+        if refresh.clicked() {
+            state.refresh_ports();
+        }
+    });
+    if ui.available_width() >= 510.0 {
+        ui.columns(2, |cols| {
+            port_card(&mut cols[0], &inputs, Dir::In);
+            port_card(&mut cols[1], &outputs, Dir::Out);
+        });
+    } else {
+        port_card(ui, &inputs, Dir::In);
+        port_card(ui, &outputs, Dir::Out);
+    }
+}
+
+fn clock_section(ui: &mut egui::Ui, clocks: &[ClockReading]) {
+    crate::studio_panel::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Clock")).strong().color(INK));
+            pill(ui, &clocks.len().to_string(), ACCENT);
+        });
+        if clocks.is_empty() {
+            ui.label(RichText::new(tr("Nothing yet")).color(MUTED));
+        }
+        ScrollArea::vertical()
+            .id_salt("lantern_clocks")
+            .max_height(120.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for clock in clocks {
+                    let (arrow, colour) = if clock.dir == Dir::Out {
+                        ("→", OUT_GREEN)
+                    } else {
+                        ("←", IN_BLUE)
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("{arrow} {}", short(&clock.port, 25)))
+                                .color(colour),
+                        )
+                        .on_hover_text(&clock.port);
+                        ui.label(
+                            RichText::new(format!("{:.1} BPM", clock.bpm))
+                                .monospace()
+                                .strong()
+                                .color(INK),
+                        );
+                        ui.label(
+                            RichText::new(format!("±{:.2} ms", clock.jitter_ms))
+                                .monospace()
+                                .color(MUTED),
+                        );
+                    });
+                }
+            });
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ToolAction {
+    Test { port: String, channel: u8 },
+    Panic { port: String },
+}
+
+/// Return an actual send operation only for a currently enumerated output and active sender.
+fn tools_section(ui: &mut egui::Ui, state: &mut Lantern, sender_ready: bool) -> Option<ToolAction> {
+    let mut action = None;
+    crate::studio_panel::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(RichText::new(tr("Tools")).strong().color(INK));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("Port"));
+            let shown = state
+                .test_port
+                .as_deref()
+                .map_or_else(|| tr("No ports").to_string(), |t| short(t, 26));
+            ui.add_enabled_ui(!state.out_ports.is_empty(), |ui| {
+                egui::ComboBox::from_id_salt("lantern_port")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for port in &state.out_ports {
+                            ui.selectable_value(&mut state.test_port, Some(port.clone()), port);
+                        }
+                    });
+            });
+            ui.label(tr("Channel"));
+            ui.add(egui::DragValue::new(&mut state.test_channel).range(1..=16));
+        });
+        let port = state
+            .test_port
+            .as_ref()
+            .filter(|port| sender_ready && state.out_ports.contains(port))
+            .cloned();
+        ui.horizontal_wrapped(|ui| {
+            let test = ui.add_enabled(port.is_some(), egui::Button::new(tr("Send Test Note")));
+            #[cfg(test)]
+            state.controls.insert("test", test.rect);
+            if test.clicked() {
+                if let Some(port) = port.clone() {
+                    action = Some(ToolAction::Test {
+                        port,
+                        channel: state.test_channel.clamp(1, 16),
+                    });
+                }
+            }
+            let panic = ui
+                .add_enabled(port.is_some(), egui::Button::new(tr("All Notes Off")))
+                .on_hover_text(tr("All 16 channels"));
+            #[cfg(test)]
+            state.controls.insert("panic", panic.rect);
+            if panic.clicked() {
+                if let Some(port) = port {
+                    action = Some(ToolAction::Panic { port });
+                }
+            }
+        });
+    });
+    action
+}
+
+fn activity_row(ui: &mut egui::Ui, entry: &Entry) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 39.0), Sense::hover());
+    let g = ui.painter_at(rect);
+    let (arrow, colour) = if entry.dir == Dir::Out {
+        ("→", OUT_GREEN)
+    } else {
+        ("←", IN_BLUE)
+    };
+    g.rect_filled(rect.shrink(1.0), 5.0, Color32::from_rgb(0x28, 0x28, 0x2a));
+    g.rect_filled(
+        egui::Rect::from_min_size(rect.left_top() + vec2(3.0, 5.0), vec2(3.0, 29.0)),
+        1.5,
+        colour,
+    );
+    let small = FontId::monospace(11.0);
+    let text = FontId::proportional(13.0);
+    let left = rect.left() + 13.0;
+    let usable = (rect.right() - left - 12.0).max(0.0);
+    let head = crate::mixer::elide(
+        &g,
+        &format!("{arrow}  {:9.3}   {}", entry.at, entry.port),
+        &small,
+        usable,
+    );
+    let message = describe(&entry.bytes, entry.len);
+    let detail = crate::mixer::elide(&g, &message, &text, usable);
+    g.text(
+        egui::pos2(left, rect.top() + 5.0),
+        Align2::LEFT_TOP,
+        head,
+        small,
+        colour,
+    );
+    g.text(
+        egui::pos2(left, rect.top() + 20.0),
+        Align2::LEFT_TOP,
+        detail,
+        text,
+        INK,
+    );
+    response.on_hover_text(format!(
+        "{}
+{}",
+        entry.port, message
+    ));
+}
+
+fn activity_section(
+    ui: &mut egui::Ui,
+    state: &mut Lantern,
+    entries: &[Entry],
+    clocks: &[ClockReading],
+) {
+    crate::studio_panel::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("Activity")).strong().color(INK));
+            pill(ui, &entries.len().to_string(), ACCENT);
+            let label = if state.paused {
+                tr("Resume")
+            } else {
+                tr("Pause")
+            };
+            let pause = ui.button(label);
+            #[cfg(test)]
+            state.controls.insert("pause", pause.rect);
+            if pause.clicked() {
+                state.paused = !state.paused;
+                state.frozen = state.paused.then(|| (entries.to_vec(), clocks.to_vec()));
+            }
+            let clear_button = ui.button(tr("Clear"));
+            #[cfg(test)]
+            state.controls.insert("clear", clear_button.rect);
+            if clear_button.clicked() {
+                clear();
+                state.frozen = None;
+                state.paused = false;
+            }
+        });
+        if entries.is_empty() {
+            ui.label(RichText::new(tr("Nothing yet")).color(MUTED));
+        }
+        ScrollArea::vertical()
+            .id_salt("lantern_activity")
+            .max_height(240.0)
+            .auto_shrink([false, true])
+            .show_rows(ui, 39.0, entries.len(), |ui, range| {
+                for e in &entries[range] {
+                    activity_row(ui, e);
+                }
+            });
+    });
+}
+
+/// Draw the live dashboard while it is open. Hardware is read on a bounded timer;
+/// activity and clock data always come from the MIDI log (or its explicit pause snapshot).
 pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&MidiOut>) {
     if !state.open {
         return;
@@ -380,152 +742,72 @@ pub fn show(ctx: &egui::Context, p: &Project, state: &mut Lantern, out: Option<&
             state.test_port = state.out_ports.first().cloned();
         }
     }
+    let (entries, clocks) = match (&state.frozen, state.paused) {
+        (Some(frozen), true) => frozen.clone(),
+        _ => log().snapshot(now_secs()),
+    };
     let mut open = true;
+    let screen = ctx.content_rect();
+    let size = [
+        (screen.width() - 34.0).clamp(240.0, 590.0),
+        (screen.height() - 62.0).clamp(220.0, 460.0),
+    ];
+    let mut action = None;
     egui::Window::new(tr("Lantern"))
+        .title_bar(false)
+        .collapsible(false)
         .open(&mut open)
-        .default_size([680.0, 560.0])
+        .default_size(size)
+        .min_width(230.0)
+        .frame(crate::studio_panel::frame(ACCENT))
         .show(ctx, |ui| {
-            ports_section(ui, p, state);
-            ui.separator();
-            let (entries, clocks) = match (&state.frozen, state.paused) {
-                (Some(frozen), true) => frozen.clone(),
-                _ => log().snapshot(now_secs()),
-            };
-            ui.label(RichText::new(tr("Clock")).strong());
-            if clocks.is_empty() {
-                ui.label(RichText::new(tr("Nothing yet")).weak());
-            }
-            for c in &clocks {
-                let arrow = if c.dir == Dir::Out { "→" } else { "←" };
-                ui.monospace(format!(
-                    "{arrow} {}   {:.1} BPM   ±{:.2} ms",
-                    short(&c.port, 32),
-                    c.bpm,
-                    c.jitter_ms
-                ));
-            }
-            ui.separator();
-            tools_section(ui, state, out);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Activity")).strong());
-                let label = if state.paused {
-                    tr("Resume")
-                } else {
-                    tr("Pause")
-                };
-                if ui.button(label).clicked() {
-                    state.paused = !state.paused;
-                    state.frozen = state.paused.then(|| (entries.clone(), clocks.clone()));
-                }
-                if ui.button(tr("Clear")).clicked() {
-                    clear();
-                    state.frozen = None;
-                    state.paused = false;
-                }
-            });
-            if entries.is_empty() {
-                ui.label(RichText::new(tr("Nothing yet")).weak());
-            }
-            ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for e in &entries {
-                    let (arrow, colour) = match e.dir {
-                        Dir::Out => ("→", Color32::from_rgb(0xe8, 0xb4, 0x5a)),
-                        Dir::In => ("←", Color32::from_rgb(0x6f, 0xb2, 0xff)),
-                    };
-                    ui.monospace(
-                        RichText::new(format!(
-                            "{:9.3}  {arrow} {:<26} {}",
-                            e.at,
-                            short(&e.port, 26),
-                            describe(&e.bytes, e.len)
-                        ))
-                        .color(colour),
-                    );
-                }
-            });
+            crate::studio_panel::style(ui, ACCENT);
+            crate::studio_panel::window_header(ui, tr("MIDI monitor"), tr("Lantern"), ACCENT);
+            ScrollArea::vertical()
+                .id_salt("lantern_dashboard")
+                .auto_shrink([false, false])
+                .max_height((screen.height() - 80.0).max(180.0))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        pill(
+                            ui,
+                            if state.paused {
+                                tr("Paused")
+                            } else {
+                                tr("Monitoring")
+                            },
+                            if state.paused { MUTED } else { ACCENT },
+                        );
+                        pill(
+                            ui,
+                            &format!("{} {}", tr("Input"), state.in_ports.len()),
+                            IN_BLUE,
+                        );
+                        pill(
+                            ui,
+                            &format!("{} {}", tr("Output"), state.out_ports.len()),
+                            OUT_GREEN,
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ports_section(ui, p, state);
+                    ui.add_space(4.0);
+                    clock_section(ui, &clocks);
+                    ui.add_space(4.0);
+                    action = tools_section(ui, state, out.is_some());
+                    ui.add_space(4.0);
+                    activity_section(ui, state, &entries, &clocks);
+                });
         });
+    if let Some(out) = out {
+        match action {
+            Some(ToolAction::Test { port, channel }) => out.test_note(&port, channel),
+            Some(ToolAction::Panic { port }) => out.all_notes_off(&port),
+            None => {}
+        }
+    }
     state.open = open;
     ctx.request_repaint_after(Duration::from_millis(100));
-}
-
-/// The output and input ports, with what the project sends to each.
-fn ports_section(ui: &mut egui::Ui, p: &Project, state: &Lantern) {
-    ui.columns(2, |cols| {
-        cols[0].label(RichText::new(tr("Output")).strong());
-        if state.out_ports.is_empty() {
-            cols[0].label(RichText::new(tr("No ports")).weak());
-        }
-        for port in &state.out_ports {
-            let mut badges: Vec<String> = Vec::new();
-            if p.midi_clock_out.as_deref() == Some(port.as_str()) {
-                badges.push(tr("Clock").to_string());
-            }
-            if p.mtc_out.as_deref() == Some(port.as_str()) {
-                badges.push("MTC".to_string());
-            }
-            badges.extend(tracks_sending_to(p, port));
-            let text = if badges.is_empty() {
-                short(port, 40)
-            } else {
-                format!("{}  ({})", short(port, 30), badges.join(", "))
-            };
-            cols[0].label(text);
-        }
-        cols[1].label(RichText::new(tr("Input")).strong());
-        if state.in_ports.is_empty() {
-            cols[1].label(RichText::new(tr("No ports")).weak());
-        }
-        for port in &state.in_ports {
-            let mut badges: Vec<String> = Vec::new();
-            if p.midi_clock_in.as_deref() == Some(port.as_str()) {
-                badges.push(tr("Clock").to_string());
-            }
-            let text = if badges.is_empty() {
-                short(port, 40)
-            } else {
-                format!("{}  ({})", short(port, 30), badges.join(", "))
-            };
-            cols[1].label(text);
-        }
-    });
-}
-
-/// The test note and All Notes Off, to the chosen port and channel.
-fn tools_section(ui: &mut egui::Ui, state: &mut Lantern, out: Option<&MidiOut>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tr("Port"));
-        let shown = state
-            .test_port
-            .as_deref()
-            .map_or_else(|| tr("No ports").to_string(), |t| short(t, 30));
-        egui::ComboBox::from_id_salt("lantern_port")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for port in &state.out_ports {
-                    ui.selectable_value(&mut state.test_port, Some(port.clone()), port);
-                }
-            });
-        ui.label(tr("Channel"));
-        ui.add(egui::DragValue::new(&mut state.test_channel).range(1..=16));
-        let ready = out.is_some() && state.test_port.is_some();
-        if ui
-            .add_enabled(ready, egui::Button::new(tr("Send Test Note")))
-            .clicked()
-        {
-            if let (Some(out), Some(port)) = (out, state.test_port.as_deref()) {
-                out.test_note(port, state.test_channel);
-            }
-        }
-        if ui
-            .add_enabled(ready, egui::Button::new(tr("All Notes Off")))
-            .clicked()
-        {
-            if let (Some(out), Some(port)) = (out, state.test_port.as_deref()) {
-                out.all_notes_off(port);
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -717,5 +999,121 @@ mod tests {
         assert_eq!(short("IAC Driver Bus 1", 40), "IAC Driver Bus 1");
         assert_eq!(short("A very long MIDI port name indeed", 10), "A very lo…");
         assert_eq!(short("é".repeat(50).as_str(), 5).chars().count(), 5);
+    }
+    #[test]
+    fn routed_dashboard_shows_connected_and_missing_project_device_status() {
+        let mut p = Project::empty();
+        let index = p.add_track(crate::model::TrackKind::ExternalMidi);
+        p.tracks[index].midi_port = Some("Disconnected synth".into());
+        p.midi_clock_in = Some("Clock controller".into());
+        p.midi_in_port = Some("Keyboard".into());
+        let state = Lantern {
+            in_ports: vec!["Keyboard".into()],
+            out_ports: vec!["Virtual synth".into()],
+            ..Default::default()
+        };
+        let outs = routed_ports(&p, &state, Dir::Out);
+        assert!(outs
+            .iter()
+            .any(|r| r.name == "Virtual synth" && r.connected));
+        assert!(outs.iter().any(|r| r.name == "Disconnected synth"
+            && !r.connected
+            && r.badges.contains(&p.tracks[index].name)));
+        let ins = routed_ports(&p, &state, Dir::In);
+        assert!(ins
+            .iter()
+            .any(|r| r.name == "Clock controller" && !r.connected));
+        assert!(ins
+            .iter()
+            .any(|r| r.name == "Keyboard" && r.connected && !r.badges.is_empty()));
+    }
+
+    #[test]
+    fn actual_tool_button_gestures_emit_selected_port_channel_and_no_disconnected_send() {
+        use crate::ui_test::Harness;
+        let mut state = Lantern {
+            out_ports: vec!["Test output".into()],
+            test_port: Some("Test output".into()),
+            test_channel: 4,
+            ..Default::default()
+        };
+        let mut h = Harness::new(460.0, 230.0);
+        let mut result = None;
+        h.settle(|ui| {
+            tools_section(ui, &mut state, true);
+        });
+        let button = state.controls["test"].center();
+        h.click(button, |ui| {
+            if let Some(action) = tools_section(ui, &mut state, true) {
+                result = Some(action);
+            }
+        });
+        assert_eq!(
+            result.take(),
+            Some(ToolAction::Test {
+                port: "Test output".into(),
+                channel: 4
+            })
+        );
+        let button = state.controls["panic"].center();
+        h.click(button, |ui| {
+            if let Some(action) = tools_section(ui, &mut state, true) {
+                result = Some(action);
+            }
+        });
+        assert_eq!(
+            result.take(),
+            Some(ToolAction::Panic {
+                port: "Test output".into()
+            })
+        );
+        state.out_ports.clear();
+        h.settle(|ui| {
+            tools_section(ui, &mut state, true);
+        });
+        let button = state.controls["test"].center();
+        h.click(button, |ui| {
+            if let Some(action) = tools_section(ui, &mut state, true) {
+                result = Some(action);
+            }
+        });
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn pause_and_resume_are_real_gestures_and_narrow_dashboard_draws() {
+        use crate::ui_test::Harness;
+        let p = Project::empty();
+        let mut state = Lantern {
+            open: true,
+            refreshed: Some(Instant::now()),
+            ..Default::default()
+        };
+        let entries = vec![Entry {
+            dir: Dir::In,
+            port: "Input".into(),
+            bytes: vec![0x90, 60, 100],
+            len: 3,
+            at: 1.0,
+        }];
+        let clocks = vec![];
+        let mut h = Harness::new(460.0, 300.0);
+        h.settle(|ui| activity_section(ui, &mut state, &entries, &clocks));
+        let button = state.controls["pause"].center();
+        h.click(button, |ui| {
+            activity_section(ui, &mut state, &entries, &clocks)
+        });
+        assert!(state.paused);
+        assert_eq!(state.frozen.as_ref().unwrap().0, entries);
+        let button = state.controls["pause"].center();
+        h.click(button, |ui| {
+            activity_section(ui, &mut state, &entries, &clocks)
+        });
+        assert!(!state.paused && state.frozen.is_none());
+        let mut narrow = Harness::new(360.0, 480.0);
+        state.in_ports = vec!["A very long input device name to check truncation".into()];
+        state.out_ports = vec!["Virtual output".into()];
+        narrow.settle(|ui| show(ui.ctx(), &p, &mut state, None));
+        assert!(state.open);
     }
 }

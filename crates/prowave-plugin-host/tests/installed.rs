@@ -1,18 +1,34 @@
-//! Plug-ins that happen to be installed on this computer: run with
-//! `cargo test -p prowave-plugin-host --test installed -- --ignored --nocapture`.
-//! `PROWAVE_TEST_PLUGINS` narrows the files scanned to those whose path contains it.
+//! Manual opt-in checks for locally installed plug-ins. Set PROWAVE_TEST_PLUGINS to a
+//! nonempty path (CLAP/VST3) or name/vendor (Audio Unit) fragment selecting plug-ins you trust:
+//! `PROWAVE_TEST_PLUGINS=MyPlugin cargo test -p prowave-plugin-host --test installed -- --ignored --nocapture`.
+//! Native effect workers are process-isolated on Unix. Windows effect hosting is not isolated
+//! yet, so this test deliberately does not execute external Windows plug-ins.
 
-use prowave_plugin_host::{installed, load, scan_audio_units, scan_file, Format, PluginInfo};
+// Only Unix currently guarantees load_sandboxed does not fall back to in-process hosting.
+#![cfg(unix)]
+
+use prowave_plugin_host::{
+    installed, load_sandboxed, scan_audio_units, scan_file, Format, PluginInfo,
+};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const CHILD_PATH: &str = "PROWAVE_TEST_INSTALLED_CHILD_PATH";
+const CHILD_FORMAT: &str = "PROWAVE_TEST_INSTALLED_CHILD_FORMAT";
+const PROCESS_TEST: &str = "installed_plugins_load_and_process";
+const EDITOR_TEST: &str = "installed_plugins_show_their_own_window";
+
+fn program() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"))
+}
 
 fn exercise(info: &PluginInfo) {
-    let instance = match load(info, 48_000.0, 64) {
-        Ok(instance) => instance,
-        Err(error) => {
-            println!("  {:?} {}: {error}", info.format, info.name);
-            return;
-        }
-    };
+    let instance = load_sandboxed(info, 48_000.0, 64, program())
+        .unwrap_or_else(|error| panic!("{:?} {}: {error}", info.format, info.name));
     let mut processor = instance.processor();
+    processor.set_offline(true);
     let mut energy = 0.0f64;
     for block in 0..200 {
         let mut left = [0.0f32; 64];
@@ -26,99 +42,143 @@ fn exercise(info: &PluginInfo) {
             instance.set_param(0, 0.75);
         }
         processor.process(&mut left, &mut right);
+        assert!(!instance.crashed(), "{} crashed or timed out", info.name);
         assert!(left.iter().chain(&right).all(|s| s.is_finite()));
         energy += left.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
     }
     let state = instance.save_state();
     let restored = state.as_ref().map(|s| instance.load_state(s));
+    assert_ne!(
+        restored,
+        Some(false),
+        "{} rejected its own state",
+        info.name
+    );
+    assert!(
+        !instance.crashed(),
+        "{} crashed during state I/O",
+        info.name
+    );
     println!(
-        "  {:?} {} ({}): {} params, latency {}, energy {energy:.3}, state {:?} bytes, restored {restored:?}, first {:?} = {:?}",
-        info.format,
-        info.name,
-        info.vendor,
-        instance.params().len(),
-        instance.latency_samples(),
-        state.map(|s| s.len()),
-        instance.params().first().map(|p| p.name.clone()),
-        instance.param_text(0),
+        "  {:?} {} ({}): {} params, latency {}, energy {energy:.3}, state {:?} bytes, restored {restored:?}",
+        info.format, info.name, info.vendor, instance.params().len(),
+        instance.latency_samples(), state.map(|s| s.len()),
     );
 }
 
-#[test]
-#[ignore = "needs plug-ins installed on this computer"]
-fn installed_plugins_load_and_process() {
-    let only = std::env::var("PROWAVE_TEST_PLUGINS").unwrap_or_default();
-    for format in [Format::Clap, Format::Vst3, Format::Lv2] {
-        for path in installed(format) {
-            if !path.to_string_lossy().contains(&only) {
-                continue;
-            }
-            println!("{}", path.display());
-            match scan_file(format, &path) {
-                Ok(found) => found.iter().for_each(exercise),
-                Err(error) => println!("  {error}"),
-            }
-        }
+fn editor(info: &PluginInfo) {
+    let seconds = std::env::var("PROWAVE_TEST_SECONDS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 15);
+    let instance = load_sandboxed(info, 48_000.0, 64, program())
+        .unwrap_or_else(|error| panic!("{:?} {}: {error}", info.format, info.name));
+    assert!(
+        instance.has_editor(),
+        "{} has no supported native editor",
+        info.name
+    );
+    instance.open_editor(&format!("{:?} · {}", info.format, info.name), false);
+    let mut processor = instance.processor();
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        let (mut l, mut r) = ([0.1f32; 64], [0.1f32; 64]);
+        processor.process(&mut l, &mut r);
+        assert!(!instance.crashed(), "{} crashed", info.name);
+        std::thread::sleep(Duration::from_millis(2));
     }
-    for info in scan_audio_units() {
-        if info.name.contains(&only) || info.vendor.contains(&only) {
-            exercise(&info);
+    assert!(
+        instance.editor_open(),
+        "{} native editor did not open",
+        info.name
+    );
+    instance.close_editor();
+}
+
+/// Scan runs inside one dedicated test child per selected library. The actual processing/editor
+/// still uses the normal isolated host worker. An uncooperative scanner cannot crash the test
+/// runner or run indefinitely; kill its private process group (including nested workers) on timeout.
+fn child_library(test: &str, format: Format, path: &Path) {
+    let mut child = Command::new(std::env::current_exe().expect("test program"))
+        .args(["--ignored", "--exact", test, "--nocapture"])
+        .env(CHILD_PATH, path)
+        .env(CHILD_FORMAT, format.name())
+        .process_group(0)
+        .spawn()
+        .expect("start dedicated plug-in test child");
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("poll child") {
+            assert!(status.success(), "{}: child {status}", path.display());
+            return;
         }
+        if started.elapsed() > Duration::from_secs(60) {
+            // SAFETY: the child owns a new process group identified by its PID, and the
+            // child has not exited/reaped. The group contains only this test and its workers.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+            panic!("{}: plug-in test timed out", path.display());
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// Opens the own window of every installed plug-in whose name contains `PROWAVE_TEST_PLUGINS`,
-/// each in its own process, and keeps them on screen for `PROWAVE_TEST_SECONDS` (default 5).
-#[cfg(unix)]
-#[test]
-#[ignore = "needs plug-ins installed on this computer, and a screen"]
-fn installed_plugins_show_their_own_window() {
+fn selected(test: &str, run: fn(&PluginInfo)) {
     let only = std::env::var("PROWAVE_TEST_PLUGINS").unwrap_or_default();
-    let seconds = std::env::var("PROWAVE_TEST_SECONDS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(5);
-    let program = std::path::Path::new(env!("CARGO_BIN_EXE_prowave-plugin-host"));
-    let mut found: Vec<PluginInfo> = scan_audio_units();
-    for format in [Format::Clap, Format::Vst3, Format::Lv2] {
-        for path in installed(format) {
-            found.extend(scan_file(format, &path).unwrap_or_default());
-        }
-    }
-    let mut open = Vec::new();
-    for info in found.iter().filter(|info| info.name.contains(&only)) {
-        match prowave_plugin_host::load_sandboxed(info, 48_000.0, 64, program) {
-            Ok(instance) => {
-                println!(
-                    "{:?} {}: editor {}",
-                    info.format,
-                    info.name,
-                    instance.has_editor()
-                );
-                instance.open_editor(&format!("{:?} · {}", info.format, info.name), false);
-                open.push(instance);
-            }
-            Err(error) => println!("{:?} {}: {error}", info.format, info.name),
-        }
-    }
-    let mut processors: Vec<_> = open.iter().map(|i| i.processor()).collect();
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
-    while std::time::Instant::now() < until {
-        for processor in &mut processors {
-            let (mut l, mut r) = ([0.1f32; 64], [0.1f32; 64]);
-            processor.process(&mut l, &mut r);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    for instance in &open {
-        println!(
-            "{:?} {}: window open {}, crashed {}",
-            instance.info().format,
-            instance.info().name,
-            instance.editor_open(),
-            instance.crashed()
+    assert!(
+        !only.trim().is_empty(),
+        "set PROWAVE_TEST_PLUGINS to select trusted local plug-ins explicitly"
+    );
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let path = Path::new(&path);
+        let format = Format::from_name(&std::env::var(CHILD_FORMAT).expect("child format"))
+            .expect("known format");
+        assert!(matches!(format, Format::Clap | Format::Vst3));
+        assert!(path.to_string_lossy().contains(&only));
+        let found =
+            scan_file(format, path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        assert!(
+            !found.is_empty(),
+            "{}: no supported effect classes",
+            path.display()
         );
+        for info in &found {
+            run(info);
+        }
+        return;
     }
+    let mut count = 0;
+    for format in [Format::Clap, Format::Vst3] {
+        for path in installed(format) {
+            if path.to_string_lossy().contains(&only) {
+                count += 1;
+                println!("{}", path.display());
+                child_library(test, format, &path);
+            }
+        }
+    }
+    // Audio Unit discovery asks the OS for descriptors and runs no third-party plug-in code;
+    // exercise uses the dedicated isolated host.
+    for info in scan_audio_units() {
+        if info.name.contains(&only) || info.vendor.contains(&only) {
+            count += 1;
+            run(&info);
+        }
+    }
+    assert!(count > 0, "no installed plug-ins matched {only:?}");
+}
+
+#[test]
+#[ignore = "manual opt-in: needs explicitly selected trusted installed plug-ins"]
+fn installed_plugins_load_and_process() {
+    selected(PROCESS_TEST, exercise);
+}
+
+#[test]
+#[ignore = "manual opt-in: needs explicitly selected trusted plug-ins with supported native editors and a screen"]
+fn installed_plugins_show_their_own_window() {
+    selected(EDITOR_TEST, editor);
 }
 
 #[cfg(target_os = "linux")]

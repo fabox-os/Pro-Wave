@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::{Error, MAX_PLIST_BYTES};
 use plist::{Dictionary, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The root header of `ProjectData`: the magic, three words, and a `u32` payload length at
 /// offset 16. The payload follows the header.
@@ -62,6 +63,23 @@ const XML_START: &[u8] = b"<?xml";
 
 /// The end of an XML property list.
 const XML_END: &[u8] = b"</plist>";
+
+/// The tag of the song record, stored reversed: `gnoS` is `Song`. It is the first record after
+/// the root header.
+const SONG_TAG: &[u8; 4] = b"gnoS";
+
+/// Where the song record is searched for: it starts right after the root header.
+const SONG_WINDOW: usize = 256;
+
+/// Where, counted from the song tag, the song record holds the tempo twice (`u32`, little
+/// endian): 1,200,000 in the one real project, which plays at 120 beats a minute, so the unit is
+/// taken to be a ten thousandth of a beat a minute. Only that one tempo was ever seen: no project
+/// with another tempo, or with tempo changes, was checked, so both the unit and the meaning of
+/// the two fields are unconfirmed.
+const SONG_TEMPO_AT: [usize; 2] = [146, 150];
+
+/// The units a beat a minute is in the song record's tempo fields (see [`SONG_TEMPO_AT`]).
+const SONG_TEMPO_UNIT: f64 = 10_000.0;
 
 /// The tag of a sequence record, stored reversed: `qeSM` is `MSeq`. The record carries its
 /// track's name, and the start and length of the region it plays.
@@ -187,6 +205,8 @@ pub(crate) struct Assembly {
     pub(crate) audio_regions: Vec<AudioRegion>,
     /// The audio files the regions play.
     pub(crate) audio_files: Vec<AudioFileInfo>,
+    /// The tempo of the song record (see [`song_tempo`]).
+    pub(crate) song_tempo: Option<f64>,
 }
 
 /// Reads the whole of `data` into tracks, plug-ins and regions. `audio_files` are the file
@@ -290,6 +310,7 @@ pub(crate) fn assemble(data: &[u8], path: &str, audio_files: &[String]) -> Resul
         unassigned,
         audio_regions: regions.audio,
         audio_files: regions.files,
+        song_tempo: song_tempo(data),
     })
 }
 
@@ -340,79 +361,137 @@ fn attach_regions(
     };
     let placements = placements(data);
 
-    let mut audio: Vec<AudioRegion> = audio_region_records(data)
+    // A filename stem must identify exactly one known source. Numeric duplicate suffixes
+    // match only when the exact title and stripped title are not competing file names.
+    let mut stems: HashMap<&str, Option<&String>> = HashMap::new();
+    for file in audio_files {
+        stems
+            .entry(file_stem(file))
+            .and_modify(|entry| {
+                if entry.is_some_and(|old| old != file) {
+                    *entry = None;
+                }
+            })
+            .or_insert(Some(file));
+    }
+    let source_for = |name: &str| -> Option<String> {
+        let exact = stems.get(name);
+        let suffix = strip_region_suffix(name);
+        let stripped = (suffix != name).then(|| stems.get(suffix)).flatten();
+        match (exact, stripped) {
+            (Some(Some(a)), None) | (None, Some(Some(a))) => Some((*a).clone()),
+            (Some(Some(a)), Some(Some(b))) if a == b => Some((*a).clone()),
+            _ => None,
+        }
+    };
+    let templates: Vec<AudioRegion> = audio_region_records(data)
         .into_iter()
-        .map(|record| {
-            let base = strip_region_suffix(&record.name);
-            let file = audio_files
-                .iter()
-                .find(|file| file_stem(file) == base)
-                .cloned();
-            AudioRegion {
-                name: record.name,
-                file,
-                start_tick: None,
-                length_frames: Some(record.frames),
-                length_ticks: None,
-            }
+        .map(|record| AudioRegion {
+            file: source_for(&record.name),
+            name: record.name,
+            start_tick: None,
+            length_frames: Some(record.frames),
+            length_ticks: None,
         })
         .collect();
-
+    let mut audio = Vec::new();
+    let mut used = vec![false; templates.len()];
+    let mut seen = HashSet::new();
+    // Every placement is a separate editable region; one source record can be placed repeatedly.
     for placement in placements.iter().filter(|p| p.audio) {
+        if placement.link % 4 != 0 {
+            continue;
+        }
         let Ok(index) = usize::try_from(placement.link / 4) else {
             continue;
         };
         let Some(start) = placement.position.checked_sub(PLACEMENT_ORIGIN) else {
             continue;
         };
-        let Some(region) = audio.get_mut(index) else {
+        let Some(template) = templates.get(index) else {
             continue;
         };
-        region.start_tick = Some(start);
-        let Some(name) = track_name(placement.track) else {
+        if !seen.insert((index, placement.track, start)) {
             continue;
-        };
-        if let Some(track) = tracks.iter_mut().find(|track| track.name == name) {
-            track.audio_regions.push(region.clone());
         }
+        used[index] = true;
+        let mut region = template.clone();
+        region.start_tick = Some(start);
+        if let Some(name) = track_name(placement.track) {
+            let mut matching = tracks.iter_mut().filter(|t| t.name == name);
+            if let Some(track) = matching.next() {
+                if matching.next().is_none() {
+                    track.audio_regions.push(region.clone());
+                }
+            }
+        }
+        audio.push(region);
     }
+    audio.extend(
+        templates
+            .into_iter()
+            .zip(used)
+            .filter_map(|(region, used)| (!used).then_some(region)),
+    );
 
-    // The note records, grouped by the sequence record before them.
+    // The note records, grouped by the sequence record before them, in bounded O(log n) lookups.
     let sequences = sequence_offsets(data);
-    let mut groups: Vec<(usize, Vec<MidiNote>)> = Vec::new();
+    let mut groups: BTreeMap<usize, Vec<MidiNote>> = BTreeMap::new();
     for note in note_records(data) {
-        let Some(&sequence) = sequences.iter().rev().find(|&&at| at < note.offset) else {
+        let index = sequences.partition_point(|at| *at < note.offset);
+        let Some(sequence) = index.checked_sub(1).and_then(|i| sequences.get(i)) else {
             continue;
         };
-        let midi = MidiNote {
+        groups.entry(*sequence).or_default().push(MidiNote {
             pitch: note.pitch,
             velocity: note.velocity,
             start_tick: note.tick,
             length_ticks: note.length,
-        };
-        match groups.iter_mut().find(|(at, _)| *at == sequence) {
-            Some((_, notes)) => notes.push(midi),
-            None => groups.push((sequence, vec![midi])),
+        });
+    }
+    let named: Vec<_> = groups
+        .into_iter()
+        .filter_map(|(sequence, notes)| {
+            Some((sequence, sequence_name(data, sequence, strips)?, notes))
+        })
+        .collect();
+    let mut group_counts: HashMap<&str, usize> = HashMap::new();
+    for (_, name, _) in &named {
+        *group_counts.entry(name).or_default() += 1;
+    }
+    let mut midi_positions: HashMap<String, Vec<u64>> = HashMap::new();
+    for placement in placements.iter().filter(|p| !p.audio) {
+        if let (Some(name), Some(start)) = (
+            track_name(placement.track),
+            placement.position.checked_sub(PLACEMENT_ORIGIN),
+        ) {
+            midi_positions.entry(name).or_default().push(start);
         }
     }
-    for (sequence, mut notes) in groups {
-        let Some(name) = sequence_name(data, sequence, strips) else {
-            continue;
-        };
+    for (sequence, name, notes) in &named {
+        let mut notes = notes.clone();
         notes.sort_by_key(|note| note.start_tick);
-        let start = placements
-            .iter()
-            .filter(|p| !p.audio)
-            .find(|p| track_name(p.track).as_deref() == Some(name.as_str()))
-            .and_then(|p| p.position.checked_sub(PLACEMENT_ORIGIN));
-        let length = sequence_length(data, sequence);
-        if let Some(track) = tracks.iter_mut().find(|track| track.name == name) {
-            track.midi_regions.push(MidiRegion {
-                name: Some(name),
-                start_tick: start,
-                length_ticks: length,
-                notes,
-            });
+        // The MIDI placement's sequence-link relation has not been decoded. Use a position only
+        // when there is one sequence and one placement on that named strip, not the first of many.
+        let start = if group_counts.get(name.as_str()) == Some(&1) {
+            midi_positions
+                .get(name)
+                .filter(|p| p.len() == 1)
+                .map(|p| p[0])
+        } else {
+            None
+        };
+        let length = sequence_length(data, *sequence);
+        let mut tracks = tracks.iter_mut().filter(|t| t.name == *name);
+        if let Some(track) = tracks.next() {
+            if tracks.next().is_none() {
+                track.midi_regions.push(MidiRegion {
+                    name: Some(name.clone()),
+                    start_tick: start,
+                    length_ticks: length,
+                    notes,
+                });
+            }
         }
     }
 
@@ -802,6 +881,19 @@ pub(crate) fn note_records(data: &[u8]) -> Vec<NoteRecord> {
         });
     }
     found
+}
+
+/// The tempo the song record holds, in beats a minute, or `None` when there is no song record,
+/// the two fields differ, or the value is not a tempo (5 to 990). A cross-check of the metadata's
+/// tempo and nothing more: see [`SONG_TEMPO_AT`] for how little is known of the field.
+pub(crate) fn song_tempo(data: &[u8]) -> Option<f64> {
+    let window = data.get(..data.len().min(ROOT_HEADER_BYTES + SONG_WINDOW))?;
+    let tag =
+        find(window.get(ROOT_HEADER_BYTES.min(window.len())..)?, SONG_TAG)? + ROOT_HEADER_BYTES;
+    let [first, second] = SONG_TEMPO_AT.map(|at| read_u32(data, tag + at));
+    let value = first.filter(|v| Some(*v) == second)?;
+    let bpm = f64::from(value) / SONG_TEMPO_UNIT;
+    (5.0..=990.0).contains(&bpm).then_some(bpm)
 }
 
 /// The offsets of the sequence records, in file order.
@@ -1314,6 +1406,49 @@ mod tests {
     }
 
     #[test]
+    fn repeated_audio_placements_are_distinct_and_ambiguous_names_are_not_guessed() {
+        let mut data = vec![0u8; AUDIO_REGION_BYTES];
+        data[..4].copy_from_slice(AUDIO_REGION_TAG);
+        data[4..6].copy_from_slice(&[2, 0]);
+        data[AUDIO_REGION_FRAMES_AT..AUDIO_REGION_FRAMES_AT + 4]
+            .copy_from_slice(&11_025u32.to_le_bytes());
+        let name = b"Take";
+        data[AUDIO_REGION_NAME_LENGTH_AT..AUDIO_REGION_NAME_LENGTH_AT + 2]
+            .copy_from_slice(&(name.len() as u16).to_le_bytes());
+        data[AUDIO_REGION_NAME_AT..AUDIO_REGION_NAME_AT + name.len()].copy_from_slice(name);
+        for (start, link) in [(0, 0), (3840, 0), (3840, 0), (7680, 3)] {
+            let mut event = vec![0u8; 0x30];
+            event[..4].copy_from_slice(&PLACEMENT_AUDIO_MARKER.to_le_bytes());
+            event[PLACEMENT_POSITION_AT..PLACEMENT_POSITION_AT + 4]
+                .copy_from_slice(&(PLACEMENT_ORIGIN as u32 + start).to_le_bytes());
+            event[PLACEMENT_TRACK_AT] = 1;
+            event[PLACEMENT_KIND_AT] = PLACEMENT_KIND_VALUE;
+            event[PLACEMENT_LINK_AT..PLACEMENT_LINK_AT + 4]
+                .copy_from_slice(&(link as u32).to_le_bytes());
+            data.extend(event);
+        }
+        let found = attach_regions(&data, &[], &mut [], &["Audio Files/Take.wav".into()]);
+        assert_eq!(found.audio.len(), 2);
+        assert_eq!(
+            found.audio.iter().map(|r| r.start_tick).collect::<Vec<_>>(),
+            [Some(0), Some(3840)]
+        );
+        assert!(found
+            .audio
+            .iter()
+            .all(|r| r.length_frames == Some(11025)
+                && r.file.as_deref() == Some("Audio Files/Take.wav")));
+        let ambiguous = attach_regions(
+            &data,
+            &[],
+            &mut [],
+            &["Audio Files/Take.wav".into(), "Audio Files/Take.aif".into()],
+        );
+        assert_eq!(ambiguous.audio.len(), 2);
+        assert!(ambiguous.audio.iter().all(|r| r.file.is_none()));
+    }
+
+    #[test]
     fn owners_are_the_last_strip_before_a_plugin() {
         let strips = vec![
             Strip {
@@ -1333,6 +1468,36 @@ mod tests {
         assert_eq!(owner(&strips, 10), None);
         assert_eq!(owner(&strips, 11), Some(0));
         assert_eq!(owner(&strips, 60), Some(1));
+    }
+
+    /// `ProjectData` as far as the song record: the root header, the song tag, and the tempo
+    /// twice at the offsets the real project has them.
+    fn song_data(first: u32, second: u32) -> Vec<u8> {
+        let mut data = vec![0u8; ROOT_HEADER_BYTES];
+        data.extend(b"gnoS");
+        data.resize(ROOT_HEADER_BYTES + SONG_TEMPO_AT[0], 0);
+        data.extend(first.to_le_bytes());
+        data.extend(second.to_le_bytes());
+        data.resize(data.len() + 64, 0);
+        data
+    }
+
+    #[test]
+    fn the_song_record_gives_its_tempo_when_both_fields_agree() {
+        assert_eq!(song_tempo(&song_data(1_200_000, 1_200_000)), Some(120.0));
+        assert_eq!(song_tempo(&song_data(965_000, 965_000)), Some(96.5));
+        // The fields differ, the value is no tempo, or it is not there.
+        assert_eq!(song_tempo(&song_data(1_200_000, 1_000_000)), None);
+        assert_eq!(song_tempo(&song_data(0, 0)), None);
+        assert_eq!(song_tempo(&song_data(u32::MAX, u32::MAX)), None);
+        assert_eq!(song_tempo(&song_data(10, 10)), None);
+        assert_eq!(song_tempo(&[0; 40]), None);
+        assert_eq!(song_tempo(&[]), None);
+        // A song tag far from the start is not the song record.
+        let mut late = vec![0u8; 4096];
+        late.extend(b"gnoS");
+        late.resize(late.len() + 400, 0);
+        assert_eq!(song_tempo(&late), None);
     }
 
     #[test]

@@ -5,14 +5,19 @@
 #[global_allocator]
 static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+mod amp_designer_ui;
 mod apple_loops;
 mod aria_track;
 mod aria_voice;
+mod audio_editor;
 mod audio_prefs;
 mod audio_rec;
 mod automation;
 mod bench;
 mod bounce;
+mod bounce_finish;
+mod breakwater_ui;
+mod bundled_fx_ui;
 mod capstone_ui;
 mod channel_eq_ui;
 mod chartroom;
@@ -20,24 +25,32 @@ mod chorus_ui;
 mod clock_follow;
 mod clock_in;
 mod compressor_ui;
+mod controllers;
 mod count_in;
 mod crest;
+mod dawproject_ui;
 mod deepwater_ui;
 mod drum_kit;
 mod drum_machine_ui;
+mod dustbowl_ui;
 mod ebbtide;
 mod eddy;
+mod edisyn;
 mod engine_sync;
 mod event_list;
 mod file_browser;
 mod file_commands;
+mod file_picker;
 mod flex_edit;
 mod fx_ui;
 mod garageband;
+mod go_to_position;
 mod graphics;
 mod groove;
+mod groove_template;
 mod group_editor;
 mod groups;
+mod hardware_fx_ui;
 mod helm;
 mod hornet_ui;
 mod hosted_plugins;
@@ -47,13 +60,19 @@ mod import;
 mod inkwave;
 mod inspector;
 mod ir_files;
+mod key_commands;
 mod lantern;
 mod library;
 mod logicx;
+mod logicx_cli;
 mod logicx_import;
-mod lookout_ui;
 mod lookalike;
+mod lookout_ui;
+mod loop_import;
+mod loop_preview;
 mod marker_track;
+mod mastering;
+mod mcp;
 mod menus;
 mod midi_file;
 mod midi_fx;
@@ -63,11 +82,17 @@ mod midi_out;
 mod mixer;
 mod model;
 mod mooring;
+mod mosaic_ui;
 mod mtc_in;
+mod multicomp_ui;
 mod musical_typing;
 mod native_menu;
 mod new_track_dialog;
+mod noise_gate_ui;
 mod note_edit;
+mod organ_ui;
+mod overdrive_ui;
+mod painted_panel;
 mod patches;
 mod pattern;
 mod piano_roll;
@@ -76,16 +101,21 @@ mod plugin_picker;
 mod plugin_ui_prefs;
 mod plugins;
 mod plumbline_ui;
+mod project_alternatives;
 mod project_io;
 mod project_settings;
+mod radial_menu;
+mod radial_prefs;
 mod recent_files;
 mod recorder;
 mod redraw;
 mod region_edit;
 mod rex_import;
 mod ripplegrid;
+mod routing_matrix;
 mod ruler_marks;
 mod sampler_load;
+mod scene_launcher;
 mod score;
 mod score_export;
 mod score_import;
@@ -95,8 +125,10 @@ mod shelf_kit;
 mod shelf_sort;
 mod shelf_ui;
 mod side_panes;
+mod signature_list;
 mod signature_track;
 mod skimmer_ui;
+mod smart_controls;
 mod smart_tempo;
 mod soundfonts;
 mod space_designer_ui;
@@ -104,17 +136,21 @@ mod spotlight;
 mod stack_dialog;
 mod start_screen;
 mod step_editor;
+mod studio_panel;
 mod swell;
 mod sync_menu;
+mod synth_ui;
 mod sysex;
 mod takes;
 mod tape_delay_ui;
+mod tempo_list;
 mod tempo_track;
 mod theme;
 mod tidegauge_ui;
 mod tidemark;
 mod tinge;
 mod tooltips;
+mod track_alternatives;
 mod track_dialogs;
 mod track_icons;
 mod tracks_area;
@@ -130,12 +166,12 @@ mod undo_history;
 mod updater;
 mod vamp;
 mod vortex_ui;
+mod vst3_instrument_cli;
+mod vst3_track_engine;
+mod vst3_track_ui;
 mod waterline;
-
-mod whirlpool;
-
 mod waymarks;
-
+mod whirlpool;
 mod widgets;
 mod window_chrome;
 
@@ -145,9 +181,20 @@ use model::Project;
 pub enum Bottom {
     Mixer,
     PianoRoll,
+    AudioEditor,
 }
 
 pub struct UiState {
+    /// Window > Hardware Controllers is ticked.
+    pub controllers_on: bool,
+    /// User opt-in for the local AI control bridge, never persisted.
+    pub mcp_enabled: bool,
+    pub picker_busy: bool,
+    pub vst3_track: vst3_track_ui::State,
+    pub vst3_snapshot_request: Option<usize>,
+    pub vst3_snapshot_pending: bool,
+    /// Window > Open Edisyn… was chosen.
+    pub edisyn_cmd: bool,
     pub show_mixer: bool,
     pub show_library: bool,
     pub show_inspector: bool,
@@ -161,13 +208,16 @@ pub struct UiState {
     /// Capture Recording was asked for.
     pub capture_cmd: bool,
     pub show_quick_help: bool,
-
+    pub go_to_position: go_to_position::GoToPosition,
+    pub alternatives: project_alternatives::State,
+    pub track_alternatives: track_alternatives::State,
+    pub show_smart_controls: bool,
+    pub smart_midi_learn: smart_controls::LearnState,
+    pub scene: scene_launcher::SceneState,
     /// Help > Logic-style Key Commands…: the key list window (Helm).
     pub show_key_commands: bool,
-
     /// Help > Allow Control by Other Programs: the control interface (Semaphore) is on.
     pub control_on: bool,
-
     /// The note editor for audio (Crest).
     pub crest: crest::CrestState,
     pub show_toolbar: bool,
@@ -193,6 +243,7 @@ pub struct UiState {
     pub inspector: inspector::InspectorView,
     pub library: library::LibraryView,
     pub piano: piano_roll::PianoView,
+    pub audio_editor: audio_editor::AudioEditorView,
     /// The MIDI FX window of the selected track is open.
     pub show_midi_fx: bool,
     /// The Project Settings window, with the tab it shows.
@@ -243,18 +294,26 @@ pub struct UiState {
     pub import_audio_cmd: bool,
     /// File > Export > Track as Audio File… picked this frame.
     pub export_track_cmd: bool,
+    /// File > Export > All Tracks as Audio Files… requests a safe destination folder.
+    pub export_all_tracks_cmd: bool,
     /// File > Bounce > Regions in Place… (and Record > Bounce In Place) picked this frame.
     pub bounce_region_cmd: bool,
     /// Edit > Bounce and Join picked this frame.
     pub bounce_join_cmd: bool,
     /// File > Bounce picked this frame; run by `App` (which owns the engine).
     pub bounce_cmd: bool,
+    /// File > Bounce > Limit Peaks and Split Stereo.
+    pub finishing: bounce::Finishing,
+    pub mastering: mastering::Assistant,
+    /// Show track peaks before volume/pan rather than after.
+    pub pre_fader_metering: bool,
     /// A bounce is running (greys the Bounce entry).
     pub bouncing: bool,
     /// File > Import > Other Projects… picked this frame (a GarageBand or Logic Pro bundle).
     pub open_band_cmd: bool,
     /// The Logic Pro Import window, while it is open (see `logicx::show_report`).
     pub logicx_report: Option<logicx::Report>,
+    pub(crate) dawproject_report: Option<dawproject_ui::Report>,
     /// File > Show in File Manager picked this frame.
     pub reveal_cmd: bool,
     /// The project has a file on disk (greys the File Manager entry until it is saved).
@@ -283,7 +342,7 @@ pub struct UiState {
     pub cpu_load: f32,
     /// Disk streaming load shown by the LCD's HD meter (1.0 = the thread busy all the time).
     pub hd_load: f32,
-    /// Light (white) menu bar and menus, toggled by the Smart Controls button.
+    /// Light (white) menu bar and menus, toggled in the View menu.
     pub light_menus: bool,
     /// The Project Chooser, while it covers the window (File > New from Template…).
     pub chooser: Option<start_screen::Chooser>,
@@ -300,12 +359,21 @@ pub struct UiState {
     pub typing: musical_typing::MusicalTyping,
     /// Window > Plugin Manager is open.
     pub show_plugin_manager: bool,
-    /// Window > Lantern: the MIDI ports and what goes through them.
-    pub lantern: lantern::Lantern,
     /// Window > Tidegauge: the loudness of the mix.
     pub tidegauge: tidegauge_ui::Tidegauge,
+    /// Right-clicks open the radial menu instead of the classic context menu (saved choice).
+    pub radial_context: bool,
+    /// Window > Audio Routing Matrix is open.
+    pub show_routing_matrix: bool,
+    /// View > Show Colors: the colours window (Tinge).
+    pub show_colors: bool,
     /// Window > Chartroom: find a command and run it.
     pub chartroom: chartroom::Chartroom,
+    pub key_commands: key_commands::State,
+    /// Window > Lantern: the MIDI ports and what goes through them.
+    pub lantern: lantern::Lantern,
+    /// Window > Ripplegrid: a step grid for the Drum Machine.
+    pub ripple: ripplegrid::RippleState,
     /// Window > Skimmer: cleans up the selected audio region.
     pub skimmer: skimmer_ui::Skimmer,
     pub shelf: shelf_ui::Shelf,
@@ -313,13 +381,10 @@ pub struct UiState {
     /// The track whose Drum Machine window is open, the selected pad, the pad being held by the
     /// mouse, and why the last sample could not be used.
     pub show_drum_machine: Option<usize>,
+    pub organ_window: Option<usize>,
+    pub synth_window: Option<usize>,
     /// The track whose Deepwater window is open.
     pub show_deepwater: Option<usize>,
-    /// Ripplegrid: the step grid over the selected track's Drum Machine.
-    pub ripple: ripplegrid::RippleState,
-
-    /// View > Show Colors: the colours window (Tinge).
-    pub show_colors: bool,
     pub drum_pad: usize,
     pub drum_held: Option<usize>,
     pub drum_error: Option<String>,
@@ -341,12 +406,15 @@ impl UiState {
             audio_rec: audio_rec::AudioRecorder::default(),
             capture_cmd: false,
             show_quick_help: false,
-
+            go_to_position: go_to_position::GoToPosition::default(),
+            alternatives: project_alternatives::State::default(),
+            track_alternatives: track_alternatives::State::default(),
+            show_smart_controls: false,
+            smart_midi_learn: smart_controls::LearnState::default(),
+            scene: scene_launcher::SceneState::default(),
             show_key_commands: false,
-
             control_on: semaphore::wanted_at_start(),
             crest: crest::CrestState::default(),
-
             show_toolbar: false,
             show_notes: false,
             browser: file_browser::BrowserView::default(),
@@ -365,6 +433,7 @@ impl UiState {
             inspector: inspector::InspectorView::default(),
             library: library::LibraryView::default(),
             piano: piano_roll::PianoView::default(),
+            audio_editor: audio_editor::AudioEditorView::default(),
             steps: step_editor::StepView::default(),
             show_midi_fx: false,
             settings_tab: None,
@@ -392,12 +461,17 @@ impl UiState {
             show_undo_history: false,
             import_audio_cmd: false,
             export_track_cmd: false,
+            export_all_tracks_cmd: false,
             bounce_region_cmd: false,
             bounce_join_cmd: false,
             bounce_cmd: false,
+            finishing: bounce::Finishing::default(),
+            mastering: mastering::Assistant::default(),
+            pre_fader_metering: false,
             bouncing: false,
             open_band_cmd: false,
             logicx_report: None,
+            dawproject_report: None,
             reveal_cmd: false,
             has_path: false,
             piano_focus: false,
@@ -420,20 +494,28 @@ impl UiState {
             show_groups: false,
             typing: musical_typing::MusicalTyping::new(),
             show_plugin_manager: false,
-            lantern: lantern::Lantern::default(),
             tidegauge: tidegauge_ui::Tidegauge::default(),
+            radial_context: radial_prefs::load(),
+            controllers_on: controllers::load(),
+            mcp_enabled: false,
+            picker_busy: false,
+            vst3_track: vst3_track_ui::State::default(),
+            vst3_snapshot_request: None,
+            vst3_snapshot_pending: false,
+            edisyn_cmd: false,
+            show_routing_matrix: false,
+            show_colors: false,
             chartroom: chartroom::Chartroom::default(),
-
+            key_commands: key_commands::State::load(),
+            lantern: lantern::Lantern::default(),
+            ripple: ripplegrid::RippleState::default(),
             skimmer: skimmer_ui::Skimmer::default(),
             shelf: shelf_ui::Shelf::default(),
             capstone: capstone_ui::Capstone::default(),
             show_drum_machine: None,
-
+            organ_window: None,
+            synth_window: None,
             show_deepwater: None,
-            ripple: ripplegrid::RippleState::default(),
-
-            show_colors: false,
-
             drum_pad: 0,
             drum_held: None,
             drum_error: None,
@@ -452,17 +534,36 @@ impl UiState {
     /// into the old project, keeping which panels are shown.
     fn reset_views(&mut self) {
         self.status = None;
+        self.dawproject_report = None;
         self.tracks = tracks_area::TracksView::default();
         self.mixer = mixer::MixerView::default();
         self.group_watch.reset();
         self.inspector = inspector::InspectorView::default();
         self.piano = piano_roll::PianoView::default();
+        self.audio_editor = audio_editor::AudioEditorView::default();
+        self.flex = flex_edit::FlexState::default();
         self.piano_focus = false;
         self.audition.clear();
+        self.browser.preview.stop();
+        self.mastering.reset();
+        self.scene.clear();
+        self.smart_midi_learn.clear();
+        self.go_to_position.open = false;
+        self.alternatives = project_alternatives::State::default();
+        self.track_alternatives = track_alternatives::State::default();
+        self.vst3_track = vst3_track_ui::State::default();
+        self.organ_window = None;
+        self.synth_window = None;
+        self.vst3_snapshot_request = None;
+        self.vst3_snapshot_pending = false;
     }
 }
 
 struct App {
+    mcp_bridge: Option<mcp::Bridge>,
+    picker: file_picker::Picker,
+    /// Recovery copies of unsaved work.
+    tidemark: tidemark::Tidemark,
     project: Project,
     ui: UiState,
     sync: Option<engine_sync::EngineSync>,
@@ -476,8 +577,6 @@ struct App {
     saved: prowave_project::ProjectDoc,
     /// The control interface for other programs (Semaphore).
     semaphore: semaphore::Semaphore,
-    /// Recovery copies of unsaved changes, and the question asked when the window closes.
-    tidemark: tidemark::Tidemark,
     /// macOS: the menus in the system menu bar (elsewhere they are drawn in the window).
     native_menu: Option<native_menu::NativeMenu>,
     /// `--bench <file>`: measuring startup, memory and DSP load, then closing.
@@ -494,6 +593,8 @@ struct App {
     frames_since_record: u32,
     /// The MIDI keyboard (none while benchmarking).
     midi: Option<midi_in::MidiIn>,
+    controllers: controllers::Controllers,
+    edisyn: edisyn::Edisyn,
     /// Sends the notes of External MIDI tracks to their ports (none while benchmarking).
     midi_out: Option<midi_out::MidiOut>,
     /// Reads MIDI Time Code from the project's port (none while benchmarking).
@@ -572,45 +673,130 @@ impl App {
         }
     }
 
+    /// Queue a native file picker. It is started and polled on the next GUI frame.
+    fn request_picker(
+        &mut self,
+        action: file_picker::Action,
+        mode: file_picker::Mode,
+        dialog: rfd::AsyncFileDialog,
+    ) {
+        if !self.picker.request(action, mode, dialog) {
+            self.ui.status = Some(i18n::tr("Complete or cancel the open file dialog.").into());
+        }
+        self.ui.picker_busy = self.picker.blocking();
+    }
+
+    /// The only path from a completed picker to the existing model import/export routines.
+    fn complete_picker(
+        &mut self,
+        action: file_picker::Action,
+        path: Option<std::path::PathBuf>,
+        ctx: &egui::Context,
+    ) {
+        use file_picker::Action;
+        if matches!(action, Action::Vst3InstrumentPath) {
+            self.ui.vst3_track.complete_path(path);
+            return;
+        }
+        if let Action::SaveProject(after) = action {
+            self.complete_project_save(path, after, ctx);
+            return;
+        }
+        let Some(path) = path else {
+            return;
+        };
+        match action {
+            Action::Open => {
+                // Ask about unsaved changes only after the user picks a path. Cancelling leaves
+                // the project and any unsaved changes untouched.
+                self.ui.recent_pick = Some(path);
+                self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
+            }
+            Action::OpenTemplate => {
+                self.ui.recent_pick = Some(path);
+                self.run_file_cmd(file_commands::FileCmd::NewFromUserTemplate, ctx);
+            }
+            Action::SaveTemplate => {
+                self.save_template_to(&path);
+            }
+            Action::SaveCopy => {
+                self.save_copy_to(&path);
+            }
+            Action::SaveProject(_) => unreachable!("handled before matching path"),
+            Action::ImportAudio => {
+                self.history.record(&self.project);
+                self.import_audio_path(&path, ctx);
+            }
+            Action::ImportMidi => {
+                self.history.record(&self.project);
+                self.ui.status = Some(match midi_file::import_path(&mut self.project, &path) {
+                    Ok(n) => {
+                        self.history.record(&self.project);
+                        i18n::trf("imported {} tracks from {}", &[&n, &path.display()])
+                    }
+                    Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
+                });
+            }
+            Action::ImportScore(cmd) => {
+                self.history.record(&self.project);
+                self.import_score_path(cmd, &path, ctx);
+            }
+            Action::ImportOther => {
+                self.history.record(&self.project);
+                self.import_band_path(&path, ctx);
+            }
+            Action::ExportMidi(only) => {
+                self.ui.status = Some(match midi_file::export_path(&self.project, only, &path) {
+                    Ok(()) => i18n::trf("saved {}", &[&path.display()]),
+                    Err(e) => i18n::trf("cannot write {}: {}", &[&path.display(), &e]),
+                });
+            }
+            Action::ExportScore => self.export_score_path(&path),
+            Action::ExportDawproject => self.export_dawproject_to(path),
+            Action::ExportAllTracks => self.start_all_track_export(path),
+            Action::BounceProject => self.start_bounce_to(path),
+            Action::ExportTrack(track) => self.export_track_to(track, path),
+            Action::BrowserFolder(tab) => self.ui.browser.complete_folder(tab, path),
+            Action::Vst3InstrumentPath => unreachable!("handled before matching path"),
+        }
+    }
+
     /// File > Import > MIDI File… and File > Export > Selection as MIDI File…
     fn run_midi_cmd(&mut self, cmd: midi_file::MidiCmd) {
-        let (p, s) = (&mut self.project, &mut self.ui);
+        use file_picker::{Action, Mode};
         match cmd {
-            midi_file::MidiCmd::Import => {
-                let picked = rfd::FileDialog::new()
-                    .add_filter(i18n::tr("MIDI File"), &["mid", "midi", "smf"])
-                    .pick_file();
-                if let Some(path) = picked {
-                    s.status = Some(match midi_file::import_path(p, &path) {
-                        Ok(n) => i18n::trf("imported {} tracks from {}", &[&n, &path.display()]),
-                        Err(e) => i18n::trf("cannot import {}: {}", &[&path.display(), &e]),
-                    });
-                }
-            }
+            midi_file::MidiCmd::Import => self.request_picker(
+                Action::ImportMidi,
+                Mode::File,
+                rfd::AsyncFileDialog::new()
+                    .add_filter(i18n::tr("MIDI File"), &["mid", "midi", "smf"]),
+            ),
             midi_file::MidiCmd::Export => {
-                // The selected region, or all the MIDI of the project.
-                let only = s.tracks.selected.filter(|(t, r)| {
-                    p.tracks.get(*t).is_some_and(|tr| {
+                let only = self.ui.tracks.selected.filter(|(t, r)| {
+                    self.project.tracks.get(*t).is_some_and(|tr| {
                         tr.kind != model::TrackKind::Audio && *r < tr.regions.len()
                     })
                 });
-                let picked = rfd::FileDialog::new()
-                    .add_filter(i18n::tr("MIDI File"), &["mid"])
-                    .set_file_name(format!("{}.mid", p.name))
-                    .save_file();
-                if let Some(path) = picked {
-                    s.status = Some(match midi_file::export_path(p, only, &path) {
-                        Ok(()) => i18n::trf("saved {}", &[&path.display()]),
-                        Err(e) => i18n::trf("cannot write {}: {}", &[&path.display(), &e]),
-                    });
-                }
+                self.request_picker(
+                    Action::ExportMidi(only),
+                    Mode::Save,
+                    rfd::AsyncFileDialog::new()
+                        .add_filter(i18n::tr("MIDI File"), &["mid"])
+                        .set_file_name(format!("{}.mid", self.project.name)),
+                );
             }
         }
     }
 
     fn import(&mut self, path: &std::path::Path, ctx: &egui::Context) {
-        if logicx::is_bundle(path) {
-            // A Logic Pro project opens as a new project, as File > Open does, after the question
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(prowave_project::EXTENSION))
+            || logicx::is_bundle(path)
+            || garageband::is_bundle(path)
+            || dawproject_ui::is_project(path)
+        {
+            // An Apple project opens as a new project, as File > Open does, after the question
             // about unsaved changes. Open Recent takes the path from `recent_pick`.
             self.ui.recent_pick = Some(path.to_path_buf());
             self.run_file_cmd(file_commands::FileCmd::OpenRecent, ctx);
@@ -676,55 +862,67 @@ impl App {
 
     /// File > Export > Score as MusicXML…: asks where to write and exports every track's notes.
     fn export_score(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("MusicXML", &["musicxml", "xml"])
-            .set_file_name(format!("{}.musicxml", self.project.name))
-            .save_file()
-        else {
-            return;
-        };
-        self.ui.status = Some(match score_export::export(&self.project, &path) {
+        self.request_picker(
+            file_picker::Action::ExportScore,
+            file_picker::Mode::Save,
+            rfd::AsyncFileDialog::new()
+                .add_filter("MusicXML", &["musicxml", "xml"])
+                .set_file_name(format!("{}.musicxml", self.project.name)),
+        );
+    }
+
+    fn export_score_path(&mut self, path: &std::path::Path) {
+        self.ui.status = Some(match score_export::export(&self.project, path) {
             Ok(notes) => i18n::trf("exported {} notes to {}", &[&notes, &path.display()]),
             Err(e) => e,
         });
     }
 
     /// File > Import entries handled by the format-specific readers.
-    fn run_import_cmd(&mut self, cmd: score_import::ImportCmd, ctx: &egui::Context) {
+    fn run_import_cmd(&mut self, cmd: score_import::ImportCmd) {
+        use file_picker::{Action, Mode};
         use score_import::ImportCmd;
-        let path = match cmd {
-            ImportCmd::LogicX => rfd::FileDialog::new()
-                .set_title(i18n::tr("LogicX Project (Preview)…"))
-                .pick_folder(),
-            ImportCmd::MusicXml => rfd::FileDialog::new()
+        let dialog = match cmd {
+            ImportCmd::LogicX => {
+                rfd::AsyncFileDialog::new().set_title(i18n::tr("LogicX Project (Preview)…"))
+            }
+            ImportCmd::MusicXml => rfd::AsyncFileDialog::new()
                 .set_title(i18n::tr("MusicXML Score…"))
-                .add_filter(i18n::tr("MusicXML"), &["musicxml", "xml", "mxl"])
-                .pick_file(),
-            ImportCmd::GuitarPro => rfd::FileDialog::new()
+                .add_filter(i18n::tr("MusicXML"), &["musicxml", "xml", "mxl"]),
+            ImportCmd::GuitarPro => rfd::AsyncFileDialog::new()
                 .set_title(i18n::tr("Guitar Pro…"))
-                .add_filter(i18n::tr("Guitar Pro"), &["gp"])
-                .pick_file(),
-            ImportCmd::Hydrogen => rfd::FileDialog::new()
+                .add_filter(i18n::tr("Guitar Pro"), &["gp"]),
+            ImportCmd::Hydrogen => rfd::AsyncFileDialog::new()
                 .set_title(i18n::tr("Hydrogen Song…"))
-                .add_filter(i18n::tr("Hydrogen Song"), &["h2song"])
-                .pick_file(),
-            ImportCmd::Rex => rfd::FileDialog::new()
+                .add_filter(i18n::tr("Hydrogen Song"), &["h2song"]),
+            ImportCmd::Rex => rfd::AsyncFileDialog::new()
                 .set_title(i18n::tr("REX Loop…"))
-                .add_filter(i18n::tr("REX Loop"), &["rx2", "rex"])
-                .pick_file(),
+                .add_filter(i18n::tr("REX Loop"), &["rx2", "rex"]),
         };
-        let Some(path) = path else {
-            return;
+        let mode = if cmd == ImportCmd::LogicX {
+            Mode::Folder
+        } else {
+            Mode::File
         };
+        self.request_picker(Action::ImportScore(cmd), mode, dialog);
+    }
+
+    fn import_score_path(
+        &mut self,
+        cmd: score_import::ImportCmd,
+        path: &std::path::Path,
+        ctx: &egui::Context,
+    ) {
+        use score_import::ImportCmd;
         let result = match cmd {
-            ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, &path)
+            ImportCmd::MusicXml => score_import::import_musicxml(&mut self.project, path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::GuitarPro => score_import::import_guitarpro(&mut self.project, &path)
+            ImportCmd::GuitarPro => score_import::import_guitarpro(&mut self.project, path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.project, &path)
+            ImportCmd::Hydrogen => score_import::import_hydrogen(&mut self.project, path)
                 .map(|n| i18n::trf("imported {} tracks from {}", &[&n, &path.display()])),
-            ImportCmd::Rex => rex_import::import(&mut self.project, &path, ctx),
-            ImportCmd::LogicX => logicx_import::preview(&mut self.project, &path),
+            ImportCmd::Rex => rex_import::import(&mut self.project, path, ctx),
+            ImportCmd::LogicX => logicx_import::preview(&mut self.project, path),
         };
         self.ui.status = Some(match result {
             Ok(status) => {
@@ -736,20 +934,22 @@ impl App {
     }
 
     /// File > Import > Audio File…: the same import as dropping a file on the window.
-    fn import_audio_file(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(
+    fn import_audio_file(&mut self) {
+        self.request_picker(
+            file_picker::Action::ImportAudio,
+            file_picker::Mode::File,
+            rfd::AsyncFileDialog::new().add_filter(
                 i18n::tr("Audio File…"),
                 &[
                     "wav", "wave", "aif", "aiff", "aifc", "flac", "mp3", "caf", "ogg", "oga",
                     "m4a", "mp4",
                 ],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        match import::import_audio(&mut self.project, &path, ctx) {
+            ),
+        );
+    }
+
+    fn import_audio_path(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        match import::import_audio(&mut self.project, path, ctx) {
             Ok(()) => {
                 // The whole import is one undo step.
                 self.history.record(&self.project);
@@ -764,32 +964,52 @@ impl App {
         }
     }
 
-    /// File > Bounce > Project or Section…: asks where to write and starts the bounce.
-    fn start_bounce(&mut self) {
-        let (start, end) = if self.project.cycle {
+    /// The project/cycle span is resolved again after the asynchronous picker completes.
+    fn bounce_range(&self) -> (f64, f64) {
+        if self.project.cycle {
             (self.project.cycle_start, self.project.cycle_end)
         } else {
-            let end = self
-                .project
-                .tracks
-                .iter()
-                .flat_map(|t| t.regions.iter())
-                .map(|r| self.project.region_end_beats(r))
-                .fold(0.0, f64::max);
-            (0.0, end)
-        };
-        if end <= start || self.bounce.is_some() {
+            (0.0, self.project_end())
+        }
+    }
+
+    fn project_end(&self) -> f64 {
+        self.project
+            .tracks
+            .iter()
+            .flat_map(|t| t.regions.iter())
+            .map(|r| self.project.region_end_beats(r))
+            .fold(0.0, f64::max)
+    }
+
+    fn audio_export_busy(&self) -> bool {
+        self.bounce.is_some()
+            || self.project.recording
+            || self.ui.rec.active()
+            || self.ui.audio_rec.active()
+    }
+
+    /// File > Bounce > Project or Section…: queues a parented native Save dialog.
+    fn start_bounce(&mut self) {
+        let (start, end) = self.bounce_range();
+        if end <= start || self.audio_export_busy() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav", "WAV"])
-            .add_filter("FLAC", &["flac", "FLAC"])
-            .set_file_name(format!("{}.wav", self.project.name))
-            .save_file()
-        else {
+        self.request_picker(
+            file_picker::Action::BounceProject,
+            file_picker::Mode::Save,
+            rfd::AsyncFileDialog::new()
+                .add_filter("WAV", &["wav", "WAV"])
+                .add_filter("FLAC", &["flac", "FLAC"])
+                .set_file_name(format!("{}.wav", self.project.name)),
+        );
+    }
+
+    fn start_bounce_to(&mut self, path: std::path::PathBuf) {
+        let (start, end) = self.bounce_range();
+        if end <= start || self.audio_export_busy() {
             return;
-        };
-        // A name with no extension is a WAV file.
+        }
         let path = if path.extension().is_none() {
             path.with_extension("wav")
         } else {
@@ -806,6 +1026,8 @@ impl App {
     /// same frame, so the engine starts capturing exactly when playback starts (no silent lead-in
     /// in the file). An offline bounce has nothing to send: it works on a copy of the project.
     fn begun_bounce(&mut self, running: bounce::Bounce, placed: Option<(usize, Vec<usize>)>) {
+        let mut running = running;
+        running.set_finishing(self.ui.finishing);
         let realtime = running.is_realtime();
         self.bounce = Some(running);
         self.region_bounce = placed;
@@ -819,15 +1041,17 @@ impl App {
     /// File > Import > Other Projects…: a Logic Pro `.logicx` project adds its tracks, with their
     /// plug-ins and regions (see `logicx`); otherwise the audio files of a GarageBand bundle
     /// become tracks (see `garageband`; the arrangement inside the project is not read yet).
-    fn import_band(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(i18n::tr("Other Projects…"))
-            .pick_folder()
-        else {
-            return;
-        };
-        if logicx::is_bundle(&path) {
-            match logicx::import_into(&mut self.project, &path, ctx) {
+    fn import_band(&mut self) {
+        self.request_picker(
+            file_picker::Action::ImportOther,
+            file_picker::Mode::Folder,
+            rfd::AsyncFileDialog::new().set_title(i18n::tr("Other Projects…")),
+        );
+    }
+
+    fn import_band_path(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        if logicx::is_bundle(path) {
+            match logicx::import_into(&mut self.project, path, ctx) {
                 Ok(report) => {
                     self.ui.status = Some(i18n::trf(
                         "imported {} tracks from {}",
@@ -841,51 +1065,98 @@ impl App {
             }
             return;
         }
-        match garageband::import(&mut self.project, &path, ctx) {
-            Ok(n) => {
+        match garageband::import(&mut self.project, path, ctx) {
+            Ok(report) => {
                 self.ui.status = Some(i18n::trf(
                     "imported {} tracks from {}",
-                    &[&n, &path.display()],
+                    &[&report.tracks, &path.display()],
                 ));
-                // The whole import is one undo step.
                 self.history.record(&self.project);
+                self.ui.logicx_report = Some(report);
             }
             Err(e) => self.ui.status = Some(e),
         }
     }
 
-    /// File > Export > Track as Audio File…: bounces the selected track alone to a WAV, with its
-    /// effects and sends (the other tracks are soloed off while it runs, then put back).
+    /// File > Export > Track as Audio File…: asks for a filename without blocking the DAW.
     fn export_track(&mut self) {
         let track = self.project.selected_track;
         let Some(selected) = self.project.tracks.get(track) else {
             return;
         };
-        if selected.regions.is_empty() || self.bounce.is_some() {
+        if selected.regions.is_empty() || self.audio_export_busy() || self.project_end() <= 0.0 {
             return;
         }
         let name = selected.name.clone();
-        let end = self
-            .project
-            .tracks
-            .iter()
-            .flat_map(|t| t.regions.iter())
-            .map(|r| self.project.region_end_beats(r))
-            .fold(0.0, f64::max);
-        if end <= 0.0 {
+        self.request_picker(
+            file_picker::Action::ExportTrack(track),
+            file_picker::Mode::Save,
+            rfd::AsyncFileDialog::new()
+                .add_filter("WAV", &["wav", "WAV"])
+                .set_file_name(format!("{name}.wav")),
+        );
+    }
+
+    fn export_track_to(&mut self, track: usize, path: std::path::PathBuf) {
+        let end = self.project_end();
+        if end <= 0.0
+            || self.audio_export_busy()
+            || self
+                .project
+                .tracks
+                .get(track)
+                .is_none_or(|t| t.regions.is_empty())
+        {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav", "WAV"])
-            .set_file_name(format!("{name}.wav"))
-            .save_file()
-        else {
-            return;
+        let path = if path.extension().is_none() {
+            path.with_extension("wav")
+        } else {
+            path
         };
         let engine = self.sync.as_mut().map(|s| &mut s.engine);
         match bounce::Bounce::start_track(engine, &mut self.project, track, 0.0, end, path) {
             Ok(running) => self.begun_bounce(running, None),
             Err(e) => self.ui.status = Some(e),
+        }
+    }
+
+    /// File > Export > All Tracks as Audio Files… asks for a destination without blocking the
+    /// app. The worker creates its own unique subfolder and writes every eligible stem there.
+    fn request_all_track_export(&mut self) {
+        if self.bounce.is_some()
+            || self.project.recording
+            || self.ui.rec.active()
+            || self.ui.audio_rec.active()
+            || bounce::batch_tracks(&self.project).next().is_none()
+        {
+            return;
+        }
+        self.request_picker(
+            file_picker::Action::ExportAllTracks,
+            file_picker::Mode::Folder,
+            rfd::AsyncFileDialog::new().set_title(i18n::tr("All Tracks as Audio Files…")),
+        );
+    }
+
+    fn start_all_track_export(&mut self, folder: std::path::PathBuf) {
+        if self.bounce.is_some()
+            || self.project.recording
+            || self.ui.rec.active()
+            || self.ui.audio_rec.active()
+        {
+            return;
+        }
+        let rate = self
+            .sync
+            .as_ref()
+            .map_or(bounce::OFFLINE_RATE, |s| s.engine.sample_rate());
+        match bounce::Bounce::start_all_tracks(rate, &self.project, folder, self.ui.finishing) {
+            Ok(running) => {
+                self.begun_bounce(running, None);
+                self.ui.bouncing = true;
+            }
+            Err(error) => self.ui.status = Some(error),
         }
     }
 
@@ -1230,53 +1501,131 @@ impl App {
     /// MIDI keyboard notes: play them on the selected instrument and, while recording, put
     /// them into the new region.
     fn play_and_record_midi(&mut self, ctx: &egui::Context) {
+        let track = self
+            .ui
+            .rec
+            .target()
+            .map_or(self.project.selected_track, |(t, _)| t);
+        let plays = self.project.tracks.get(track).is_some_and(|t| {
+            matches!(
+                t.kind,
+                model::TrackKind::Instrument
+                    | model::TrackKind::Drummer
+                    | model::TrackKind::ExternalMidi
+            )
+        });
+        // The thread that receives MIDI puts the notes of the track the keys play on the
+        // engine's own queue, stamped, to start on the frame they were played on; this frame
+        // sounds only the ones it could not (no engine, a full queue, a track past the limit).
         let mut input = Vec::new();
+        let mut stamps = Vec::new();
         if let Some(midi) = self.midi.as_mut() {
-            midi.poll(&mut input);
+            if let Some(sync) = self.sync.as_mut() {
+                if !sync.live_attached {
+                    sync.live_attached = true;
+                    midi.attach(sync.engine.take_live_input());
+                }
+            } else {
+                midi.attach(None);
+            }
+            let direct_track = u16::try_from(track)
+                .ok()
+                .filter(|t| plays && usize::from(*t) < prowave_engine::MAX_TRACKS);
+            midi.set_repaint(ctx);
+            midi.set_route(direct_track);
+            midi.poll(&mut input, &mut stamps);
+            // Hotplug discovery also runs when the DAW is otherwise idle.
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
         }
-        // The computer keyboard, when Musical Typing is on, makes the same live notes.
+        // Consume an explicitly learned physical CC in the control surface instead of also
+        // forwarding/recording it as a raw instrument controller. Notes are not affected.
+        let mut passed = Vec::with_capacity(input.len());
+        let mut passed_stamps = Vec::with_capacity(stamps.len());
+        for (note, stamp) in input.into_iter().zip(stamps) {
+            let same_track = stamp.track.is_none_or(|t| usize::from(t) == track);
+            if !same_track
+                || self.project.selected_track != track
+                || !self.ui.smart_midi_learn.input(
+                    &mut self.project,
+                    note,
+                    self.ui.show_smart_controls,
+                )
+            {
+                passed.push(note);
+                passed_stamps.push(stamp);
+            }
+        }
+        let mut input = passed;
+        let mut stamps = passed_stamps;
+        // The computer's keys play too (Musical Typing): they have no time of their own.
         self.ui.typing.read_keys(ctx);
-        input.extend(self.ui.typing.take());
+        let typed = self.ui.typing.take();
+        stamps.extend(typed.iter().map(|_| midi_in::Stamp::now()));
+        input.extend(typed);
+        // So do a controller's pads.
+        let pads = self.controllers.take_notes();
+        stamps.extend(pads.iter().map(|_| midi_in::Stamp::now()));
+        input.extend(pads);
+        let ages: Vec<u32> = stamps.iter().map(midi_in::Stamp::age_us).collect();
         let p = &mut self.project;
         let s = &mut self.ui;
-        let track = s.rec.target().map_or(p.selected_track, |(t, _)| t);
-        let plays = p
-            .tracks
-            .get(track)
-            .is_some_and(|t| t.kind != model::TrackKind::Audio);
-        for note in &input {
-            if !plays {
-                break;
+        for (note, stamp) in input.iter().zip(&stamps) {
+            if !plays && stamp.track.is_none() && !matches!(note, recorder::LiveNote::Off { .. }) {
+                continue;
+            }
+            let event_track = stamp
+                .track
+                .unwrap_or(track.min(usize::from(u16::MAX)) as u16);
+            // On the engine's queue already: not sounded a second time.
+            if stamp.direct
+                && matches!(
+                    note,
+                    recorder::LiveNote::On { .. } | recorder::LiveNote::Off { .. }
+                )
+            {
+                continue;
             }
             s.audition.push(match *note {
                 recorder::LiveNote::On { pitch, vel } => piano_roll::Audition::On {
                     pitch,
                     vel,
-                    track: track.min(usize::from(u16::MAX)) as u16,
+                    track: event_track,
                 },
                 recorder::LiveNote::Off { pitch } => piano_roll::Audition::Off { pitch },
                 // Bend and modulation reach a SoundFont or an external instrument as they are
                 // played (and are recorded).
                 recorder::LiveNote::Bend { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
+                    track: event_track,
                     number: prowave_engine::PITCH_BEND_CONTROL,
                     value: val,
                 },
                 recorder::LiveNote::Modulation { val } => piano_roll::Audition::Control {
-                    track: track.min(usize::from(u16::MAX)) as u16,
+                    track: event_track,
                     number: recorder::MODULATION_WHEEL,
                     value: u16::from(val),
                 },
-                // The engine has no sustain pedal or pressure for the keys yet: they are only
-                // recorded.
-                recorder::LiveNote::Sustain { .. } | recorder::LiveNote::Pressure { .. } => {
-                    continue
-                }
+                // Physical/typed key ownership defers note-offs for native instruments;
+                // forward the pedal itself to SoundFont/external instruments as well.
+                recorder::LiveNote::Sustain { val } => piano_roll::Audition::Control {
+                    track: event_track,
+                    number: recorder::SUSTAIN,
+                    value: u16::from(val),
+                },
+                recorder::LiveNote::Pressure { val } => piano_roll::Audition::Control {
+                    track: event_track,
+                    number: model::CHANNEL_PRESSURE,
+                    value: u16::from(val),
+                },
+                recorder::LiveNote::Controller { num, val } => piano_roll::Audition::Control {
+                    track: event_track,
+                    number: num,
+                    value: u16::from(val),
+                },
             });
         }
         // Record on an audio track is the audio recorder's (see `record_audio`).
         let midi = if s.rec.active() || !audio_rec::takes_over(p) {
-            recorder::update(&mut s.rec, p, &input)
+            recorder::update_at(&mut s.rec, p, &input, &ages)
         } else {
             recorder::Outcome::Nothing
         };
@@ -1351,11 +1700,14 @@ impl App {
     /// The window while the Project Chooser is up: the menu bar and the chooser, with the
     /// File key commands and prompts still working.
     fn chooser_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let learning_key = key_commands::handle_keys(ctx, &mut self.project, &mut self.ui);
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(ctx) {
-            self.ui.file_cmd = Some(cmd);
+        if !learning_key && !self.ui.picker_busy {
+            if let Some(cmd) = file_commands::pressed(ctx) {
+                self.ui.file_cmd = Some(cmd);
+            }
         }
         if let Some(sync) = self.sync.as_mut() {
             sync.sync(&mut self.project);
@@ -1368,7 +1720,7 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if !dropped.is_empty() {
+        if !dropped.is_empty() && !self.ui.picker_busy {
             self.ui.chooser = None;
             for path in dropped {
                 self.import(&path, ctx);
@@ -1378,20 +1730,35 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| start_screen::show(ui, &mut self.ui));
+        key_commands::show(
+            ctx,
+            &mut self.ui.key_commands,
+            !self.ui.typing.open && !self.ui.picker_busy,
+        );
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, ctx);
         }
-        self.handle_close_request(ctx);
-        self.show_save_prompt(ctx);
-        self.show_recover_prompt(ctx);
+        if !self.ui.picker_busy {
+            self.handle_close_request(ctx);
+            self.show_save_prompt(ctx);
+            self.show_recover_prompt(ctx);
+        }
         window_chrome::resize_edges(ctx);
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let _frame_time = bench::frame_timer();
+        let selection = self.picker.poll(&ctx, frame);
+        self.ui.picker_busy = self.picker.blocking();
+        if self.ui.picker_busy {
+            ui.disable();
+        }
+        if let Some((action, path)) = selection {
+            self.complete_picker(action, path, &ctx);
+        }
         self.ui.has_path = self.path.is_some();
         let dt = ctx.input(|i| i.stable_dt) as f64;
         ui_scale::apply(&ctx, self.ui.ui_scale);
@@ -1432,19 +1799,66 @@ impl eframe::App for App {
             }
         }
         if self.ui.chooser.is_some() {
+            self.mcp_bridge = None;
+            self.ui.mcp_enabled = false;
             self.chooser_ui(ui, &ctx);
+            if self.picker.show(&ctx) {
+                self.ui.recent_pick = None;
+                self.ui.picker_busy = self.picker.blocking();
+                if self.picker.busy() {
+                    self.ui.status =
+                        Some(i18n::tr("Complete or cancel the open file dialog.").into());
+                }
+            }
             return;
         }
-        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+        if self.ui.mcp_enabled && self.mcp_bridge.is_none() {
+            match mcp::Bridge::start() {
+                Ok(bridge) => self.mcp_bridge = Some(bridge),
+                Err(error) => {
+                    self.ui.mcp_enabled = false;
+                    self.ui.status = Some(format!("MCP: {error}"));
+                }
+            }
+        } else if !self.ui.mcp_enabled {
+            self.mcp_bridge = None;
+        }
+        if let Some(bridge) = self.mcp_bridge.as_mut() {
+            let busy = self.ui.picker_busy
+                || ctx.input(|i| i.pointer.any_down())
+                || self.ui.rec.active()
+                || self.ui.audio_rec.active()
+                || self.bounce.is_some()
+                || self.region_bounce.is_some();
+            bridge.poll(&mut self.project, &mut self.history, busy);
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        self.controllers.update(
+            self.ui.controllers_on && self.bench.is_none(),
+            &mut self.project,
+            &mut self.ui.status,
+            &ctx,
+        );
+        if std::mem::take(&mut self.ui.edisyn_cmd) {
+            self.edisyn.open(&mut self.ui.status);
+        }
+        let learning_key = key_commands::handle_keys(&ctx, &mut self.project, &mut self.ui);
+        if !learning_key
+            && !self.ui.picker_busy
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Space))
+        {
             self.project.playing = !self.project.playing;
         }
         if let Some(menu) = self.native_menu.as_mut() {
             menu.update(&ctx, &mut self.project, &mut self.ui);
         }
-        if let Some(cmd) = file_commands::pressed(&ctx) {
-            self.ui.file_cmd = Some(cmd);
+        if !learning_key && !self.ui.picker_busy {
+            if let Some(cmd) = file_commands::pressed(&ctx) {
+                self.ui.file_cmd = Some(cmd);
+            }
+            menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
         }
-        menus::handle_keys(&ctx, &mut self.project, &mut self.ui);
         helm::handle(&ctx, &mut self.project, &mut self.ui);
         helm::show(&ctx, &mut self.ui);
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
@@ -1454,8 +1868,10 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        for path in dropped {
-            self.import(&path, &ctx);
+        if !self.ui.picker_busy {
+            for path in dropped {
+                self.import(&path, &ctx);
+            }
         }
         let panic = std::mem::take(&mut self.ui.midi_panic);
         if let Some(out) = self.midi_out.as_mut() {
@@ -1466,14 +1882,49 @@ impl eframe::App for App {
         }
         self.follow_time_code(&ctx);
         self.follow_clock(&ctx);
+        let scene_busy = self.ui.picker_busy
+            || self.project.recording
+            || self.ui.rec.active()
+            || self.ui.audio_rec.active()
+            || self.bounce.is_some()
+            || self.region_bounce.is_some()
+            || self.bench.is_some();
+        self.ui
+            .scene
+            .observe_engine(self.sync.as_mut().map(|sync| sync.engine.state()));
+        self.ui.scene.poll(&mut self.project, scene_busy);
         // Pattern and Drummer regions follow their length and the bars under them.
         self.project.refresh_generated();
         if let Some(sync) = self.sync.as_mut() {
-            sync.sync(&mut self.project);
+            self.ui
+                .scene
+                .with_cycle(&mut self.project, |p| sync.sync(p));
             automation::tick(&mut self.project);
             groups::propagate(&mut self.project, &mut self.ui.group_watch);
             if sync.needs_retry() {
+                self.ui.scene.invalidate_capture();
                 ctx.request_repaint();
+            }
+            if let Some(notice) = sync.take_vst3_notice() {
+                self.ui.status = Some(notice);
+            }
+            if let Some(result) = sync.poll_vst3_snapshot(&mut self.project) {
+                match result {
+                    Ok(()) => {
+                        self.history.record(&self.project);
+                        self.ui.status = Some(i18n::tr("Instrument state captured").into());
+                    }
+                    Err(e) => {
+                        self.ui.status = Some(format!(
+                            "{}: {e}",
+                            i18n::tr("Instrument state capture failed")
+                        ))
+                    }
+                }
+            }
+            self.ui.vst3_snapshot_pending = sync.vst3_snapshot_pending();
+            if self.ui.vst3_snapshot_pending {
+                ctx.request_repaint_after(std::time::Duration::from_millis(20));
             }
             let load = sync.take_dsp_load();
             self.ui.cpu_load = load.max(self.ui.cpu_load - dt as f32 * 0.8);
@@ -1487,8 +1938,7 @@ impl eframe::App for App {
             }
         } else if self.project.playing {
             // No audio device: fall back to a UI-driven clock.
-            let map = self.project.tempo_map();
-            self.project.position_beats = map.advance(self.project.position_beats, dt);
+            self.ui.scene.advance_without_engine(&mut self.project, dt);
         }
         if self.project.playing {
             redraw::next_frame(&ctx);
@@ -1496,7 +1946,7 @@ impl eframe::App for App {
         let master_peaks = self.sync.as_mut().map(|s| s.master_peaks());
         let mut meters = match self.sync.as_mut() {
             Some(sync) => mixer::Meters {
-                tracks: sync.track_meters(self.project.tracks.len()),
+                tracks: sync.track_meters(self.project.tracks.len(), self.ui.pre_fader_metering),
                 reduction: sync.gain_reduction(self.project.tracks.len()),
                 fx_input: sync.fx_inputs(self.project.tracks.len()),
                 pitch: sync.pitches(self.project.tracks.len()),
@@ -1551,7 +2001,11 @@ impl eframe::App for App {
                 .frame(egui::Frame::new())
                 .show(ui, |ui| event_list::show(ui, p, s));
         }
-        if s.show_mixer || s.bottom == Bottom::PianoRoll {
+        if s.bottom != Bottom::PianoRoll {
+            s.piano.leave(p, &mut s.audition);
+            s.piano_focus = false;
+        }
+        if s.show_mixer || s.bottom != Bottom::Mixer {
             // About half of the space under the control bar (500 points at most), so the Tracks
             // area keeps room on short screens, but never less than a whole channel strip tall:
             // a shorter panel cut every strip's fader off at the bottom (issue #36). The Piano
@@ -1570,6 +2024,7 @@ impl eframe::App for App {
             panel.show(ui, |ui| match s.bottom {
                 Bottom::Mixer => mixer::show(ui, p, s, &meters),
                 Bottom::PianoRoll => piano_roll::show(ui, p, s),
+                Bottom::AudioEditor => audio_editor::show(ui, p, s),
             });
         }
         egui::CentralPanel::default()
@@ -1577,11 +2032,19 @@ impl eframe::App for App {
             .show(ui, |ui| tracks_area::show(ui, p, s, &meters));
         fx_ui::show(&ctx, p, s, &meters);
         plugin_manager::show(&ctx, p, s);
-        lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
         tidegauge_ui::show(&ctx, &mut s.tidegauge, self.sync.as_mut());
-        chartroom::show(&ctx, p, s);
-        shelf_ui::show(&ctx, p, s);
         skimmer_ui::show(&ctx, p, s);
+        chartroom::show(&ctx, p, s);
+        key_commands::show(
+            &ctx,
+            &mut s.key_commands,
+            !s.typing.open && !s.picker_busy && !p.recording && !s.bouncing,
+        );
+        lantern::show(&ctx, p, &mut s.lantern, self.midi_out.as_ref());
+        ripplegrid::show(&ctx, p, s);
+        routing_matrix::show(&ctx, p, s);
+        tinge::show(&ctx, p, s);
+        shelf_ui::show(&ctx, p, s);
         capstone_ui::frame(&mut s.capstone, p, &ctx);
         aria_track::show(&ctx, p, s);
         hosted_plugins::idle();
@@ -1589,9 +2052,87 @@ impl eframe::App for App {
         undo_history::show(&ctx, p, s, &mut self.history);
 
         side_panes::quick_help(&ctx, &mut self.ui);
+        go_to_position::show(&ctx, &mut self.project, &mut self.ui.go_to_position);
+        self.ui.vst3_track.show(&ctx, &mut self.project);
+        smart_controls::show(
+            &ctx,
+            &mut self.project,
+            &mut self.ui.show_smart_controls,
+            &mut self.ui.smart_midi_learn,
+        );
+        scene_launcher::show(&ctx, &mut self.project, &mut self.ui.scene, scene_busy);
         for path in std::mem::take(&mut self.ui.open_paths) {
-            self.import(&path, &ctx);
+            if !self.ui.picker_busy {
+                self.import(&path, &ctx);
+            }
         }
+        if let Some(choice) = self.ui.browser.take_loop_request() {
+            self.history.record(&self.project);
+            let path = choice.path;
+            match import::import_audio(&mut self.project, &path, &ctx) {
+                Ok(()) => {
+                    let track = self.project.selected_track;
+                    let mut status =
+                        i18n::trf("imported {} tracks from {}", &[&1, &path.display()]);
+                    if let Some(tags) = apple_loops::read_file(&path) {
+                        if let Some(plan) = loop_import::adapt_region(
+                            &mut self.project,
+                            track,
+                            0,
+                            &tags,
+                            choice.match_tempo,
+                            choice.match_key,
+                        ) {
+                            if let Some(beats) = plan.target_beats {
+                                status.push_str(&format!(
+                                    " · {}: {} {}",
+                                    i18n::tr("Tempo"),
+                                    beats,
+                                    i18n::tr("beats")
+                                ));
+                            }
+                            if let Some(shift) = plan.key_shift {
+                                let key_label = if plan.relative_key {
+                                    i18n::tr("Relative key")
+                                } else {
+                                    i18n::tr("Key:")
+                                };
+                                status.push_str(&format!(
+                                    " · {} {:+} {}",
+                                    key_label,
+                                    shift,
+                                    i18n::tr("semitones")
+                                ));
+                            }
+                        }
+                    }
+                    self.history.record(&self.project);
+                    self.ui.status = Some(status);
+                }
+                Err(e) => {
+                    self.ui.status = Some(i18n::trf("cannot import {}: {}", &[&path.display(), &e]))
+                }
+            }
+        }
+        let preview_busy = self.project.recording
+            || self.ui.rec.active()
+            || self.ui.audio_rec.active()
+            || self.bounce.is_some()
+            || self.region_bounce.is_some();
+        self.ui.browser.preview.poll(
+            &ctx,
+            &self.project,
+            self.sync.as_mut().map(|s| &mut s.engine),
+            &mut self.ui.status,
+            preview_busy || self.ui.mastering.auditioning(),
+        );
+        self.ui.mastering.show(
+            &ctx,
+            &mut self.project,
+            self.sync.as_mut().map(|s| &mut s.engine),
+            preview_busy || self.ui.browser.preview.on(),
+            &mut self.history,
+        );
         self.record_audio(&ctx);
         self.run_bounce(&ctx);
         self.play_and_record_midi(&ctx);
@@ -1653,6 +2194,40 @@ impl eframe::App for App {
         if let Some(cmd) = self.ui.file_cmd.take() {
             self.run_file_cmd(cmd, &ctx);
         }
+        if let Some(index) = self.ui.vst3_snapshot_request.take() {
+            let can_request = !scene_busy && !self.project.playing && !self.project.recording;
+            if can_request
+                && self
+                    .sync
+                    .as_mut()
+                    .is_some_and(|sync| sync.request_vst3_snapshot(&self.project, index))
+            {
+                self.ui.vst3_snapshot_pending = true;
+                self.ui.status = Some(i18n::tr("Capturing instrument state…").into());
+                ctx.request_repaint();
+            } else {
+                self.ui.status = Some(i18n::tr("Instrument state capture unavailable").into());
+            }
+        }
+        if let Some(directory) = self.ui.vst3_track.take_path_request() {
+            let mode = if directory {
+                file_picker::Mode::Folder
+            } else {
+                file_picker::Mode::File
+            };
+            let format = self.ui.vst3_track.path_format();
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title(vst3_track_ui::instrument_title_for(format))
+                .add_filter(if format == "clap" { "CLAP" } else { "VST3" }, &[format]);
+            self.request_picker(file_picker::Action::Vst3InstrumentPath, mode, dialog);
+        }
+        if let Some(tab) = self.ui.browser.take_folder_request() {
+            self.request_picker(
+                file_picker::Action::BrowserFolder(tab),
+                file_picker::Mode::Folder,
+                rfd::AsyncFileDialog::new().set_title(i18n::tr("Choose Folder…")),
+            );
+        }
         if let Some(cmd) = self.ui.midi_cmd.take() {
             self.run_midi_cmd(cmd);
         }
@@ -1660,16 +2235,19 @@ impl eframe::App for App {
             self.export_score();
         }
         if let Some(cmd) = self.ui.import_cmd.take() {
-            self.run_import_cmd(cmd, &ctx);
+            self.run_import_cmd(cmd);
         }
         if std::mem::take(&mut self.ui.import_audio_cmd) {
-            self.import_audio_file(&ctx);
+            self.import_audio_file();
         }
         if std::mem::take(&mut self.ui.bounce_cmd) {
             self.start_bounce();
         }
         if std::mem::take(&mut self.ui.export_track_cmd) {
             self.export_track();
+        }
+        if std::mem::take(&mut self.ui.export_all_tracks_cmd) {
+            self.request_all_track_export();
         }
         if std::mem::take(&mut self.ui.bounce_region_cmd) {
             self.bounce_region_in_place();
@@ -1678,7 +2256,7 @@ impl eframe::App for App {
             self.bounce_and_join();
         }
         if std::mem::take(&mut self.ui.open_band_cmd) {
-            self.import_band(&ctx);
+            self.import_band();
         }
         if std::mem::take(&mut self.ui.reveal_cmd) {
             self.reveal_project();
@@ -1693,11 +2271,13 @@ impl eframe::App for App {
         }
         track_dialogs::show(&ctx, &mut self.project, &mut self.ui);
         logicx::show_report(&ctx, &mut self.ui.logicx_report);
+        dawproject_ui::show_report(&ctx, &mut self.ui.dawproject_report);
         new_track_dialog::show(&ctx, &mut self.project, &mut self.ui);
         stack_dialog::show(&ctx, &mut self.project, &mut self.ui);
         midi_fx_ui::show(&ctx, &mut self.project, &mut self.ui);
         transform_ui::show(&ctx, &mut self.project, &mut self.ui);
         smart_tempo::show(&ctx, &mut self.project, &mut self.ui);
+        flex_edit::show_pitch_editor(&ctx, &mut self.project, &mut self.ui);
         group_editor::show(&ctx, &mut self.project, &mut self.ui);
         let typed = self
             .project
@@ -1717,25 +2297,33 @@ impl eframe::App for App {
         );
         musical_typing::show(&ctx, &mut self.ui.typing, typed.as_deref());
         drum_machine_ui::show(&ctx, &mut self.project, &mut self.ui);
-
+        organ_ui::show(&ctx, &mut self.project, &mut self.ui.organ_window);
+        synth_ui::show(&ctx, &mut self.project, &mut self.ui.synth_window);
         inkwave::show(&ctx, &mut self.project, &mut self.ui);
         lookout_ui::show(&ctx, &mut self.ui);
-
-        deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
-        ripplegrid::show(&ctx, &mut self.project, &mut self.ui);
-
-        tinge::show(&ctx, &mut self.project, &mut self.ui);
-
         deepwater_ui::show(&ctx, &mut self.project, &mut self.ui);
         crest::show(&ctx, &mut self.project, &mut self.ui);
-
-        self.handle_close_request(&ctx);
         self.tidemark_tick(&ctx);
-        self.show_save_prompt(&ctx);
-        self.show_recover_prompt(&ctx);
-        self.show_revert_prompt(&ctx);
-        self.track_history(&ctx);
+        if !self.ui.picker_busy {
+            self.handle_close_request(&ctx);
+            self.show_save_prompt(&ctx);
+            self.show_recover_prompt(&ctx);
+            self.show_revert_prompt(&ctx);
+            self.show_project_alternatives(&ctx);
+            self.show_track_alternatives(&ctx);
+            self.track_history(&ctx);
+        } else {
+            // Modal native dialogs should not allow stale Undo commands to execute later.
+            self.ui.undo_cmd = None;
+        }
         window_chrome::resize_edges(&ctx);
+        if self.picker.show(&ctx) {
+            self.ui.recent_pick = None;
+            self.ui.picker_busy = self.picker.blocking();
+            if self.picker.busy() {
+                self.ui.status = Some(i18n::tr("Complete or cancel the open file dialog.").into());
+            }
+        }
     }
 }
 
@@ -1814,6 +2402,120 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 /// audio track, made in the temporary folder, with Flex markers, a Flex Pitch MIDI track and
 /// a Groove Track; `flexeditor` opens the Smart Tempo Editor on it, `flexmenu` the loop's
 /// right-click menu and `flexgroove` a track's.
+/// Visual QA on a clean demo project, only entered for an explicit screenshot run.
+/// Generated media is a short synthetic test waveform and stays in the session cache.
+fn shot_studio_scene(app: &mut App, ctx: &egui::Context, panel: &str) {
+    use model::{Note, TrackKind};
+    match panel {
+        "scene" => {
+            scene_launcher::seed_studio_preview(&mut app.project);
+            app.ui.scene.open = true;
+        }
+        "mastering" => app.ui.mastering.open = true,
+        "chartroom" => app.ui.chartroom.open = true,
+        "tidegauge" => app.ui.tidegauge.open = true,
+        "lantern" => app.ui.lantern.open = true,
+        "routing" => {
+            let p = &mut app.project;
+            if let Some(bus) = p.add_bus() {
+                p.set_track_send(0, bus, 0.55);
+                p.set_track_send(1, bus, 0.3);
+            }
+            if let Some(bus) = p.add_bus() {
+                p.set_track_output(2, bus);
+            }
+            app.ui.show_routing_matrix = true;
+        }
+        "ripple" | "drum" => {
+            let p = &mut app.project;
+            let ti = p.add_track(TrackKind::Instrument);
+            p.tracks[ti].name = "Studio Drums".into();
+            p.tracks[ti].drums = Some(drum_kit::DrumsUse::new());
+            if let Some(ri) = p.add_midi_region(ti, 1.0, 1.0) {
+                for (step, key, vel) in [
+                    (0, 36, 110),
+                    (4, 38, 86),
+                    (8, 36, 106),
+                    (12, 38, 94),
+                    (2, 42, 69),
+                    (6, 42, 52),
+                    (10, 42, 75),
+                    (14, 42, 63),
+                ] {
+                    p.tracks[ti].regions[ri].notes.push(Note {
+                        start: step as f32 * 0.25,
+                        len: 0.2,
+                        pitch: key,
+                        vel,
+                    });
+                }
+                app.ui.tracks.select_only(ti, ri);
+            }
+            p.selected_track = ti;
+            if panel == "drum" {
+                app.ui.show_drum_machine = Some(ti);
+            } else {
+                app.ui.ripple.open = true;
+            }
+        }
+        "keys" => app.ui.key_commands.toggle(),
+        "project-alternatives" => app
+            .ui
+            .alternatives
+            .open(&app.project, project_alternatives::Mode::Manage),
+        "track-alternatives" => app.ui.track_alternatives.open(),
+        "faders" => {
+            app.ui.show_mixer = true;
+        }
+        "smart" => {
+            app.project.selected_track = 0;
+            app.ui.show_smart_controls = true;
+        }
+        "synth" => {
+            synth_ui::select(&mut app.project, 0);
+            app.ui.synth_window = Some(0);
+        }
+        "organ" => {
+            organ_ui::select(&mut app.project, 0);
+            app.ui.organ_window = Some(0);
+        }
+        "audio" | "mastering-result" => {
+            let dir = project_io::session_media_dir();
+            if std::fs::create_dir_all(&dir).is_err() {
+                return;
+            }
+            let wav = dir.join("Studio Waveform.wav");
+            let rate = 48_000u32;
+            let stereo: Vec<f32> = (0..rate * 4)
+                .flat_map(|i| {
+                    let t = i as f32 / rate as f32;
+                    let envelope = (0.25 + 0.65 * (t * 3.2).sin().abs()) * (-t / 2.8).exp();
+                    let a = (t * 220.0 * std::f32::consts::TAU).sin() * envelope * 0.6;
+                    let b = (t * 330.0 * std::f32::consts::TAU).sin() * envelope * 0.42;
+                    [a, b]
+                })
+                .collect();
+            if prowave_engine::write_wav(&wav, &stereo, rate).is_ok()
+                && import::import_audio(&mut app.project, &wav, ctx).is_ok()
+            {
+                let ti = app.project.tracks.len() - 1;
+                app.project.selected_track = ti;
+                app.ui.tracks.select_only(ti, 0);
+                if panel == "mastering-result" {
+                    app.ui.mastering.prepare_studio_preview(&app.project);
+                    app.ui.mastering.open = true;
+                } else {
+                    app.ui.bottom = Bottom::AudioEditor;
+                }
+            }
+        }
+        _ => {}
+    }
+    app.project.song_rev = app.project.song_rev.wrapping_add(1);
+    app.saved = file_commands::content(&app.project);
+    app.history.reset(&app.project);
+}
+
 fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
     let dir = std::env::temp_dir().join("prowave-shots");
     let _ = std::fs::create_dir_all(&dir);
@@ -1887,7 +2589,7 @@ fn shot_flex_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
 /// The Mixer layout pictures (`PROWAVE_SHOT_SCENE=mix…`): the demo project playing, with two
 /// Aux strips (a reverb and a delay), sends to them, effects on the strips, a compressor
 /// working, and automation in its different modes. `mixfx` also opens the compressor's window,
-/// `mixeq` the Channel EQ's, `mixspace` the Space Designer's and `mixauto` the Automation editor;
+/// `mixeq` the Channel EQ's, `mixgate` the Noise Gate's, `mixclip` Breakwater's, `mixspace` the Space Designer's and `mixauto` the Automation editor;
 /// `mixplugin` puts a hosted plug-in on a strip and opens its window, `mixplugins` opens the
 /// Plugin Manager.
 fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
@@ -2060,6 +2762,18 @@ fn shot_mixer_scene(app: &mut App, ctx: &egui::Context, kind: &str) {
             app.ui.mixer.fx_window = Some((grand_t, 1));
         }
         "eq" => app.ui.mixer.fx_window = Some((piano_t, 1)),
+        "clip" => {
+            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::SoftClip)];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
+        "gate" => {
+            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::Gate)];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
+        "lofi" => {
+            app.project.tracks[bass].inserts = vec![Insert::new(FxKind::LoFi)];
+            app.ui.mixer.fx_window = Some((bass, 0));
+        }
         "multi" => app.ui.mixer.fx_window = Some((pad, 1)),
         "chorus" => app.ui.mixer.fx_window = Some((pad, 0)),
         "limiter" => app.ui.mixer.fx_window = Some((vocal, 1)),
@@ -2120,6 +2834,7 @@ fn print_help() {
     println!();
     println!("Usage: prowave [options] [project.prowave] [audio files...]");
     println!();
+    println!("  --mcp                     run the local MCP stdio server");
     println!("  --play                    start playing on launch");
     println!("  --piano                   open the Piano Roll on launch");
     println!("  -h, --help                print this help and exit");
@@ -2132,6 +2847,11 @@ fn print_help() {
     println!("  --scan-ladspa <file>      list the plug-ins in a LADSPA library, then exit (the");
     println!("                            Plugin Manager reads each library in a child process)");
     println!("  --scan-vamp <file>        list the analysers in a Vamp library, then exit");
+    println!("  --logicx-verify <path>   inspect a Logic Pro project without modifying it");
+    println!("  --logicx-copy <src> <dst>  verified copy to a new path");
+    println!("  --logicx-set <src> <dst> [--tempo BPM] [--meter N/D]  edit a copy's metadata");
+    println!("  --dawproject-import <src.dawproject> <new.prowave>  MIDI interchange");
+    println!("  --dawproject-export <src.prowave> <new.dawproject>  MIDI interchange");
     println!();
     println!("A .prowave path opens that project; other paths are imported as audio files.");
 }
@@ -2156,6 +2876,22 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let all_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if all_args.get(1).is_some_and(|arg| arg == "--mcp") {
+        if let Err(error) = mcp::run_stdio() {
+            eprintln!("MCP: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if let Some(code) = logicx_cli::run(&all_args[1..]) {
+        std::process::exit(code);
+    }
+    if let Some(code) = prowave_project::dawproject::run_cli(&all_args[1..]) {
+        std::process::exit(code);
+    }
+    if let Some(code) = vst3_instrument_cli::run(&all_args[1..]) {
+        std::process::exit(code);
+    }
     // A plug-in's own process is this program started with `--plugin-host` (see `plugins`): it
     // serves the plug-in and never comes back here.
     prowave_plugin_host::serve_if_requested(&all_args);
@@ -2179,6 +2915,30 @@ fn main() -> eframe::Result {
     let bench_out = bench::requested(&all_args);
     let shots_dir = bench::shots_requested(&all_args);
     let shot_out = bench::screenshot_requested(&all_args);
+    let studio_preview = shot_out.as_ref().and_then(|_| {
+        std::env::var("PROWAVE_SHOT_SCENE").ok().filter(|name| {
+            matches!(
+                name.as_str(),
+                "scene"
+                    | "mastering"
+                    | "mastering-result"
+                    | "chartroom"
+                    | "tidegauge"
+                    | "lantern"
+                    | "routing"
+                    | "ripple"
+                    | "smart"
+                    | "synth"
+                    | "organ"
+                    | "audio"
+                    | "keys"
+                    | "project-alternatives"
+                    | "track-alternatives"
+                    | "drum"
+                    | "faders"
+            )
+        })
+    });
     // A `--screenshot` without a file is an error before the window opens: the session it
     // would otherwise start is not a measuring run and may change the user's settings.
     if shot_out.is_none() && all_args.iter().any(|a| a == bench::SCREENSHOT_ARG) {
@@ -2198,10 +2958,12 @@ fn main() -> eframe::Result {
     ));
     init_logging();
     i18n::init();
-    project_io::remove_stale_media(
-        std::time::Duration::from_secs(7 * 24 * 3600),
-        &tidemark::protected_media_dirs(&tidemark::root()),
-    );
+    if !measuring {
+        project_io::remove_stale_media(
+            std::time::Duration::from_secs(7 * 24 * 3600),
+            &tidemark::protected_media_dirs(&tidemark::root()),
+        );
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1600.0, 980.0])
         // Smaller than this the panels have no room left, even scaled down.
@@ -2263,8 +3025,10 @@ fn main() -> eframe::Result {
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             // The plug-ins of the last run are listed at once, and the scan for new, changed and
             // removed ones runs in the background, as Logic does at every start.
-            hosted_plugins::set_repaint(&cc.egui_ctx);
-            hosted_plugins::scan(false);
+            if studio_preview.is_none() {
+                hosted_plugins::set_repaint(&cc.egui_ctx);
+                hosted_plugins::scan(false);
+            }
             // Every start begins clean; the picture runs need something to show.
             let project = if shots_dir.is_some() || shot_out.is_some() {
                 Project::demo()
@@ -2274,7 +3038,11 @@ fn main() -> eframe::Result {
             let mut audio_error = None;
             let mut midi_out = None;
             let prefs = audio_prefs::AudioPrefs::load();
-            let sync = match open_output(&prefs) {
+            let sync = match if studio_preview.is_some() {
+                prowave_engine::Engine::offline(48_000).map(|engine| (engine, false))
+            } else {
+                open_output(&prefs)
+            } {
                 Ok((e, fell_back)) => {
                     if fell_back {
                         audio_error = Some(
@@ -2298,13 +3066,15 @@ fn main() -> eframe::Result {
                 }
             };
             let mut app = App {
-                saved: file_commands::content(&project),
-                semaphore: semaphore::Semaphore::default(),
+                mcp_bridge: None,
+                picker: file_picker::Picker::default(),
                 tidemark: if measuring {
                     tidemark::Tidemark::off()
                 } else {
                     tidemark::Tidemark::start()
                 },
+                saved: file_commands::content(&project),
+                semaphore: semaphore::Semaphore::default(),
                 history: undo::History::new(&project),
                 project,
                 ui: UiState {
@@ -2322,6 +3092,8 @@ fn main() -> eframe::Result {
                 shot_exit: shot_exit.clone(),
                 frames_since_record: 0,
                 midi: (!measuring).then(midi_in::MidiIn::new),
+                controllers: controllers::Controllers::default(),
+                edisyn: edisyn::Edisyn::default(),
                 midi_out,
                 mtc_in: (!measuring).then(|| mtc_in::MtcIn::new(cc.egui_ctx.clone())),
                 clock_in: clock_in::ClockIn::default(),
@@ -2481,6 +3253,9 @@ fn main() -> eframe::Result {
                 }
                 app.saved = file_commands::content(&app.project);
                 app.history.reset(&app.project);
+            }
+            if let Some(panel) = &studio_preview {
+                shot_studio_scene(&mut app, &cc.egui_ctx, panel);
             }
             if !measuring {
                 app.ui.recent = recent_files::Recent::load();

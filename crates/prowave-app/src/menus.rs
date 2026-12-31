@@ -1,7 +1,6 @@
 //! Top menu bar with the same menus and entries as Logic Pro. Each entry is drawn like a macOS
 //! menu item: check-mark column, title, key command on the right; entries that do not apply
-//! now, or are not implemented yet, are greyed out (see [`enabled`]). The Smart Controls button in the control bar switches the bar and its
-//! menus between the dark look and the light (white) macOS look (`UiState::light_menus`).
+//! now, or are not implemented yet, are greyed out (see [`enabled`]). The Smart Controls button opens the beta control panel; View retains light/dark menus.
 use crate::file_commands::FileCmd;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::model::{Project, TrackKind};
@@ -43,6 +42,7 @@ const FILE: &[&str] = &[
     "Open in Sound Library Manager",
     "-",
     "Project Alternatives…",
+    "Open Project Folder…",
 ];
 
 /// Entries that open a submenu (▸), as in Logic, and what is in each. "Open Recent" is filled
@@ -95,6 +95,7 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "Track as Audio File…",
             "All Tracks as Audio Files…",
             "Score as MusicXML…",
+            "DAWproject (Audio/MIDI)…",
         ],
     ),
     (
@@ -103,6 +104,15 @@ const SUBMENUS: &[(&str, &[&str])] = &[
             "Project or Section…",
             "Regions in Place…",
             "Tracks in Place…",
+            "Limit Peaks",
+            "Split Stereo",
+            "Normalize Bounce",
+            "Normalize to -14 LUFS",
+            "-",
+            "WAV 32-bit Float",
+            "WAV 16-bit PCM",
+            "WAV 24-bit PCM",
+            "TPDF Dither (PCM only)",
         ],
     ),
     ("Share", &["Song to File…", "Song to Mobile Device…"]),
@@ -154,13 +164,14 @@ const EDIT: &[&str] = &[
     "-",
     "Select All",
     "Deselect All",
-    "Select Similar Regions",
-    "Select Equal Regions",
-    "Select Same Colored Regions",
     "-",
     "Split at Playhead",
     "Join",
     "Bounce and Join",
+    "-",
+    "Select Similar Regions",
+    "Select Equal Regions",
+    "Select Same Colored Regions",
     "-",
     "Shuffle Left within Selection",
     "Shuffle Right within Selection",
@@ -175,6 +186,7 @@ const TRACK: &[&str] = &[
     "MIDI FX…",
     "Rename Track",
     "Delete Track",
+    "Track Alternatives…",
     "-",
     "Create Track Stack…",
     "Release Track Stack",
@@ -196,8 +208,6 @@ const NAVIGATE: &[&str] = &[
     "-",
     "Go to Left Locator",
     "Go to Right Locator",
-    "Move Locators Forward by Cycle Length",
-    "Move Locators Backward by Cycle Length",
     "-",
     "Go to Next Marker",
     "Go to Previous Marker",
@@ -210,6 +220,9 @@ const NAVIGATE: &[&str] = &[
     "Zoom to Fit",
     "Zoom In",
     "Zoom Out",
+    "-",
+    "Move Locators Forward by Cycle Length",
+    "Move Locators Backward by Cycle Length",
 ];
 const RECORD: &[&str] = &[
     "Record",
@@ -259,8 +272,10 @@ const VIEW: &[&str] = &[
     "-",
     "Show Advanced Tools",
     "Show Smart Controls",
+    "Switch the menus between dark and light",
     "-",
     "Show Piano Roll",
+    "Show Audio Editor",
     "Show Score Editor",
     "Show Step Sequencer",
     "Show Session Player",
@@ -276,7 +291,6 @@ const VIEW: &[&str] = &[
     "Show Movie",
     "Show Media Browser",
     "-",
-    "Color Regions by Track Color",
     "Show Toolbar",
     "Customize Toolbar…",
     "-",
@@ -293,6 +307,8 @@ const VIEW: &[&str] = &[
     "Actual Interface Size",
     "-",
     "Enter Full Screen",
+    "-",
+    "Color Regions by Track Color",
 ];
 const WINDOW: &[&str] = &[
     "Minimize",
@@ -305,20 +321,28 @@ const WINDOW: &[&str] = &[
     "Mixer",
     "Show Musical Typing",
     "Plugin Manager",
-    "Lantern",
-    "Tidegauge",
-    "Chartroom",
-    "Skimmer",
-    "Aria",
-    "Onyx Drum Vault",
-    "Ripplegrid",
     "Video",
     "-",
     "Bring All to Front",
+    "-",
+    "Tidegauge",
+    "Skimmer",
+    "Chartroom",
+    "Lantern",
+    "Ripplegrid",
+    "Audio Routing Matrix",
+    "Scene Launcher",
+    "Aria",
+    "Onyx Drum Vault",
+    "-",
+    "AI / MCP Control",
+    "Hardware Controllers",
+    "Open Edisyn…",
 ];
 const HELP: &[&str] = &[
     "Quick Help",
     "Logic-style Key Commands…",
+    "Customize Key Commands…",
     "Allow Control by Other Programs",
     "-",
     "Language",
@@ -367,11 +391,23 @@ pub(crate) const MENUS: [(&str, &[&str]); 9] = [
 
 /// Entries that can show a check mark (see [`checked`]).
 pub(crate) const CHECKABLE: &[&str] = &[
+    "AI / MCP Control",
+    "Hardware Controllers",
+    "Pre-Fader Metering",
+    "Limit Peaks",
+    "Split Stereo",
+    "Normalize Bounce",
+    "Normalize to -14 LUFS",
+    "WAV 32-bit Float",
+    "WAV 16-bit PCM",
+    "WAV 24-bit PCM",
+    "TPDF Dither (PCM only)",
     "Show Tempo Track",
     "Show Marker Track",
     "Show Signature Track",
     "Show Master Track",
     "Show Piano Roll",
+    "Show Audio Editor",
     "Show Mixer",
     "Show Library",
     "Show Inspector",
@@ -386,6 +422,9 @@ pub(crate) const CHECKABLE: &[&str] = &[
     "Show Ruler",
     "Show Colors",
     "Show Grid",
+    "Show Smart Controls",
+    "Switch the menus between dark and light",
+    "Scene Launcher",
 ];
 
 /// Whether `label` shows a check mark when it is on: [`CHECKABLE`] and the Language entries.
@@ -541,8 +580,33 @@ fn show_space_designer(
 /// Whether `label` can be chosen now. Entries that are not implemented yet are greyed out,
 /// so a click never silently does nothing; others are greyed while there is nothing to act on.
 pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
+    if s.picker_busy {
+        return false;
+    }
     if let Some(on) = crate::lookalike::enabled(label, p, s) {
         return on;
+    }
+    if label == "Track Alternatives…" {
+        return crate::track_alternatives::enabled(p, s);
+    }
+    if let Some(FileCmd::Alternatives(mode)) = FileCmd::from_menu(label) {
+        let stopped = !p.playing
+            && !p.recording
+            && !s.rec.active()
+            && !s.audio_rec.active()
+            && !s.bouncing
+            && !s.vst3_snapshot_pending
+            && !s.flex.busy()
+            && !s.flex.marker_dragging
+            && s.chooser.is_none();
+        return stopped
+            && match mode {
+                crate::project_alternatives::Mode::New => {
+                    p.alternatives.len() + 1 < crate::project_alternatives::MAX_ALTERNATIVES
+                }
+                crate::project_alternatives::Mode::Delete => !p.alternatives.is_empty(),
+                _ => true,
+            };
     }
     if FileCmd::from_menu(label).is_some() || is_checkable(label) && !CHECKABLE.contains(&label) {
         return true;
@@ -563,10 +627,37 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         }
         "Configure Track Header…" | "Show Master Track" => true,
         // Mix > Edit Groups…: with no group yet it still opens, to make the first one.
-        "Edit Groups…" => true,
+        "Edit Groups…" | "Pre-Fader Metering" | "Mastering" => true,
+        "Limit Peaks"
+        | "Split Stereo"
+        | "Normalize Bounce"
+        | "Normalize to -14 LUFS"
+        | "WAV 32-bit Float"
+        | "WAV 16-bit PCM"
+        | "WAV 24-bit PCM"
+        | "TPDF Dither (PCM only)" => true,
+        "Hardware Controllers" => cfg!(target_os = "linux"),
+        "Open Edisyn…" => true,
+        "Show Colors"
+        | "Show Smart Controls"
+        | "Switch the menus between dark and light"
+        | "Scene Launcher" => true,
+        "Color Regions by Track Color" => crate::tinge::can_reset(p, s),
+        "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
+            crate::undertow::can_shuffle(p, &s.tracks)
+        }
+        "Move Locators Forward by Cycle Length" => p.cycle_end > p.cycle_start,
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::can_move_back(p),
         "Show Musical Typing" => true,
-        "Plugin Manager" | "Lantern" | "Onyx Drum Vault" | "Ripplegrid" | "Capstone…"
-        | "Tidegauge" | "Chartroom" | "Skimmer" => true,
+        "Plugin Manager"
+        | "Lantern"
+        | "Onyx Drum Vault"
+        | "Ripplegrid"
+        | "Capstone…"
+        | "Tidegauge"
+        | "Chartroom"
+        | "Skimmer"
+        | "Audio Routing Matrix" => true,
         // Opens the Space Designer on the selected track (adding one when it has none). The
         // mastering presets go on the Stereo Out strip (the master bus).
         "Show" => p
@@ -579,17 +670,10 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Paste" => crate::region_edit::can_paste(p, &s.region_clip),
         "Paste Replace" => crate::region_edit::can_paste(p, &s.region_clip),
         "Select All" => p.tracks.iter().any(|t| !t.regions.is_empty()),
-        "Color Regions by Track Color" => crate::tinge::can_reset(p, s),
-        "Show Colors" => true,
-        "Move Locators Forward by Cycle Length" => p.cycle_end > p.cycle_start,
-        "Move Locators Backward by Cycle Length" => crate::whirlpool::can_move_back(p),
         "Show Flex Editor" => crate::crest::can_open(p, s),
         "Join" => crate::region_edit::can_join(p, &s.tracks),
         "Split at Playhead" => {
             crate::region_edit::can_split(p, &s.tracks) || crate::waterline::can_split(p, &s.tracks)
-        }
-        "Shuffle Left within Selection" | "Shuffle Right within Selection" => {
-            crate::undertow::can_shuffle(p, &s.tracks)
         }
         // Mix > Show Automation: the Automation editor on the selected track.
         "Show Automation" => p.tracks.get(p.selected_track).is_some(),
@@ -626,6 +710,13 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
                 && p.tracks
                     .get(p.selected_track)
                     .is_some_and(|t| !t.regions.is_empty())
+        }
+        "All Tracks as Audio Files…" => {
+            !s.bouncing
+                && !p.recording
+                && !s.rec.active()
+                && !s.audio_rec.active()
+                && crate::bounce::batch_tracks(p).next().is_some()
         }
         // Bounce in place: the selected region must be MIDI (audio is already audio).
         "Regions in Place…" | "Bounce In Place" | "Bounce and Join" => {
@@ -668,6 +759,7 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "New VCA Track"
         | "New External MIDI Track"
         | "Go to Beginning"
+        | "Go to Position…"
         | "Go to End"
         | "Go to Left Locator"
         | "Go to Right Locator"
@@ -678,11 +770,13 @@ pub(crate) fn enabled(label: &str, p: &Project, s: &crate::UiState) -> bool {
         | "Capture Recording"
         | "Quick Help"
         | "Logic-style Key Commands…"
+        | "Customize Key Commands…"
         | "Show Quick Help"
         | "Show Toolbar"
         | "Show Project Notes"
         | "Show Media Browser"
         | "Show Piano Roll"
+        | "Show Audio Editor"
         | "Show Mixer"
         | "Show Library"
         | "Show Inspector"
@@ -722,7 +816,11 @@ fn region_starts(p: &Project) -> Vec<f64> {
 pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
     match label {
         "Show Piano Roll" => s.bottom == Bottom::PianoRoll,
+        "Show Audio Editor" => s.bottom == Bottom::AudioEditor,
         "Show Mixer" => s.show_mixer && s.bottom == Bottom::Mixer,
+        "Show Smart Controls" => s.show_smart_controls,
+        "Switch the menus between dark and light" => s.light_menus,
+        "Scene Launcher" => s.scene.open,
         "Show Library" => s.show_library,
         "Show Inspector" => s.show_inspector,
         "Show List Editors" => s.show_lists,
@@ -736,12 +834,29 @@ pub(crate) fn checked(label: &str, p: &Project, s: &crate::UiState) -> bool {
         "Show Marker Track" => s.tracks.show_markers,
         "Show Signature Track" => s.tracks.show_signatures,
         "Show Master Track" => p.show_master_track,
+        "Tidegauge" => s.tidegauge.open,
+        "Skimmer" => s.skimmer.open,
+        "Chartroom" => s.chartroom.open,
+        "Lantern" => s.lantern.open,
+        "Ripplegrid" => s.ripple.open,
+        "Audio Routing Matrix" => s.show_routing_matrix,
         _ if Lang::from_native_name(label).is_some() => {
             Lang::from_native_name(label) == Some(i18n::current())
         }
         // Always visible in this app.
-        "Show Colors" => s.show_colors,
         "Show Track Header" | "Show Ruler" | "Show Grid" => true,
+        "Show Colors" => s.show_colors,
+        "Pre-Fader Metering" => s.pre_fader_metering,
+        "Limit Peaks" => s.finishing.limit,
+        "Normalize Bounce" => s.finishing.normalize,
+        "Normalize to -14 LUFS" => s.finishing.normalize_loudness,
+        "WAV 32-bit Float" => s.finishing.wav_depth == crate::bounce::WavDepth::Float32,
+        "WAV 16-bit PCM" => s.finishing.wav_depth == crate::bounce::WavDepth::Pcm16,
+        "WAV 24-bit PCM" => s.finishing.wav_depth == crate::bounce::WavDepth::Pcm24,
+        "TPDF Dither (PCM only)" => s.finishing.dither,
+        "AI / MCP Control" => s.mcp_enabled,
+        "Hardware Controllers" => s.controllers_on,
+        "Split Stereo" => s.finishing.split,
         _ => false,
     }
 }
@@ -754,6 +869,15 @@ fn forget_region_selection(s: &mut crate::UiState) {
 
 /// Runs a menu entry (File entries are queued in `UiState::file_cmd` for `App`).
 pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
+    if label == "Track Alternatives…" {
+        if crate::track_alternatives::enabled(p, s) {
+            s.track_alternatives.open();
+        }
+        return;
+    }
+    if s.picker_busy {
+        return;
+    }
     if crate::lookalike::apply(label, p, s) {
         return;
     }
@@ -783,20 +907,57 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         }
         "Plugin Manager" => s.show_plugin_manager = true,
         "Tidegauge" => crate::tidegauge_ui::toggle(&mut s.tidegauge),
-        "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
         "Skimmer" => crate::skimmer_ui::toggle(&mut s.skimmer),
-        // The ports are listed again whenever the window is opened.
-        "Capstone…" => crate::capstone_ui::toggle(s),
-        "Onyx Drum Vault" => s.shelf.open = !s.shelf.open,
+        "Chartroom" => crate::chartroom::toggle(&mut s.chartroom),
         "Ripplegrid" => crate::ripplegrid::toggle(s),
+        "Audio Routing Matrix" => s.show_routing_matrix = !s.show_routing_matrix,
+        // The ports are listed again whenever the window is opened.
         "Lantern" => {
             s.lantern.open = true;
             s.lantern.refresh_ports();
         }
+        "Capstone…" => crate::capstone_ui::toggle(s),
+        "Onyx Drum Vault" => s.shelf.open = !s.shelf.open,
         "Select All" => s.tracks.select_all(p),
+        "Pre-Fader Metering" => {
+            s.pre_fader_metering = !s.pre_fader_metering;
+            s.mixer.peak_hold.clear();
+        }
+        "Limit Peaks" => s.finishing.limit = !s.finishing.limit,
+        "Mastering" => s.mastering.open = true,
+        "Normalize Bounce" => {
+            s.finishing.normalize = !s.finishing.normalize;
+            if s.finishing.normalize {
+                s.finishing.normalize_loudness = false;
+            }
+        }
+        "Normalize to -14 LUFS" => {
+            s.finishing.normalize_loudness = !s.finishing.normalize_loudness;
+            if s.finishing.normalize_loudness {
+                s.finishing.normalize = false;
+            }
+        }
+        "WAV 32-bit Float" => s.finishing.wav_depth = crate::bounce::WavDepth::Float32,
+        "WAV 16-bit PCM" => s.finishing.wav_depth = crate::bounce::WavDepth::Pcm16,
+        "WAV 24-bit PCM" => s.finishing.wav_depth = crate::bounce::WavDepth::Pcm24,
+        "TPDF Dither (PCM only)" => s.finishing.dither = !s.finishing.dither,
+        "AI / MCP Control" => s.mcp_enabled = !s.mcp_enabled,
+        "Hardware Controllers" => {
+            s.controllers_on = !s.controllers_on;
+            crate::controllers::save(s.controllers_on);
+        }
+        "Open Edisyn…" => s.edisyn_cmd = true,
+        "Split Stereo" => s.finishing.split = !s.finishing.split,
         "Show Colors" => s.show_colors = !s.show_colors,
         "Color Regions by Track Color" => crate::tinge::color_by_track(p, s),
+        "Shuffle Left within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, false),
+        "Shuffle Right within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, true),
+        "Move Locators Forward by Cycle Length" => crate::whirlpool::move_by_length(p, true),
+        "Move Locators Backward by Cycle Length" => crate::whirlpool::move_by_length(p, false),
         "Join" => crate::region_edit::join_selected(p, &mut s.tracks),
+        "Show Smart Controls" => s.show_smart_controls = !s.show_smart_controls,
+        "Switch the menus between dark and light" => s.light_menus = !s.light_menus,
+        "Scene Launcher" => s.scene.open = !s.scene.open,
         "Show Mixer" | "Mixer" => {
             s.show_mixer = !(s.show_mixer && s.bottom == Bottom::Mixer);
             s.bottom = Bottom::Mixer;
@@ -807,6 +968,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Show Quick Help" | "Quick Help" => s.show_quick_help = !s.show_quick_help,
 
         "Logic-style Key Commands…" => crate::helm::toggle(s),
+        "Customize Key Commands…" => s.key_commands.toggle(),
 
         "Allow Control by Other Programs" => {
             s.control_on = !s.control_on;
@@ -846,6 +1008,13 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             if let Some(b) = p.previous_marker(p.position_beats) {
                 p.position_beats = b;
             }
+        }
+        "Show Audio Editor" => {
+            s.bottom = if s.bottom == Bottom::AudioEditor {
+                Bottom::Mixer
+            } else {
+                Bottom::AudioEditor
+            };
         }
         "Show Piano Roll" | "Piano Roll" => {
             s.bottom = if s.bottom == Bottom::PianoRoll {
@@ -895,6 +1064,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
         "Score as MusicXML…" => s.export_xml_cmd = true,
         "Project or Section…" => s.bounce_cmd = true,
         "Track as Audio File…" => s.export_track_cmd = true,
+        "All Tracks as Audio Files…" => s.export_all_tracks_cmd = true,
         "Regions in Place…" | "Bounce In Place" => s.bounce_region_cmd = true,
         "Bounce and Join" => s.bounce_join_cmd = true,
         "Record Toggle" => p.recording = !p.recording,
@@ -955,8 +1125,6 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             crate::waterline::split(p, &mut s.tracks);
         }
         "Split at Playhead" => crate::region_edit::split_at_playhead(p, &mut s.tracks),
-        "Shuffle Left within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, false),
-        "Shuffle Right within Selection" => crate::undertow::shuffle_selected(p, &s.tracks, true),
         "Deselect All" => s.tracks.clear_selection(),
         "Go to End" => {
             p.position_beats = p
@@ -966,8 +1134,6 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
                 .map(|r| p.region_end_beats(r))
                 .fold(0.0, f64::max);
         }
-        "Move Locators Forward by Cycle Length" => crate::whirlpool::move_by_length(p, true),
-        "Move Locators Backward by Cycle Length" => crate::whirlpool::move_by_length(p, false),
         "Go to Left Locator" => p.position_beats = p.cycle_start,
         "Go to Right Locator" => p.position_beats = p.cycle_end,
         "Go to Next Region" => {
@@ -1010,6 +1176,7 @@ pub(crate) fn apply(label: &str, p: &mut Project, s: &mut crate::UiState) {
             }
         }
         "Go to Beginning" => p.position_beats = 0.0,
+        "Go to Position…" => s.go_to_position.open(p),
         "Record" => p.recording = !p.recording,
         _ => {
             if let Some(cmd) = FileCmd::from_menu(label) {
@@ -1031,7 +1198,27 @@ const KEY_GAP: f32 = 28.0;
 
 /// Width of a menu holding `labels` (and their key commands), so it is as wide as its longest
 /// entry, like a macOS menu, instead of stretching across the window.
-fn menu_width(ui: &egui::Ui, labels: &[String]) -> f32 {
+pub(crate) fn menu_key_hint(
+    ctx: &egui::Context,
+    label: &str,
+    custom: Option<&crate::key_commands::State>,
+) -> Option<String> {
+    let mut keys = Vec::new();
+    if !custom.is_some_and(|s| s.replaces_default(label)) {
+        if let Some(k) = shortcut_of(label) {
+            keys.push(ctx.format_shortcut(&k));
+        }
+    }
+    if let Some(k) = custom.and_then(|s| s.custom_shortcut(label)) {
+        keys.push(ctx.format_shortcut(&k));
+    }
+    (!keys.is_empty()).then(|| keys.join(" / "))
+}
+fn menu_width(
+    ui: &egui::Ui,
+    labels: &[String],
+    custom: Option<&crate::key_commands::State>,
+) -> f32 {
     let font = FontId::proportional(FONT);
     let width = |t: &str| {
         ui.painter()
@@ -1042,8 +1229,8 @@ fn menu_width(ui: &egui::Ui, labels: &[String]) -> f32 {
     let (mut title, mut key) = (0.0f32, 0.0f32);
     for it in labels.iter().filter(|l| *l != "-") {
         title = title.max(width(tr(it)));
-        if let Some(k) = shortcut_of(it) {
-            key = key.max(width(&ui.ctx().format_shortcut(&k)));
+        if let Some(k) = menu_key_hint(ui.ctx(), it, custom) {
+            key = key.max(width(&k));
         }
         if submenu(it).is_some() || it == "Open Recent" {
             key = key.max(8.0);
@@ -1143,7 +1330,7 @@ fn recent_items(ui: &mut egui::Ui, s: &mut crate::UiState, look: &Look) {
     let labels: Vec<String> = s.recent.paths().iter().map(|p| recent_label(p)).collect();
     let mut sized = labels.clone();
     sized.push(tr("Clear Menu").into());
-    ui.set_width(menu_width(ui, &sized));
+    ui.set_width(menu_width(ui, &sized, None));
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut picked = None;
     for (label, path) in labels.iter().zip(s.recent.paths()) {
@@ -1177,7 +1364,7 @@ fn recent_items(ui: &mut egui::Ui, s: &mut crate::UiState, look: &Look) {
 fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::UiState) {
     let look = look(s.light_menus);
     let labels: Vec<String> = items.iter().map(|it| it.to_string()).collect();
-    ui.set_width(menu_width(ui, &labels));
+    ui.set_width(menu_width(ui, &labels, Some(&s.key_commands)));
     ui.spacing_mut().item_spacing.y = 0.0;
     for &it in items {
         if it == "-" {
@@ -1198,7 +1385,7 @@ fn entries(ui: &mut egui::Ui, items: &[&str], p: &mut Project, s: &mut crate::Ui
             }
             continue;
         }
-        let key = shortcut_of(it).map(|k| ui.ctx().format_shortcut(&k));
+        let key = menu_key_hint(ui.ctx(), it, Some(&s.key_commands));
         let (on, check) = (enabled(it, p, s), checked(it, p, s));
         if row(ui, tr(it), on, check, key, false, look).clicked() {
             apply(it, p, s);
@@ -1248,10 +1435,18 @@ pub fn handle_keys(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState)
     if ctx.egui_wants_keyboard_input() {
         return;
     }
-    for label in ["Show Library", "Show Inspector", "Show Mixer"] {
+    for label in [
+        "Show Library",
+        "Show Inspector",
+        "Show List Editors",
+        "Show Mixer",
+    ] {
         // With Musical Typing open the letter keys are notes (Y, I and X included).
         if s.typing.open {
             break;
+        }
+        if s.key_commands.replaces_default(label) {
+            continue;
         }
         if let Some(k) = shortcut(label) {
             if ctx.input_mut(|i| i.consume_shortcut(&k)) {
@@ -1318,7 +1513,7 @@ pub fn bar_text(light: bool) -> Color32 {
 
 /// Whether [`status_line`] has anything to say.
 pub fn has_status(p: &Project, s: &crate::UiState) -> bool {
-    s.status.is_some() || p.tracks.len() > prowave_engine::MAX_TRACKS
+    s.mcp_enabled || s.status.is_some() || p.tracks.len() > prowave_engine::MAX_TRACKS
 }
 
 /// The last error or warning, after the menus (or on its own line on macOS, where the menus
@@ -1329,6 +1524,10 @@ pub fn status_line(ui: &mut egui::Ui, p: &Project, s: &crate::UiState) {
     } else {
         Color32::from_rgb(0xff, 0xb0, 0x40)
     };
+    if s.mcp_enabled {
+        ui.colored_label(warn, tr("AI / MCP Control"))
+            .on_hover_text(tr("Local AI can read and edit this project while enabled"));
+    }
     if let Some(msg) = &s.status {
         ui.colored_label(warn, msg);
     }
@@ -1371,7 +1570,14 @@ mod tests {
                     s.show_quick_help,
                     s.show_toolbar,
                     s.show_notes,
-                    s.browser.open
+                    s.browser.open,
+                    s.go_to_position.open,
+                    s.show_smart_controls,
+                    s.light_menus,
+                    s.scene.open,
+                    s.mastering.open,
+                    s.key_commands.open,
+                    s.track_alternatives.open
                 ),
                 s.bottom == Bottom::Mixer,
                 (
@@ -1392,6 +1598,7 @@ mod tests {
                         s.export_xml_cmd,
                         s.open_band_cmd,
                         s.import_cmd,
+                        s.export_all_tracks_cmd,
                         s.inkwave.pick,
                     ),
                 ),
@@ -1409,18 +1616,28 @@ mod tests {
                         s.show_groups,
                         s.typing.open,
                         s.show_plugin_manager,
-                        s.lantern.open,
-                        s.shelf.open,
-                        s.ripple.open,
                         s.show_colors,
-                        s.show_key_commands,
-                        s.control_on,
-                        s.capstone.open,
+                        s.finishing,
+                        (
+                            s.lantern.open,
+                            s.shelf.open,
+                            s.ripple.open,
+                            s.show_key_commands,
+                            s.control_on,
+                            s.capstone.open
+                        ),
                         (
                             s.tidegauge.open,
                             s.chartroom.open,
                             s.skimmer.open,
-                            s.crest.open
+                            s.crest.open,
+                            s.show_routing_matrix
+                        ),
+                        (
+                            s.controllers_on,
+                            s.edisyn_cmd,
+                            s.mcp_enabled,
+                            s.pre_fader_metering
                         )
                     )
                 ),
@@ -1432,6 +1649,53 @@ mod tests {
                 (i18n::chosen(), i18n::current()),
             )
         )
+    }
+
+    #[test]
+    fn bounce_pcm_choices_are_exclusive_and_dither_is_separate() {
+        let mut s = crate::UiState::new();
+        let mut p = Project::demo();
+        assert!(checked("WAV 32-bit Float", &p, &s));
+        assert!(!checked("TPDF Dither (PCM only)", &p, &s));
+        apply("WAV 16-bit PCM", &mut p, &mut s);
+        assert!(checked("WAV 16-bit PCM", &p, &s));
+        assert!(!checked("WAV 32-bit Float", &p, &s));
+        apply("TPDF Dither (PCM only)", &mut p, &mut s);
+        apply("WAV 24-bit PCM", &mut p, &mut s);
+        assert!(checked("WAV 24-bit PCM", &p, &s));
+        assert!(!checked("WAV 16-bit PCM", &p, &s));
+        assert!(checked("TPDF Dither (PCM only)", &p, &s));
+    }
+
+    #[test]
+    fn pre_fader_metering_menu_toggles_and_clears_previous_holds() {
+        let mut s = crate::UiState::new();
+        let mut p = Project::demo();
+        s.mixer
+            .peak_hold
+            .insert(crate::mixer::StripKey::Track(0), 0.5);
+        assert!(enabled("Pre-Fader Metering", &p, &s));
+        apply("Pre-Fader Metering", &mut p, &mut s);
+        assert!(checked("Pre-Fader Metering", &p, &s));
+        assert!(s.mixer.peak_hold.is_empty());
+        apply("Pre-Fader Metering", &mut p, &mut s);
+        assert!(!checked("Pre-Fader Metering", &p, &s));
+    }
+
+    #[test]
+    fn loudness_and_peak_normalization_are_exclusive() {
+        let mut s = crate::UiState::new();
+        let mut p = Project::demo();
+        assert!(enabled("Normalize to -14 LUFS", &p, &s));
+        assert!(!checked("Normalize to -14 LUFS", &p, &s));
+        apply("Normalize Bounce", &mut p, &mut s);
+        assert!(checked("Normalize Bounce", &p, &s));
+        apply("Normalize to -14 LUFS", &mut p, &mut s);
+        assert!(!checked("Normalize Bounce", &p, &s));
+        assert!(checked("Normalize to -14 LUFS", &p, &s));
+        apply("Normalize Bounce", &mut p, &mut s);
+        assert!(checked("Normalize Bounce", &p, &s));
+        assert!(!checked("Normalize to -14 LUFS", &p, &s));
     }
 
     #[test]
@@ -1494,11 +1758,12 @@ mod tests {
             let may_stay = [
                 "Go to Next Region",
                 "Actual Interface Size",
+                "WAV 32-bit Float",
                 "English (Default)",
-                // Nothing else of the kind may be there to add.
-                "Select Similar Regions",
+                // Nothing else in the demo matches the selected region exactly.
                 "Select Equal Regions",
                 "Select Same Colored Regions",
+                "Select Similar Regions",
             ]
             .contains(&label);
             assert!(

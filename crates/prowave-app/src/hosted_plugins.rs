@@ -23,6 +23,10 @@ pub use prowave_plugin_host::{Format, Instance, PluginInfo};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+#[path = "plugin_blocks.rs"]
+mod blocks;
+pub(crate) use blocks::{Entry as BlockEntry, Key as BlockKey};
+
 /// The command-line flag of the scanning child process: `--scan-plugin <format> <path>`.
 pub const SCAN_ARG: &str = "--scan-plugin";
 /// The longest one file may take to list its plug-ins.
@@ -32,6 +36,8 @@ const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// One plug-in a channel strip uses (or used: see the module comment).
 struct Slot {
     info: PluginInfo,
+    // Canonical key computed off the audio thread, not once per control or UI frame.
+    block_key: Option<BlockKey>,
     /// The name the Mixer shows, kept for the life of the app (an `Insert` gives its name as
     /// `&'static str`, like the built-in effects).
     name: &'static str,
@@ -48,6 +54,14 @@ struct Slot {
     checked: Option<u64>,
 }
 
+impl Slot {
+    fn blocked(&self, blocks: &blocks::Store) -> bool {
+        self.block_key
+            .as_ref()
+            .is_some_and(|key| blocks.blocked(key))
+    }
+}
+
 /// How far the scan of the installed plug-ins is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Scan {
@@ -61,6 +75,7 @@ pub enum Scan {
 #[derive(Default)]
 struct Rack {
     slots: Vec<Slot>,
+    blocks: blocks::Store,
     /// The installed plug-ins the menus list, sorted (see [`Rack::rebuild`]).
     catalog: Vec<PluginInfo>,
     /// The plug-in files the catalog is built from: the cache's, then each one as it is scanned.
@@ -78,6 +93,44 @@ struct Rack {
 }
 
 impl Rack {
+    /// Called only on the application's UI thread: close disabled editors and retire the
+    /// instance, retaining its most recent state for undo and explicit re-enabling.
+    fn retire_blocked(&mut self) {
+        for slot in &mut self.slots {
+            if slot.blocked(&self.blocks) {
+                retire(slot);
+            }
+        }
+    }
+
+    /// Native libraries that have no discovered audio-effect class (instrument-only or scan
+    /// failures). Show these as library rows in the manager, never as insert picker items.
+    fn unlisted_libraries(&self) -> Vec<BlockKey> {
+        let mut keys = Vec::new();
+        for key in self
+            .files
+            .iter()
+            .filter(|file| file.plugins.is_empty())
+            .filter_map(|file| BlockKey::library(file.format, &file.path))
+            .chain(
+                self.blocks
+                    .problem_entries()
+                    .iter()
+                    .map(|entry| entry.key.clone()),
+            )
+        {
+            if !keys.contains(&key)
+                && !self
+                    .catalog
+                    .iter()
+                    .any(|info| BlockKey::of(info).as_ref() == Some(&key))
+            {
+                keys.push(key);
+            }
+        }
+        keys
+    }
+
     /// Puts the catalog together again from the Audio Units and the files, and when it changed,
     /// counts the change and asks for a new picture.
     fn rebuild(&mut self) {
@@ -100,7 +153,8 @@ impl Rack {
     /// Whether `slot` is in use but not installed here. Only once the scan has finished: while it
     /// still looks, a plug-in that is about to be found is not shown as missing.
     fn is_missing(&self, slot: &Slot) -> bool {
-        self.scan == Scan::Done
+        !slot.blocked(&self.blocks)
+            && self.scan == Scan::Done
             && slot.error.is_some()
             && installed_in(&self.catalog, &slot.info).is_none()
     }
@@ -113,13 +167,20 @@ impl Rack {
         let generation = self.generation;
         let mut resolved = false;
         for slot in &mut self.slots {
-            if slot.instance.is_some() || slot.error.is_none() || slot.checked == Some(generation) {
+            if slot.blocked(&self.blocks)
+                || slot.instance.is_some()
+                || slot.error.is_none()
+                || slot.checked == Some(generation)
+            {
                 continue;
             }
-            let Some(found) = installed_in(&self.catalog, &slot.info) else {
+            let Some(found) =
+                installed_in(&self.catalog, &slot.info).filter(|i| !self.blocks.blocked_info(i))
+            else {
                 continue;
             };
             slot.checked = Some(generation);
+            slot.block_key = BlockKey::of(&found);
             slot.info = found;
             slot.error = None;
             resolved = true;
@@ -131,11 +192,72 @@ impl Rack {
     }
 }
 
+fn retire(slot: &mut Slot) {
+    if let Some(instance) = slot.instance.take() {
+        instance.close_editor();
+        if let Some(saved) = instance.save_state() {
+            slot.saved = Some(saved);
+        }
+    }
+}
+
 fn rack() -> MutexGuard<'static, Rack> {
     static RACK: OnceLock<Mutex<Rack>> = OnceLock::new();
-    RACK.get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    RACK.get_or_init(|| {
+        let file = if cfg!(test) {
+            None
+        } else {
+            crate::recent_files::config_dir().map(|dir| dir.join("plugin-blocks.json"))
+        };
+        Mutex::new(Rack {
+            blocks: blocks::Store::load(file),
+            ..Default::default()
+        })
+    })
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The same eligibility check is used by the independent VST3 instrument loader.
+pub(crate) fn library_blocked(format: Format, path: &Path) -> bool {
+    BlockKey::library(format, path).is_some_and(|key| rack().blocks.blocked(&key))
+}
+
+pub(crate) fn blocked(plugin: u32) -> bool {
+    let rack = rack();
+    (plugin as usize)
+        .checked_sub(1)
+        .and_then(|i| rack.slots.get(i))
+        .is_some_and(|slot| slot.blocked(&rack.blocks))
+}
+
+pub(crate) fn key_blocked(key: &BlockKey) -> bool {
+    rack().blocks.blocked(key)
+}
+
+pub(crate) fn blocked_entries() -> Vec<BlockEntry> {
+    rack().blocks.blocked_entries()
+}
+
+pub(crate) fn set_blocked(key: BlockKey, name: String, disable: bool) -> std::io::Result<()> {
+    let mut rack = rack();
+    if rack.blocks.set(key.clone(), name, disable)? {
+        rack.generation += 1;
+        rack.revision += 1;
+        // Force a fresh load (or dry path) on the next engine sync, not a stale error from a
+        // previous quarantine. No project insert or saved plug-in state is removed.
+        for slot in &mut rack.slots {
+            if slot.block_key.as_ref() == Some(&key) {
+                slot.checked = None;
+                slot.error = None;
+            }
+        }
+        if disable {
+            rack.retire_blocked();
+        }
+        rack.wake();
+    }
+    Ok(())
 }
 
 /// The installed plug-in that `info` names: the catalog's entry with the same format and id,
@@ -146,7 +268,155 @@ fn installed_in(catalog: &[PluginInfo], info: &PluginInfo) -> Option<PluginInfo>
         .iter()
         .find(|c| c.format == info.format && c.id == info.id)
         .cloned()
-        .or_else(|| (info.format != Format::AudioUnit && info.path.exists()).then(|| info.clone()))
+        .or_else(|| {
+            let there = match info.format {
+                // Built into the program.
+                Format::Bundled => true,
+                Format::AudioUnit => false,
+                Format::Clap | Format::Vst3 | Format::Lv2 => info.path.exists(),
+            };
+            there.then(|| info.clone())
+        })
+}
+
+/// Private snapshots of hosted effects for offline rendering. A hosted processor contains mutable
+/// audio-thread state: cloning the live rack's processor into a second engine is not safe.
+/// Each insert receives a distinct local ID and a fresh instance, even when two live inserts
+/// refer to the same rack slot. Only immutable metadata, opaque state and parameters cross
+/// from the project/UI thread into the export worker.
+#[derive(Clone)]
+struct OfflineSpec {
+    info: Option<PluginInfo>,
+    saved: Option<Vec<u8>>,
+    values: Vec<f32>,
+    disabled: bool,
+    /// A known missing/crashed live effect is already dry in the mix; a working effect that
+    /// cannot be recreated for an export is instead an explicit export error.
+    required: bool,
+}
+
+pub(crate) struct OfflinePlugins {
+    specs: Vec<std::sync::Arc<OfflineSpec>>,
+}
+
+struct OfflineSlot {
+    spec: std::sync::Arc<OfflineSpec>,
+    instance: Option<Instance>,
+    attempted: bool,
+    failure: Option<String>,
+}
+
+thread_local! {
+    static OFFLINE_RACK: std::cell::RefCell<Option<Vec<OfflineSlot>>> = const { std::cell::RefCell::new(None) };
+}
+
+impl OfflinePlugins {
+    pub(crate) fn capture(project: &mut crate::model::Project) -> Self {
+        let mut specs = Vec::new();
+        let mut by_live_id = std::collections::HashMap::<u32, std::sync::Arc<OfflineSpec>>::new();
+        for insert in project
+            .tracks
+            .iter_mut()
+            .flat_map(|t| t.inserts.iter_mut())
+            .chain(project.master_inserts.iter_mut())
+        {
+            if insert.hosted == 0 {
+                continue;
+            }
+            let id = insert.hosted;
+            let spec = by_live_id.entry(id).or_insert_with(|| {
+                let values = instance(id).map_or_else(Vec::new, |instance| {
+                    (0..instance.params().len())
+                        .map(|i| instance.param(i))
+                        .collect()
+                });
+                std::sync::Arc::new(OfflineSpec {
+                    info: info(id),
+                    saved: state(id),
+                    values,
+                    disabled: blocked(id),
+                    required: error(id).is_none() && !crashed(id),
+                })
+            });
+            specs.push(spec.clone());
+            insert.hosted = specs.len() as u32;
+        }
+        Self { specs }
+    }
+
+    /// Reset to freshly loaded, independent DSP for every stem. The scope lasts until the
+    /// offline engine has been dropped, so no UI or live audio thread can reach its instances.
+    pub(crate) fn with<R>(&self, work: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Vec<OfflineSlot>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                OFFLINE_RACK.with(|rack| {
+                    rack.replace(self.0.take());
+                });
+            }
+        }
+        let slots = self
+            .specs
+            .iter()
+            .map(|spec| OfflineSlot {
+                spec: spec.clone(),
+                instance: None,
+                attempted: false,
+                failure: None,
+            })
+            .collect();
+        let _restore = Restore(OFFLINE_RACK.with(|rack| rack.replace(Some(slots))));
+        work()
+    }
+}
+
+fn offline_processor(plugin: u32, sample_rate: f32) -> Option<Option<host::Processor>> {
+    OFFLINE_RACK.with(|rack| {
+        let mut rack = rack.borrow_mut();
+        let slots = rack.as_mut()?;
+        let Some(slot) = (plugin as usize).checked_sub(1).and_then(|i| slots.get_mut(i)) else { return Some(None); };
+        if !slot.attempted {
+            slot.attempted = true;
+            if let Some(info) = &slot.spec.info {
+                let disabled = slot.spec.disabled || BlockKey::of(info).as_ref().is_some_and(key_blocked);
+                if !disabled {
+                    match load(info, sample_rate) {
+                        Ok(instance) => {
+                            if let Some(saved) = &slot.spec.saved { instance.load_state(saved); }
+                            for (i, &value) in slot.spec.values.iter().enumerate() {
+                                instance.set_param(i, value);
+                            }
+                            slot.instance = Some(instance);
+                        }
+                        Err(error) => {
+                            tracing::warn!(plugin = %info.name, %error, "offline plug-in not loaded");
+                            if slot.spec.required { slot.failure = Some(format!("Plug-in '{}' could not be loaded for export: {error}", info.name)); }
+                        },
+                    }
+                }
+            }
+        }
+        Some(slot.instance.as_ref().map(Instance::processor))
+    })
+}
+
+/// Never report successful audio that silently fell back to dry after a previously working
+/// hosted effect failed in the private exporter. Deliberately disabled effects remain dry.
+pub(crate) fn offline_failure() -> Option<String> {
+    OFFLINE_RACK.with(|rack| {
+        let rack = rack.borrow();
+        rack.as_ref()?.iter().find_map(|slot| {
+            slot.failure.clone().or_else(|| {
+                slot.instance
+                    .as_ref()
+                    .filter(|instance| instance.crashed())?;
+                Some(format!(
+                    "Plug-in '{}' failed during export",
+                    slot.spec.info.as_ref()?.name
+                ))
+            })
+        })
+    })
 }
 
 /// A hosted plug-in as the engine's effect: the engine's trait on the host's processor.
@@ -206,6 +476,7 @@ impl BlockEffect for Hosted {
 pub fn add(info: &PluginInfo, saved: Option<Vec<u8>>) -> u32 {
     let mut rack = rack();
     rack.slots.push(Slot {
+        block_key: BlockKey::of(info),
         info: info.clone(),
         name: Box::leak(info.name.clone().into_boxed_str()),
         instance: None,
@@ -233,11 +504,36 @@ pub fn info(plugin: u32) -> Option<PluginInfo> {
 
 /// The loaded plug-in, for its window (none until the engine played it, or if it failed).
 pub fn instance(plugin: u32) -> Option<Instance> {
-    with_slot(plugin, |slot| slot.instance.clone()).flatten()
+    if let Some(local) = OFFLINE_RACK.with(|rack| {
+        rack.borrow().as_ref().map(|slots| {
+            (plugin as usize)
+                .checked_sub(1)
+                .and_then(|i| slots.get(i))
+                .and_then(|slot| slot.instance.clone())
+        })
+    }) {
+        return local;
+    }
+    let rack = rack();
+    let slot = rack.slots.get((plugin as usize).checked_sub(1)?)?;
+    if slot.blocked(&rack.blocks) {
+        return None;
+    }
+    slot.instance.clone()
+}
+
+/// The exhaustive editor test loads every integrated effect, one at a time. Release its test
+/// instance after each case, without touching other tests' rack slots.
+#[cfg(test)]
+pub(crate) fn release_test_instance(plugin: u32) {
+    with_slot(plugin, |slot| slot.instance = None);
 }
 
 /// Why plug-in `plugin` could not be loaded, if it could not.
 pub fn error(plugin: u32) -> Option<String> {
+    if blocked(plugin) {
+        return Some(crate::i18n::tr("Disabled in Plugin Manager").to_string());
+    }
     with_slot(plugin, |slot| slot.error.clone()).flatten()
 }
 
@@ -245,17 +541,21 @@ pub fn error(plugin: u32) -> Option<String> {
 /// project file it came from had.
 pub fn state(plugin: u32) -> Option<Vec<u8>> {
     // A plug-in that crashed has no answer: what was last put aside stands in.
-    let (instance, saved) = with_slot(plugin, |slot| (slot.instance.clone(), slot.saved.clone()))?;
+    let (instance, saved) = {
+        let rack = rack();
+        let slot = rack.slots.get((plugin as usize).checked_sub(1)?)?;
+        let instance = (!slot.blocked(&rack.blocks))
+            .then(|| slot.instance.clone())
+            .flatten();
+        (instance, slot.saved.clone())
+    };
     instance.and_then(|i| i.save_state()).or(saved)
 }
 
 /// The delay plug-in `plugin` puts on the sound, in samples: its own and the block the engine
 /// feeds it in (the block counts before the plug-in is loaded, and when it cannot be).
 pub fn latency_samples(plugin: u32) -> usize {
-    let own = with_slot(plugin, |slot| {
-        slot.instance.as_ref().map_or(0, |i| i.latency_samples())
-    })
-    .unwrap_or(0);
+    let own = instance(plugin).map_or(0, |i| i.latency_samples());
     PLUGIN_BLOCK + own
 }
 
@@ -263,32 +563,54 @@ pub fn latency_samples(plugin: u32) -> usize {
 /// (and again, keeping its settings, when the sample rate changed). A plug-in that cannot be
 /// loaded gives an effect that passes the sound through.
 pub fn fx(plugin: u32, bypass: bool, sample_rate: f32) -> Fx {
-    let loaded = with_slot(plugin, |slot| {
-        if slot.instance.is_none() || slot.rate != sample_rate {
-            let state = match &slot.instance {
-                Some(old) => old.save_state(),
-                None => slot.saved.clone(),
-            };
-            match load(&slot.info, sample_rate) {
-                Ok(instance) => {
-                    if let Some(state) = &state {
-                        instance.load_state(state);
-                    }
-                    slot.instance = Some(instance);
-                    slot.error = None;
-                }
-                Err(error) => {
-                    tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
-                    slot.instance = None;
-                    slot.saved = state;
-                    slot.error = Some(error.to_string());
-                }
-            }
-            slot.rate = sample_rate;
+    if let Some(local) = offline_processor(plugin, sample_rate) {
+        return effect_from_processor(local, bypass, sample_rate);
+    }
+    let loaded = {
+        let mut rack = rack();
+        let at = (plugin as usize).checked_sub(1);
+        // Recompute just before creating a chain in case a previously missing path has become
+        // a real file or symlink since that project was opened.
+        if let Some(slot) = at.and_then(|i| rack.slots.get_mut(i)) {
+            slot.block_key = BlockKey::of(&slot.info);
         }
-        slot.instance.as_ref().map(Instance::processor)
-    })
-    .flatten();
+        let disabled = at
+            .and_then(|i| rack.slots.get(i))
+            .is_some_and(|slot| slot.blocked(&rack.blocks));
+        at.and_then(|i| rack.slots.get_mut(i)).and_then(|slot| {
+            if disabled {
+                retire(slot);
+                return None;
+            }
+            if slot.instance.is_none() || slot.rate != sample_rate {
+                let state = match &slot.instance {
+                    Some(old) => old.save_state(),
+                    None => slot.saved.clone(),
+                };
+                match load(&slot.info, sample_rate) {
+                    Ok(instance) => {
+                        if let Some(state) = &state {
+                            instance.load_state(state);
+                        }
+                        slot.instance = Some(instance);
+                        slot.error = None;
+                    }
+                    Err(error) => {
+                        tracing::warn!(plugin = %slot.info.name, %error, "plug-in not loaded");
+                        slot.instance = None;
+                        slot.saved = state;
+                        slot.error = Some(error.to_string());
+                    }
+                }
+                slot.rate = sample_rate;
+            }
+            slot.instance.as_ref().map(Instance::processor)
+        })
+    };
+    effect_from_processor(loaded, bypass, sample_rate)
+}
+
+fn effect_from_processor(loaded: Option<host::Processor>, bypass: bool, sample_rate: f32) -> Fx {
     let mut fx = Fx::new(
         prowave_engine::FxKind::Plugin,
         [0.0; prowave_engine::MAX_FX_PARAMS],
@@ -339,7 +661,13 @@ pub fn retry_missing() {
 /// Counts the slots that became loadable again. The engine compares it with the last value it
 /// built its chains for, and rebuilds the strips that use hosted plug-ins when it changed.
 pub fn revision() -> u64 {
-    rack().revision
+    // The exported project and its settings are an immutable snapshot, not subject to changes
+    // in the live rack while the user continues editing.
+    if OFFLINE_RACK.with(|rack| rack.borrow().is_some()) {
+        0
+    } else {
+        rack().revision
+    }
 }
 
 /// Whether plug-in `plugin` is in use but not installed here: the scan has finished, it is not
@@ -367,12 +695,15 @@ pub fn idle() {
     if due(&LAST_RETRY, RETRY_EVERY) {
         retry_missing();
     }
-    let instances: Vec<(usize, Instance)> = rack()
-        .slots
-        .iter()
-        .enumerate()
-        .filter_map(|(i, slot)| Some((i, slot.instance.clone()?)))
-        .collect();
+    let instances: Vec<(usize, Instance)> = {
+        let mut rack = rack();
+        rack.retire_blocked();
+        rack.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| Some((i, slot.instance.clone()?)))
+            .collect()
+    };
     for (_, instance) in &instances {
         instance.idle();
     }
@@ -390,10 +721,7 @@ pub fn idle() {
 
 /// Whether plug-in `plugin`'s process ended on its own: it crashed while it was loaded.
 pub fn crashed(plugin: u32) -> bool {
-    with_slot(plugin, |slot| {
-        slot.instance.as_ref().is_some_and(Instance::crashed)
-    })
-    .unwrap_or(false)
+    instance(plugin).as_ref().is_some_and(Instance::crashed)
 }
 
 /// A new place in the rack for the plug-in of `plugin`, with the state last put aside for it:
@@ -402,6 +730,32 @@ pub fn crashed(plugin: u32) -> bool {
 pub fn again(plugin: u32) -> Option<u32> {
     let (info, saved) = with_slot(plugin, |slot| (slot.info.clone(), slot.saved.clone()))?;
     Some(add(&info, saved))
+}
+
+/// The model file the NAM player `plugin` names.
+pub fn nam_model(plugin: u32) -> Option<std::path::PathBuf> {
+    host::nam_model(&state(plugin)?)
+}
+
+/// Loads the model at `path` into the NAM player `plugin`. Returns whether it could be read.
+pub fn load_nam_model(plugin: u32, path: &std::path::Path) -> bool {
+    let Some(instance) = instance(plugin) else {
+        return false;
+    };
+    let Some(state) = host::nam_state(instance.save_state().as_deref(), path) else {
+        return false;
+    };
+    if !instance.load_state(&state) {
+        return false;
+    }
+    let mut rack = rack();
+    if let Some(slot) = rack.slots.get_mut(plugin.wrapping_sub(1) as usize) {
+        slot.saved = Some(state);
+    }
+    // The engine reads the new delay at its next rebuild.
+    rack.revision += 1;
+    rack.wake();
+    true
 }
 
 /// The number of parameters of plug-in `plugin` (none before it is loaded).
@@ -431,9 +785,10 @@ pub fn set_param(plugin: u32, index: usize, norm: f32) {
 /// The plug-ins in use that are loaded, for the Plug-in Manager: name, format, delay in
 /// samples.
 pub fn loaded() -> Vec<(String, Format, usize)> {
-    rack()
-        .slots
+    let rack = rack();
+    rack.slots
         .iter()
+        .filter(|slot| !slot.blocked(&rack.blocks))
         .filter_map(|slot| {
             let instance = slot.instance.as_ref()?;
             Some((
@@ -447,20 +802,57 @@ pub fn loaded() -> Vec<(String, Format, usize)> {
 
 /// The installed plug-ins found so far, sorted by vendor and name.
 pub fn catalog() -> Vec<PluginInfo> {
+    let rack = rack();
+    rack.catalog
+        .iter()
+        .filter(|info| !rack.blocks.blocked_info(info))
+        .cloned()
+        .collect()
+}
+
+/// The manager also shows disabled libraries, so users can re-enable them.
+pub(crate) fn manager_catalog() -> Vec<PluginInfo> {
     rack().catalog.clone()
+}
+
+pub(crate) fn manager_unlisted_libraries() -> Vec<BlockKey> {
+    rack().unlisted_libraries()
 }
 
 pub fn scan_status() -> Scan {
     rack().scan
 }
 
-/// The catalog entry of a plug-in a project file names: the same format and id.
+/// The available catalog entry for an imported plug-in ID (e.g. Logic's Audio Units).
+/// Disabled entries are deliberately not offered for an imported project.
 pub fn find(format: Format, id: &str) -> Option<PluginInfo> {
-    rack()
-        .catalog
+    let rack = rack();
+    rack.catalog
         .iter()
-        .find(|info| info.format == format && info.id == id)
+        .find(|info| info.format == format && info.id == id && !rack.blocks.blocked_info(info))
         .cloned()
+}
+
+/// Resolve a saved plug-in without substituting a duplicate class from a different library
+/// over a locally disabled reference. Missing plug-ins retain their metadata and saved state.
+pub(crate) fn resolve_saved(saved: PluginInfo) -> PluginInfo {
+    let rack = rack();
+    if rack.blocks.blocked_info(&saved) {
+        return saved;
+    }
+    let matching = |info: &&PluginInfo| info.format == saved.format && info.id == saved.id;
+    rack.catalog
+        .iter()
+        .filter(matching)
+        .find(|info| info.path == saved.path)
+        .or_else(|| {
+            rack.catalog
+                .iter()
+                .filter(matching)
+                .find(|info| !rack.blocks.blocked_info(info))
+        })
+        .cloned()
+        .unwrap_or(saved)
 }
 
 fn sort(catalog: &mut [PluginInfo]) {
@@ -511,6 +903,9 @@ pub fn run_scan_if_requested(args: &[std::ffi::OsString]) -> bool {
         .get(at + 1)
         .and_then(|f| Format::from_name(&f.to_string_lossy()));
     if let (Some(format), Some(path)) = (format, args.get(at + 2)) {
+        if library_blocked(format, Path::new(path)) {
+            return true;
+        }
         match host::scan_file(format, Path::new(path)) {
             Ok(found) => {
                 for info in &found {
@@ -522,21 +917,6 @@ pub fn run_scan_if_requested(args: &[std::ffi::OsString]) -> bool {
         }
     }
     true
-}
-
-#[cfg(not(test))]
-/// When `path` was last changed, in seconds (0 when unknown), to tell a new version of a
-/// plug-in from the one in the cache. A bundle is a folder: its program is what changes.
-fn stamp(path: &Path) -> u64 {
-    let of = |p: &Path| {
-        std::fs::metadata(p)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs())
-    };
-    let inner = path.join("Contents");
-    of(path).max(if inner.is_dir() { of(&inner) } else { 0 })
 }
 
 /// One scanned file as the cache keeps it.
@@ -585,6 +965,28 @@ fn plan(known: &[Scanned], on_disk: &[Found], rescan_all: bool) -> Plan {
         .map(|k| (k.format, k.path.clone()))
         .collect();
     Plan { scan, forget }
+}
+
+/// Retry previously failed files on a subsequent scan even if they have not changed, but never
+/// execute a deliberately disabled or quarantined file, even during a forced Rescan.
+fn plan_with_blocks(
+    known: &[Scanned],
+    on_disk: &[Found],
+    rescan_all: bool,
+    blocks: &blocks::Store,
+) -> Plan {
+    let mut planned = plan(known, on_disk, rescan_all);
+    for file in on_disk {
+        if BlockKey::library(file.format, &file.path).is_some_and(|key| blocks.failures(&key) > 0)
+            && !planned.scan.contains(file)
+        {
+            planned.scan.push(file.clone());
+        }
+    }
+    planned.scan.retain(|file| {
+        !BlockKey::library(file.format, &file.path).is_some_and(|key| blocks.blocked(&key))
+    });
+    planned
 }
 
 fn cache_text(files: &[Scanned]) -> String {
@@ -655,7 +1057,7 @@ fn on_disk_files() -> Vec<Found> {
         .flat_map(|format| {
             host::installed(format).into_iter().map(move |path| Found {
                 format,
-                stamp: stamp(&path),
+                stamp: host::file_stamp(format, &path),
                 path,
             })
         })
@@ -665,55 +1067,65 @@ fn on_disk_files() -> Vec<Found> {
 /// Lists one file's plug-ins in a child process. A crash, a refusal or a file that takes
 /// longer than [`SCAN_TIMEOUT`] gives no plug-ins.
 #[cfg(not(test))]
-fn scan_in_child(format: Format, path: &Path) -> Vec<PluginInfo> {
+fn scan_in_child(format: Format, path: &Path) -> Result<Vec<PluginInfo>, String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let Ok(exe) = std::env::current_exe() else {
-        return Vec::new();
-    };
-    let child = Command::new(exe)
+    const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe)
         .arg(SCAN_ARG)
         .arg(format.name())
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return Vec::new();
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("no scan output pipe".into());
     };
-    // The output is read on its own thread so a chatty plug-in cannot fill the pipe and stall.
-    let reader = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = out.read_to_string(&mut text);
-            text
-        })
+    // Bounded output, and a timed receive instead of joining a pipe reader whose descriptor
+    // could have been inherited by a grandchild left behind by a crashing plug-in.
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
+        let result = read.map_err(|e| e.to_string()).and_then(|_| {
+            if bytes.len() as u64 > MAX_OUTPUT {
+                return Err("too much scan output".into());
+            }
+            String::from_utf8(bytes).map_err(|e| e.to_string())
+        });
+        let _ = send.send(result);
     });
     let started = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < SCAN_TIMEOUT => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             _ => {
-                tracing::warn!(file = %path.display(), "plug-in scan timed out");
                 let _ = child.kill();
                 let _ = child.wait();
-                break;
+                return Err("plug-in scan timed out".into());
             }
         }
+    };
+    let text = receive
+        .recv_timeout(SCAN_TIMEOUT.saturating_sub(started.elapsed()))
+        .map_err(|_| "plug-in scan output timed out")??;
+    // Without a successful exit and last line the child did not finish, so no partial list is
+    // trusted. A successfully scanned instrument-only file may legitimately yield zero effects.
+    if !status.success() || text.lines().last() != Some("done") {
+        return Err("plug-in scan failed".into());
     }
-    let text = reader.and_then(|r| r.join().ok()).unwrap_or_default();
-    // Without the last line the child did not finish: what it listed is not trusted.
-    if !text.lines().any(|line| line == "done") {
-        tracing::warn!(file = %path.display(), "plug-in scan failed");
-        return Vec::new();
-    }
-    text.lines()
+    Ok(text
+        .lines()
         .filter_map(|line| parse_plugin_line(line, format, path))
-        .collect()
+        .collect())
 }
 
 /// Starts the scan of the installed plug-ins on a background thread, unless one runs or (without
@@ -723,6 +1135,16 @@ fn scan_in_child(format: Format, path: &Path) -> Vec<PluginInfo> {
 pub fn scan(again: bool) {
     {
         let mut rack = rack();
+        // Integrated effects are part of this executable. They must be present in the picker
+        // immediately, even while the platform's installed plug-ins are being scanned.
+        if !rack
+            .audio_units
+            .iter()
+            .any(|info| info.format == Format::Bundled)
+        {
+            rack.audio_units.extend(host::bundled_effects());
+            rack.rebuild();
+        }
         match rack.scan {
             Scan::Running(..) => return,
             Scan::Done if !again => return,
@@ -754,10 +1176,13 @@ pub fn scan(again: bool) {
 #[cfg(not(test))]
 fn run_scan(again: bool) {
     let found = on_disk_files();
-    let known = rack().files.clone();
-    let plan = plan(&known, &found, again);
+    let plan = {
+        let rack = rack();
+        plan_with_blocks(&rack.files, &found, again, &rack.blocks)
+    };
     // Audio Units come from the system's own list: no plug-in code runs.
-    let audio_units = host::scan_audio_units();
+    let mut audio_units = host::scan_audio_units();
+    audio_units.extend(host::bundled_effects());
     {
         let mut rack = rack();
         rack.audio_units = audio_units;
@@ -767,24 +1192,43 @@ fn run_scan(again: bool) {
     }
     let total = plan.scan.len();
     for (done, file) in plan.scan.into_iter().enumerate() {
+        // A manual choice can arrive after this scan was planned. Honour it before launch.
+        if library_blocked(file.format, &file.path) {
+            rack().scan = Scan::Running(done + 1, total);
+            continue;
+        }
         // Listed outside the rack's lock: a child process can take a while.
-        let plugins = scan_in_child(file.format, &file.path);
-        let entry = Scanned {
-            format: file.format,
-            path: file.path,
-            stamp: file.stamp,
-            plugins,
-        };
+        let result = scan_in_child(file.format, &file.path);
         let mut rack = rack();
-        match rack
-            .files
-            .iter()
-            .position(|f| f.format == entry.format && f.path == entry.path)
-        {
-            Some(at) => rack.files[at] = entry,
-            None => rack.files.push(entry),
+        if let Some(key) = BlockKey::library(file.format, &file.path) {
+            if rack.blocks.scanned(key, result.is_ok()) {
+                rack.generation += 1;
+                rack.revision += 1;
+            }
+        }
+        match result {
+            Ok(plugins) => {
+                let entry = Scanned {
+                    format: file.format,
+                    path: file.path,
+                    stamp: file.stamp,
+                    plugins,
+                };
+                match rack
+                    .files
+                    .iter()
+                    .position(|f| f.format == entry.format && f.path == entry.path)
+                {
+                    Some(at) => rack.files[at] = entry,
+                    None => rack.files.push(entry),
+                }
+            }
+            Err(error) => {
+                tracing::warn!(file = %file.path.display(), %error, "plug-in scan failed")
+            }
         }
         rack.rebuild();
+        rack.wake();
         rack.scan = Scan::Running(done + 1, total);
     }
     let files = rack().files.clone();
@@ -851,6 +1295,50 @@ mod tests {
     }
 
     #[test]
+    fn offline_effect_instances_do_not_share_mutable_state_with_live_or_other_inserts() {
+        let info = host::bundled_effects()
+            .into_iter()
+            .find(|i| i.id == "gx:delay")
+            .unwrap();
+        let live_id = add(&info, None);
+        let live_fx = fx(live_id, false, 48_000.0);
+        let live = instance(live_id).unwrap();
+        assert!(!live.params().is_empty());
+        live.set_param(0, 0.21);
+        let before = live.param(0);
+        let mut project = crate::model::Project::empty();
+        project.tracks[0].inserts = vec![
+            crate::model::Insert::new_hosted(live_id),
+            crate::model::Insert::new_hosted(live_id),
+        ];
+        let snapshot = OfflinePlugins::capture(&mut project);
+        let a = project.tracks[0].inserts[0].hosted;
+        let b = project.tracks[0].inserts[1].hosted;
+        assert_ne!(a, b);
+        snapshot.with(|| {
+            let _a = fx(a, false, 48_000.0);
+            let _b = fx(b, false, 48_000.0);
+            let first = instance(a).unwrap();
+            let second = instance(b).unwrap();
+            assert!((first.param(0) - before).abs() < 1e-5);
+            assert!((second.param(0) - before).abs() < 1e-5);
+            first.set_param(0, 0.81);
+            assert!((first.param(0) - before).abs() > 0.01);
+            assert!((second.param(0) - before).abs() < 1e-5);
+            assert!((live.param(0) - before).abs() < 1e-5);
+        });
+        assert!((live.param(0) - before).abs() < 1e-5);
+        // A second stem starts again from the exact captured parameters, not the first stem's.
+        snapshot.with(|| {
+            let _fx = fx(a, false, 48_000.0);
+            assert!((instance(a).unwrap().param(0) - before).abs() < 1e-5);
+        });
+        drop(live_fx);
+        drop(live);
+        release_test_instance(live_id);
+    }
+
+    #[test]
     fn a_plugin_that_is_not_installed_passes_the_sound_and_keeps_its_state() {
         let mut missing = info("Missing");
         missing.path = PathBuf::from("/nonexistent/missing.clap");
@@ -911,6 +1399,7 @@ mod tests {
 
     fn slot_for(info: PluginInfo, error: Option<&str>) -> Slot {
         Slot {
+            block_key: BlockKey::of(&info),
             info,
             name: "Test",
             instance: None,
@@ -919,6 +1408,110 @@ mod tests {
             error: error.map(str::to_string),
             checked: None,
         }
+    }
+
+    #[test]
+    fn forced_scans_never_execute_blocked_files_and_retry_previous_failures() {
+        let disabled = found(Format::Vst3, "/plug-ins/disabled.vst3", 1);
+        let retry = found(Format::Clap, "/plug-ins/retry.clap", 7);
+        let builtin = host::bundled_effects().into_iter().next().unwrap();
+        let mut blocks = blocks::Store::default();
+        let key = BlockKey::library(disabled.format, &disabled.path).unwrap();
+        blocks.set(key.clone(), "Disabled".into(), true).unwrap();
+        let retry_key = BlockKey::library(retry.format, &retry.path).unwrap();
+        blocks.scanned(retry_key.clone(), false);
+        let known = vec![cached(
+            retry.format,
+            retry.path.to_str().unwrap(),
+            retry.stamp,
+            Vec::new(),
+        )];
+        let disk = [disabled.clone(), retry.clone()];
+        let selected = plan_with_blocks(&known, &disk, true, &blocks);
+        assert_eq!(selected.scan, vec![retry.clone()]);
+        assert_eq!(
+            plan_with_blocks(&known, &disk, false, &blocks).scan,
+            vec![retry.clone()]
+        );
+        assert!(!blocks.blocked_info(&builtin));
+        blocks.scanned(retry_key.clone(), false);
+        assert!(blocks.scanned(retry_key.clone(), false));
+        assert!(plan_with_blocks(&known, &disk, true, &blocks)
+            .scan
+            .is_empty());
+        blocks.set(key, "Disabled".into(), false).unwrap();
+        assert_eq!(
+            plan_with_blocks(&known, &disk, true, &blocks).scan,
+            vec![disabled]
+        );
+        blocks.set(retry_key, "Retry".into(), false).unwrap();
+        assert_eq!(plan_with_blocks(&known, &disk, true, &blocks).scan.len(), 2);
+    }
+
+    #[test]
+    fn manager_can_block_instrument_libraries_and_failures_without_effect_classes() {
+        let mut rack = Rack::default();
+        rack.files.push(cached(
+            Format::Vst3,
+            "/plug-ins/instrument.vst3",
+            42,
+            Vec::new(),
+        ));
+        let failed = BlockKey::library(Format::Clap, Path::new("/plug-ins/failed.clap")).unwrap();
+        rack.blocks.scanned(failed, false);
+        rack.files.push(cached(
+            Format::Clap,
+            "/plug-ins/test.clap",
+            7,
+            vec![info("Effect")],
+        ));
+        rack.rebuild();
+        let unlisted = rack.unlisted_libraries();
+        assert_eq!(unlisted.len(), 2);
+        assert!(unlisted
+            .iter()
+            .any(|key| key.display_name() == "instrument.vst3"));
+        assert!(unlisted
+            .iter()
+            .any(|key| key.display_name() == "failed.clap"));
+        assert_eq!(
+            rack.catalog.len(),
+            1,
+            "libraries without effects never enter the insert picker"
+        );
+    }
+
+    #[test]
+    fn blocked_slots_pass_through_without_loading_and_keep_project_state() {
+        let mut missing = info("Blocked Effect Test");
+        missing.path = "/nonexistent/prowave-blocked-effect-test.clap".into();
+        let plugin = add(&missing, Some(vec![1, 2, 3]));
+        let key = BlockKey::of(&missing).unwrap();
+        set_blocked(key.clone(), missing.name.clone(), true).unwrap();
+        assert!(library_blocked(missing.format, &missing.path));
+        let mut fx = fx(plugin, false, 48_000.0);
+        assert_eq!(
+            (0..=PLUGIN_BLOCK).map(|_| fx.process(0.5, -0.5)).last(),
+            Some((0.5, -0.5))
+        );
+        assert!(instance(plugin).is_none());
+        assert_eq!(
+            error(plugin).as_deref(),
+            Some(crate::i18n::tr("Disabled in Plugin Manager"))
+        );
+        assert_eq!(state(plugin), Some(vec![1, 2, 3]));
+        assert!(
+            with_slot(plugin, |slot| slot.error.is_none()).unwrap(),
+            "native load was not attempted"
+        );
+        let saved = resolve_saved(missing.clone());
+        assert_eq!(saved, missing);
+        set_blocked(key, missing.name.clone(), false).unwrap();
+        assert!(!blocked(plugin));
+        // A re-enabled slot again attempts its ordinary load and still keeps the saved state.
+        let _ = super::fx(plugin, false, 48_000.0);
+        assert!(with_slot(plugin, |slot| slot.error.is_some()).unwrap());
+        assert_eq!(state(plugin), Some(vec![1, 2, 3]));
     }
 
     #[test]

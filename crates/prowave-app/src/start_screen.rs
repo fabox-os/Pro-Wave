@@ -7,7 +7,7 @@ use crate::model::{Project, Track, TrackKind};
 use crate::track_icons::{draw_icon, IconKind};
 use crate::UiState;
 use egui::{pos2, vec2, Align2, Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A project to start from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,16 +103,23 @@ pub enum Section {
     NewProject,
     Recent,
     Templates,
+    UserTemplates,
 }
 
 impl Section {
-    const ALL: [Section; 3] = [Section::NewProject, Section::Recent, Section::Templates];
+    const ALL: [Section; 4] = [
+        Section::NewProject,
+        Section::Recent,
+        Section::Templates,
+        Section::UserTemplates,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Section::NewProject => tr("New Project"),
             Section::Recent => tr("Recent"),
             Section::Templates => tr("Project Templates"),
+            Section::UserTemplates => tr("My Templates"),
         }
     }
 }
@@ -123,6 +130,8 @@ pub struct Chooser {
     pub section: Section,
     /// Highlighted tile or row in the section.
     pub selected: usize,
+    /// User archives loaded on opening the chooser or switching into My Templates.
+    user_templates: Vec<PathBuf>,
 }
 
 impl Chooser {
@@ -131,8 +140,41 @@ impl Chooser {
         Self {
             section: Section::Templates,
             selected: 0,
+            user_templates: template_dir().map_or_else(Vec::new, |dir| templates_in(&dir)),
         }
     }
+
+    pub(crate) fn refresh_user_templates(&mut self) {
+        self.user_templates = template_dir().map_or_else(Vec::new, |dir| templates_in(&dir));
+        if self.section == Section::UserTemplates {
+            self.selected = self
+                .selected
+                .min(self.user_templates.len().saturating_sub(1));
+        }
+    }
+}
+
+/// The default destination for Save as Template. Browsing does not create it.
+pub(crate) fn template_dir() -> Option<PathBuf> {
+    Some(crate::recent_files::config_dir()?.join("templates"))
+}
+
+fn templates_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries
+        .take(4096)
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().and_then(|e| e.to_str()) == Some(prowave_project::EXTENSION)
+        })
+        .collect();
+    paths.sort_unstable();
+    paths.truncate(256);
+    paths
 }
 
 /// What the highlighted item does when chosen.
@@ -141,6 +183,11 @@ fn choice(c: &Chooser, recent: &[PathBuf]) -> Option<Choice> {
         Section::NewProject => Some(Choice::Template(Template::Empty)),
         Section::Templates => Template::ALL.get(c.selected).copied().map(Choice::Template),
         Section::Recent => recent.get(c.selected).cloned().map(Choice::Recent),
+        Section::UserTemplates => c
+            .user_templates
+            .get(c.selected)
+            .cloned()
+            .map(Choice::UserTemplate),
     }
 }
 
@@ -148,12 +195,17 @@ fn choice(c: &Chooser, recent: &[PathBuf]) -> Option<Choice> {
 enum Choice {
     Template(Template),
     Recent(PathBuf),
+    UserTemplate(PathBuf),
 }
 
 /// Queues the File command for `choice`.
 fn choose(choice: Choice, s: &mut UiState) {
     match choice {
         Choice::Template(t) => s.file_cmd = Some(FileCmd::NewFrom(t)),
+        Choice::UserTemplate(path) => {
+            s.recent_pick = Some(path);
+            s.file_cmd = Some(FileCmd::NewFromUserTemplate);
+        }
         Choice::Recent(path) => {
             s.recent_pick = Some(path);
             s.file_cmd = Some(FileCmd::OpenRecent);
@@ -242,6 +294,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
         if resp.clicked() && c.section != sec {
             c.section = sec;
             c.selected = 0;
+            if sec == Section::UserTemplates {
+                c.refresh_user_templates();
+            }
         }
     }
 
@@ -287,6 +342,36 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
                 if double {
                     chosen = Some(Choice::Template(*t));
                 }
+            }
+        }
+        Section::UserTemplates => {
+            if c.user_templates.is_empty() {
+                g.text(
+                    pos2(body.left(), list_top),
+                    Align2::LEFT_TOP,
+                    tr("Save a project as a template from the File menu."),
+                    FontId::proportional(13.0),
+                    DIM,
+                );
+            } else {
+                let list = Rect::from_min_max(pos2(body.left(), list_top), body.max);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("user_templates")
+                        .max_height(list.height().max(0.0))
+                        .show(ui, |ui| {
+                            for (k, path) in c.user_templates.iter().enumerate() {
+                                let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
+                                let resp = ui.selectable_label(c.selected == k, name);
+                                if resp.clicked() {
+                                    c.selected = k;
+                                }
+                                if resp.double_clicked() {
+                                    chosen = Some(Choice::UserTemplate(path.clone()));
+                                }
+                            }
+                        });
+                });
             }
         }
         Section::Recent => {
@@ -347,7 +432,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut UiState) {
     let footer_ui = footer.shrink2(vec2(24.0, 12.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(footer_ui), |ui| {
         ui.horizontal_centered(|ui| {
-            if ui.button(tr("Open an existing project…")).clicked() {
+            if c.section == Section::UserTemplates {
+                if ui.button(tr("Open template file…")).clicked() {
+                    s.file_cmd = Some(FileCmd::OpenTemplate);
+                }
+            } else if ui.button(tr("Open an existing project…")).clicked() {
                 s.file_cmd = Some(FileCmd::Open);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -407,6 +496,28 @@ mod tests {
             .map(|t| t.kind)
             .collect();
         assert!(kinds.contains(&TrackKind::Aux) && kinds.contains(&TrackKind::Drummer));
+    }
+
+    #[test]
+    fn user_templates_listing_and_chooser_queue_new_from_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A.prowave");
+        let b = dir.path().join("B.prowave");
+        std::fs::write(&b, b"test archive").unwrap();
+        std::fs::write(&a, b"test archive").unwrap();
+        std::fs::write(dir.path().join("ignore.txt"), b"not an archive").unwrap();
+        std::fs::create_dir(dir.path().join("ignore.prowave")).unwrap();
+        let mut c = Chooser::templates();
+        c.user_templates = templates_in(dir.path());
+        assert_eq!(c.user_templates, [a.clone(), b.clone()]);
+        c.section = Section::UserTemplates;
+        c.selected = 1;
+        let mut s = UiState::new();
+        choose(choice(&c, &[]).unwrap(), &mut s);
+        assert_eq!(s.file_cmd, Some(FileCmd::NewFromUserTemplate));
+        assert_eq!(s.recent_pick, Some(b));
+        c.selected = 9;
+        assert_eq!(choice(&c, &[]), None);
     }
 
     #[test]

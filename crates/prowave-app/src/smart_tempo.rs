@@ -54,12 +54,14 @@ pub struct Editor {
     downbeat: usize,
     /// Whether the analysis is still running.
     waiting: bool,
+    /// Index in the full scaled beat array (including pickup beats) being dragged.
+    dragging_beat: Option<usize>,
 }
 
 impl Editor {
-    /// The beats as edited: doubled or halved, from the downbeat on.
-    pub fn edited_beats(&self) -> Vec<f64> {
-        let base: Vec<f64> = match self.scale {
+    /// The beats in display order, including pickups before the downbeat.
+    fn scaled_beats(&self) -> Vec<f64> {
+        match self.scale {
             2 => {
                 let mut v = Vec::with_capacity(self.beats.len() * 2);
                 for w in self.beats.windows(2) {
@@ -71,8 +73,56 @@ impl Editor {
             }
             -2 => self.beats.iter().step_by(2).copied().collect(),
             _ => self.beats.clone(),
+        }
+    }
+
+    /// The beats as edited: doubled or halved, from the downbeat on.
+    pub fn edited_beats(&self) -> Vec<f64> {
+        self.scaled_beats()
+            .into_iter()
+            .skip(self.downbeat)
+            .collect()
+    }
+
+    /// Move one displayed beat, keeping markers in strictly increasing order and inside the
+    /// recording. A manual edit materializes the current scale, so doubling/halving is never
+    /// applied twice; the downbeat index remains stable. No project mutation happens here.
+    fn move_beat(&mut self, index: usize, time: f64, duration: f64) -> bool {
+        let mut beats = self.scaled_beats();
+        if index >= beats.len() || !time.is_finite() || !duration.is_finite() || duration <= 0.0 {
+            return false;
+        }
+        let lo = if index == 0 {
+            0.0
+        } else {
+            beats[index - 1] + 0.02
         };
-        base.into_iter().skip(self.downbeat).collect()
+        let hi = if index + 1 == beats.len() {
+            duration
+        } else {
+            (beats[index + 1] - 0.02).min(duration)
+        };
+        if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
+            return false;
+        }
+        let at = time.clamp(lo, hi);
+        if at == beats[index] {
+            return false;
+        }
+        beats[index] = at;
+        self.beats = beats;
+        self.scale = 1;
+        true
+    }
+
+    /// Closest displayed marker, provided the cursor is within the hit tolerance.
+    fn beat_near(&self, time: f64, tolerance: f64) -> Option<usize> {
+        self.scaled_beats()
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (**a - time).abs().total_cmp(&(**b - time).abs()))
+            .filter(|(_, b)| (**b - time).abs() <= tolerance)
+            .map(|(i, _)| i)
     }
 
     /// The tempo of the edited beats (from their median spacing).
@@ -99,6 +149,11 @@ pub fn open_editor(p: &Project, s: &mut UiState, track: usize, region: usize) {
         s.status = Some(tr("Smart Tempo: this region has no recorded audio").into());
         return;
     };
+    if a.plays_part() {
+        s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
+        s.tracks.tempo_editor = Editor::default();
+        return;
+    }
     s.tracks.tempo_editor = Editor {
         target: Some((track, region, a.file.path.clone())),
         scale: 1,
@@ -125,7 +180,7 @@ fn start_with(p: &Project, s: &mut UiState, track: usize, region: usize, used: U
     let jobs = &mut s.tracks.tempo_jobs;
     if jobs
         .iter()
-        .any(|j| (j.track, j.region, j.used) == (track, region, used))
+        .any(|j| (j.track, j.region, j.used) == (track, region, used) && j.path == audio.file.path)
     {
         return;
     }
@@ -471,13 +526,26 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         open_editor(p, s, t, r);
         return;
     }
+    if a.plays_part() {
+        s.tracks.tempo_editor = Editor::default();
+        s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
+        return;
+    }
     let secs = a.file.duration_secs().max(1e-3);
     let peaks = a.peaks.get().cloned();
     let name = p.tracks[t].regions[r].name.clone();
     let num = usize::from(p.sig.0.max(1));
     let mut open = true;
     let mut action = None;
+    let waiting = s
+        .tracks
+        .tempo_jobs
+        .iter()
+        .any(|j| (j.track, j.region, j.used) == (t, r, Use::Editor) && j.path == path);
     let e = &mut s.tracks.tempo_editor;
+    if e.waiting && !waiting {
+        e.waiting = false;
+    }
     egui::Window::new(tr("Smart Tempo Editor"))
         .id(egui::Id::unique("smart_tempo_editor"))
         .open(&mut open)
@@ -510,6 +578,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     {
                         e.scale = if e.scale == -2 { 1 } else { 2 };
                         e.downbeat = 0;
+                        e.dragging_beat = None;
                     }
                     if ui
                         .button("÷2")
@@ -518,6 +587,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     {
                         e.scale = if e.scale == 2 { 1 } else { -2 };
                         e.downbeat = 0;
+                        e.dragging_beat = None;
                     }
                     ui.separator();
                     ui.label(tr("Downbeat:"));
@@ -529,9 +599,41 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     }
                 });
             });
-            // The waveform with the beats over it; every bar's first beat is lit.
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
+            // The waveform with the beats over it. Drag a marker to fix its timing, or
+            // right-click to choose the first downbeat. All changes remain a draft until Apply.
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::click_and_drag());
+            #[cfg(test)]
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::unique("smart_tempo_test_waveform"), rect));
+            let time_at = |x: f32| {
+                (f64::from((x - rect.left()) / rect.width().max(1.0)) * secs).clamp(0.0, secs)
+            };
+            let tolerance = 10.0 / f64::from(rect.width().max(1.0)) * secs;
+            if ready {
+                if resp.drag_started() {
+                    e.dragging_beat = ui
+                        .input(|i| i.pointer.press_origin())
+                        .and_then(|pt| e.beat_near(time_at(pt.x), tolerance));
+                }
+                if resp.dragged() {
+                    if let (Some(i), Some(pt)) = (e.dragging_beat, resp.interact_pointer_pos()) {
+                        e.move_beat(i, time_at(pt.x), secs);
+                    }
+                }
+                if resp.secondary_clicked() {
+                    if let Some(i) = resp
+                        .interact_pointer_pos()
+                        .and_then(|pt| e.beat_near(time_at(pt.x), tolerance))
+                    {
+                        e.downbeat = i.min(e.scaled_beats().len().saturating_sub(2));
+                    }
+                }
+                if resp.drag_stopped() {
+                    e.dragging_beat = None;
+                }
+            }
+            ui.label(tr("Drag beat markers; right-click to set the downbeat"));
             let g = ui.painter_at(rect);
             g.rect_filled(rect, 4.0, Color32::from_rgb(0x22, 0x22, 0x26));
             if let Some(peaks) = &peaks {
@@ -548,10 +650,14 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     }
                 }
             }
-            for (k, b) in e.edited_beats().iter().enumerate() {
+            for (k, b) in e.scaled_beats().iter().enumerate() {
                 let x = rect.left() + (*b / secs) as f32 * rect.width();
-                let bar = k % num == 0;
-                let colour = if bar {
+                let pickup = k < e.downbeat;
+                let offset = k.saturating_sub(e.downbeat);
+                let bar = !pickup && offset % num == 0;
+                let colour = if pickup {
+                    Color32::from_white_alpha(35)
+                } else if bar {
                     Color32::from_rgb(0xff, 0xd0, 0x40)
                 } else {
                     Color32::from_white_alpha(70)
@@ -564,7 +670,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     g.text(
                         pos2(x + 3.0, rect.top() + 2.0),
                         Align2::LEFT_TOP,
-                        format!("{}", k / num + 1),
+                        format!("{}", offset / num + 1),
                         FontId::proportional(10.0),
                         colour,
                     );
@@ -849,6 +955,75 @@ mod tests {
         e.downbeat = 2;
         assert_eq!(e.edited_beats(), [1.0, 1.5, 2.0]);
         assert_eq!(Editor::default().tempo(), None);
+    }
+
+    #[test]
+    fn manual_markers_remain_ordered_and_materialize_the_scaled_grid() {
+        let mut e = Editor {
+            beats: vec![0.0, 0.5, 1.0, 1.5],
+            scale: 2,
+            downbeat: 1,
+            ..Editor::default()
+        };
+        assert_eq!(e.beat_near(0.25, 0.01), Some(1));
+        assert!(e.move_beat(2, 0.6, 2.0));
+        assert_eq!(e.scale, 1);
+        assert_eq!(e.downbeat, 1);
+        assert!((e.edited_beats()[1] - 0.6).abs() < 1e-9);
+        assert!(e.move_beat(2, 99.0, 2.0));
+        assert!(e.beats.windows(2).all(|w| w[0] < w[1]));
+        assert!((e.beats[2] - 0.73).abs() < 1e-8);
+        assert!(!e.move_beat(1, f64::NAN, 2.0));
+    }
+
+    #[test]
+    fn actual_waveform_drag_and_downbeat_choice_change_draft_only() {
+        let (mut p, _dir, t) = project_with(120.0);
+        let mut s = UiState::new();
+        open_editor(&p, &mut s, t, 0);
+        wait(&mut p, &mut s);
+        let rev = p.song_rev;
+        let tempo = p.tempo;
+        let original = s.tracks.tempo_editor.beats.clone();
+        let mut h = crate::ui_test::Harness::new(1000.0, 700.0);
+        h.settle(|ui| show(ui.ctx(), &mut p, &mut s));
+        let rect = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("smart_tempo_test_waveform")))
+            .unwrap();
+        let duration = p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .file
+            .duration_secs();
+        let point = |beat: f64| {
+            pos2(
+                rect.left() + (beat / duration) as f32 * rect.width(),
+                rect.center().y,
+            )
+        };
+        let from = point(original[3]);
+        let to = point(original[3] + 0.12);
+        h.drag(
+            &[from, from.lerp(to, 0.5), to],
+            egui::PointerButton::Primary,
+            |ui| show(ui.ctx(), &mut p, &mut s),
+        );
+        assert!(
+            (s.tracks.tempo_editor.beats[3] - original[3] - 0.12).abs() < 0.04,
+            "before {original:?} after {:?}",
+            s.tracks.tempo_editor.beats
+        );
+        h.right_click(point(original[2]), |ui| show(ui.ctx(), &mut p, &mut s));
+        assert_eq!(s.tracks.tempo_editor.downbeat, 2);
+        assert_eq!(p.song_rev, rev);
+        assert_eq!(p.tempo, tempo);
+        // Split pieces cannot be analysed as if they were complete files.
+        p.tracks[t].regions[0].audio.as_mut().unwrap().start_frame = 10;
+        open_editor(&p, &mut s, t, 0);
+        assert!(s.tracks.tempo_editor.target.is_none());
+        assert!(!s.tracks.tempo_editor.waiting);
     }
 
     #[test]

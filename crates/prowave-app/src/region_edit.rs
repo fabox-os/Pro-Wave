@@ -76,6 +76,34 @@ pub(crate) fn can_paste(p: &Project, clip: &RegionClip) -> bool {
         })
 }
 
+/// Puts copies of the clipboard regions on track `t`, the earliest at 1-based `bar`, and
+/// selects them (the radial menu's Paste on an empty lane). The caller selects `t` first.
+pub(crate) fn paste_at_bar(
+    p: &mut Project,
+    v: &mut TracksView,
+    clip: &RegionClip,
+    t: usize,
+    bar: f32,
+) {
+    if !can_paste(p, clip) {
+        return;
+    }
+    let base = clip.iter().map(|r| r.start_bar).fold(f32::MAX, f32::min);
+    let Some(track) = p.tracks.get_mut(t) else {
+        return;
+    };
+    let mut made = Vec::new();
+    for r in clip {
+        track.regions.push(Region {
+            start_bar: bar + (r.start_bar - base),
+            ..r.clone()
+        });
+        made.push((t, track.regions.len() - 1));
+    }
+    v.select_many(&made);
+    p.song_rev += 1;
+}
+
 /// Puts copies of the clipboard regions on the selected track, the earliest at the playhead,
 /// and selects them.
 pub(crate) fn paste_at_playhead(p: &mut Project, v: &mut TracksView, clip: &RegionClip) {

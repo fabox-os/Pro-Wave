@@ -1,0 +1,29 @@
+/* Force-included: Ctlra's libusb calls go to pw_usb.c, under names that cannot clash with a
+   real libusb linked into the same program. */
+#define libusb_alloc_transfer pwu_alloc_transfer
+#define libusb_bulk_transfer pwu_bulk_transfer
+#define libusb_cancel_transfer pwu_cancel_transfer
+#define libusb_claim_interface pwu_claim_interface
+#define libusb_close pwu_close
+#define libusb_error_name pwu_error_name
+#define libusb_exit pwu_exit
+#define libusb_free_device_list pwu_free_device_list
+#define libusb_free_transfer pwu_free_transfer
+#define libusb_get_bus_number pwu_get_bus_number
+#define libusb_get_device_address pwu_get_device_address
+#define libusb_get_device_descriptor pwu_get_device_descriptor
+#define libusb_get_device_list pwu_get_device_list
+#define libusb_get_port_numbers pwu_get_port_numbers
+#define libusb_get_string_descriptor_ascii pwu_get_string_descriptor_ascii
+#define libusb_handle_events_timeout pwu_handle_events_timeout
+#define libusb_handle_events_timeout_completed pwu_handle_events_timeout_completed
+#define libusb_has_capability pwu_has_capability
+#define libusb_hotplug_register_callback pwu_hotplug_register_callback
+#define libusb_init pwu_init
+#define libusb_interrupt_transfer pwu_interrupt_transfer
+#define libusb_kernel_driver_active pwu_kernel_driver_active
+#define libusb_open pwu_open
+#define libusb_release_interface pwu_release_interface
+#define libusb_set_auto_detach_kernel_driver pwu_set_auto_detach_kernel_driver
+#define libusb_strerror pwu_strerror
+#define libusb_submit_transfer pwu_submit_transfer

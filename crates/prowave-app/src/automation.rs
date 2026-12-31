@@ -50,6 +50,15 @@ fn current(t: &Track, target: AutoTarget) -> f32 {
                 Some(info.to_norm(i.params[param as usize]))
             })
             .unwrap_or(0.0),
+        AutoTarget::Instrument { param } => t.vst3_instrument.as_ref().map_or(0., |i| {
+            i.parameters
+                .iter()
+                .find(|(index, _)| *index == u32::from(param))
+                .map(|(_, v)| *v)
+                .or_else(|| i.parameter_info.get(param as usize).map(|(_, v)| *v))
+                .unwrap_or(0) as f32
+                / 1_000_000.
+        }),
         AutoTarget::Send { slot } => t.sends.get(slot as usize).map_or(0.0, |s| s.level),
     }
 }
@@ -67,17 +76,68 @@ pub fn natural(t: &Track, target: AutoTarget, v: f32) -> f32 {
     }
 }
 
+/// A virtual knob must not continue writing into a different bus/effect/instrument after
+/// the mapped slot changes. Only the identity of the actual supported target is recorded.
+fn macro_identity(t: &Track, target: AutoTarget) -> Option<String> {
+    match target {
+        AutoTarget::Volume => Some("volume".into()),
+        AutoTarget::Pan => Some("pan".into()),
+        AutoTarget::Send { slot } => t.sends.get(slot as usize)?.bus.map(|bus| bus.to_string()),
+        AutoTarget::Fx { slot, param } => {
+            let ins = t.inserts.get(slot as usize)?;
+            if ins.hosted != 0 || ins.plugin.is_some() || ins.kind == prowave_engine::FxKind::Plugin
+            {
+                return None;
+            }
+            ins.kind.params().get(param as usize)?;
+            Some(ins.kind.name().into())
+        }
+        AutoTarget::Instrument { param } => {
+            let i = t.vst3_instrument.as_ref()?;
+            let (name, _) = i.parameter_info.get(param as usize)?;
+            Some(format!("{}:{name}", i.mapping_signature()))
+        }
+    }
+}
+
 /// Once a frame, after the playhead was read from the engine: writes what the strips that
 /// record (Write, and Touch or Latch with a control held) have now.
 pub fn tick(p: &mut Project) {
     let (beat, playing) = (p.position_beats, p.playing);
     for t in p.tracks.iter_mut() {
+        if t.auto
+            .macro_lanes
+            .iter()
+            .any(|lane| macro_identity(t, lane.target).as_ref() != Some(&lane.identity))
+        {
+            t.auto.cancel_macro();
+            if macro_identity(t, t.auto.shown).is_none() {
+                t.auto.shown = AutoTarget::Volume;
+            }
+            continue;
+        }
         if !playing {
             // Latch stops writing when playback stops; the next pass starts afresh.
             if t.auto.mode == AutoMode::Latch {
                 t.auto.held = None;
+                t.auto.end_pass();
+            } else {
+                // In Write, keep the selected macro so setting it before Play arms all lanes.
+                t.auto.reset_write_cursors();
             }
-            t.auto.end_pass();
+            continue;
+        }
+        if !t.auto.macro_lanes.is_empty()
+            && matches!(
+                t.auto.mode,
+                AutoMode::Write | AutoMode::Touch | AutoMode::Latch
+            )
+        {
+            let targets: Vec<_> = t.auto.macro_lanes.iter().map(|lane| lane.target).collect();
+            for target in targets {
+                let value = current(t, target);
+                t.auto.write_macro(target, beat, value, false);
+            }
             continue;
         }
         let target = match t.auto.mode {
@@ -109,10 +169,75 @@ pub fn shown_value(t: &Track, target: AutoTarget, beat: f64) -> f32 {
 /// the parameter's own value for an effect. In Touch and Latch the control is now held: the
 /// strip stops playing its lane and writes.
 pub fn moved(t: &mut Track, target: AutoTarget, value: f32) {
+    if !t.auto.macro_lanes.is_empty() {
+        t.auto.cancel_macro();
+    }
     if matches!(t.auto.mode, AutoMode::Touch | AutoMode::Latch) && t.auto.held != Some(target) {
         t.auto.held = Some(target);
     }
     set_control(t, target, value);
+}
+
+/// One knob may operate several real parameters. Each write lane keeps its own cursor so a
+/// volume write cannot erase pan or effect points using a different lane's previous value.
+pub fn moved_many(
+    t: &mut Track,
+    values: &[(AutoTarget, f32)],
+    beat: f64,
+    playing: bool,
+    released: bool,
+) {
+    let values: Vec<_> = values
+        .iter()
+        .copied()
+        .filter_map(|(target, value)| {
+            (value.is_finite() && editable(t, target))
+                .then(|| macro_identity(t, target).map(|id| (target, value, id)))
+                .flatten()
+        })
+        .collect();
+    if values.is_empty() {
+        return;
+    }
+    let writes = matches!(
+        t.auto.mode,
+        AutoMode::Write | AutoMode::Touch | AutoMode::Latch
+    );
+    if writes {
+        let same = t
+            .auto
+            .macro_lanes
+            .iter()
+            .map(|lane| (lane.target, &lane.identity))
+            .eq(values.iter().map(|(target, _, id)| (*target, id)));
+        if !same {
+            t.auto.end_pass();
+            t.auto.macro_lanes = values
+                .iter()
+                .map(|(target, _, id)| crate::model::MacroLane {
+                    target: *target,
+                    identity: id.clone(),
+                    last: None,
+                })
+                .collect();
+        }
+        t.auto.held =
+            matches!(t.auto.mode, AutoMode::Touch | AutoMode::Latch).then_some(values[0].0);
+        if t.auto.mode == AutoMode::Write {
+            t.auto.shown = values[0].0;
+        }
+    }
+    for (target, value, _) in values {
+        set_control(t, target, value);
+        if writes && playing {
+            let value = current(t, target);
+            t.auto.write_macro(target, beat, value, released);
+        }
+    }
+    if released && t.auto.mode == AutoMode::Touch {
+        t.auto.held = None;
+        t.auto.end_pass();
+    }
 }
 
 /// Sets a control without any automation state changing.
@@ -127,6 +252,27 @@ fn set_control(t: &mut Track, target: AutoTarget, value: f32) {
                 } else if let Some(info) = ins.kind.params().get(param as usize) {
                     if value.is_finite() {
                         ins.params[param as usize] = value.clamp(info.min, info.max);
+                    }
+                }
+            }
+        }
+        AutoTarget::Instrument { param } => {
+            if let Some(i) = t
+                .vst3_instrument
+                .as_mut()
+                .filter(|i| (param as usize) < i.parameter_info.len())
+            {
+                if value.is_finite() {
+                    let v = (value.clamp(0., 1.) * 1_000_000.).round() as u32;
+                    if let Some(p) = i
+                        .parameters
+                        .iter_mut()
+                        .find(|(index, _)| *index == u32::from(param))
+                    {
+                        p.1 = v;
+                    } else if i.parameters.len() < 128 {
+                        i.parameters.push((u32::from(param), v));
+                        i.parameters.sort_unstable_by_key(|p| p.0);
                     }
                 }
             }
@@ -160,7 +306,18 @@ pub fn set_mode(t: &mut Track, mode: AutoMode, beat: f64) {
     }
     let targets: Vec<AutoTarget> = t.auto.lanes().map(|(target, _)| target).collect();
     for target in targets {
-        if let Some(v) = t.auto.played(target, beat) {
+        // Trim is Read-only. Entering a writing mode must use the untrimmed lane,
+        // otherwise the first Write tick would bake the offset into its points and
+        // returning to Read would apply it again. Off deliberately keeps the heard value.
+        let value = if target == AutoTarget::Volume
+            && t.auto.mode == AutoMode::Read
+            && matches!(mode, AutoMode::Write | AutoMode::Touch | AutoMode::Latch)
+        {
+            prowave_engine::lane_value(t.auto.lane(target), beat)
+        } else {
+            t.auto.played(target, beat)
+        };
+        if let Some(v) = value {
             let own = natural(t, target, v);
             set_control(t, target, own);
         }
@@ -191,6 +348,15 @@ pub fn lane_label(t: &Track, target: AutoTarget) -> String {
                 None => "?".to_string(),
             }
         }
+        AutoTarget::Instrument { param } => t
+            .vst3_instrument
+            .as_ref()
+            .and_then(|i| {
+                i.parameter_info
+                    .get(param as usize)
+                    .map(|(name, _)| format!("{} · {name}", i.name))
+            })
+            .unwrap_or_else(|| format!("VST3i · {}", param + 1)),
         // A send slot that was taken away has no lane name any more.
         AutoTarget::Send { slot } => match t.sends.get(slot as usize).filter(|s| s.bus.is_some()) {
             Some(_) => trf("Send {}", &[&(slot as usize + 1)]),
@@ -233,7 +399,9 @@ pub fn value_text(t: &Track, target: AutoTarget, v: f32) -> String {
                 format!("{x:.1} {}", info.unit)
             }
         }
-        AutoTarget::Send { .. } => format!("{:.0} %", v.clamp(0.0, 1.0) * 100.0),
+        AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+            format!("{:.0} %", v.clamp(0.0, 1.0) * 100.0)
+        }
     }
 }
 
@@ -242,7 +410,9 @@ fn frac_of(target: AutoTarget, v: f32) -> f32 {
     match target {
         AutoTarget::Volume => db_to_frac(v),
         AutoTarget::Pan => (v.clamp(-1.0, 1.0) + 1.0) / 2.0,
-        AutoTarget::Fx { .. } | AutoTarget::Send { .. } => v.clamp(0.0, 1.0),
+        AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+            v.clamp(0.0, 1.0)
+        }
     }
 }
 
@@ -251,7 +421,9 @@ fn value_of(target: AutoTarget, f: f32) -> f32 {
     match target {
         AutoTarget::Volume => frac_to_db(f).clamp(lo, hi),
         AutoTarget::Pan => (f.clamp(0.0, 1.0) * 2.0 - 1.0).clamp(lo, hi),
-        AutoTarget::Fx { .. } | AutoTarget::Send { .. } => f.clamp(lo, hi),
+        AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+            f.clamp(lo, hi)
+        }
     }
 }
 
@@ -352,6 +524,12 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                     .width(190.0)
                     .show_ui(ui, |ui| {
                         let mut choices = vec![AutoTarget::Volume, AutoTarget::Pan];
+                        if let Some(i) = t.vst3_instrument.as_ref() {
+                            choices.extend(
+                                (0..i.parameter_info.len().min(128))
+                                    .map(|param| AutoTarget::Instrument { param: param as u8 }),
+                            );
+                        }
                         for (slot, ins) in t.inserts.iter().enumerate() {
                             // A lane names its parameter in one byte: a hosted plug-in's
                             // first 256 can be automated.
@@ -409,6 +587,9 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
                 set_mode(&mut p.tracks[ti], mode, beat_now);
             }
             p.tracks[ti].auto.shown = target;
+            if target == AutoTarget::Volume {
+                volume_trim_controls(ui, &mut p.tracks[ti].auto);
+            }
             canvas(ui, p, &mut s.mixer.auto_editor, ti, target);
             let n = p.tracks[ti].auto.lane(target).len();
             ui.label(trf("{} points", &[&n]));
@@ -417,6 +598,59 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         s.mixer.auto_editor.track = None;
         s.mixer.auto_editor.drag = None;
     }
+}
+
+/// Keep the Read-only controls and their status together, including when a stored
+/// offset is paused in another automation mode. Returns the actual widgets for UI tests.
+fn volume_trim_controls(
+    ui: &mut Ui,
+    auto: &mut Automation,
+) -> (egui::Response, egui::Response, egui::Response) {
+    let active = auto.mode == AutoMode::Read && !auto.volume.is_empty();
+    let mut trim = auto.volume_trim_db;
+    let responses = ui
+        .horizontal(|ui| {
+            ui.label(tr("Volume Automation Trim"));
+            let slider = ui.add_enabled(
+                active,
+                egui::Slider::new(&mut trim, -12.0..=12.0)
+                    .suffix(" dB")
+                    .step_by(0.1),
+            );
+            if slider.changed() {
+                auto.set_volume_trim(trim);
+            }
+            let reset = ui.add_enabled(auto.volume_trim_db != 0.0, egui::Button::new(tr("Reset")));
+            if reset.clicked() {
+                auto.volume_trim_db = 0.0;
+            }
+            let commit = ui
+                .add_enabled(
+                    auto.can_commit_volume_trim(),
+                    egui::Button::new(tr("Commit Trim")),
+                )
+                .on_disabled_hover_text(tr(
+                    "Commit requires Read mode and an unclipped volume curve.",
+                ));
+            if commit.clicked() {
+                auto.commit_volume_trim();
+            }
+            (slider, reset, commit)
+        })
+        .inner;
+    if auto.volume.is_empty() {
+        ui.small(tr("Click to add a point"));
+    } else if auto.mode != AutoMode::Read {
+        ui.small(tr("Volume trim is paused outside Read mode."));
+    } else {
+        ui.small(tr("Trim shifts Read-mode playback without changing the saved points. The dashed curve shows the trimmed level."));
+        if auto.volume_trim_db != 0.0 && !auto.can_commit_volume_trim() {
+            ui.small(tr(
+                "Commit requires Read mode and an unclipped volume curve.",
+            ));
+        }
+    }
+    responses
 }
 
 /// The lane's drawing area and its mouse editing.
@@ -450,7 +684,9 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     let marks: &[f32] = match target {
         AutoTarget::Volume => &[6.0, 0.0, -6.0, -20.0, -40.0],
         AutoTarget::Pan => &[-1.0, 0.0, 1.0],
-        AutoTarget::Fx { .. } | AutoTarget::Send { .. } => &[0.0, 0.25, 0.5, 0.75, 1.0],
+        AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+            &[0.0, 0.25, 0.5, 0.75, 1.0]
+        }
     };
     for m in marks {
         let y = rect.bottom() - frac_of(target, *m) * rect.height();
@@ -469,7 +705,9 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
     let colour = match target {
         AutoTarget::Volume => Color32::from_rgb(0x6c, 0xd0, 0x5a),
         AutoTarget::Pan => Color32::from_rgb(0x5a, 0xa8, 0xf0),
-        AutoTarget::Fx { .. } | AutoTarget::Send { .. } => Color32::from_rgb(0xe6, 0x9a, 0x2e),
+        AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+            Color32::from_rgb(0xe6, 0x9a, 0x2e)
+        }
     };
     let points: Vec<AutoPoint> = p.tracks[ti].auto.lane(target).to_vec();
     let to_pos = |beat: f64, value: f32| point_pos(rect, from, span, target, beat, value);
@@ -496,6 +734,25 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
         }
         let last = points[points.len() - 1];
         line.push(pos2(rect.right(), to_pos(last.beat, last.value).y));
+        let trim = if target == AutoTarget::Volume {
+            p.tracks[ti].auto.read_trim_db()
+        } else {
+            0.0
+        };
+        if trim != 0.0 {
+            let trim_colour = Color32::from_rgb(0xff, 0xd4, 0x66);
+            let mut last = None;
+            let sample_count = (rect.width() / 4.0).clamp(2.0, 1024.0) as usize;
+            for k in 0..=sample_count {
+                let beat = from + span * k as f64 / sample_count as f64;
+                let value = prowave_engine::lane_value(&points, beat).unwrap_or(0.0) + trim;
+                let at = to_pos(beat, value.clamp(-60.0, 6.0));
+                if let Some(previous) = last.filter(|_| k % 2 == 1) {
+                    g.line_segment([previous, at], Stroke::new(1.6, trim_colour));
+                }
+                last = Some(at);
+            }
+        }
         g.add(Shape::line(line, Stroke::new(1.6, colour)));
         for i in 0..points.len().saturating_sub(1) {
             if points[i].value == points[i + 1].value {
@@ -654,8 +911,247 @@ fn canvas(ui: &mut Ui, p: &mut Project, ed: &mut AutoEditor, ti: usize, target: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn vst3_instrument_automation_touch_writes_bounded_normalized_points_and_read_follows() {
+        let mut p = crate::model::Project::empty();
+        let t = &mut p.tracks[0];
+        t.vst3_instrument = Some(crate::model::Vst3InstrumentUse {
+            format: "vst3".into(),
+            path: "/missing/test.vst3".into(),
+            class_id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Synth".into(),
+            state_hex: String::new(),
+            parameters: vec![],
+            parameter_info: vec![("Gain".into(), 500_000)],
+        });
+        let target = AutoTarget::Instrument { param: 0 };
+        t.auto.mode = AutoMode::Touch;
+        moved(t, target, 0.25);
+        assert_eq!(t.auto.held, Some(target));
+        assert_eq!(shown_value(t, target, 0.0), 0.25);
+        released(t, target, 2.0, true);
+        assert_eq!(t.auto.held, None);
+        assert_eq!(t.auto.lane(target)[0].value, 0.25);
+        t.auto.set_point(target, 4.0, 2.0);
+        assert_eq!(t.auto.lane(target)[1].value, 1.0);
+        t.auto.mode = AutoMode::Read;
+        assert!(!editable(t, target));
+        assert_eq!(shown_value(t, target, 3.0), 0.625);
+        assert_eq!(lane_label(t, target), "Synth · Gain");
+    }
     use super::*;
     use prowave_engine::FxKind;
+
+    #[test]
+    fn read_volume_trim_changes_actual_audio_and_commits_same_curve() {
+        use crate::model::{Note, TrackKind};
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        let ri = p.add_midi_region(0, 1.0, 2.0).unwrap();
+        p.tracks[0].regions[ri].notes.push(Note {
+            start: 0.0,
+            len: 6.0,
+            pitch: 69,
+            vel: 100,
+        });
+        let lane = &mut p.tracks[0].auto;
+        lane.set_point(AutoTarget::Volume, 0.0, -20.0);
+        lane.set_point(AutoTarget::Volume, 8.0, -16.0);
+        lane.volume[0].curve = 0.7;
+        let points = lane.volume.clone();
+        let original = crate::file_commands::content(&p);
+        let render = |p: &Project| {
+            crate::bounce::render_with_offset(
+                p.clone(),
+                48_000,
+                96_000,
+                &AtomicU64::new(0),
+                &AtomicU64::new(0),
+                0,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let plain = render(&p);
+        let mut history = crate::undo::History::new(&p);
+        assert!(p.tracks[0].auto.set_volume_trim(-6.0));
+        assert_eq!(p.tracks[0].auto.volume, points);
+        let trimmed = render(&p);
+        let rms = |samples: &[f32]| {
+            samples[48_000..90_000]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                .sqrt()
+        };
+        let ratio = rms(&trimmed) / rms(&plain);
+        assert!(
+            (ratio - 10.0f32.powf(-6.0 / 20.0)).abs() < 0.01,
+            "measured ratio: {ratio}"
+        );
+        history.record(&p);
+        let (doc, _) = crate::project_io::to_doc(&p);
+        assert_eq!(doc.tracks[0].auto_volume_trim_db, -6.0);
+        let dir = tempfile::tempdir().unwrap();
+        let (saved, warnings) =
+            crate::project_io::from_doc(&doc, dir.path(), &egui::Context::default());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(saved.tracks[0].auto.volume, points);
+        assert_eq!(saved.tracks[0].auto.volume_trim_db, -6.0);
+        assert_eq!(render(&saved), trimmed);
+        assert!(p.tracks[0].auto.commit_volume_trim());
+        assert_eq!(p.tracks[0].auto.volume_trim_db, 0.0);
+        assert_eq!(p.tracks[0].auto.volume[0].curve, 0.7);
+        let committed = render(&p);
+        assert!(trimmed
+            .iter()
+            .zip(committed)
+            .all(|(a, b)| (a - b).abs() < 1e-5));
+        history.record(&p);
+        assert!(history.undo(&mut p));
+        assert_eq!(p.tracks[0].auto.volume_trim_db, -6.0);
+        assert!(history.undo(&mut p));
+        assert_eq!(crate::file_commands::content(&p), original);
+    }
+
+    #[test]
+    fn read_to_write_does_not_bake_trim_into_points_and_apply_it_twice() {
+        let mut p = Project::empty();
+        let target = AutoTarget::Volume;
+        let t = &mut p.tracks[0];
+        t.auto.set_point(target, 0.0, -20.0);
+        t.auto.set_point(target, 4.0, -20.0);
+        assert!(t.auto.set_volume_trim(-6.0));
+        assert_eq!(shown_value(t, target, 1.0), -26.0);
+        set_mode(t, AutoMode::Write, 1.0);
+        assert_eq!(t.volume_db, -20.0);
+        p.playing = true;
+        p.position_beats = 1.0;
+        tick(&mut p);
+        assert_eq!(p.tracks[0].auto.lane(target)[1].value, -20.0);
+        let t = &mut p.tracks[0];
+        set_mode(t, AutoMode::Read, 1.0);
+        assert_eq!(shown_value(t, target, 1.0), -26.0);
+        for mode in [AutoMode::Touch, AutoMode::Latch] {
+            set_mode(t, mode, 1.0);
+            assert_eq!(t.volume_db, -20.0);
+            assert_eq!(shown_value(t, target, 1.0), -20.0);
+            set_mode(t, AutoMode::Read, 1.0);
+            assert_eq!(shown_value(t, target, 1.0), -26.0);
+        }
+        set_mode(t, AutoMode::Off, 1.0);
+        assert_eq!(t.volume_db, -26.0, "Off keeps the audible level");
+    }
+
+    #[test]
+    fn trim_and_vca_compose_in_the_actual_render() {
+        use crate::model::{Note, TrackKind};
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        let mut p = Project::empty();
+        p.tracks.clear();
+        p.add_track(TrackKind::Instrument);
+        let ri = p.add_midi_region(0, 1.0, 1.0).unwrap();
+        p.tracks[0].regions[ri].notes.push(Note {
+            start: 0.0,
+            len: 3.0,
+            pitch: 69,
+            vel: 100,
+        });
+        p.tracks[0].auto.set_point(AutoTarget::Volume, 0.0, -12.0);
+        let render = |p: &Project| {
+            crate::bounce::render_with_offset(
+                p.clone(),
+                48_000,
+                48_000,
+                &AtomicU64::new(0),
+                &AtomicU64::new(0),
+                0,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let base = render(&p);
+        let vca = p.add_track(TrackKind::Vca);
+        p.tracks[vca].volume_db = -4.0;
+        assert!(p.assign_vca(0, Some(vca)));
+        p.tracks[0].auto.set_volume_trim(-6.0);
+        let both = render(&p);
+        let rms = |samples: &[f32]| {
+            samples[24_000..72_000]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                .sqrt()
+        };
+        let ratio = rms(&both) / rms(&base);
+        assert!(
+            (ratio - 10.0f32.powf(-10.0 / 20.0)).abs() < 0.01,
+            "measured ratio: {ratio}"
+        );
+    }
+
+    #[test]
+    fn trim_controls_pointer_reset_commit_and_mode_disable() {
+        let mut auto = Automation::default();
+        auto.set_point(AutoTarget::Volume, 0.0, -20.0);
+        assert!(auto.set_volume_trim(-4.0));
+        let mut h = crate::ui_test::Harness::new(1100.0, 400.0);
+        let mut rects = [egui::Rect::NOTHING; 3];
+        let mut enabled = [false; 3];
+        h.settle(|ui| {
+            let (slider, reset, commit) = volume_trim_controls(ui, &mut auto);
+            rects = [slider.rect, reset.rect, commit.rect];
+            enabled = [slider.enabled(), reset.enabled(), commit.enabled()];
+        });
+        assert_eq!(enabled, [true; 3]);
+        h.click(rects[2].center(), |ui| {
+            volume_trim_controls(ui, &mut auto);
+        });
+        assert_eq!(auto.volume[0].value, -24.0);
+        assert_eq!(auto.volume_trim_db, 0.0);
+        auto.set_volume_trim(3.0);
+        auto.mode = AutoMode::Write;
+        h.settle(|ui| {
+            let (slider, reset, commit) = volume_trim_controls(ui, &mut auto);
+            rects = [slider.rect, reset.rect, commit.rect];
+            enabled = [slider.enabled(), reset.enabled(), commit.enabled()];
+        });
+        assert_eq!(enabled, [false, true, false]);
+        h.click(rects[1].center(), |ui| {
+            volume_trim_controls(ui, &mut auto);
+        });
+        assert_eq!(auto.volume_trim_db, 0.0);
+        assert_eq!(auto.volume[0].value, -24.0);
+    }
+
+    #[test]
+    fn trim_is_bounded_read_only_and_refuses_clipping_commit() {
+        let mut p = Project::empty();
+        let a = &mut p.tracks[0].auto;
+        assert!(!a.set_volume_trim(6.0));
+        a.set_point(AutoTarget::Volume, 0.0, 5.0);
+        a.set_point(AutoTarget::Pan, 0.0, 0.5);
+        assert!(a.set_volume_trim(600.0));
+        assert_eq!(a.volume_trim_db, 12.0);
+        assert_eq!(a.played(AutoTarget::Volume, 1.0), Some(6.0));
+        assert_eq!(a.played(AutoTarget::Pan, 1.0), Some(0.5));
+        assert!(!a.commit_volume_trim());
+        assert_eq!(a.volume[0].value, 5.0);
+        a.mode = AutoMode::Touch;
+        assert!(!a.set_volume_trim(-6.0));
+        assert_eq!(a.played(AutoTarget::Volume, 1.0), Some(5.0));
+        a.mode = AutoMode::Read;
+        assert!(a.set_volume_trim(f32::NAN));
+        assert_eq!(a.volume_trim_db, 0.0);
+        assert!(a.set_volume_trim(-8.0));
+        a.volume.clear();
+        a.prune();
+        assert_eq!(a.volume_trim_db, 0.0);
+    }
 
     fn project() -> Project {
         let mut p = Project::empty();

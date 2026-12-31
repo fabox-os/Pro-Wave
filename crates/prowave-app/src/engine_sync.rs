@@ -28,6 +28,7 @@ struct Mix {
     gain_db: f32,
     mute: bool,
     solo: bool,
+    solo_safe: bool,
     pan: f32,
 }
 
@@ -36,6 +37,8 @@ struct Mix {
 /// `sync`. `None` means nothing has been accepted yet.
 pub struct EngineSync {
     pub engine: Engine,
+    /// The MIDI input has this engine's queue for live notes.
+    pub live_attached: bool,
     playing: bool,
     /// The tracks that hear their input, as last sent.
     monitors: Vec<MonitorTrack>,
@@ -45,6 +48,8 @@ pub struct EngineSync {
     /// The click level in dB and accent, and the reference pitch, as last sent.
     click: Option<(f32, bool)>,
     tuning: Option<f32>,
+    /// The table of the scale last sent; the outer `None`: none sent yet.
+    scale: Option<Option<[f32; 128]>>,
     cycle: (bool, f64, f64),
     master: Option<f32>,
     position: Option<f64>,
@@ -69,6 +74,7 @@ pub struct EngineSync {
     pianos: Vec<Option<[f32; prowave_engine::epiano::PARAMS]>>,
     /// Which tracks the engine was told are external, by track.
     externals: Vec<bool>,
+    vst3_tracks: crate::vst3_track_engine::Vst3Tracks,
     /// The controller changes the engine has.
     controls: Vec<ControlEvent>,
     /// MIDI Time Code as the engine was last told: on, frame rate, project start in frames.
@@ -233,10 +239,12 @@ fn chain_of(inserts: &[Insert], sample_rate: f32) -> Box<Chain> {
     ))
 }
 
-/// How much of a lane's value is the VCA's: only a fader lane adds the VCA's level.
+/// Volume automation adds the VCA and independent Read-mode trim before the engine clamp.
 fn lane_offset(p: &Project, i: usize, target: AutoTarget) -> f32 {
     match target {
-        AutoTarget::Volume => p.vca_of(i).map_or(0.0, |v| v.volume_db),
+        AutoTarget::Volume => {
+            p.vca_of(i).map_or(0.0, |v| v.volume_db) + p.tracks[i].auto.read_trim_db()
+        }
         _ => 0.0,
     }
 }
@@ -316,12 +324,21 @@ fn latency_of(t: &Track, sample_rate: f32) -> usize {
 /// Strips whose effects look ahead delay the sound; the others wait for them so everything
 /// stays in time. The signal sent to a bus is aligned too, and an Aux strip's own effects
 /// are made up for after the fader.
+#[cfg(test)]
 fn pdc_plan(p: &Project, sample_rate: f32) -> Vec<(usize, usize)> {
+    pdc_plan_with_instruments(p, sample_rate, |_| 0)
+}
+fn pdc_plan_with_instruments(
+    p: &Project,
+    sample_rate: f32,
+    latency: impl Fn(usize) -> usize,
+) -> Vec<(usize, usize)> {
     let sounds = |t: &Track| !matches!(t.kind, TrackKind::Vca | TrackKind::Folder);
     let lat: Vec<usize> = p
         .tracks
         .iter()
-        .map(|t| latency_of(t, sample_rate))
+        .enumerate()
+        .map(|(i, t)| latency_of(t, sample_rate).saturating_add(latency(i)))
         .collect();
     let (mut plain, mut aux) = (0, 0);
     for (i, _) in p.tracks.iter().enumerate().filter(|(_, t)| sounds(t)) {
@@ -360,6 +377,7 @@ fn mix_of(p: &Project, i: usize) -> Mix {
         gain_db,
         mute,
         solo,
+        solo_safe: p.is_solo_safe(i),
         pan: p.tracks[i].pan,
     }
 }
@@ -372,6 +390,7 @@ fn track_mixes(p: &Project) -> Vec<TrackMix> {
             gain_db: m.gain_db,
             mute: m.mute,
             solo: m.solo,
+            solo_safe: m.solo_safe,
             pan: m.pan,
         })
         .collect()
@@ -426,7 +445,8 @@ fn playing_regions(p: &Project) -> impl Iterator<Item = (u16, &Track, &Region, f
                 .iter()
                 .enumerate()
                 .filter(move |(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
-                .map(move |(_, r)| (track, t, r, p.region_start_beats(r)))
+                .map(|(_, r)| r)
+                .map(move |r| (track, t, r, p.region_start_beats(r)))
         })
 }
 
@@ -454,31 +474,45 @@ fn audio_repeats(p: &Project) -> Vec<(u16, &Track, &Region, f64, prowave_engine:
     out
 }
 
-/// The controller changes external instruments get: those recorded in the regions of External
-/// MIDI tracks (the sustain pedal among them), at their place on the timeline.
+/// Recorded and generated controllers on External MIDI and hosted VST3i tracks, preserving
+/// 14-bit bends, pressure and (external MIDI only) SysEx bytes instead of clamping the kind.
 fn song_controls(p: &Project) -> Vec<ControlEvent> {
     p.tracks
         .iter()
         .enumerate()
         .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
-        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi)
-        .flat_map(|(ti, track, t)| {
+        .filter(|(_, _, t)| t.kind == TrackKind::ExternalMidi || t.vst3_instrument.is_some())
+        .flat_map(move |(ti, track, t)| {
             let mut out = Vec::new();
             let (mut from, mut to) = (f64::MAX, 0.0f64);
-            for (_, r) in t
+            for r in t
                 .regions
                 .iter()
                 .enumerate()
-                .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+                .filter(move |(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+                .map(|(_, r)| r)
             {
                 let origin = p.region_start_beats(r);
                 from = from.min(origin);
                 to = to.max(p.region_end_beats(r));
-                out.extend(r.controls.iter().map(|c| ControlEvent {
-                    beat: origin + f64::from(c.start),
-                    track,
-                    number: c.num.min(127),
-                    value: c.val.min(127),
+                let end = p.region_end_beats(r);
+                out.extend(r.controls.iter().filter_map(|c| {
+                    let beat = origin + f64::from(c.start);
+                    if !beat.is_finite() || beat < origin || beat > end {
+                        return None;
+                    }
+                    let limit = match c.num {
+                        0..=127 | crate::model::CHANNEL_PRESSURE => 127,
+                        crate::model::PITCH_BEND => 16383,
+                        crate::model::SYSEX_BYTE if t.kind == TrackKind::ExternalMidi => 255,
+                        _ => return None,
+                    };
+                    Some(ControlEvent {
+                        beat,
+                        track,
+                        number: c.num,
+                        value: c.val.min(limit),
+                    })
                 }));
             }
             // A Modulator on the track sends its controller along all the regions.
@@ -514,12 +548,12 @@ fn song_notes(p: &Project) -> Vec<NoteEvent> {
         .iter()
         .enumerate()
         .filter_map(|(ti, t)| Some((ti, track_index(ti)?, t)))
-        .flat_map(|(ti, track, t)| {
+        .flat_map(move |(ti, track, t)| {
             let mut notes: Vec<NoteEvent> = t
                 .regions
                 .iter()
                 .enumerate()
-                .filter(|(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
+                .filter(move |(ri, r)| crate::spotlight::heard(p, ti, *ri, r))
                 .flat_map(|(_, r)| {
                     let mut notes = region_notes(t, r, p.region_start_beats(r), track);
                     // The repeats of a looped region; the last one stops where the loop ends.
@@ -643,6 +677,46 @@ fn build_song(engine: &Engine, p: &Project) -> Song {
     Song::new(notes, tracks).with_clips(clips)
 }
 
+/// Prepare changed streams only; a matching identity consumes one prior instance. This
+/// is used for active clip-grid revisions, where replacing the full song would seek all
+/// tracks and kill voices. The engine receives both clips and notes atomically.
+fn grid_audio_update(
+    engine: &Engine,
+    p: &Project,
+    old: &AudioLayout,
+    new: &AudioLayout,
+) -> Option<Command> {
+    if old.tracks != new.tracks || old.clips.len() > 512 || new.clips.len() > 512 {
+        return None;
+    }
+    let mut used = vec![false; old.clips.len()];
+    let clips = playing_regions(p)
+        .filter_map(|(track, t, r, origin)| Some((track, t, r, origin, r.audio.as_ref()?)))
+        .enumerate()
+        .map(|(i, (track, t, r, origin, a))| {
+            if let Some(idx) = old
+                .clips
+                .iter()
+                .enumerate()
+                .position(|(idx, key)| !used[idx] && *key == new.clips[i])
+            {
+                used[idx] = true;
+                prowave_engine::ClipSlot::Keep(idx)
+            } else {
+                prowave_engine::ClipSlot::New(Box::new(engine.stream_span_in(
+                    &a.file,
+                    track,
+                    origin,
+                    clip_edit(p, t, r),
+                    new.clips.len(),
+                    a.span(),
+                )))
+            }
+        })
+        .collect();
+    Command::update_clips(old.clips.len(), clips, song_notes(p))
+}
+
 /// The project's MIDI as an engine song, without audio regions (which need a running
 /// `Engine` to stream). Used by the offline benchmark.
 pub fn offline_song(p: &Project) -> Song {
@@ -704,12 +778,14 @@ impl EngineSync {
     pub fn new(engine: Engine, p: &Project) -> Self {
         let mut sync = Self {
             engine,
+            live_attached: false,
             playing: false,
             monitors: Vec::new(),
             tempo: None,
             metronome: false,
             click: None,
             tuning: None,
+            scale: None,
             cycle: (false, 0.0, 0.0),
             master: None,
             position: None,
@@ -724,6 +800,7 @@ impl EngineSync {
             sampler_jobs: std::collections::HashMap::new(),
             pianos: Vec::new(),
             externals: Vec::new(),
+            vst3_tracks: crate::vst3_track_engine::Vst3Tracks::default(),
             controls: Vec::new(),
             mtc: None,
             song_rev: None,
@@ -739,6 +816,31 @@ impl EngineSync {
         };
         sync.push(p);
         sync
+    }
+
+    /// Check only after offline settle (and after rendering), to catch failed hosted instruments.
+    pub fn offline_vst3_failure(&self, p: &Project) -> Option<String> {
+        self.vst3_tracks.offline_failure(p)
+    }
+
+    pub fn take_vst3_notice(&mut self) -> Option<String> {
+        self.vst3_tracks.take_notice()
+    }
+    pub fn request_vst3_snapshot(&mut self, p: &Project, index: usize) -> bool {
+        self.vst3_tracks
+            .request_snapshot(p, &mut self.engine, index)
+    }
+
+    pub fn poll_vst3_snapshot(&mut self, p: &mut Project) -> Option<Result<(), String>> {
+        self.vst3_tracks.poll_snapshot(p, &mut self.engine)
+    }
+
+    pub fn vst3_snapshot_pending(&self) -> bool {
+        self.vst3_tracks.snapshot_pending()
+    }
+
+    pub fn reset_vst3_instruments(&mut self) {
+        self.vst3_tracks.reset();
     }
 
     /// Sends every change of `p` the engine has not accepted yet. Returns `false` while some
@@ -778,6 +880,19 @@ impl EngineSync {
             let layout = audio_layout(p);
             let sent = if self.layout.as_ref() == Some(&layout) {
                 self.send(Command::set_notes(song_notes(p)))
+            } else if let Some(cmd) = self.layout.as_ref().and_then(|old| {
+                // SceneState uses this reserved overlay bit for temporary arrangements.
+                // Ordinary arrangement edits keep their established SetSong semantics.
+                (p.song_rev & (1u64 << 63) != 0
+                    && self.song_rev.is_some_and(|r| r & (1u64 << 63) != 0))
+                .then(|| grid_audio_update(&self.engine, p, old, &layout))
+                .flatten()
+            }) {
+                let sent = self.send(cmd);
+                if sent {
+                    self.layout = Some(layout);
+                }
+                sent
             } else {
                 let song = build_song(&self.engine, p);
                 let sent = self.send(Command::SetSong(Box::new(song)));
@@ -854,6 +969,14 @@ impl EngineSync {
         if self.tuning != Some(p.tuning_hz) && self.send(Command::SetTuning { a4_hz: p.tuning_hz })
         {
             self.tuning = Some(p.tuning_hz);
+        }
+        let scale = p.scale.as_ref().map(|s| *s.ratios());
+        if self.scale != Some(scale)
+            && self.send(Command::SetScale {
+                ratios: scale.map(Box::new),
+            })
+        {
+            self.scale = Some(scale);
         }
         let cycle = (p.cycle, p.cycle_start, p.cycle_end);
         if cycle != self.cycle
@@ -1011,6 +1134,9 @@ impl EngineSync {
                 .resize(self.externals.len().max(i + 1), false);
             self.externals[i] = external;
         }
+        if !self.vst3_tracks.sync(p, &mut self.engine) {
+            self.retry = true;
+        }
         self.sync_strips(p);
         // Mixer moves. Until a song is accepted, its `SetSong` carries the mix instead.
         if self.layout.is_some() {
@@ -1023,6 +1149,7 @@ impl EngineSync {
                     gain_db: m.gain_db,
                     mute: m.mute,
                     solo: m.solo,
+                    solo_safe: m.solo_safe,
                     pan: m.pan,
                 };
                 if !self.send(Command::SetTrackMix {
@@ -1115,7 +1242,7 @@ impl EngineSync {
             }
         }
         // Delay compensation follows the effects (a limiter looks ahead).
-        let plan = pdc_plan(p, sr);
+        let plan = pdc_plan_with_instruments(p, sr, |i| self.vst3_tracks.latency(i));
         self.pdc.resize(n, (0, 0));
         for (i, want) in plan.iter().copied().enumerate().take(n) {
             if self.pdc[i] != want {
@@ -1613,9 +1740,17 @@ impl EngineSync {
     }
 
     /// Post-fader stereo peaks for the first `n` tracks (linear), for the mixer meters.
-    pub fn track_meters(&mut self, n: usize) -> Vec<(f32, f32)> {
+    pub fn track_meters(&mut self, n: usize, pre_fader: bool) -> Vec<(f32, f32)> {
         let state = self.engine.state();
-        (0..n).map(|i| state.track_peaks(i)).collect()
+        (0..n)
+            .map(|i| {
+                if pre_fader {
+                    state.pre_fader_peaks.get(i).copied().unwrap_or_default()
+                } else {
+                    state.track_peaks(i)
+                }
+            })
+            .collect()
     }
 
     /// Gain reduction in dB of the compressors of the first `n` tracks, for the mixer.
@@ -1664,6 +1799,324 @@ mod tests {
     use crate::model::{Note, RegionParams, TrackKind, TrackParams};
     use prowave_engine::TempoMap;
 
+    #[test]
+    fn solo_safe_goes_to_the_engine_with_the_mix() {
+        let mut p = Project::demo();
+        p.tracks[2].solo_safe = true;
+        let mixes = track_mixes(&p);
+        assert!(mixes[2].solo_safe);
+        assert!(mixes
+            .iter()
+            .enumerate()
+            .all(|(i, m)| m.solo_safe == (i == 2)));
+        // A change to it alone is sent: the mix differs from the one the engine has.
+        assert!(mix_of(&p, 2) != mix_of(&Project::demo(), 2));
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[test]
+    fn vst3_instrument_actual_project_track_plays_and_reopens() {
+        use prowave_plugin_host::ExperimentalVst3Instrument;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.vst3");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-plugin-host/tests/vst3_instrument_fixture.c");
+        let built = std::process::Command::new("cc")
+            .args(["-std=c11", "-shared", "-fPIC", "-O2", "-o"])
+            .arg(&path)
+            .arg(fixture)
+            .status();
+        if matches!(&built, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            eprintln!("VST3i fixture compiler unavailable");
+            return;
+        }
+        assert!(built.unwrap().success());
+        let info = ExperimentalVst3Instrument::scan(&path).unwrap().remove(0);
+        let reference = crate::model::Vst3InstrumentUse {
+            format: "vst3".into(),
+            path: path.to_string_lossy().into_owned(),
+            class_id: info.id,
+            name: info.name,
+            state_hex: "040000000000003f".into(), // fixture state: 4-byte component, 0.5 gain
+            parameters: Vec::new(),
+            parameter_info: vec![("Gain".into(), 500_000)],
+        };
+        let mut p = Project::empty();
+        p.tempo = 120.0;
+        let t = p.add_track(TrackKind::Instrument);
+        let r = p.add_midi_region(t, 1.0, 1.0).unwrap();
+        p.tracks[t].regions[r].notes.push(Note {
+            start: 0.02,
+            len: 0.05,
+            pitch: 61,
+            vel: 100,
+        });
+        // The synthetic VST3 fixture deliberately accepts MIDI channel four only.
+        p.tracks[t].midi_channel = 4;
+        p.tracks[t].vst3_instrument = Some(reference.clone());
+
+        fn play(
+            p: &mut Project,
+            t: usize,
+            reference: &crate::model::Vst3InstrumentUse,
+            dir: &std::path::Path,
+            edit: bool,
+        ) {
+            p.playing = false;
+            p.position_beats = 0.0;
+            let mut sync = EngineSync::new(Engine::offline(48_000).unwrap(), p);
+            // The test fixture is compiled here from original C source. Mock explicit local
+            // consent only inside the test; never write into the user's approval config.
+            sync.vst3_tracks.approve_fixture_for_test(reference.clone());
+            let mut block = [0.0f32; 256];
+            let mut settled = false;
+            for _ in 0..400 {
+                let ready = sync.settle(p);
+                sync.engine.render_offline(&mut block).unwrap();
+                if ready && sync.vst3_tracks.latency(t) == prowave_engine::INSTRUMENT_BLOCK {
+                    settled = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(
+                settled,
+                "approved synthetic instrument must load on its project track"
+            );
+            assert!(sync.vst3_tracks.latency(t) >= 64);
+            p.playing = true;
+            sync.sync(p);
+            let mut audio = vec![0.0; 4096];
+            sync.engine.render_offline(&mut audio).unwrap();
+            // The original fixture deliberately has opposite signs on left/right; this
+            // distinguishes its output from the ordinary built-in stereo synth fallback.
+            let peak = audio.iter().map(|x| x.abs()).fold(0.0f32, f32::max);
+            let first = audio
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|f| f[0].abs() + f[1].abs() > 0.00001);
+            assert!(
+                audio
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|f| f[0] > 0.03 && f[1] < -0.03),
+                "peak={peak}, first={first:?}, pos={}, notes={:?}, playing={}, mix={:?}",
+                sync.engine.state().position_beats,
+                song_notes(p),
+                p.playing,
+                track_mixes(p)
+            );
+            p.playing = false;
+            sync.sync(p);
+            sync.engine.render_offline(&mut audio).unwrap();
+            if edit {
+                assert!(sync.engine.send(Command::NoteOn {
+                    track: t as u16,
+                    pitch: 61,
+                    vel: 100
+                }));
+                sync.engine.render_offline(&mut audio).unwrap();
+                let before = audio[400].abs();
+                assert!(before > 0.03);
+                p.tracks[t].vst3_instrument.as_mut().unwrap().parameters = vec![(0, 250_000)];
+                sync.sync(p);
+                sync.engine.render_offline(&mut audio).unwrap();
+                assert!(
+                    (audio[400].abs() - before * 0.5).abs() < 0.0001,
+                    "the held note is still sounding at edited gain"
+                );
+                let target = prowave_engine::AutoTarget::Instrument { param: 0 };
+                p.tracks[t].auto.mode = crate::model::AutoMode::Read;
+                p.tracks[t].auto.set_point(target, 0.0, 0.125);
+                sync.sync(p);
+                sync.engine.render_offline(&mut audio).unwrap();
+                assert!(
+                    (audio[400].abs() - before * 0.25).abs() < 0.0001,
+                    "timeline automation must change actual held instrument gain"
+                );
+                p.tracks[t].auto.mode = crate::model::AutoMode::Off;
+                sync.sync(p);
+                sync.engine.render_offline(&mut audio).unwrap();
+                assert!(
+                    (audio[400].abs() - before * 0.5).abs() < 0.0001,
+                    "disabling automation restores saved manual gain"
+                );
+                assert!(sync.request_vst3_snapshot(p, t));
+                sync.engine.render_offline(&mut audio).unwrap();
+                assert_eq!(sync.poll_vst3_snapshot(p), Some(Ok(())));
+                assert_eq!(
+                    p.tracks[t].vst3_instrument.as_ref().unwrap().state_hex,
+                    "040000000000803e"
+                );
+                sync.engine.render_offline(&mut audio).unwrap();
+                assert!(audio[512..].iter().all(|v| v.abs() < 0.00001));
+            }
+            // User selection is recoverable in the native project, not its binary.
+            let output = dir.join("instrument.project-test.prowave");
+            crate::project_io::save_project(p, &output).unwrap();
+        }
+        play(&mut p, t, &reference, dir.path(), true);
+        let reference = p.tracks[t].vst3_instrument.clone().unwrap();
+        let (mut reopened, _) = crate::project_io::open_project(
+            &dir.path().join("instrument.project-test.prowave"),
+            &egui::Context::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.tracks[t].vst3_instrument.as_ref(),
+            Some(&reference)
+        );
+        assert_eq!(
+            reopened.tracks[t]
+                .auto
+                .lane(prowave_engine::AutoTarget::Instrument { param: 0 })[0]
+                .value,
+            0.125
+        );
+        assert_eq!(reopened.tracks[t].regions[0].notes[0].pitch, 61);
+        play(&mut reopened, t, &reference, dir.path(), false);
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[test]
+    fn clap_instrument_native_project_track_plays_controls_and_reopens() {
+        clap_project_track_regression("org.prowave.test-synth", -1.0);
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[test]
+    fn clap_multi_output_native_project_track_folds_buses_and_reopens() {
+        clap_project_track_regression("org.prowave.test-multi-synth", -2.0 / 7.0);
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn clap_project_track_regression(class: &str, right_over_left: f32) {
+        use prowave_plugin_host::{ExperimentalInstrument, Format};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original-fixture.clap");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../prowave-plugin-host/tests/fixture.c");
+        let built = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-O2", "-o"])
+            .arg(&path)
+            .arg(fixture)
+            .status();
+        if matches!(&built,Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            assert!(
+                std::env::var_os("PROWAVE_REQUIRE_NATIVE_CLAP_FIXTURE").is_none(),
+                "required fixture compiler unavailable"
+            );
+            return;
+        }
+        assert!(built.unwrap().success());
+        let info = ExperimentalInstrument::scan(Format::Clap, &path)
+            .unwrap()
+            .into_iter()
+            .find(|info| info.id == class)
+            .expect("requested CLAP fixture instrument class");
+        let mut host = ExperimentalInstrument::load(&info, 48000., 64).unwrap();
+        assert!(host.configure(&[(0, 0.25)]));
+        let state_hex = host
+            .save_state()
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let parameter_info = host
+            .parameters()
+            .iter()
+            .enumerate()
+            .map(|(index, info)| {
+                (
+                    info.name.clone(),
+                    (host.parameter(index) * 1_000_000.).round() as u32,
+                )
+            })
+            .collect();
+        drop(host);
+        let reference = crate::model::Vst3InstrumentUse {
+            format: "clap".into(),
+            path: info.path.to_string_lossy().into_owned(),
+            class_id: info.id,
+            name: info.name,
+            state_hex,
+            parameters: vec![],
+            parameter_info,
+        };
+        let _approval = crate::vst3_track_ui::approve_bounce_fixture_for_test(&reference);
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].midi_channel = 4;
+        p.tracks[t].vst3_instrument = Some(reference.clone());
+        let r = p.add_midi_region(t, 1., 1.).unwrap();
+        p.tracks[t].regions[r].notes.push(Note {
+            start: 0.02,
+            len: 0.1,
+            pitch: 61,
+            vel: 64,
+        });
+        p.tracks[t].regions[r].controls.push(crate::model::Control {
+            start: 0.05,
+            num: 7,
+            val: 127,
+        });
+        let file = dir.path().join("clap-project.prowave");
+        crate::project_io::save_project(&p, &file).unwrap();
+        let (mut q, _) = crate::project_io::open_project(&file, &egui::Context::default()).unwrap();
+        assert_eq!(q.tracks[t].vst3_instrument.as_ref(), Some(&reference));
+        assert_eq!(q.tracks[t].regions[r].controls[0].num, 7);
+        let mut sync = EngineSync::new(Engine::offline(48000).unwrap(), &q);
+        let mut audio = vec![0.0; 8192];
+        let mut ready = false;
+        for _ in 0..400 {
+            let settled = sync.settle(&mut q);
+            sync.engine.render_offline(&mut audio).unwrap();
+            if settled && sync.vst3_tracks.latency(t) >= 64 {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(ready, "CLAP fixture did not load");
+        assert!(sync.offline_vst3_failure(&q).is_none());
+        assert!(sync.engine.send(Command::NoteOn {
+            track: t as u16,
+            pitch: 61,
+            vel: 64
+        }));
+        sync.engine.render_offline(&mut audio).unwrap();
+        // Keep the folded multi-bus signal below peak clipping after CC7 doubles it.
+        let before = audio[400].abs();
+        assert!(
+            before > 0.02 && audio[400] > 0. && audio[401] < 0.,
+            "native CLAP audio {before}"
+        );
+        assert!(
+            (audio[401] / audio[400] - right_over_left).abs() < 0.001,
+            "CLAP stereo fold-down ratio: {} vs {right_over_left}",
+            audio[401] / audio[400]
+        );
+        assert!(sync.engine.send(Command::LiveControl {
+            track: t as u16,
+            number: 7,
+            value: 127
+        }));
+        sync.engine.render_offline(&mut audio).unwrap();
+        assert!(
+            (audio[400].abs() - before * 2.).abs() < 0.001,
+            "CC7 controls held CLAP note: {} vs {before}",
+            audio[400]
+        );
+        assert!(sync.engine.send(Command::NoteOffTrack {
+            track: t as u16,
+            pitch: 61
+        }));
+        sync.engine.render_offline(&mut audio).unwrap();
+        assert!(audio[1024..].iter().all(|v| v.abs() < 1e-5));
+    }
+
     fn track(notes: Vec<Note>) -> Track {
         Track {
             name: "t".into(),
@@ -1671,6 +2124,7 @@ mod tests {
             color: egui::Color32::GREEN,
             mute: false,
             solo: false,
+            solo_safe: false,
             rec: false,
             monitor: false,
             input: prowave_engine::InputSource::Mono(0),
@@ -1692,6 +2146,7 @@ mod tests {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            playlist: Default::default(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1704,8 +2159,11 @@ mod tests {
             vca: None,
             midi_port: None,
             soundfont: None,
+            vst3_instrument: None,
             sampler: None,
             epiano: None,
+            organ: None,
+            synth: None,
             deepwater: None,
             drums: None,
             summing_stack: false,
@@ -1940,6 +2398,60 @@ mod tests {
         assert!(c.iter().all(|e| e.value <= 127), "wild values are repaired");
         p.tracks[ext].regions[0].params.mute = true;
         assert!(song_controls(&p).is_empty(), "a muted region sends nothing");
+    }
+
+    #[test]
+    fn hosted_instrument_recorded_controls_keep_high_resolution_and_ignore_outside_region_or_sysex()
+    {
+        use crate::model::{
+            Control, TrackKind, Vst3InstrumentUse, CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE,
+        };
+        let mut p = Project::empty();
+        let t = p.add_track(TrackKind::Instrument);
+        p.tracks[t].vst3_instrument = Some(Vst3InstrumentUse {
+            format: "vst3".into(),
+            path: "test.vst3".into(),
+            class_id: "test".into(),
+            name: "Test".into(),
+            state_hex: String::new(),
+            parameters: vec![],
+            parameter_info: vec![],
+        });
+        let r = p.add_midi_region(t, 1., 1.).unwrap();
+        p.tracks[t].regions[r].controls = vec![
+            Control {
+                start: 0.5,
+                num: PITCH_BEND,
+                val: 13000,
+            },
+            Control {
+                start: 1.,
+                num: CHANNEL_PRESSURE,
+                val: 91,
+            },
+            Control {
+                start: 1.5,
+                num: 74,
+                val: 200,
+            },
+            Control {
+                start: 2.,
+                num: SYSEX_BYTE,
+                val: 0xf0,
+            },
+            Control {
+                start: 99.,
+                num: 1,
+                val: 100,
+            },
+        ];
+        let c = song_controls(&p);
+        assert_eq!(
+            c.iter().map(|c| (c.number, c.value)).collect::<Vec<_>>(),
+            vec![(128, 13000), (129, 91), (74, 127)]
+        );
+        p.tracks[t].regions[r].params.mute = true;
+        assert!(song_controls(&p).is_empty());
     }
 
     #[test]

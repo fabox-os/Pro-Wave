@@ -94,8 +94,6 @@ pub struct MixerView {
     pub copied: Option<CopiedStrip>,
     /// The audio input device that the Input slots choose from.
     pub inputs: crate::audio_rec::InputChoice,
-    /// The text in the Audio FX plug-in picker's search field (see `plugin_picker`).
-    pub picker_search: String,
     /// The text in a hosted plug-in window's parameter search field (see `fx_ui`).
     pub plugin_search: String,
     /// The saved view for hosted plug-ins: sliders (the portable default) or their own editor.
@@ -104,6 +102,26 @@ pub struct MixerView {
     pub(crate) plugin_view_override: Option<PluginUiMode>,
     /// The hosted plug-in whose own window was asked for (see `fx_ui`).
     pub plugin_editor: Option<crate::fx_ui::EditorWindow>,
+}
+
+impl MixerView {
+    /// A slot's editor is always opened with a fresh view when the user explicitly selects it.
+    /// In particular, replacing an insert must not inherit the previous plug-in's search or
+    /// Controls/Editor choice, or leave its own window open behind the replacement.
+    fn open_effect(&mut self, strip: usize, slot: usize, controls: bool) {
+        crate::fx_ui::forget_editor(self, None);
+        self.fx_window = Some((strip, slot));
+        // Controls shows the sliders; Open follows the chosen plug-in view.
+        self.plugin_view_override = controls.then_some(PluginUiMode::Sliders);
+        self.plugin_search.clear();
+    }
+
+    /// Whether a hosted plug-in shows its Controls view (sliders) rather than its own window.
+    pub(crate) fn shows_controls(&self) -> bool {
+        self.plugin_view_override
+            .unwrap_or(self.preferred_plugin_ui)
+            == PluginUiMode::Sliders
+    }
 }
 
 /// A channel strip's effects, sends, level and pan, as Copy Channel Strip keeps them.
@@ -138,7 +156,6 @@ impl MixerView {
             sends_on_faders: None,
             copied: None,
             inputs: crate::audio_rec::InputChoice::default(),
-            picker_search: String::new(),
             plugin_search: String::new(),
             preferred_plugin_ui: PluginUiMode::default(),
             plugin_view_override: None,
@@ -262,6 +279,22 @@ fn small_button(
     on: bool,
     on_col: Color32,
 ) -> bool {
+    small_button_resp(ui, g, r, id, label, on, on_col, false).clicked()
+}
+
+/// [`small_button`], giving the response for a menu on it, and with `marked` a bar under the
+/// legend (a Solo key of a track with Solo Safe).
+#[allow(clippy::too_many_arguments)]
+fn small_button_resp(
+    ui: &Ui,
+    g: &Painter,
+    r: Rect,
+    id: egui::Id,
+    label: &str,
+    on: bool,
+    on_col: Color32,
+    marked: bool,
+) -> egui::Response {
     let resp = ui.interact(r, id, Sense::click());
     if let Some(text) = crate::tooltips::button_tip(label) {
         resp.clone().on_hover_text(tr(text));
@@ -279,7 +312,10 @@ fn small_button(
         FontId::proportional(10.5),
         txt,
     );
-    resp.clicked()
+    if marked {
+        crate::widgets::legend_bar(g, r.center(), 10.5, txt);
+    }
+    resp
 }
 
 /// The strip's EQ thumbnail: the curve of its Channel EQ (`params`), or just "EQ" without one.
@@ -409,8 +445,8 @@ fn fader_and_meter(
     // Fader scale: tick marks with small numbers, left of the slot.
     for mark in SCALE {
         let y = y_of(db_to_frac(mark));
-        let tick_len = if mark == 0.0 { 6.0 } else { 4.0 };
-        let tx = fader_x - 13.0;
+        let tick_len = if mark == 0.0 { 10.0 } else { 6.0 };
+        let tx = fader_x - 3.0;
         g.line_segment(
             [pos2(tx - tick_len, y), pos2(tx, y)],
             Stroke::new(1.0, scale_col),
@@ -434,12 +470,33 @@ fn fader_and_meter(
         );
     }
 
-    // Fader slot.
-    let slot_r = Rect::from_min_max(pos2(fader_x - 2.0, top), pos2(fader_x + 2.0, bottom));
-    g.rect_filled(slot_r, 2.0, Color32::from_gray(0x14));
+    // Fine minor scale lines, only when the fader has enough vertical space.
+    // The positions use the same nonlinear decibel mapping as the major ticks.
+    for pair in SCALE.windows(2) {
+        let start = y_of(db_to_frac(pair[0]));
+        let end = y_of(db_to_frac(pair[1]));
+        let sections = (((end - start).abs() / 5.0).floor() as usize).clamp(1, 6);
+        for n in 1..sections {
+            let frac = n as f32 / sections as f32;
+            let y = start + (end - start) * frac;
+            g.line_segment(
+                [pos2(fader_x - 7.0, y), pos2(fader_x - 3.0, y)],
+                Stroke::new(0.7, Color32::from_gray(0x75)),
+            );
+        }
+    }
+
+    // A narrow straight fader slot, with the 0 dB tick extending to its left.
+    let slot = Rect::from_min_max(pos2(fader_x - 2.0, top), pos2(fader_x + 2.0, bottom));
+    g.rect_filled(slot, 0.2, Color32::from_gray(0x24));
     g.line_segment(
-        [slot_r.right_top(), slot_r.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x50)),
+        [pos2(slot.left(), top), pos2(slot.left(), bottom)],
+        Stroke::new(0.9, Color32::from_gray(0x60)),
+    );
+    let unity_y = y_of(db_to_frac(0.0));
+    g.line_segment(
+        [pos2(fader_x - 12.0, unity_y), pos2(slot.left(), unity_y)],
+        Stroke::new(1.2, Color32::from_gray(0xe4)),
     );
 
     // Meter bars with peak-hold lines (hold falls back at 12 dB/s).
@@ -523,9 +580,9 @@ fn fader_and_meter(
         crate::redraw::next_frame(ui.ctx());
     }
 
-    // Fader cap: light grey block with a dark centre groove and fine ridges.
+    // The cap has a taller satin-metal face and a recessed black index stripe.
     let cap_y = y_of(db_to_frac(db));
-    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(16.0, 27.0));
+    let cap = Rect::from_center_size(pos2(fader_x, cap_y), vec2(15.0, 31.0));
     let mut out = Moved::default();
     if editable {
         let hit = Rect::from_min_max(
@@ -533,6 +590,9 @@ fn fader_and_meter(
             pos2(fader_x + 14.0, bottom + 17.0),
         );
         let resp = ui.interact(hit, id, Sense::click_and_drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
         if resp.dragged() {
             let f = db_to_frac(db) - resp.drag_delta().y / h;
             out.value = Some(frac_to_db(f).clamp(-60.0, 6.0));
@@ -545,78 +605,79 @@ fn fader_and_meter(
         out.started |= resp.drag_started();
         out.stopped |= resp.drag_stopped();
     }
-    // Logic's cap: a narrow metal block. Soft shadow, silver body that is a little darker at the
-    // edges, a dark groove across the middle with a bright line under it, and engraved ridges
-    // (a dark line with a light line under it) above and below.
+    draw_fader_cap(g, cap);
+    out
+}
+
+/// A tall, narrow satin-grey slider, with fine horizontal ribs and an exact centre mark.
+/// Drawn in code, not from an image asset. The proportions match the surrounding
+/// compact console: a flat cap, straight sides, and no coloured hover decoration.
+fn draw_fader_cap(g: &Painter, cap: Rect) {
+    // All volume caps share the identical dark satin-grey metal, including
+    // automation-locked and hovered strips. Editability affects interaction only.
+    let grey = Color32::from_gray;
     g.rect_filled(
-        cap.translate(vec2(0.5, 1.5)),
-        2.0,
-        Color32::from_black_alpha(110),
+        cap.translate(vec2(0.7, 1.8)),
+        1.3,
+        Color32::from_black_alpha(95),
     );
-    g.rect_filled(cap, 2.0, Color32::from_gray(0x9c));
-    g.rect_filled(
-        Rect::from_min_max(
-            pos2(cap.left() + 1.5, cap.top() + 1.0),
-            pos2(cap.right() - 1.5, cap.center().y),
-        ),
-        egui::CornerRadius {
-            nw: 1,
-            ne: 1,
-            sw: 0,
-            se: 0,
-        },
-        Color32::from_gray(0xd4),
-    );
-    g.rect_filled(
-        Rect::from_min_max(
-            pos2(cap.left() + 1.5, cap.center().y),
-            pos2(cap.right() - 1.5, cap.bottom() - 1.0),
-        ),
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: 1,
-            se: 1,
-        },
-        Color32::from_gray(0xb2),
-    );
-    g.rect_stroke(
-        cap,
-        2.0,
-        Stroke::new(1.0, Color32::from_gray(0x44)),
-        StrokeKind::Inside,
-    );
-    for dy in [-9.0f32, -6.0, -3.0, 4.5, 7.5, 10.5] {
+    g.rect_filled(cap, 1.2, grey(0x54));
+    let face = cap.shrink(0.6);
+    let mut metal = egui::Mesh::default();
+    // Two continuous brushed surfaces, darker above and brighter below the index.
+    let shades = [
+        (0.0, 0x88),
+        (0.12, 0x78),
+        (0.17, 0x6b),
+        (0.47, 0x50),
+        (0.50, 0x48),
+        (0.53, 0x72),
+        (0.85, 0x80),
+        (0.98, 0x65),
+        (1.0, 0x59),
+    ];
+    for (f, shade) in shades {
+        let y = face.top() + f * face.height();
+        metal.colored_vertex(pos2(face.left(), y), grey(shade));
+        metal.colored_vertex(pos2(face.right(), y), grey(shade.saturating_sub(5)));
+    }
+    for i in 0..(shades.len() as u32 - 1) {
+        let n = 2 * i;
+        metal.add_triangle(n, n + 1, n + 2);
+        metal.add_triangle(n + 1, n + 3, n + 2);
+    }
+    g.add(Shape::mesh(metal));
+    // Fine, shallow machining grooves run the width of the face.
+    for offset in [-10.0, -8.0, -6.0, -4.0, -2.0, 2.0, 4.0, 6.0, 8.0, 10.0] {
+        let y = cap.center().y + offset;
+        let l = face.left() + 0.4;
+        let r = face.right() - 0.4;
         g.line_segment(
-            [
-                pos2(cap.left() + 2.5, cap_y + dy),
-                pos2(cap.right() - 2.5, cap_y + dy),
-            ],
-            Stroke::new(0.8, Color32::from_gray(0x80)),
+            [pos2(l, y), pos2(r, y)],
+            Stroke::new(0.5, Color32::from_black_alpha(30)),
         );
         g.line_segment(
-            [
-                pos2(cap.left() + 2.5, cap_y + dy + 1.0),
-                pos2(cap.right() - 2.5, cap_y + dy + 1.0),
-            ],
-            Stroke::new(0.6, Color32::from_gray(0xe4)),
+            [pos2(l, y + 0.65), pos2(r, y + 0.65)],
+            Stroke::new(0.45, Color32::from_white_alpha(26)),
         );
     }
+    let y = cap.center().y;
     g.line_segment(
-        [
-            pos2(cap.left() + 1.0, cap_y),
-            pos2(cap.right() - 1.0, cap_y),
-        ],
-        Stroke::new(1.8, Color32::from_gray(0x24)),
+        [pos2(face.left(), y), pos2(face.right(), y)],
+        Stroke::new(1.0, grey(0x42)),
     );
     g.line_segment(
-        [
-            pos2(cap.left() + 1.0, cap_y + 1.4),
-            pos2(cap.right() - 1.0, cap_y + 1.4),
-        ],
-        Stroke::new(0.8, Color32::from_gray(0xee)),
+        [pos2(face.left(), y + 0.8), pos2(face.right(), y + 0.8)],
+        Stroke::new(0.5, grey(0x89)),
     );
-    out
+    g.rect_stroke(cap, 1.2, Stroke::new(0.65, grey(0x36)), StrokeKind::Inside);
+    g.line_segment(
+        [
+            pos2(cap.left() + 1.0, cap.top() + 0.8),
+            pos2(cap.right() - 1.0, cap.top() + 0.8),
+        ],
+        Stroke::new(0.7, grey(0x9a)),
+    );
 }
 
 /// Vertical positions of the strip rows (shared by every strip so rows line up).
@@ -930,31 +991,36 @@ fn insert_slot(
 ) {
     let have = strip_inserts(p, i).get(k).copied();
     let count = strip_inserts(p, i).len();
-    let off = have.is_some_and(|fx| inactive || fx.bypass);
+    let blocked =
+        have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::blocked(fx.hosted));
+    let off = blocked || have.is_some_and(|fx| inactive || fx.bypass);
     let missing =
         have.is_some_and(|fx| fx.hosted != 0 && crate::hosted_plugins::missing(fx.hosted));
     let ink = if off { TEXT_DIM } else { Color32::WHITE };
     match have {
-        Some(fx) => slot(g, r, fx.name(), insert_fill(off, missing), ink),
+        Some(fx) => slot(g, r, &fx.label(), insert_fill(off, missing), ink),
         None => slot(g, r, "", SLOT_EMPTY, TEXT),
     }
     if k > count || (have.is_none() && count >= prowave_engine::MAX_INSERTS) {
         return;
     }
     let resp = ui.interact(r, uid, Sense::click());
+    if blocked {
+        resp.clone().on_hover_text(tr("Disabled in Plugin Manager"));
+    }
     if let (true, Some(fx)) = (missing, have) {
         resp.clone().on_hover_text(missing_note(fx.hosted));
     }
     if have.is_some() && resp.double_clicked() {
-        v.fx_window = Some((i, k));
-        v.plugin_view_override = None;
+        v.open_effect(i, k, false);
     }
     let mut act = None;
-    // Clicks inside the slot's menu, such as on the picker's search field, keep it open; the
-    // items close it themselves when they are chosen.
+    // Clicks inside the slot's menu keep it open; the items close it themselves when they are
+    // chosen.
     crate::plugin_picker::popup(&resp).show(|ui| {
-        ui.set_min_width(150.0);
         if let Some(fx) = have {
+            // An empty slot shows only the plug-in picker, which has its own width.
+            ui.set_min_width(150.0);
             if ui.button(tr("Open")).clicked() {
                 act = Some(InsertAct::Open);
                 ui.close();
@@ -981,9 +1047,8 @@ fn insert_slot(
             });
             ui.separator();
             ui.menu_button(tr("Replace With"), |ui| {
-                if let Some(pick) = crate::plugin_picker::show(ui, &mut v.picker_search) {
+                if let Some(pick) = crate::plugin_picker::show(ui) {
                     act = Some(InsertAct::Replace(pick_insert(pick)));
-                    v.picker_search.clear();
                     ui.close();
                 }
             });
@@ -991,9 +1056,8 @@ fn insert_slot(
                 act = Some(InsertAct::Remove);
                 ui.close();
             }
-        } else if let Some(pick) = crate::plugin_picker::show(ui, &mut v.picker_search) {
+        } else if let Some(pick) = crate::plugin_picker::show(ui) {
             act = Some(InsertAct::Add(pick_insert(pick)));
-            v.picker_search.clear();
         }
         // The menu stays open for clicks inside it (the search field), so a choice closes it.
         if act.is_some() {
@@ -1034,7 +1098,7 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
         InsertAct::Add(insert) => {
             if inserts.len() < prowave_engine::MAX_INSERTS {
                 inserts.push(insert);
-                v.fx_window = Some((i, inserts.len() - 1));
+                v.open_effect(i, inserts.len() - 1, false);
             }
         }
         InsertAct::Replace(insert) if filled => {
@@ -1042,6 +1106,7 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             if let Some(a) = auto.as_mut() {
                 a.insert_replaced(k);
             }
+            v.open_effect(i, k, false);
         }
         InsertAct::Remove if filled => {
             inserts.remove(k);
@@ -1055,13 +1120,8 @@ fn apply_insert(p: &mut Project, v: &mut MixerView, i: usize, k: usize, act: Ins
             };
         }
         InsertAct::Bypass if filled => inserts[k].bypass = !inserts[k].bypass,
-        InsertAct::Open if filled => {
-            v.fx_window = Some((i, k));
-            v.plugin_view_override = None;
-        }
-        InsertAct::Controls if filled => {
-            v.fx_window = Some((i, k));
-            v.plugin_view_override = Some(PluginUiMode::Sliders);
+        InsertAct::Open | InsertAct::Controls if filled => {
+            v.open_effect(i, k, matches!(act, InsertAct::Controls));
         }
         InsertAct::Move(d) if filled => {
             let to = k as isize + d;
@@ -1204,7 +1264,10 @@ pub fn channel_strip(
                     .map(|x| (x.name(), x.bypass))
                     .collect::<Vec<_>>(),
                 Some(t.kind),
-                t.instrument,
+                t.vst3_instrument
+                    .as_ref()
+                    .map(|v| format!("VST3i · {}", v.name))
+                    .or_else(|| t.instrument.map(str::to_owned)),
             )
         }
         StripKey::StereoOut => (
@@ -1273,7 +1336,8 @@ pub fn channel_strip(
         let input_r = row(r.input, 16.0);
         match (kind, instrument) {
             (Some(TrackKind::Instrument | TrackKind::Drummer), Some(inst)) => {
-                slot(g, input_r, inst, plug, plug_text)
+                let fitted = elide(g, &inst, &FontId::proportional(10.5), input_r.width() - 8.0);
+                slot(g, input_r, &fitted, plug, plug_text)
             }
             // An aux strip's input is the bus it listens to: Aux 1 takes Bus 1, and so on.
             (Some(TrackKind::Aux), _) => {
@@ -1345,6 +1409,7 @@ pub fn channel_strip(
             // An Aux strip takes its signal from a bus: it has no sends of its own.
             StripKey::Track(i) if p.tracks[i].kind != TrackKind::Aux => {
                 let area = row(r.sends, 16.0);
+                let old_sends = p.tracks[i].sends.clone();
                 send_slots(
                     ui,
                     g,
@@ -1355,6 +1420,8 @@ pub fn channel_strip(
                     id(ns, (key, "send")),
                     inactive,
                 );
+                let t = &mut p.tracks[i];
+                t.auto.reconcile_sends(&old_sends, &t.sends);
             }
             StripKey::StereoOut => slot(g, row(r.sends, 16.0), "", SLOT_EMPTY, TEXT),
             _ => {}
@@ -1571,9 +1638,20 @@ pub fn channel_strip(
             if small_button(ui, g, m_r, id(ns, (key, "m")), "M", t.mute, MUTE_ON) {
                 t.mute = !t.mute;
             }
-            if small_button(ui, g, s_r, id(ns, (key, "s")), "S", t.solo, SOLO_ON) {
+            let solo = small_button_resp(
+                ui,
+                g,
+                s_r,
+                id(ns, (key, "s")),
+                "S",
+                t.solo,
+                SOLO_ON,
+                t.solo_safe,
+            );
+            if solo.clicked() {
                 t.solo = !t.solo;
             }
+            crate::widgets::solo_safe_menu(&solo, &mut t.solo_safe);
         }
         _ => {
             slot(g, m_r, "M", SLOT_GRAY, TEXT_DIM);
@@ -1660,8 +1738,12 @@ fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, 
         let paste = egui::Button::new(tr("Paste Channel Strip"));
         if ui.add_enabled(v.copied.is_some(), paste).clicked() {
             if let Some(c) = v.copied.clone() {
+                for slot in 0..t.inserts.len() {
+                    t.auto.insert_replaced(slot);
+                }
+                let old_sends = std::mem::replace(&mut t.sends, c.sends);
+                t.auto.reconcile_sends(&old_sends, &t.sends);
                 t.inserts = c.inserts;
-                t.sends = c.sends;
                 t.volume_db = c.volume_db;
                 t.pan = c.pan;
             }
@@ -1669,8 +1751,12 @@ fn setting_menu(ui: &Ui, r: Rect, p: &mut Project, v: &mut MixerView, i: usize, 
         }
         ui.separator();
         if ui.button(tr("Reset Channel Strip")).clicked() {
+            for slot in 0..t.inserts.len() {
+                t.auto.insert_replaced(slot);
+            }
             t.inserts.clear();
-            t.sends.clear();
+            let old_sends = std::mem::take(&mut t.sends);
+            t.auto.reconcile_sends(&old_sends, &t.sends);
             t.volume_db = 0.0;
             t.pan = 0.0;
             ui.close();
@@ -2269,7 +2355,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState, meters: &Meters) {
 mod tests {
     use super::*;
     use crate::plugin_ui_prefs::PluginUiMode;
-    use egui::PointerButton;
+    use egui::{PointerButton, Pos2};
     use prowave_engine::FxKind;
 
     #[test]
@@ -2364,6 +2450,71 @@ mod tests {
     }
 
     #[test]
+    fn all_fader_caps_use_the_same_dark_metal_even_when_locked_or_hovered() {
+        let cap_colours = |editable: bool, hover: bool| {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(pos2(30., 40.), vec2(90., 220.));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(240., 340.))),
+                    events: if hover {
+                        vec![egui::Event::PointerMoved(pos2(57., 140.))]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                |ui| {
+                    fader_and_meter(
+                        ui,
+                        &ui.painter_at(rect),
+                        rect,
+                        egui::Id::unique("cap_test"),
+                        -6.,
+                        editable,
+                        (-60., -60.),
+                        !editable,
+                    );
+                },
+            );
+            let colours = out
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Mesh(mesh) if mesh.vertices.len() == 18 => Some(
+                        mesh.vertices
+                            .iter()
+                            .map(|vertex| vertex.color)
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .expect("actual satin metal gradient mesh");
+            out.textures_delta.clear();
+            colours
+        };
+        let normal = cap_colours(true, false);
+        assert!(normal
+            .iter()
+            .all(|c| c.r() == c.g() && c.g() == c.b() && c.r() <= 0x88));
+        assert_eq!(normal, cap_colours(false, false));
+        assert_eq!(normal, cap_colours(true, true));
+    }
+
+    #[test]
+    fn fader_double_click_returns_to_unity_with_new_faceplate() {
+        let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
+        let mut s = UiState::new();
+        let mut p = mixer_project();
+        p.tracks[0].volume_db = -12.0;
+        run(&mut h, &mut p, &mut s, 2);
+        let cap = fader_at(&p, -12.0);
+        h.click(cap, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        h.click(cap, |ui| show(ui, &mut p, &mut s, &Meters::default()));
+        assert_eq!(p.tracks[0].volume_db, 0.0);
+    }
+
+    #[test]
     fn sends_on_faders_set_the_send_to_the_bus_and_a_fader_at_the_bottom_takes_it_away() {
         let mut h = crate::ui_test::Harness::new(1400.0, 700.0);
         let mut s = UiState::new();
@@ -2435,6 +2586,342 @@ mod tests {
         );
         assert!(p.tracks[0].volume_db < moved);
         assert_eq!(p.tracks[second].volume_db, before);
+    }
+
+    /// The actual Audio FX slot/plug-in picker, painted and fed mouse events as it is in both
+    /// Mixer and Inspector. Locate menu rows from rendered text, not from assumptions about
+    /// the width or the direction the nested menus open in on a particular screen.
+    struct SlotHarness {
+        ctx: egui::Context,
+        project: Project,
+        state: UiState,
+        strip: usize,
+        rect: Rect,
+        time: f64,
+        text: Vec<(String, Pos2)>,
+    }
+
+    impl SlotHarness {
+        fn new(strip: usize, near_bottom: bool) -> Self {
+            let mut project = Project::empty();
+            if strip == MASTER_STRIP {
+                project.master_inserts = vec![Insert::new(FxKind::Delay)];
+            } else {
+                project.tracks[strip].inserts = vec![Insert::new(FxKind::Delay)];
+            }
+            Self {
+                ctx: egui::Context::default(),
+                project,
+                state: UiState::new(),
+                strip,
+                rect: Rect::from_min_size(
+                    pos2(20.0, if near_bottom { 650.0 } else { 20.0 }),
+                    vec2(120.0, 20.0),
+                ),
+                time: 0.0,
+                text: Vec::new(),
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 1.0 / 60.0;
+            let mut output = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    insert_slot(
+                        ui,
+                        ui.painter(),
+                        self.rect,
+                        &mut self.project,
+                        &mut self.state.mixer,
+                        self.strip,
+                        0,
+                        egui::Id::unique("actual_fx_slot"),
+                        false,
+                    );
+                    crate::fx_ui::show(
+                        ui.ctx(),
+                        &mut self.project,
+                        &mut self.state,
+                        &Meters::default(),
+                    );
+                },
+            );
+            fn collect(shape: &egui::Shape, clip: Rect, text: &mut Vec<(String, Pos2)>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let center = t.visual_bounding_rect().center();
+                        if clip.contains(center) {
+                            text.push((t.galley.text().into(), center));
+                        }
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            collect(shape, clip, text);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.text.clear();
+            for shape in &output.shapes {
+                collect(&shape.shape, shape.clip_rect, &mut self.text);
+            }
+            output.textures_delta.clear();
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn locate(&self, label: &str) -> Pos2 {
+            self.text
+                .iter()
+                .rev()
+                .find_map(|(text, at)| (text == label && !self.rect.contains(*at)).then_some(*at))
+                .unwrap_or_else(|| panic!("menu row {label:?} not visible: {:?}", self.text))
+        }
+
+        fn hover(&mut self, label: &str) {
+            let at = self.locate(label);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.settle();
+        }
+
+        fn click(&mut self, at: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            self.settle();
+        }
+
+        fn replace_native(&mut self, kind: FxKind) {
+            self.settle();
+            self.click(self.rect.center());
+            self.hover(tr("Replace With"));
+            self.hover(tr(crate::plugin_picker::category(kind)));
+            self.click(self.locate(crate::plugin_picker::effect_label(kind)));
+        }
+
+        fn assert_editor(&self, label: &str) {
+            assert_eq!(self.state.mixer.fx_window, Some((self.strip, 0)), "{label}");
+            let painted = |(_, at): &&(String, egui::Pos2)| !self.rect.contains(*at);
+            // Some faces set their title in capitals, and one places each letter by itself.
+            let letters: String = self
+                .text
+                .iter()
+                .filter(painted)
+                .map(|(text, _)| text.as_str())
+                .collect();
+            assert!(
+                self.text
+                    .iter()
+                    .filter(painted)
+                    .any(|(text, _)| text.eq_ignore_ascii_case(label))
+                    || letters.contains(&label.to_uppercase()),
+                "{label} editor was not painted: {:?}",
+                self.text
+            );
+        }
+
+        fn assert_native_editor(&self, kind: FxKind) {
+            // These three panels paint their static title from raster art. Their track name and
+            // live parameter values are still typeset, so check that the correct panel is drawn.
+            if matches!(kind, FxKind::Compressor | FxKind::MultiComp | FxKind::Gate) {
+                let owner = if self.strip == MASTER_STRIP {
+                    tr("Stereo Out")
+                } else {
+                    &self.project.tracks[self.strip].name
+                };
+                self.assert_editor(owner);
+                assert!(
+                    self.text
+                        .iter()
+                        .filter(|(_, at)| !self.rect.contains(*at))
+                        .count()
+                        > 5
+                );
+            } else {
+                self.assert_editor(crate::plugin_picker::effect_label(kind));
+            }
+        }
+    }
+
+    #[test]
+    fn replace_with_every_native_plugin_opens_the_regenerated_editor() {
+        for (i, kind) in FxKind::ALL.into_iter().enumerate() {
+            for strip in [0, MASTER_STRIP] {
+                let mut h = SlotHarness::new(strip, i % 2 == 0);
+                // A previous third-party Controls view/search must not carry into a new effect.
+                h.state.mixer.plugin_view_override = Some(PluginUiMode::Sliders);
+                h.state.mixer.plugin_search = "old hidden parameter".to_string();
+                h.replace_native(kind);
+                assert_eq!(
+                    strip_inserts(&h.project, strip),
+                    &[Insert::new(kind)],
+                    "{kind:?}"
+                );
+                assert_eq!(h.state.mixer.plugin_view_override, None);
+                assert!(h.state.mixer.plugin_search.is_empty());
+                h.assert_native_editor(kind);
+                // Close then explicitly re-open the same effect from the slot's Open action.
+                h.state.mixer.fx_window = None;
+                h.settle();
+                h.click(h.rect.center());
+                h.click(h.locate(tr("Open")));
+                h.assert_native_editor(kind);
+            }
+        }
+    }
+
+    #[test]
+    fn every_bundled_plugin_replacement_opens_its_real_loaded_editor_and_reopens() {
+        crate::hosted_plugins::scan(false);
+        let effects = prowave_plugin_host::bundled_effects();
+        let catalog = crate::hosted_plugins::catalog();
+        for (i, info) in effects.into_iter().enumerate() {
+            assert!(
+                catalog.contains(&info),
+                "{} is missing from the picker",
+                info.name
+            );
+            let strip = if i % 2 == 0 { 0 } else { MASTER_STRIP };
+            let mut h = SlotHarness::new(strip, i % 3 == 0);
+            let insert = pick_insert(crate::plugin_picker::Pick::Hosted(info.clone()));
+            let plugin = insert.hosted;
+            h.state.mixer.plugin_view_override = Some(PluginUiMode::Sliders);
+            h.state.mixer.plugin_search = "old hidden parameter".to_string();
+            apply_insert(
+                &mut h.project,
+                &mut h.state.mixer,
+                strip,
+                0,
+                InsertAct::Replace(insert),
+            );
+            let effect = crate::hosted_plugins::fx(plugin, false, 48_000.0);
+            let instance = crate::hosted_plugins::instance(plugin).unwrap_or_else(|| {
+                panic!(
+                    "{} did not load: {:?}",
+                    info.name,
+                    crate::hosted_plugins::error(plugin)
+                )
+            });
+            let before: Vec<_> = (0..instance.params().len())
+                .map(|i| instance.param(i))
+                .collect();
+            h.settle();
+            h.assert_editor(&info.name);
+            assert_eq!(h.state.mixer.plugin_view_override, None);
+            assert!(h.state.mixer.plugin_search.is_empty());
+            h.state.mixer.fx_window = None;
+            h.settle();
+            h.click(h.rect.center());
+            h.click(h.locate(tr("Open")));
+            h.assert_editor(&info.name);
+            assert_eq!(
+                before,
+                (0..instance.params().len())
+                    .map(|i| instance.param(i))
+                    .collect::<Vec<_>>(),
+                "{}: opening changed a parameter",
+                info.name
+            );
+            assert_eq!(strip_inserts(&h.project, strip), &[insert]);
+            drop(instance);
+            drop(effect);
+            crate::hosted_plugins::release_test_instance(plugin);
+        }
+    }
+
+    #[test]
+    fn the_nested_bundled_vendor_and_group_picker_opens_an_actual_effect() {
+        let effects = prowave_plugin_host::bundled_effects();
+        let group = "Modulation";
+        let picked = effects
+            .into_iter()
+            .filter(|info| {
+                info.vendor == "Guitarix" && prowave_plugin_host::bundled_group(&info.id) == group
+            })
+            .min_by_key(|info| info.name.clone())
+            .expect("a Guitarix modulation effect");
+        let mut h = SlotHarness::new(0, true);
+        h.settle();
+        h.click(h.rect.center());
+        h.hover(tr("Replace With"));
+        h.hover(crate::hosted_plugins::Format::Bundled.name());
+        h.hover(&picked.vendor);
+        h.hover(group);
+        h.click(h.locate(&picked.name));
+        let insert = h.project.tracks[0].inserts[0];
+        assert_eq!(
+            crate::hosted_plugins::info(insert.hosted),
+            Some(picked.clone())
+        );
+        let effect = crate::hosted_plugins::fx(insert.hosted, false, 48_000.0);
+        assert!(crate::hosted_plugins::instance(insert.hosted).is_some());
+        h.settle();
+        h.assert_editor(&picked.name);
+        drop(effect);
+        crate::hosted_plugins::release_test_instance(insert.hosted);
+    }
+
+    #[test]
+    fn even_unavailable_ladspa_and_external_effects_open_an_explanatory_window() {
+        let mut h = SlotHarness::new(0, false);
+        let ladspa = crate::plugins::intern(&crate::plugins::PluginRef {
+            library: "/nowhere/prowave-reopen-test.so".into(),
+            label: "unavailable".into(),
+            unique_id: 0x7f01,
+            name: "Missing LADSPA".into(),
+        });
+        let insert = pick_insert(crate::plugin_picker::Pick::Plugin(ladspa));
+        apply_insert(
+            &mut h.project,
+            &mut h.state.mixer,
+            0,
+            0,
+            InsertAct::Replace(insert),
+        );
+        h.settle();
+        h.assert_editor("Missing LADSPA");
+        assert!(h.text.iter().any(|(text, _)| text
+            == tr("This plug-in is not on this computer; the sound passes through.")));
+        let hosted = crate::hosted_plugins::PluginInfo {
+            format: crate::hosted_plugins::Format::Clap,
+            id: "org.prowave.test.missing-effect".into(),
+            name: "Missing external effect".into(),
+            vendor: "Pro Wave test".into(),
+            path: "/nowhere/prowave-reopen-test.clap".into(),
+        };
+        let insert = pick_insert(crate::plugin_picker::Pick::Hosted(hosted));
+        apply_insert(
+            &mut h.project,
+            &mut h.state.mixer,
+            0,
+            0,
+            InsertAct::Replace(insert),
+        );
+        let _fx = crate::hosted_plugins::fx(insert.hosted, false, 48_000.0);
+        let error = crate::hosted_plugins::error(insert.hosted).expect("missing file");
+        h.settle();
+        h.assert_editor("Missing external effect");
+        assert!(
+            h.text.iter().any(|(text, _)| text == &error),
+            "the loading error is visible"
+        );
     }
 
     #[test]

@@ -99,7 +99,7 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut crate::UiState) {
                 SettingsTab::Synchronization => crate::sync_menu::items(ui, p),
                 SettingsTab::Metronome => metronome(ui, p),
                 SettingsTab::Recording => recording(ui, p),
-                SettingsTab::Tuning => tuning(ui, p),
+                SettingsTab::Tuning => tuning(ui, p, &mut s.status),
                 SettingsTab::Audio => audio(ui, s),
                 SettingsTab::Midi => midi(ui, p, &mut s.midi_panic),
             }
@@ -156,7 +156,7 @@ fn recording(ui: &mut egui::Ui, p: &mut Project) {
     ui.checkbox(&mut p.count_in, tr("Count-in").to_string());
 }
 
-fn tuning(ui: &mut egui::Ui, p: &mut Project) {
+fn tuning(ui: &mut egui::Ui, p: &mut Project, status: &mut Option<String>) {
     ui.horizontal(|ui| {
         ui.label(tr("Reference Pitch (A4)"));
         ui.add(
@@ -170,6 +170,95 @@ fn tuning(ui: &mut egui::Ui, p: &mut Project) {
             p.tuning_hz = 440.0;
         }
     });
+    // A Scala scale for the built-in synth and SoundFont instruments.
+    ui.horizontal(|ui| {
+        ui.label(tr("Scale"));
+        let shown = match &p.scale {
+            Some(scale) if !scale.description.is_empty() => scale.description.clone(),
+            Some(scale) => trf("{} notes", &[&scale.steps.to_string()]),
+            None => tr("Equal Temperament").to_string(),
+        };
+        ui.label(shown);
+        if ui.button(tr("Open…")).clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Scala", &["scl"])
+                .pick_file()
+            {
+                match read_scale(&path) {
+                    Ok(scale) => p.scale = Some(scale),
+                    Err(e) => {
+                        *status = Some(trf(
+                            "Scale: cannot use {}: {}",
+                            &[&path.display().to_string(), &e],
+                        ));
+                    }
+                }
+            }
+        }
+        if p.scale.is_some() && ui.button(tr("Remove")).clicked() {
+            p.scale = None;
+        }
+    });
+    // A keyboard mapping puts the scale on the keys: it belongs to a scale.
+    if let Some(scale) = p.scale.clone() {
+        ui.horizontal(|ui| {
+            ui.label(tr("Keyboard Mapping"));
+            ui.label(if scale.keymap.is_some() {
+                tr("Custom")
+            } else {
+                tr("Default")
+            });
+            if ui.button(tr("Open…")).clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Scala", &["kbm"])
+                    .pick_file()
+                {
+                    match read_keymap(&scale, &path) {
+                        Ok(mapped) => p.scale = Some(mapped),
+                        Err(e) => {
+                            *status = Some(trf(
+                                "Scale: cannot use {}: {}",
+                                &[&path.display().to_string(), &e],
+                            ));
+                        }
+                    }
+                }
+            }
+            if scale.keymap.is_some() && ui.button(tr("Remove")).clicked() {
+                p.scale = Some(scale.without_keymap());
+            }
+        });
+    }
+}
+
+/// The most of a Scala file that is read (the biggest scales are a few kilobytes).
+const MAX_SCALE_BYTES: u64 = 64 * 1024;
+
+/// The text of the Scala file at `path`.
+fn read_scala_text(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut text = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_SCALE_BYTES + 1).read_to_end(&mut text))
+        .map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_SCALE_BYTES {
+        return Err("the file is too big for a scale".into());
+    }
+    // Scala files are ASCII; a remark in another encoding must not stop the scale.
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// The scale in the Scala file at `path`.
+fn read_scale(path: &std::path::Path) -> Result<prowave_engine::ScaleTuning, String> {
+    prowave_engine::ScaleTuning::parse(&read_scala_text(path)?)
+}
+
+/// `scale` put on the keys as the Scala keyboard mapping file at `path` says.
+fn read_keymap(
+    scale: &prowave_engine::ScaleTuning,
+    path: &std::path::Path,
+) -> Result<prowave_engine::ScaleTuning, String> {
+    scale.with_keymap(&read_scala_text(path)?)
 }
 
 /// Logic Pro's Settings > Audio: rows of a right-aligned label and its control. A choice is
@@ -298,12 +387,12 @@ fn midi(ui: &mut egui::Ui, p: &mut Project, panic: &mut bool) {
         let shown = p
             .midi_in_port
             .clone()
-            .unwrap_or_else(|| tr("Automatic").to_string());
+            .unwrap_or_else(|| tr("All MIDI Inputs").to_string());
         egui::ComboBox::from_id_salt("midi_input_port")
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 if ui
-                    .selectable_label(p.midi_in_port.is_none(), tr("Automatic"))
+                    .selectable_label(p.midi_in_port.is_none(), tr("All MIDI Inputs"))
                     .clicked()
                 {
                     p.midi_in_port = None;
