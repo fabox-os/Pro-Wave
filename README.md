@@ -194,13 +194,13 @@ Ctrl+R repeats a region, and Y, I and X toggle the Library, Inspector and Mixer.
 
 ## Building
 
-Rust stable is required. On Linux, install the development files of ALSA and lilv (LV2 plug-in hosting) and `pkg-config` first:
+Rust stable is required. On Linux, install the development files of ALSA, D-Bus and lilv (LV2 plug-in hosting) and `pkg-config` first:
 
 | Distribution family | Packages |
 |---|---|
-| Debian, Ubuntu, Mint | `libasound2-dev liblilv-dev pkg-config` |
-| Fedora, RHEL | `alsa-lib-devel lilv-devel pkgconf-pkg-config` |
-| Arch, Manjaro, EndeavourOS | `alsa-lib lilv pkgconf` |
+| Debian, Ubuntu, Mint | `libasound2-dev libdbus-1-dev liblilv-dev pkg-config` |
+| Fedora, RHEL | `alsa-lib-devel dbus-devel lilv-devel pkgconf-pkg-config` |
+| Arch, Manjaro, EndeavourOS | `alsa-lib dbus lilv pkgconf` |
 
 ```sh
 cargo build --release -p prowave-app   # the program is target/release/prowave
