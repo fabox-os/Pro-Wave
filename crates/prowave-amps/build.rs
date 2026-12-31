@@ -24,6 +24,8 @@ fn build(std: &str) -> cc::Build {
         // cl.exe has no GNU dialects, and only defines M_PI on request.
         b.std(&std.replace("gnu++", "c++"));
         b.define("_USE_MATH_DEFINES", None);
+        // Without this a thrown error (a file that is no model) ends the whole program.
+        b.flag("/EHsc");
     } else {
         b.std(std);
     }
