@@ -105,6 +105,59 @@ fn reads_metadata_from_a_package() {
     assert_eq!(project.project_data_bytes, 8);
 }
 
+/// A `MetaData.plist` and `ProjectInformation.plist` as the bundles Logic writes have them (the
+/// keys of a project saved by Logic Pro: `BeatsPerMinute`, `SongKey`, `SongGenderKey`,
+/// `SongSignatureNumerator` and `SongSignatureDenominator`; no `tempo` or `timeSignature`).
+#[test]
+fn reads_the_keys_logic_writes() {
+    let fixture = Fixture::package();
+    fixture.write_metadata(
+        0,
+        &format!(
+            r#"{HEADER}<plist version="1.0"><dict>
+<key>BeatsPerMinute</key><real>97.5</real>
+<key>SongKey</key><string>D</string>
+<key>SongGenderKey</key><string>minor</string>
+<key>SongSignatureNumerator</key><integer>7</integer>
+<key>SongSignatureDenominator</key><integer>8</integer>
+<key>SampleRate</key><integer>48000</integer>
+<key>NumberOfTracks</key><integer>27</integer>
+</dict></plist>"#
+        ),
+    );
+    fixture.write_info(&format!(
+        r#"{HEADER}<plist version="1.0"><dict>
+<key>LastSavedFrom</key><string>Logic Pro Creator Studio 13.0</string>
+</dict></plist>"#
+    ));
+    let project = read(fixture.path()).expect("read");
+    assert_eq!(project.tempo, 97.5);
+    assert_eq!(project.key_signature.as_deref(), Some("D Minor"));
+    assert_eq!(project.time_signature.as_deref(), Some("7/8"));
+    assert_eq!(project.sample_rate, Some(48_000.0));
+    assert_eq!(
+        project.logic_version.as_deref(),
+        Some("Logic Pro Creator Studio 13.0")
+    );
+    assert_eq!(project.alternative, 0);
+}
+
+#[test]
+fn a_tempo_that_is_not_a_tempo_is_the_default() {
+    for bad in ["0", "-5", "nan"] {
+        let fixture = Fixture::package();
+        fixture.write_metadata(
+            0,
+            &format!(
+                r#"{HEADER}<plist version="1.0"><dict>
+<key>BeatsPerMinute</key><string>{bad}</string>
+</dict></plist>"#
+            ),
+        );
+        assert_eq!(read(fixture.path()).expect("read").tempo, 120.0, "{bad}");
+    }
+}
+
 #[test]
 fn reads_a_folder_project() {
     let fixture = Fixture::folder_project();

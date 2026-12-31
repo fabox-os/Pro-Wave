@@ -169,7 +169,6 @@ pub struct RegionParams {
     /// Crossfade with the audio region this one overlaps (Logic: Drag > X-Fade): it fades in
     /// over the overlap while the earlier region fades out, with the region's curve.
     pub crossfade: bool,
-
     /// The region's own colour (Tinge): it keeps it when its track's colour changes. `None`: the
     /// track's colour.
     pub color: Option<Color32>,
@@ -293,7 +292,7 @@ impl Insert {
         match self.plugin {
             Some(id) => crate::plugins::name(id),
             None if self.hosted != 0 => crate::hosted_plugins::name(self.hosted).to_string(),
-            None => self.kind.name().to_string(),
+            None => crate::plugin_picker::effect_label(self.kind).to_string(),
         }
     }
 }
@@ -364,6 +363,19 @@ pub struct SendLane {
     pub points: Vec<AutoPoint>,
 }
 
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct InstrumentLane {
+    pub param: u8,
+    pub points: Vec<AutoPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MacroLane {
+    pub target: AutoTarget,
+    pub identity: String,
+    pub last: Option<(f64, f32)>,
+}
+
 /// Automation of one channel strip: a lane for the fader (dB), one for the pan knob, one for
 /// each effect parameter and one for each send level, as points in order of beat, and what the
 /// strip is doing with them.
@@ -371,9 +383,13 @@ pub struct SendLane {
 pub struct Automation {
     pub mode: AutoMode,
     pub volume: Vec<AutoPoint>,
+    /// Non-destructive global dB trim of the volume lane in Read mode.
+    pub volume_trim_db: f32,
     pub pan: Vec<AutoPoint>,
     pub fx: Vec<FxLane>,
     pub sends: Vec<SendLane>,
+    pub instrument: Vec<InstrumentLane>,
+    pub smart_controls: Vec<prowave_project::SmartControlDoc>,
     /// The control held (Touch), or held and let go but still writing (Latch): the strip
     /// plays that control's own value, not its lane. Not saved.
     pub held: Option<AutoTarget>,
@@ -382,6 +398,8 @@ pub struct Automation {
     /// The beat and value last written in this pass, so the next write replaces what lies
     /// between. Not saved.
     pub last: Option<(f64, f32)>,
+    /// Active multi-target Smart Control gesture; separate write cursor per lane, not saved.
+    pub macro_lanes: Vec<MacroLane>,
 }
 
 /// Points closer than this (in beats) are written as one unless the value moves.
@@ -397,6 +415,11 @@ impl Automation {
                 .fx
                 .iter()
                 .find(|l| l.slot == slot && l.param == param)
+                .map_or(&[], |l| &l.points),
+            AutoTarget::Instrument { param } => self
+                .instrument
+                .iter()
+                .find(|l| l.param == param)
                 .map_or(&[], |l| &l.points),
             AutoTarget::Send { slot } => self
                 .sends
@@ -428,6 +451,20 @@ impl Automation {
                     }
                 };
                 &mut self.fx[i].points
+            }
+            AutoTarget::Instrument { param } => {
+                let i = self
+                    .instrument
+                    .iter()
+                    .position(|l| l.param == param)
+                    .unwrap_or_else(|| {
+                        self.instrument.push(InstrumentLane {
+                            param,
+                            points: Vec::new(),
+                        });
+                        self.instrument.len() - 1
+                    });
+                &mut self.instrument[i].points
             }
             AutoTarget::Send { slot } => {
                 let i = match self.sends.iter().position(|l| l.slot == slot) {
@@ -463,6 +500,11 @@ impl Automation {
             )
         }))
         .chain(
+            self.instrument
+                .iter()
+                .map(|l| (AutoTarget::Instrument { param: l.param }, &l.points[..])),
+        )
+        .chain(
             self.sends
                 .iter()
                 .map(|l| (AutoTarget::Send { slot: l.slot }, &l.points[..])),
@@ -476,8 +518,12 @@ impl Automation {
 
     /// Takes away the effect and send lanes that have no points.
     pub fn prune(&mut self) {
+        if self.volume.is_empty() {
+            self.volume_trim_db = 0.0;
+        }
         self.fx.retain(|l| !l.points.is_empty());
         self.sends.retain(|l| !l.points.is_empty());
+        self.instrument.retain(|l| !l.points.is_empty());
     }
 
     /// Whether the engine plays the lane of `target` (rather than the fader or knob).
@@ -485,7 +531,10 @@ impl Automation {
         match self.mode {
             AutoMode::Off | AutoMode::Write => false,
             AutoMode::Read => true,
-            AutoMode::Touch | AutoMode::Latch => self.held != Some(target),
+            AutoMode::Touch | AutoMode::Latch => {
+                self.held != Some(target)
+                    && !self.macro_lanes.iter().any(|lane| lane.target == target)
+            }
         }
     }
 
@@ -494,7 +543,68 @@ impl Automation {
         if !self.follows(target) {
             return None;
         }
-        prowave_engine::lane_value(self.lane(target), beat)
+        prowave_engine::lane_value(self.lane(target), beat).map(|value| {
+            if target == AutoTarget::Volume {
+                (value + self.read_trim_db()).clamp(-96.0, 6.0)
+            } else {
+                value
+            }
+        })
+    }
+
+    /// The trim is deliberately independent of Touch/Latch/Write: a recording pass
+    /// writes the fader's real value, and must never accidentally write a second trim.
+    pub fn read_trim_db(&self) -> f32 {
+        if self.mode == AutoMode::Read && !self.volume.is_empty() {
+            Self::safe_trim(self.volume_trim_db)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn safe_trim(db: f32) -> f32 {
+        if db.is_finite() {
+            db.clamp(-12.0, 12.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn set_volume_trim(&mut self, db: f32) -> bool {
+        if self.mode != AutoMode::Read || self.volume.is_empty() {
+            return false;
+        }
+        let db = Self::safe_trim(db);
+        if self.volume_trim_db == db {
+            return false;
+        }
+        self.volume_trim_db = db;
+        true
+    }
+
+    /// Commit only when applying the offset to every point preserves the complete
+    /// interpolated curve including its curvature; never flatten a clipped stretch.
+    pub fn can_commit_volume_trim(&self) -> bool {
+        let trim = Self::safe_trim(self.volume_trim_db);
+        self.mode == AutoMode::Read
+            && trim != 0.0
+            && !self.volume.is_empty()
+            && self
+                .volume
+                .iter()
+                .all(|p| (-60.0..=6.0).contains(&(p.value + trim)))
+    }
+
+    pub fn commit_volume_trim(&mut self) -> bool {
+        if !self.can_commit_volume_trim() {
+            return false;
+        }
+        let trim = Self::safe_trim(self.volume_trim_db);
+        for p in &mut self.volume {
+            p.value += trim;
+        }
+        self.volume_trim_db = 0.0;
+        true
     }
 
     /// The most points one lane keeps.
@@ -523,7 +633,9 @@ impl Automation {
         match target {
             AutoTarget::Volume => (-60.0, 6.0),
             AutoTarget::Pan => (-1.0, 1.0),
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => (0.0, 1.0),
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                (0.0, 1.0)
+            }
         }
     }
 
@@ -537,7 +649,9 @@ impl Automation {
         let moved = match target {
             AutoTarget::Volume => 0.1,
             AutoTarget::Pan => 0.01,
-            AutoTarget::Fx { .. } | AutoTarget::Send { .. } => 0.004,
+            AutoTarget::Fx { .. } | AutoTarget::Send { .. } | AutoTarget::Instrument { .. } => {
+                0.004
+            }
         };
         let last = self.last.filter(|(b, _)| beat >= *b);
         if let Some((lb, lv)) = last {
@@ -554,6 +668,37 @@ impl Automation {
     /// Ends the pass: the next write starts a new one.
     pub fn end_pass(&mut self) {
         self.last = None;
+        self.macro_lanes.clear();
+    }
+
+    pub fn reset_write_cursors(&mut self) {
+        self.last = None;
+        self.macro_lanes
+            .iter_mut()
+            .for_each(|lane| lane.last = None);
+    }
+
+    pub fn cancel_macro(&mut self) {
+        if !self.macro_lanes.is_empty() {
+            self.held = None;
+            self.end_pass();
+        }
+    }
+
+    /// Write one macro lane without borrowing another lane's last position/value.
+    pub fn write_macro(&mut self, target: AutoTarget, beat: f64, value: f32, force: bool) {
+        let Some(i) = self
+            .macro_lanes
+            .iter()
+            .position(|lane| lane.target == target)
+        else {
+            return;
+        };
+        let single = self.last.take();
+        self.last = self.macro_lanes[i].last;
+        self.write(target, beat, value, force);
+        self.macro_lanes[i].last = self.last;
+        self.last = single;
     }
 
     /// Removes every point of every lane.
@@ -562,11 +707,26 @@ impl Automation {
         self.pan.clear();
         self.fx.clear();
         self.sends.clear();
-        self.last = None;
+        self.instrument.clear();
+        self.end_pass();
     }
 
     /// The effect in `slot` was taken away: its lanes go, those of later effects move up.
     pub fn insert_removed(&mut self, slot: usize) {
+        self.smart_controls.retain_mut(|m| {
+            m.edit_targets(|t| {
+                if t.target != "fx" {
+                    return true;
+                }
+                if t.slot as usize == slot {
+                    return false;
+                }
+                if t.slot as usize > slot {
+                    t.slot -= 1;
+                }
+                true
+            })
+        });
         self.fx.retain(|l| l.slot as usize != slot);
         for l in self.fx.iter_mut().filter(|l| l.slot as usize > slot) {
             l.slot -= 1;
@@ -576,6 +736,18 @@ impl Automation {
 
     /// The effects in slots `a` and `b` changed places.
     pub fn insert_swapped(&mut self, a: usize, b: usize) {
+        for m in &mut self.smart_controls {
+            m.edit_targets(|t| {
+                if t.target == "fx" {
+                    if t.slot as usize == a {
+                        t.slot = b as u8;
+                    } else if t.slot as usize == b {
+                        t.slot = a as u8;
+                    }
+                }
+                true
+            });
+        }
         for l in self.fx.iter_mut() {
             if l.slot as usize == a {
                 l.slot = b as u8;
@@ -588,13 +760,72 @@ impl Automation {
 
     /// The effect in `slot` was replaced by another kind: its lanes mean nothing now.
     pub fn insert_replaced(&mut self, slot: usize) {
+        self.smart_controls
+            .retain_mut(|m| m.edit_targets(|t| t.target != "fx" || t.slot as usize != slot));
         self.fx.retain(|l| l.slot as usize != slot);
         self.drop_stale_state();
     }
 
+    /// A send belongs to its bus, not the index left behind by a deleted slot. Remap
+    /// unique surviving buses; drop missing/ambiguous targets instead of automating the wrong one.
+    pub fn reconcile_sends(&mut self, old: &[SendSlot], new: &[SendSlot]) {
+        if old.iter().map(|s| s.bus).eq(new.iter().map(|s| s.bus)) {
+            return;
+        }
+        let relocate = |slot: u8| {
+            let bus = old.get(slot as usize)?.bus?;
+            if old.iter().filter(|s| s.bus == Some(bus)).count() != 1
+                || new.iter().filter(|s| s.bus == Some(bus)).count() != 1
+            {
+                return None;
+            }
+            new.iter().position(|s| s.bus == Some(bus)).map(|n| n as u8)
+        };
+        self.sends.retain_mut(|lane| {
+            if let Some(slot) = relocate(lane.slot) {
+                lane.slot = slot;
+                true
+            } else {
+                false
+            }
+        });
+        self.smart_controls.retain_mut(|m| {
+            m.edit_targets(|t| {
+                if t.target != "send" {
+                    return true;
+                }
+                if old
+                    .get(t.slot as usize)
+                    .and_then(|s| s.bus)
+                    .map(|bus| bus.to_string())
+                    .as_deref()
+                    != Some(t.signature.as_str())
+                {
+                    return false;
+                }
+                if let Some(slot) = relocate(t.slot) {
+                    t.slot = slot;
+                    true
+                } else {
+                    false
+                }
+            })
+        });
+        self.cancel_macro();
+        self.end_pass();
+        if matches!(self.held, Some(AutoTarget::Send { .. })) {
+            self.held = None;
+        }
+        if let AutoTarget::Send { slot } = self.shown {
+            self.shown =
+                relocate(slot).map_or(AutoTarget::Volume, |slot| AutoTarget::Send { slot });
+        }
+    }
+
     /// Forget what was written or held about a lane that moved or went.
     fn drop_stale_state(&mut self) {
-        self.last = None;
+        self.cancel_macro();
+        self.end_pass();
         if matches!(self.held, Some(AutoTarget::Fx { .. })) {
             self.held = None;
         }
@@ -731,6 +962,8 @@ pub struct Track {
     pub color: Color32,
     pub mute: bool,
     pub solo: bool,
+    /// Solo Safe: the track keeps playing while other tracks are soloed (right-click Solo).
+    pub solo_safe: bool,
     pub rec: bool,
     /// Input monitoring ("I" button, audio tracks only).
     pub monitor: bool,
@@ -747,6 +980,7 @@ pub struct Track {
     pub inserts: Vec<Insert>,
     pub instrument: Option<&'static str>,
     pub regions: Vec<Region>,
+    pub playlist: crate::track_alternatives::Playlist,
     pub params: TrackParams,
     /// Sends to buses, in slot order (up to [`MAX_SENDS`]; an emptied slot is removed).
     pub sends: Vec<SendSlot>,
@@ -779,9 +1013,13 @@ pub struct Track {
     /// The Sampler the track plays instead of its synth patch or SoundFont (it wins over a
     /// SoundFont): an SFZ or EXS instrument, or one audio file across the keyboard.
     pub sampler: Option<SamplerUse>,
+    /// Experimental third-party VST3 software instrument identity (no plug-in code in the project).
+    pub vst3_instrument: Option<Vst3InstrumentUse>,
     /// The physically modelled Electric Piano the track plays instead of its synth patch or
     /// SoundFont (it wins over a SoundFont).
     pub epiano: Option<EPianoUse>,
+    pub organ: Option<prowave_project::OrganDoc>,
+    pub synth: Option<prowave_project::SynthDoc>,
     /// Deepwater, the sub bass the track plays (it wins over a Sampler, an Electric Piano and a
     /// SoundFont).
     pub deepwater: Option<DeepwaterUse>,
@@ -794,6 +1032,53 @@ pub struct Track {
     /// that listens to the bus its children send their output to. Its children are the tracks
     /// indented under it, as in a folder stack.
     pub summing_stack: bool,
+}
+
+/// Stable VST3 instrument class identity. Local files can move; the project retains the
+/// original selection so it can be relinked without silently changing the instrument.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Vst3InstrumentUse {
+    pub format: String,
+    pub path: String,
+    pub class_id: String,
+    pub name: String,
+    /// Bounded opaque component/controller state in hexadecimal, never executable.
+    pub state_hex: String,
+    /// Live parameter overrides: (parameter index, normalized value in millionths).
+    pub parameters: Vec<(u32, u32)>,
+    pub parameter_info: Vec<(String, u32)>,
+}
+impl Vst3InstrumentUse {
+    pub fn host_format(&self) -> prowave_plugin_host::Format {
+        if self.format == "clap" {
+            prowave_plugin_host::Format::Clap
+        } else {
+            prowave_plugin_host::Format::Vst3
+        }
+    }
+    pub fn mapping_signature(&self) -> String {
+        if self.format == "clap" {
+            format!("clap:{}", self.class_id)
+        } else {
+            self.class_id.clone()
+        }
+    }
+    pub fn format_label(&self) -> &'static str {
+        if self.format == "clap" {
+            "CLAP"
+        } else {
+            "VST3i"
+        }
+    }
+    pub fn plugin_info(&self) -> prowave_plugin_host::PluginInfo {
+        prowave_plugin_host::PluginInfo {
+            format: self.host_format(),
+            id: self.class_id.clone(),
+            name: self.name.clone(),
+            vendor: String::new(),
+            path: std::path::PathBuf::from(&self.path),
+        }
+    }
 }
 
 /// The Sampler on a track: where its sounds come from, and its dials (see
@@ -883,6 +1168,7 @@ impl Track {
             color,
             mute: false,
             solo: false,
+            solo_safe: false,
             rec: false,
             monitor: false,
             input: prowave_engine::InputSource::Mono(0),
@@ -893,6 +1179,7 @@ impl Track {
             inserts: vec![],
             instrument,
             regions: vec![],
+            playlist: Default::default(),
             params: TrackParams::default(),
             sends: Vec::new(),
             auto: Automation::default(),
@@ -905,7 +1192,10 @@ impl Track {
             midi_port: None,
             soundfont: None,
             sampler: None,
+            vst3_instrument: None,
             epiano: None,
+            organ: None,
+            synth: None,
             deepwater: None,
             drums: None,
             icon: None,
@@ -1043,6 +1333,8 @@ pub struct Project {
     pub count_in_bars: u8,
     /// Frequency of A4 in Hz (Project Settings > Tuning), Logic's 427 to 453.
     pub tuning_hz: f32,
+    /// The Scala scale the synths are tuned to (`None`: equal temperament).
+    pub scale: Option<prowave_engine::ScaleTuning>,
     /// MIDI input port (by name) that plays live notes; `None` picks the first keyboard.
     pub midi_in_port: Option<String>,
     /// MIDI output port (by name) that sends MIDI Clock while the song plays, if any.
@@ -1051,6 +1343,9 @@ pub struct Project {
     pub midi_clock_in: Option<String>,
     pub key: &'static str,
     pub tracks: Vec<Track>,
+    pub clip_bank: Vec<prowave_project::ClipCellDoc>,
+    pub active_alternative: Option<String>,
+    pub alternatives: Vec<crate::project_alternatives::Alternative>,
     pub playing: bool,
     pub recording: bool,
     pub cycle: bool,
@@ -1114,6 +1409,7 @@ impl Project {
             color: Color32::from_rgb(0x4e, 0xb0, 0x4a),
             mute: false,
             solo: false,
+            solo_safe: false,
             rec: false,
             monitor: false,
             input: prowave_engine::InputSource::Mono(0),
@@ -1124,6 +1420,7 @@ impl Project {
             inserts: vec![],
             instrument: None,
             regions: vec![],
+            playlist: Default::default(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1136,7 +1433,10 @@ impl Project {
             midi_port: None,
             soundfont: None,
             sampler: None,
+            vst3_instrument: None,
             epiano: None,
+            organ: None,
+            synth: None,
             deepwater: None,
             drums: None,
             icon: None,
@@ -1169,6 +1469,7 @@ impl Project {
             color,
             mute: false,
             solo: false,
+            solo_safe: false,
             rec: false,
             monitor: false,
             input: prowave_engine::InputSource::Mono(0),
@@ -1194,6 +1495,7 @@ impl Project {
                 audio: None,
                 params: RegionParams::default(),
             }],
+            playlist: Default::default(),
             params: TrackParams::default(),
             category: None,
             sends: Vec::new(),
@@ -1206,7 +1508,10 @@ impl Project {
             midi_port: None,
             soundfont: None,
             sampler: None,
+            vst3_instrument: None,
             epiano: None,
+            organ: None,
+            synth: None,
             deepwater: None,
             drums: None,
             icon: None,
@@ -1284,6 +1589,10 @@ impl Project {
             }];
         }
         Self {
+            spotlight: None,
+            clip_bank: Vec::new(),
+            active_alternative: None,
+            alternatives: Vec::new(),
             name: "Untitled".into(),
             tempo: 120.0,
             sig: (4, 4),
@@ -1311,7 +1620,6 @@ impl Project {
             groove_key: 0,
             tempo_changes: Vec::new(),
             markers: Vec::new(),
-            spotlight: None,
             sig_changes: Vec::new(),
             smpte_rate: prowave_engine::SmpteRate::Fps25,
             smpte_start: [1, 0, 0, 0],
@@ -1321,6 +1629,7 @@ impl Project {
             click_accent: true,
             count_in_bars: 1,
             tuning_hz: 440.0,
+            scale: None,
             midi_in_port: None,
             midi_clock_out: None,
             midi_clock_in: None,
@@ -2124,6 +2433,113 @@ impl Project {
         })
     }
 
+    /// Makes a new bus: an Aux strip that listens to a free bus (Logic makes one as well), so
+    /// the bus can be heard. Returns the bus number. The selection is put back where it was.
+    pub fn add_bus(&mut self) -> Option<u16> {
+        let bus = self.free_bus()?;
+        let selected = self.selected_track;
+        let at = self.add_track(TrackKind::Aux);
+        self.tracks[at].aux_bus = bus;
+        self.selected_track = selected.min(self.tracks.len().saturating_sub(1));
+        self.song_rev += 1;
+        Some(bus)
+    }
+
+    /// The input track `i` records (Logic: the Input slot): a device channel or pair.
+    pub fn set_track_input(&mut self, i: usize, source: prowave_engine::InputSource) -> bool {
+        match self.tracks.get_mut(i) {
+            Some(t) if t.input != source => {
+                t.input = source;
+                self.song_rev += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sends track `i`'s own output to `bus` (0 is Stereo Out). Returns whether it changed.
+    pub fn set_track_output(&mut self, i: usize, bus: u16) -> bool {
+        let bus = bus.min(prowave_engine::MAX_BUSES as u16);
+        match self.tracks.get_mut(i) {
+            Some(t) if t.output != bus => {
+                t.output = bus;
+                self.song_rev += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Makes (or sets the level of) track `i`'s send to `bus` (1..=[`MAX_BUSES`]); a level of
+    /// 0 to 1 along the send knob. Returns whether it changed; false also when the strip has
+    /// no free send slot for a new send.
+    pub fn set_track_send(&mut self, i: usize, bus: u16, level: f32) -> bool {
+        if bus == 0 || bus > prowave_engine::MAX_BUSES as u16 || !level.is_finite() {
+            return false;
+        }
+        let level = level.clamp(0.0, 1.0);
+        let Some(t) = self.tracks.get_mut(i) else {
+            return false;
+        };
+        match t.sends.iter_mut().find(|s| s.bus == Some(bus)) {
+            Some(s) => {
+                if s.level == level {
+                    return false;
+                }
+                s.level = level;
+            }
+            None => {
+                if t.sends.len() >= MAX_SENDS {
+                    return false;
+                }
+                t.sends.push(SendSlot {
+                    bus: Some(bus),
+                    level,
+                    pre: false,
+                });
+            }
+        }
+        self.song_rev += 1;
+        true
+    }
+
+    /// Removes track `i`'s send to `bus`, if it has one.
+    pub fn clear_track_send(&mut self, i: usize, bus: u16) -> bool {
+        let Some(t) = self.tracks.get_mut(i) else {
+            return false;
+        };
+        let before = t.sends.clone();
+        t.sends.retain(|s| s.bus != Some(bus));
+        let changed = t.sends.len() != before.len();
+        if changed {
+            t.auto.reconcile_sends(&before, &t.sends);
+            self.song_rev += 1;
+        }
+        changed
+    }
+
+    /// Every bus in use, ascending: a track's output, a send's bus, or the bus an Aux strip
+    /// listens to.
+    pub fn buses_in_use(&self) -> Vec<u16> {
+        let mut buses: Vec<u16> = Vec::new();
+        let mut push = |b: u16| {
+            if b != 0 && !buses.contains(&b) {
+                buses.push(b);
+            }
+        };
+        for (i, t) in self.tracks.iter().enumerate() {
+            push(t.output);
+            for s in &t.sends {
+                if let Some(b) = s.bus {
+                    push(b);
+                }
+            }
+            push(self.aux_bus_of(i));
+        }
+        buses.sort_unstable();
+        buses
+    }
+
     /// Track > Release Track Stack: removes the stack parent `i` (a folder or a Summing Stack) and
     /// lifts the tracks inside it one level. A child of a Summing Stack goes back to Stereo Out.
     /// Returns false (and changes nothing) when `i` is not a stack parent.
@@ -2307,6 +2723,14 @@ impl Project {
     /// Whether any track is soloed (the others then fall silent).
     pub fn any_solo(&self) -> bool {
         (0..self.tracks.len()).any(|i| self.is_soloed(i))
+    }
+
+    /// Whether track `i` has Solo Safe: it keeps playing when other tracks are soloed. A VCA
+    /// track makes no sound, so it has none.
+    pub fn is_solo_safe(&self, i: usize) -> bool {
+        self.tracks
+            .get(i)
+            .is_some_and(|t| t.kind != TrackKind::Vca && t.solo_safe)
     }
 
     /// What the engine mixes track `i` with: its level plus its VCA's, and Mute and Solo from
@@ -2955,6 +3379,18 @@ mod tests {
             "the VCA itself makes no sound"
         );
         assert!(p.vca_of(0).is_some() && p.vca_of(3).is_none());
+    }
+
+    #[test]
+    fn a_vca_track_has_no_solo_safe() {
+        let mut q = Project::empty();
+        q.tracks.clear();
+        q.tracks.push(Track::new("VCA 1", TrackKind::Vca));
+        q.tracks.push(Track::new("Inst", TrackKind::Instrument));
+        q.tracks[0].solo_safe = true;
+        q.tracks[1].solo_safe = true;
+        assert!(!q.is_solo_safe(0) && q.is_solo_safe(1));
+        assert!(!q.is_solo_safe(9), "no such track");
     }
 
     #[test]

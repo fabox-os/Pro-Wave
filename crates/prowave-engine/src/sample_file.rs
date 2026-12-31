@@ -17,6 +17,9 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+// Keep browser and instrument sample decoding discoverable under this module as well.
+pub use crate::preview::{read_preview, MAX_PREVIEW_FRAMES, MAX_PREVIEW_SECONDS};
+
 /// The largest sample file accepted, in bytes.
 pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// The most seconds read from one sample.
@@ -50,12 +53,22 @@ impl SampleData {
 /// Reads the audio file at `path`. Errors (no such file, not audio, too large, a rate or channel
 /// count out of range, no sound in it) are returned as text.
 pub fn read_sample(path: &Path) -> Result<SampleData, String> {
+    read_sample_limited(path, MAX_SAMPLE_SECONDS, usize::MAX, MAX_FILE_BYTES)
+}
+
+/// Shared decoder for instruments and bounded browser previews. Call off the audio thread.
+pub(crate) fn read_sample_limited(
+    path: &Path,
+    max_seconds: f32,
+    frame_cap: usize,
+    max_file_bytes: u64,
+) -> Result<SampleData, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if meta.len() > MAX_FILE_BYTES {
+    if !meta.is_file() || meta.len() > max_file_bytes {
         return Err(format!(
-            "{}: larger than {} MB",
+            "{}: not a regular file or larger than {} MB",
             path.display(),
-            MAX_FILE_BYTES >> 20
+            max_file_bytes >> 20
         ));
     }
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -91,7 +104,7 @@ pub fn read_sample(path: &Path) -> Result<SampleData, String> {
     let mut decoder = symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let max_frames = (MAX_SAMPLE_SECONDS * sample_rate as f32) as usize;
+    let max_frames = ((max_seconds * sample_rate as f32) as usize).min(frame_cap);
     let mut frames: Vec<[f32; 2]> = Vec::new();
     let mut sbuf: Option<SampleBuffer<f32>> = None;
     while frames.len() < max_frames {
@@ -110,8 +123,28 @@ pub fn read_sample(path: &Path) -> Result<SampleData, String> {
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         let spec = *decoded.spec();
-        let n = spec.channels.count().max(1);
-        let buf = sbuf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
+        let n = spec.channels.count();
+        let capacity = decoded
+            .capacity()
+            .checked_mul(n)
+            .ok_or_else(|| format!("{}: oversized audio packet", path.display()))?;
+        if spec.rate != sample_rate
+            || !(1..=MAX_CHANNELS).contains(&n)
+            || capacity > 8 * 1024 * 1024
+        {
+            return Err(format!(
+                "{}: unsupported change of format or oversized audio packet",
+                path.display()
+            ));
+        }
+        // Packet sizes can vary (e.g. compressed audio), so a fixed first-packet buffer can
+        // otherwise panic on a later larger packet. Resize only here, off the audio thread.
+        if sbuf.as_ref().is_none_or(|b| b.capacity() < capacity) {
+            sbuf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let Some(buf) = sbuf.as_mut() else {
+            return Err("no sample buffer".into());
+        };
         buf.copy_interleaved_ref(decoded);
         for f in buf.samples().chunks_exact(n) {
             let s = |i: usize| f.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0);
@@ -202,5 +235,23 @@ mod tests {
         std::fs::write(&slow, wav(1_000, 1, &vec![vec![1.0]; 10])).unwrap();
         assert!(read_sample(&slow).is_err());
         assert!(read_sample(dir.path()).is_err());
+    }
+
+    #[test]
+    fn preview_decoder_uses_only_the_bounded_prefix_of_a_local_wav() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preview.wav");
+        let rate = 8000;
+        let count = (MAX_PREVIEW_SECONDS as usize + 1) * rate as usize;
+        let samples = vec![vec![0.25]; count];
+        std::fs::write(&path, wav(rate, 1, &samples)).unwrap();
+        let preview = read_preview(&path).unwrap();
+        assert_eq!(preview.sample_rate, rate);
+        assert_eq!(
+            preview.frames.len(),
+            MAX_PREVIEW_SECONDS as usize * rate as usize
+        );
+        assert_eq!(preview.frames[0], [0.25, 0.25]);
+        assert!(read_preview(dir.path()).is_err());
     }
 }

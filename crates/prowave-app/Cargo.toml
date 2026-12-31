@@ -1,6 +1,6 @@
 [package]
 name = "prowave-app"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 description = "Pro Wave desktop app (egui) - clean-room DAW UI inspired by Logic Pro"
 license = "GPL-3.0-or-later"
@@ -19,6 +19,7 @@ x11 = ["eframe/x11", "winit/x11"]
 accessibility = ["eframe/accesskit"]
 
 [dependencies]
+prowave-ctlra = { version = "0.1.0", path = "../prowave-ctlra" }
 assert_no_alloc = "1.1.2"
 # The defaults are listed one by one so that `x11` can stay optional: an eframe default build
 # always pulls winit's X11 backend.
@@ -68,10 +69,13 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls", "pla
 sha2 = "0.10"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+getrandom = "0.3.4"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rhai = { version = "1", features = ["no_module"] }
+# Stage template archives and publish them without ever replacing another project.
+tempfile = "3.27.0"
 
 # The menus in the macOS system menu bar (see src/native_menu.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -80,8 +84,9 @@ muda = { version = "=0.21.0", default-features = false }
 # eframe re-exports winit's types but not the `platform::macos` extension trait.
 winit = "0.30.13"
 
+[dev-dependencies]
+prowave-engine = { path = "../prowave-engine", features = ["test-fixtures"] }
+
 [build-dependencies]
 winresource = "0.1.34"
 
-[dev-dependencies]
-tempfile = "3.27.0"

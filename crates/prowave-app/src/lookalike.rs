@@ -9,7 +9,7 @@
 //! - **Equal:** a MIDI region with the same notes and controller events and the same length; an
 //!   audio region that plays the same part of the same file (the same file, the same start in
 //!   it, the same length).
-//! - **Same Colored:** the same colour as drawn, which is its track's.
+//! - **Same Colored:** the same colour as drawn: its own, or else its track's.
 //!
 //! The selection is not part of the project, so none of these makes an undo step.
 use crate::model::{Project, Region};
@@ -81,7 +81,9 @@ fn matches(p: &Project, how: Match, (mt, mr): (usize, usize), (t, r): (usize, us
     match how {
         Match::Similar => m.audio.is_some() == x.audio.is_some(),
         Match::Equal => equal(m, x),
-        Match::Colored => mtrack.color == track.color,
+        Match::Colored => {
+            m.params.color.unwrap_or(mtrack.color) == x.params.color.unwrap_or(track.color)
+        }
     }
 }
 

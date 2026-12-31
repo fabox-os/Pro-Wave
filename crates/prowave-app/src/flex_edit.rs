@@ -18,6 +18,44 @@ use prowave_engine::{AudioFile, FlexMode, PitchShift, TempoMap, WarpPoint};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
+/// Independent gain adjustment for one source-time span. Keeping source coordinates means
+/// it follows the actual sung note when the user changes Flex Time afterwards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GainShift {
+    pub start: f64,
+    pub end: f64,
+    pub db: f32,
+}
+
+/// Only finite, bounded, ordered, non-overlapping gain ranges are accepted. Invalid overlapping
+/// data on disk is conservatively omitted rather than repeatedly multiplying the same audio.
+pub(crate) fn clean_gain_ranges(ranges: impl IntoIterator<Item = GainShift>) -> Vec<GainShift> {
+    let mut ranges: Vec<_> = ranges
+        .into_iter()
+        .take(prowave_engine::MAX_FLEX_POINTS)
+        .filter(|r| {
+            r.start.is_finite()
+                && r.end.is_finite()
+                && r.start >= 0.0
+                && r.end > r.start
+                && r.db.is_finite()
+                && (-30.0..=12.0).contains(&r.db)
+                && r.db.abs() > 0.001
+        })
+        .collect();
+    ranges.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut end = 0.0;
+    ranges.retain(|range| {
+        if range.start < end {
+            false
+        } else {
+            end = range.end;
+            true
+        }
+    });
+    ranges
+}
+
 /// The Flex edit of an audio region.
 #[derive(Clone, Debug)]
 pub struct FlexEdit {
@@ -27,6 +65,8 @@ pub struct FlexEdit {
     pub markers: Vec<WarpPoint>,
     /// Flex Pitch: stretches of the result (seconds from the region's start) moved in pitch.
     pub pitch: Vec<PitchShift>,
+    /// Per-note gain in source seconds (transformed through Flex Time at render).
+    pub gain: Vec<GainShift>,
     /// Flex Pitch keeps the formants of a voice where they were, so a voice moved up does not
     /// sound smaller (for voices: on a plain tone a big move down sounds worse with it).
     pub keep_formants: bool,
@@ -42,6 +82,7 @@ impl FlexEdit {
             mode,
             markers: Vec::new(),
             pitch: Vec::new(),
+            gain: Vec::new(),
             keep_formants: false,
             original,
             rendered: 0,
@@ -67,6 +108,7 @@ impl FlexEdit {
         for b in self.mode.name().bytes() {
             mix(u64::from(b));
         }
+        mix(u64::from(self.keep_formants));
         for m in &self.markers {
             mix(m.src.to_bits());
             mix(m.dst.to_bits());
@@ -76,6 +118,16 @@ impl FlexEdit {
             mix(p.start.to_bits());
             mix(p.end.to_bits());
             mix(u64::from(p.semitones.to_bits()));
+        }
+        // Old gain-free caches retain their identity. A gain edit invalidates only its own
+        // rendered sound, just like time and pitch edits.
+        if !self.gain.is_empty() {
+            mix(0x6a11);
+            for g in &self.gain {
+                mix(g.start.to_bits());
+                mix(g.end.to_bits());
+                mix(u64::from(g.db.to_bits()));
+            }
         }
         mix(u64::from(self.keep_formants));
         h.max(1)
@@ -93,7 +145,7 @@ impl FlexEdit {
 
     /// Nothing is moved: the region plays the recording itself.
     pub fn is_neutral(&self) -> bool {
-        self.markers.is_empty() && self.pitch.is_empty()
+        self.markers.is_empty() && self.pitch.is_empty() && self.gain.is_empty()
     }
 
     /// Where moment `src` of the recording plays, in seconds from the region's start.
@@ -126,6 +178,8 @@ pub enum Command {
     CorrectPitch,
     /// A new software instrument track with the notes Flex Pitch hears.
     MidiFromPitch,
+    /// Detect original monophonic notes for the non-destructive per-note editor.
+    PitchEditor,
     /// The notes Flex Pitch hears, kept for the note editor (Crest) to show.
     FindNotes,
 }
@@ -139,6 +193,7 @@ enum Outcome {
     },
     Pitch(Vec<PitchShift>),
     Notes(Vec<prowave_engine::DetectedNote>),
+    EditorNotes(Vec<prowave_engine::DetectedNote>),
     /// The notes of the recording as the note editor shows them.
     Heard(Vec<prowave_engine::DetectedNote>),
 }
@@ -150,6 +205,7 @@ struct Task {
     path: PathBuf,
     command: Command,
     result: Receiver<Result<Outcome, String>>,
+    pitch_target: Option<PitchTarget>,
 }
 
 struct Render {
@@ -167,6 +223,7 @@ pub struct FlexState {
     /// A Flex marker is being dragged with the pointer: the sound is made once it is let go,
     /// not for every position on the way there.
     pub marker_dragging: bool,
+    pitch_editor: Option<PitchEditor>,
 }
 
 impl FlexState {
@@ -178,6 +235,450 @@ impl FlexState {
     /// Removes the Flex edits of region `r` of track `t` on the next [`poll`].
     pub fn remove_later(&mut self, t: usize, r: usize) {
         self.removals.push((t, r));
+    }
+}
+
+/// Keep the pitch editor to complete recordings that the existing bounded Flex renderer can
+/// actually render, without silently cutting off the end or allocating very large buffers.
+const MAX_PITCH_EDITOR_SECONDS: f64 = 180.0;
+const MAX_PITCH_EDITOR_FRAMES: u64 = 16_000_000;
+
+/// The region and its source-time mapping that the detected notes describe. Pitch shifts may
+/// change while the editor is open (including Undo), but changing the source or time mapping
+/// invalidates the analysis. Editor jobs are discarded on project replacement as well.
+#[derive(Clone, Debug, PartialEq)]
+struct PitchTarget {
+    track: usize,
+    region: usize,
+    track_name: String,
+    region_name: String,
+    start_bar: f32,
+    len_bars: f32,
+    path: PathBuf,
+    frames: u64,
+    rate: u32,
+    channels: usize,
+    modified: Option<std::time::SystemTime>,
+    markers: Vec<WarpPoint>,
+}
+
+impl PitchTarget {
+    fn of(p: &Project, t: usize, r: usize) -> Option<Self> {
+        let track = p.tracks.get(t)?;
+        let region = track.regions.get(r)?;
+        let audio = region.audio.as_ref()?;
+        if audio.plays_part() {
+            return None;
+        }
+        let recording = recording_of(audio);
+        let modified = std::fs::metadata(&recording.path)
+            .and_then(|m| m.modified())
+            .ok();
+        Some(Self {
+            track: t,
+            region: r,
+            track_name: track.name.clone(),
+            region_name: region.name.clone(),
+            start_bar: region.start_bar,
+            len_bars: region.len_bars,
+            path: recording.path.clone(),
+            frames: recording.frames,
+            rate: recording.sample_rate,
+            channels: recording.channels,
+            modified,
+            markers: audio
+                .flex
+                .as_ref()
+                .map_or_else(Vec::new, |f| f.markers.clone()),
+        })
+    }
+
+    fn still_there(&self, p: &Project) -> bool {
+        Self::of(p, self.track, self.region).as_ref() == Some(self)
+    }
+}
+
+struct PitchEditor {
+    target: PitchTarget,
+    notes: Vec<prowave_engine::DetectedNote>,
+    waiting: bool,
+    error: Option<String>,
+    selected: usize,
+    draft: f32,
+    last_seen: f32,
+    draft_gain: f32,
+    last_gain: f32,
+    pitch_dirty: bool,
+    gain_dirty: bool,
+}
+
+impl PitchEditor {
+    fn new(target: PitchTarget) -> Self {
+        Self {
+            target,
+            notes: Vec::new(),
+            waiting: true,
+            error: None,
+            selected: 0,
+            draft: 0.0,
+            last_seen: 0.0,
+            draft_gain: 0.0,
+            last_gain: 0.0,
+            pitch_dirty: false,
+            gain_dirty: false,
+        }
+    }
+}
+
+/// Replace only one detected note's pitch span; retain older pitch data outside the span,
+/// including partially overlapping edits, and never touch the original audio or Flex Time.
+/// The order of old overlapping ranges is kept, so their pre-existing precedence is unchanged.
+fn replace_pitch_span(
+    old: &[PitchShift],
+    start: f64,
+    end: f64,
+    semitones: f32,
+) -> Option<Vec<PitchShift>> {
+    if !(start.is_finite()
+        && end.is_finite()
+        && start >= 0.0
+        && end > start
+        && semitones.is_finite()
+        && (-24.0..=24.0).contains(&semitones))
+    {
+        return None;
+    }
+    let mut next = Vec::with_capacity(old.len().min(prowave_engine::MAX_FLEX_POINTS) + 2);
+    for &shift in old {
+        if shift.end <= start || shift.start >= end {
+            next.push(shift);
+        } else {
+            if shift.start < start {
+                next.push(PitchShift {
+                    end: start,
+                    ..shift
+                });
+            }
+            if shift.end > end {
+                next.push(PitchShift {
+                    start: end,
+                    ..shift
+                });
+            }
+        }
+        if next.len() > prowave_engine::MAX_FLEX_POINTS {
+            return None;
+        }
+    }
+    if semitones.abs() > 0.001 {
+        next.push(PitchShift {
+            start,
+            end,
+            semitones,
+        });
+    }
+    (next.len() <= prowave_engine::MAX_FLEX_POINTS).then_some(next)
+}
+
+/// Replace one gain edit in source time without changing any other edit; a zero value clears
+/// only that span. The validated, sorted result makes rendering linear in audio length.
+fn replace_gain_span(old: &[GainShift], start: f64, end: f64, db: f32) -> Option<Vec<GainShift>> {
+    if !(start.is_finite()
+        && end.is_finite()
+        && start >= 0.0
+        && end > start
+        && db.is_finite()
+        && (-30.0..=12.0).contains(&db))
+    {
+        return None;
+    }
+    let mut next = Vec::with_capacity(old.len().min(prowave_engine::MAX_FLEX_POINTS) + 2);
+    for &range in old {
+        if range.end <= start || range.start >= end {
+            next.push(range);
+        } else {
+            if range.start < start {
+                next.push(GainShift {
+                    end: start,
+                    ..range
+                });
+            }
+            if range.end > end {
+                next.push(GainShift {
+                    start: end,
+                    ..range
+                });
+            }
+        }
+        if next.len() > prowave_engine::MAX_FLEX_POINTS {
+            return None;
+        }
+    }
+    if db.abs() > 0.001 {
+        next.push(GainShift { start, end, db });
+    }
+    (next.len() <= prowave_engine::MAX_FLEX_POINTS).then(|| clean_gain_ranges(next))
+}
+
+fn gain_at(p: &Project, target: &PitchTarget, note: prowave_engine::DetectedNote) -> f32 {
+    let mid = source_at(&target.markers, (note.start + note.end) * 0.5);
+    audio_of(p, target.track, target.region)
+        .and_then(|a| a.flex.as_ref())
+        .and_then(|f| f.gain.iter().find(|g| g.start <= mid && g.end > mid))
+        .map_or(0.0, |g| g.db)
+}
+
+fn pitch_at(p: &Project, target: &PitchTarget, note: prowave_engine::DetectedNote) -> f32 {
+    let mid = (note.start + note.end) * 0.5;
+    audio_of(p, target.track, target.region)
+        .and_then(|a| a.flex.as_ref())
+        .and_then(|f| f.pitch.iter().rev().find(|s| s.start <= mid && s.end > mid))
+        .map_or(0.0, |s| s.semitones)
+}
+
+/// Apply the selected note's edit as one document change, letting the real background Flex
+/// render pipeline make the new sound. The original source and all other notes stay intact.
+fn apply_note_edit(
+    p: &mut Project,
+    target: &PitchTarget,
+    note: prowave_engine::DetectedNote,
+    shift: Option<f32>,
+    gain_db: Option<f32>,
+) -> Result<bool, &'static str> {
+    if !target.still_there(p) {
+        return Err(tr("The region changed. Reopen Flex Pitch."));
+    }
+    let edit = audio_of(p, target.track, target.region).and_then(|a| a.flex.as_ref());
+    let current_pitch = edit.map_or(&[][..], |f| f.pitch.as_slice());
+    let current_gain = edit.map_or(&[][..], |f| f.gain.as_slice());
+    // Only the parameters explicitly edited by the user are replaced. Editing gain alone
+    // must not flatten a previously non-uniform pitch adjustment on this note (and vice versa).
+    let next_pitch = match shift {
+        Some(shift) => replace_pitch_span(current_pitch, note.start, note.end, shift)
+            .ok_or_else(|| tr("Flex Pitch: too many edit ranges"))?,
+        None => current_pitch.to_vec(),
+    };
+    let next_gain = match gain_db {
+        Some(db) => replace_gain_span(
+            current_gain,
+            source_at(&target.markers, note.start),
+            source_at(&target.markers, note.end),
+            db,
+        )
+        .ok_or_else(|| tr("Flex Pitch: too many edit ranges"))?,
+        None => current_gain.to_vec(),
+    };
+    if current_pitch == next_pitch && current_gain == next_gain {
+        return Ok(false);
+    }
+    let mode = flex_mode_of(p, target.track, target.region);
+    set_mode(p, target.track, target.region, mode);
+    if let Some(f) = p.tracks[target.track].regions[target.region]
+        .audio
+        .as_mut()
+        .and_then(|a| a.flex.as_mut())
+    {
+        f.pitch = next_pitch;
+        f.gain = next_gain;
+        p.song_rev += 1;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn pitch_label(pitch: f32) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let key = pitch.round() as i32;
+    let cents = ((pitch - key as f32) * 100.0).round() as i32;
+    format!(
+        "{}{} {:+}¢",
+        NAMES[key.rem_euclid(12) as usize],
+        key.div_euclid(12) - 1,
+        cents
+    )
+}
+
+/// A real per-note Flex Pitch editor, accessible from each whole audio region's context menu.
+/// Selecting a note or adjusting the draft does not change the project until Apply is clicked.
+pub fn show_pitch_editor(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
+    let Some(editor) = s.flex.pitch_editor.as_mut() else {
+        return;
+    };
+    let mut open = true;
+    let mut apply = None;
+    let was_valid = editor.target.still_there(p);
+    if !was_valid {
+        editor.error = Some(tr("The region changed. Reopen Flex Pitch.").to_string());
+    }
+    egui::Window::new(tr("Flex Pitch Editor…"))
+        .id(egui::Id::unique("flex_pitch_editor"))
+        .default_width(430.0)
+        .resizable(true)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.heading(&editor.target.region_name);
+            if let Some(error) = &editor.error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                return;
+            }
+            if editor.waiting {
+                ui.spinner();
+                ui.label(tr("Flex: analysing…"));
+                return;
+            }
+            if editor.notes.is_empty() {
+                ui.label(tr("no notes with a clear pitch found"));
+                return;
+            }
+            let mut selected = editor.selected.min(editor.notes.len() - 1);
+            ui.horizontal(|ui| {
+                ui.strong(tr("Note"));
+                ui.strong(tr("Time"));
+                ui.strong(tr("Pitch"));
+                ui.strong(tr("Gain"));
+            });
+            egui::ScrollArea::vertical().max_height(240.0).show_rows(
+                ui,
+                23.0,
+                editor.notes.len(),
+                |ui, rows| {
+                    for i in rows {
+                        let note = editor.notes[i];
+                        let row = ui.selectable_label(
+                            i == selected,
+                            format!(
+                                "{:>3}   {:>7.2}–{:>7.2} s    {}    {:+.1} dB",
+                                i + 1,
+                                note.start,
+                                note.end,
+                                pitch_label(note.pitch + pitch_at(p, &editor.target, note)),
+                                gain_at(p, &editor.target, note)
+                            ),
+                        );
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique(("flex_pitch_test_note", i)), row.rect)
+                        });
+                        if row.clicked() {
+                            selected = i;
+                        }
+                    }
+                },
+            );
+            let note = editor.notes[selected];
+            let current = pitch_at(p, &editor.target, note);
+            let current_gain = gain_at(p, &editor.target, note);
+            if selected != editor.selected || current != editor.last_seen {
+                editor.draft = current;
+                editor.last_seen = current;
+                editor.pitch_dirty = false;
+            }
+            if selected != editor.selected || current_gain != editor.last_gain {
+                editor.draft_gain = current_gain;
+                editor.last_gain = current_gain;
+                editor.gain_dirty = false;
+            }
+            editor.selected = selected;
+            ui.separator();
+            ui.label(format!(
+                "{} → {}",
+                pitch_label(note.pitch),
+                pitch_label(note.pitch + editor.draft)
+            ));
+            ui.horizontal(|ui| {
+                ui.label(tr("Pitch:"));
+                let pitch = ui.add(
+                    egui::DragValue::new(&mut editor.draft)
+                        .range(-24.0..=24.0)
+                        .speed(0.01)
+                        .fixed_decimals(2)
+                        .suffix(format!(" {}", tr("semitones"))),
+                );
+                editor.pitch_dirty |= pitch.changed();
+                if ui.button(tr("Reset")).clicked() {
+                    editor.draft = 0.0;
+                    editor.pitch_dirty = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(tr("Gain:"));
+                let gain = ui.add(
+                    egui::DragValue::new(&mut editor.draft_gain)
+                        .range(-30.0..=12.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" dB"),
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("flex_pitch_test_gain"), gain.rect)
+                });
+                editor.gain_dirty |= gain.changed();
+                let reset = ui.button(tr("Reset"));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("flex_pitch_test_reset_gain"), reset.rect)
+                });
+                if reset.clicked() {
+                    editor.draft_gain = 0.0;
+                    editor.gain_dirty = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                let correct = ui.button(tr("Correct Pitch to Key"));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("flex_pitch_test_correct"), correct.rect)
+                });
+                if correct.clicked() {
+                    editor.draft = (nearest_in_key(note.pitch, crate::score::fifths(p.key))
+                        - note.pitch)
+                        .clamp(-24.0, 24.0);
+                    editor.pitch_dirty = true;
+                }
+                let btn = ui.add_enabled(
+                    !s.picker_busy
+                        && !s.flex.marker_dragging
+                        && !p.recording
+                        && (editor.pitch_dirty || editor.gain_dirty),
+                    egui::Button::new(tr("Apply")),
+                );
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("flex_pitch_test_apply"), btn.rect)
+                });
+                if btn.clicked() {
+                    apply = Some((
+                        editor.target.clone(),
+                        note,
+                        editor.pitch_dirty.then_some(editor.draft),
+                        editor.gain_dirty.then_some(editor.draft_gain),
+                    ));
+                }
+            });
+        });
+    if !open {
+        s.flex.pitch_editor = None;
+        return;
+    }
+    if let Some((target, note, shift, gain)) = apply {
+        match apply_note_edit(p, &target, note, shift, gain) {
+            Ok(_) => {
+                if let Some(e) = &mut s.flex.pitch_editor {
+                    e.last_seen = pitch_at(p, &target, note);
+                    e.draft = e.last_seen;
+                    e.last_gain = gain_at(p, &target, note);
+                    e.draft_gain = e.last_gain;
+                    e.pitch_dirty = false;
+                    e.gain_dirty = false;
+                }
+            }
+            Err(error) => s.status = Some(error.to_string()),
+        }
     }
 }
 
@@ -193,6 +694,19 @@ fn recording_of(a: &AudioRegion) -> &AudioFile {
 /// The source path used to identify the recording across Flex renders.
 pub(crate) fn recording_path(a: &AudioRegion) -> &std::path::Path {
     &recording_of(a).path
+}
+
+/// Turns Flex Pitch's formant keeping on or off for a region with a Flex edit.
+pub fn toggle_keep_formants(p: &mut Project, t: usize, r: usize) {
+    if let Some(f) = p
+        .tracks
+        .get_mut(t)
+        .and_then(|t| t.regions.get_mut(r))
+        .and_then(|r| r.audio.as_mut())
+        .and_then(|a| a.flex.as_mut())
+    {
+        f.keep_formants = !f.keep_formants;
+    }
 }
 
 /// The name of a Flex mode, translated.
@@ -227,31 +741,35 @@ pub fn set_mode(p: &mut Project, t: usize, r: usize, mode: FlexMode) {
     }
 }
 
-/// Turns Flex Pitch's formant keeping on or off for a region with a Flex edit.
-pub fn toggle_keep_formants(p: &mut Project, t: usize, r: usize) {
-    if let Some(f) = p
-        .tracks
-        .get_mut(t)
-        .and_then(|t| t.regions.get_mut(r))
-        .and_then(|r| r.audio.as_mut())
-        .and_then(|a| a.flex.as_mut())
-    {
-        f.keep_formants = !f.keep_formants;
-    }
-}
-
 /// Removes the Flex edits of a region: it plays its recording again.
 pub fn remove(p: &mut Project, t: usize, r: usize, ctx: &egui::Context) {
-    let Some(a) = p
+    // When a time edit changed the region's duration, removing it restores the recording's
+    // natural length on the current project's tempo map, not the old warped span.
+    let unwarped_len = p
         .tracks
-        .get_mut(t)
-        .and_then(|t| t.regions.get_mut(r))
-        .and_then(|r| r.audio.as_mut())
-    else {
+        .get(t)
+        .and_then(|track| track.regions.get(r))
+        .and_then(|region| {
+            let flex = region.audio.as_ref()?.flex.as_ref()?;
+            if flex.markers.is_empty() {
+                return None;
+            }
+            let start = p.region_start_beats(region);
+            let end = p.tempo_map().advance(start, flex.original.duration_secs());
+            let len = (p.beats_to_bar(end) - (f64::from(region.start_bar) - 1.0)) as f32;
+            (len.is_finite() && len > 0.0).then_some(len)
+        });
+    let Some(region) = p.tracks.get_mut(t).and_then(|t| t.regions.get_mut(r)) else {
+        return;
+    };
+    let Some(a) = region.audio.as_mut() else {
         return;
     };
     if let Some(f) = a.flex.take() {
         *a = crate::import::audio_region(f.original, ctx);
+        if let Some(len) = unwarped_len {
+            region.len_bars = len;
+        }
         p.song_rev += 1;
     }
 }
@@ -267,6 +785,41 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
         s.status = Some(tr("This region plays only part of its recording, which this command cannot handle yet").into());
         return;
     }
+    let pitch_target = if command == Command::PitchEditor {
+        let Some(target) = PitchTarget::of(p, t, r) else {
+            return;
+        };
+        let original = recording_of(a);
+        let rendered_len = a
+            .flex
+            .as_ref()
+            .map_or(original.duration_secs(), FlexEdit::length);
+        if original.duration_secs() > MAX_PITCH_EDITOR_SECONDS
+            || rendered_len > MAX_PITCH_EDITOR_SECONDS
+            || original.frames > MAX_PITCH_EDITOR_FRAMES
+            || rendered_len * f64::from(original.sample_rate) > MAX_PITCH_EDITOR_FRAMES as f64
+        {
+            s.status = Some(tr("This recording is too long for the Flex Pitch editor").to_string());
+            return;
+        }
+        // At most one pitch editor analysis is running, even if the previous window was closed.
+        if let Some(task) = s
+            .flex
+            .tasks
+            .iter()
+            .find(|job| job.command == Command::PitchEditor)
+        {
+            if task.pitch_target.as_ref() == Some(&target) {
+                s.flex.pitch_editor = Some(PitchEditor::new(target));
+            } else {
+                s.status = Some(tr("Flex: analysing…").into());
+            }
+            return;
+        }
+        Some(target)
+    } else {
+        None
+    };
     if s.flex.tasks.iter().any(|j| {
         (j.track, j.region, j.command) == (t, r, command)
             && (command != Command::FindNotes || j.path == recording_path(a))
@@ -297,7 +850,11 @@ pub fn start(p: &Project, s: &mut UiState, t: usize, r: usize, command: Command)
                 path,
                 command,
                 result,
+                pitch_target: pitch_target.clone(),
             });
+            if let Some(target) = pitch_target {
+                s.flex.pitch_editor = Some(PitchEditor::new(target));
+            }
             if command != Command::FindNotes {
                 s.status = Some(tr("Flex: analysing…").into());
             }
@@ -533,7 +1090,10 @@ fn work(
             let (markers, length) = follow_tempo(&found.beats, file.duration_secs(), map, origin);
             Ok(Outcome::Markers { markers, length })
         }
-        Command::CorrectPitch | Command::MidiFromPitch | Command::FindNotes => {
+        Command::CorrectPitch
+        | Command::MidiFromPitch
+        | Command::PitchEditor
+        | Command::FindNotes => {
             let stereo = file.read_stereo().map_err(|e| e.to_string())?;
             let mono: Vec<f32> = stereo.chunks(2).map(|c| (c[0] + c[1]) * 0.5).collect();
             let notes = prowave_engine::detect_notes(&mono, file.sample_rate, &found.onsets);
@@ -552,6 +1112,12 @@ fn work(
                     ..n
                 })
                 .collect();
+            if command == Command::PitchEditor {
+                if notes.len() > prowave_engine::MAX_FLEX_POINTS {
+                    return Err(tr("Flex Pitch: too many edit ranges").into());
+                }
+                return Ok(Outcome::EditorNotes(notes));
+            }
             if command == Command::MidiFromPitch {
                 return Ok(Outcome::Notes(notes));
             }
@@ -584,7 +1150,19 @@ pub fn poll(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
         remove(p, t, r, ctx);
     }
     poll_tasks(p, s);
-    start_renders(p, s);
+    if let Some(editor) = &mut s.flex.pitch_editor {
+        if editor.waiting
+            && !s
+                .flex
+                .tasks
+                .iter()
+                .any(|t| t.command == Command::PitchEditor)
+        {
+            editor.waiting = false;
+            editor.error = Some(tr("Could not be read").into());
+        }
+    }
+    start_renders(ctx, p, s);
     poll_renders(ctx, p, s);
     if s.flex.busy() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -605,10 +1183,46 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
             Err(TryRecvError::Disconnected) => return false,
             Ok(result) => result,
         };
-        finished.push((job.track, job.region, job.path.clone(), job.command, result));
+        finished.push((
+            job.track,
+            job.region,
+            job.path.clone(),
+            job.command,
+            job.pitch_target.clone(),
+            result,
+        ));
         false
     });
-    for (t, r, path, command, result) in finished {
+    for (t, r, path, command, target, result) in finished {
+        if command == Command::PitchEditor {
+            if let Some(editor) = s
+                .flex
+                .pitch_editor
+                .as_mut()
+                .filter(|e| Some(&e.target) == target.as_ref())
+            {
+                editor.waiting = false;
+                if !editor.target.still_there(p) {
+                    editor.error = Some(tr("The region changed. Reopen Flex Pitch.").into());
+                } else {
+                    match result {
+                        Ok(Outcome::EditorNotes(notes)) => {
+                            editor.notes = notes;
+                            if let Some(&note) = editor.notes.first() {
+                                editor.draft = pitch_at(p, &editor.target, note);
+                                editor.last_seen = editor.draft;
+                                editor.draft_gain = gain_at(p, &editor.target, note);
+                                editor.last_gain = editor.draft_gain;
+                            }
+                        }
+                        Err(e) => editor.error = Some(e),
+                        _ => {}
+                    }
+                }
+                s.status = None;
+            }
+            continue;
+        }
         let same = audio_of(p, t, r).is_some_and(|a| {
             recording_path(a) == path && (command != Command::FindNotes || !a.plays_part())
         });
@@ -662,6 +1276,7 @@ fn poll_tasks(p: &mut Project, s: &mut UiState) {
                 }
                 s.status = Some(trf("Flex Pitch: {} notes corrected", &[&n]));
             }
+            Outcome::EditorNotes(_) => continue,
             Outcome::Notes(notes) => {
                 let made = midi_track_from(p, t, r, &notes);
                 s.status = Some(trf("Flex Pitch: {} notes on a new track", &[&made]));
@@ -766,7 +1381,7 @@ pub(crate) fn clean_cache(dir: &std::path::Path, days: u64) {
     }
 }
 
-fn start_renders(p: &mut Project, s: &mut UiState) {
+fn start_renders(ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
     // Wait for marker or note edits to settle before rendering the sound.
     if s.flex.marker_dragging || s.crest.dragging() {
         return;
@@ -783,13 +1398,15 @@ fn start_renders(p: &mut Project, s: &mut UiState) {
                 continue;
             }
             if f.is_neutral() {
-                // Nothing moved: the recording itself plays.
+                // Nothing moved: the recording itself plays. Restore its original waveform
+                // overview as well, not the peaks cached for the previous rendered edit.
+                f.rendered = fp;
                 if a.file.path != f.original.path {
-                    a.file = f.original.clone();
+                    let original = f.original.clone();
+                    let edit = a.flex.take();
+                    *a = crate::import::audio_region(original, ctx);
+                    a.flex = edit;
                     p.song_rev += 1;
-                }
-                if let Some(f) = a.flex.as_mut() {
-                    f.rendered = fp;
                 }
                 continue;
             }
@@ -815,6 +1432,39 @@ fn start_renders(p: &mut Project, s: &mut UiState) {
     }
 }
 
+/// Apply note gain once after time/pitch processing, stereo-linked, with a five-millisecond
+/// fade wholly inside each edited range to avoid clicks. Source times are mapped through the
+/// current Flex Time markers. Sorted, non-overlapping ranges make work bounded by sound length.
+fn render_note_gain(stereo: &mut [f32], rate: u32, edit: &FlexEdit) {
+    let frames = stereo.len() / 2;
+    let sr = f64::from(rate.max(1));
+    let mut last_end = 0;
+    let fade = (0.005 * sr).round().max(1.0) as usize;
+    for g in clean_gain_ranges(edit.gain.iter().copied()) {
+        let a = ((edit.place_of(g.start).max(0.0) * sr).round() as usize)
+            .min(frames)
+            .max(last_end);
+        let b = ((edit.place_of(g.end).max(0.0) * sr).round() as usize).min(frames);
+        if b <= a {
+            continue;
+        }
+        last_end = b;
+        let gain = 10.0f32.powf(g.db / 20.0);
+        let fade = fade.min((b - a) / 2).max(1) as f32;
+        for (i, pair) in stereo[a * 2..b * 2]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let w = (i.min(b - a - 1 - i) as f32 / fade).min(1.0);
+            let amp = 1.0 + (gain - 1.0) * w;
+            pair[0] *= amp;
+            pair[1] *= amp;
+        }
+    }
+}
+
 /// Makes the sound of an edit (or finds it already made).
 fn render(edit: &FlexEdit, fingerprint: u64) -> Result<AudioFile, String> {
     let dir = cache_dir();
@@ -830,12 +1480,13 @@ fn render(edit: &FlexEdit, fingerprint: u64) -> Result<AudioFile, String> {
     } else {
         prowave_engine::warp(&input, sr, &edit.markers, edit.mode)
     };
-    let pitched = if edit.pitch.is_empty() {
+    let mut pitched = if edit.pitch.is_empty() {
         timed
     } else {
         // Pitch moves keep the time; every mode moves pitch with Tideway.
         prowave_engine::shift_pitch_keeping(&timed, sr, &edit.pitch, edit.keep_formants)
     };
+    render_note_gain(&mut pitched, sr, edit);
     prowave_engine::write_wav(&path, &pitched, sr).map_err(|e| e.to_string())?;
     AudioFile::open(&path).map_err(|e| e.to_string())
 }
@@ -980,6 +1631,401 @@ mod tests {
     }
 
     #[test]
+    fn gain_render_follows_warp_and_fades_only_inside_the_selected_span() {
+        let file = AudioFile {
+            path: "test.wav".into(),
+            sample_rate: 1000,
+            frames: 500,
+            channels: 2,
+        };
+        let mut edit = FlexEdit::new(file, FlexMode::Monophonic);
+        edit.markers = vec![
+            WarpPoint { src: 0.1, dst: 0.2 },
+            WarpPoint { src: 0.2, dst: 0.4 },
+        ];
+        let old_fp = edit.fingerprint();
+        edit.gain = vec![GainShift {
+            start: 0.1,
+            end: 0.2,
+            db: -6.0,
+        }];
+        assert_ne!(edit.fingerprint(), old_fp);
+        let mut stereo: Vec<f32> = (0..700).flat_map(|_| [1.0, -0.5]).collect();
+        render_note_gain(&mut stereo, 1000, &edit);
+        let gain = 10.0f32.powf(-6.0 / 20.0);
+        for (frame, pair) in stereo.as_chunks::<2>().0.iter().enumerate() {
+            let expected = if (200..400).contains(&frame) {
+                1.0 + (gain - 1.0) * ((frame - 200).min(399 - frame) as f32 / 5.0).min(1.0)
+            } else {
+                1.0
+            };
+            assert!((pair[0] - expected).abs() < 1e-6, "frame {frame}");
+            assert!((pair[1] + expected * 0.5).abs() < 1e-6, "frame {frame}");
+        }
+        // Changing Flex Time afterwards retargets the gain without touching its source range.
+        edit.markers = vec![
+            WarpPoint { src: 0.1, dst: 0.3 },
+            WarpPoint { src: 0.2, dst: 0.5 },
+        ];
+        let mut stereo = vec![1.0; 1400];
+        render_note_gain(&mut stereo, 1000, &edit);
+        assert_eq!(stereo[250 * 2], 1.0);
+        assert!((stereo[400 * 2] - gain).abs() < 1e-6);
+        assert_eq!(edit.gain[0].start, 0.1);
+    }
+
+    #[test]
+    fn gain_span_replacement_preserves_unedited_audio_and_limits() {
+        let old = [GainShift {
+            start: 0.0,
+            end: 2.0,
+            db: 3.0,
+        }];
+        let next = replace_gain_span(&old, 0.5, 1.5, -12.0).unwrap();
+        assert_eq!(
+            next,
+            vec![
+                GainShift {
+                    start: 0.0,
+                    end: 0.5,
+                    db: 3.0
+                },
+                GainShift {
+                    start: 0.5,
+                    end: 1.5,
+                    db: -12.0
+                },
+                GainShift {
+                    start: 1.5,
+                    end: 2.0,
+                    db: 3.0
+                }
+            ]
+        );
+        assert_eq!(
+            replace_gain_span(&next, 0.5, 1.5, 0.0).unwrap(),
+            vec![next[0], next[2]]
+        );
+        assert!(replace_gain_span(&old, 0.0, 1.0, f32::NAN).is_none());
+        assert!(replace_gain_span(&old, 0.0, 1.0, 99.0).is_none());
+        let many = vec![old[0]; prowave_engine::MAX_FLEX_POINTS];
+        assert!(replace_gain_span(&many, 0.5, 1.5, 1.0).is_none());
+    }
+
+    #[test]
+    fn actual_pitch_editor_note_gain_changes_rendered_level_preserves_pitch_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("vocal-gain.wav");
+        write_notes(&wav, &[(0.0, 0.8, 64.0), (1.0, 1.8, 62.0)], 2.0);
+        let original = std::fs::read(&wav).unwrap();
+        let (mut p, t) = project_with(&wav);
+        let mut s = UiState::new();
+        // Previous non-uniform pitch adjustment on only a part of the selected first note.
+        let partial_pitch = PitchShift {
+            start: 0.20,
+            end: 0.50,
+            semitones: 0.20,
+        };
+        set_mode(&mut p, t, 0, FlexMode::Monophonic);
+        p.tracks[t].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap()
+            .pitch = vec![partial_pitch];
+        settle(&mut p, &mut s);
+        let old_sound = p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .file
+            .read_stereo()
+            .unwrap();
+        let mut history = crate::undo::History::new(&p);
+        let rev = p.song_rev;
+        start(&p, &mut s, t, 0, Command::PitchEditor);
+        settle(&mut p, &mut s);
+        let mut h = crate::ui_test::Harness::new(900.0, 650.0);
+        h.settle(|ui| show_pitch_editor(ui.ctx(), &mut p, &mut s));
+        assert_eq!(s.flex.pitch_editor.as_ref().unwrap().notes.len(), 2);
+        let gain_rect = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("flex_pitch_test_gain")))
+            .unwrap();
+        let point = gain_rect.center();
+        h.drag(
+            &[
+                point,
+                point - egui::vec2(30.0, 0.0),
+                point - egui::vec2(60.0, 0.0),
+            ],
+            egui::PointerButton::Primary,
+            |ui| show_pitch_editor(ui.ctx(), &mut p, &mut s),
+        );
+        let e = s.flex.pitch_editor.as_ref().unwrap();
+        assert!(
+            e.draft_gain < -1.0 && e.gain_dirty && !e.pitch_dirty,
+            "draft {}",
+            e.draft_gain
+        );
+        let db = e.draft_gain;
+        assert_eq!(p.song_rev, rev);
+        let apply = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("flex_pitch_test_apply")))
+            .unwrap();
+        h.click(apply.center(), |ui| {
+            show_pitch_editor(ui.ctx(), &mut p, &mut s)
+        });
+        assert_eq!(p.song_rev, rev + 1);
+        settle(&mut p, &mut s);
+        let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
+        let f = a.flex.as_ref().unwrap();
+        assert_eq!(f.pitch, vec![partial_pitch]);
+        assert_eq!(f.gain.len(), 1);
+        assert_eq!(f.gain[0].db, db);
+        let after_sound = a.file.read_stereo().unwrap();
+        let rms = |samples: &[f32], start: f64, end: f64| {
+            let start = (start * 44_100.0) as usize * 2;
+            let end = (end * 44_100.0) as usize * 2;
+            (samples[start..end].iter().map(|x| x * x).sum::<f32>() / (end - start) as f32).sqrt()
+        };
+        let ratio = rms(&after_sound, 0.30, 0.40) / rms(&old_sound, 0.30, 0.40);
+        assert!(
+            (ratio - 10.0f32.powf(db / 20.0)).abs() < 0.01,
+            "ratio {ratio} for {db} dB"
+        );
+        assert_eq!(
+            &after_sound[44_100 * 2..],
+            &old_sound[44_100 * 2..],
+            "the other note is unchanged"
+        );
+        assert_eq!(after_sound.len(), old_sound.len());
+        assert_eq!(std::fs::read(&wav).unwrap(), original);
+        let edits = f.gain.clone();
+        let path = crate::project_io::save_project(&p, &dir.path().join("gain.prowave")).unwrap();
+        let (mut reopened, warnings) =
+            crate::project_io::open_project(&path, &egui::Context::default()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        settle(&mut reopened, &mut UiState::new());
+        let a = reopened.tracks[t].regions[0].audio.as_ref().unwrap();
+        assert_eq!(a.flex.as_ref().unwrap().gain, edits);
+        assert_eq!(a.file.read_stereo().unwrap(), after_sound);
+        assert!(history.record(&p));
+        assert!(history.undo(&mut p));
+        assert!(p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .flex
+            .as_ref()
+            .unwrap()
+            .gain
+            .is_empty());
+        assert!(history.redo(&mut p));
+        assert_eq!(
+            p.tracks[t].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .flex
+                .as_ref()
+                .unwrap()
+                .gain,
+            edits
+        );
+        // Removing the gain only preserves the existing pitch data and returns the pre-gain sound.
+        let target = PitchTarget::of(&p, t, 0).unwrap();
+        let note = s.flex.pitch_editor.as_ref().unwrap().notes[0];
+        assert!(apply_note_edit(&mut p, &target, note, None, Some(0.0)).unwrap());
+        settle(&mut p, &mut s);
+        let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
+        assert_eq!(a.flex.as_ref().unwrap().pitch, vec![partial_pitch]);
+        assert_eq!(a.file.read_stereo().unwrap(), old_sound);
+    }
+
+    #[test]
+    fn pitch_span_replacement_preserves_outside_ranges_and_rejects_overflow() {
+        let old = [
+            PitchShift {
+                start: 0.1,
+                end: 3.0,
+                semitones: 2.0,
+            },
+            PitchShift {
+                start: 4.0,
+                end: 5.0,
+                semitones: -1.0,
+            },
+        ];
+        let replaced = replace_pitch_span(&old, 1.0, 2.0, -0.5).unwrap();
+        assert_eq!(
+            replaced,
+            vec![
+                PitchShift {
+                    start: 0.1,
+                    end: 1.0,
+                    semitones: 2.0
+                },
+                PitchShift {
+                    start: 2.0,
+                    end: 3.0,
+                    semitones: 2.0
+                },
+                old[1],
+                PitchShift {
+                    start: 1.0,
+                    end: 2.0,
+                    semitones: -0.5
+                }
+            ]
+        );
+        assert_eq!(
+            replace_pitch_span(&replaced, 1.0, 2.0, 0.0).unwrap(),
+            replaced[..3]
+        );
+        let many = vec![old[0]; prowave_engine::MAX_FLEX_POINTS];
+        assert!(replace_pitch_span(&many, 1.0, 2.0, 1.0).is_none());
+        assert!(replace_pitch_span(&old, f64::NAN, 1.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn actual_pitch_editor_applies_one_note_renders_and_roundtrips_with_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("vocal-edit.wav");
+        write_notes(&wav, &[(0.0, 0.8, 64.3), (1.0, 1.8, 61.0)], 2.0);
+        let original_bytes = std::fs::read(&wav).unwrap();
+        let (mut p, t) = project_with(&wav);
+        p.key = "Cmaj";
+        let mut s = UiState::new();
+        set_mode(&mut p, t, 0, FlexMode::Monophonic);
+        let old = PitchShift {
+            start: 1.0,
+            end: 1.8,
+            semitones: 2.0,
+        };
+        let f = p.tracks[t].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap();
+        f.pitch = vec![old];
+        let markers = vec![WarpPoint { src: 1.0, dst: 1.0 }];
+        f.markers = markers.clone();
+        settle(&mut p, &mut s);
+        let mut history = crate::undo::History::new(&p);
+        let rev = p.song_rev;
+        start(&p, &mut s, t, 0, Command::PitchEditor);
+        settle(&mut p, &mut s);
+        assert_eq!(p.song_rev, rev, "detection is not an edit");
+        let e = s.flex.pitch_editor.as_ref().unwrap();
+        assert!(e.error.is_none(), "{:?}", e.error);
+        assert_eq!(e.notes.len(), 2);
+        assert!((e.notes[0].pitch - 64.3).abs() < 0.1);
+        let mut h = crate::ui_test::Harness::new(900.0, 650.0);
+        h.settle(|ui| show_pitch_editor(ui.ctx(), &mut p, &mut s));
+        let correct = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("flex_pitch_test_correct")))
+            .unwrap();
+        h.click(correct.center(), |ui| {
+            show_pitch_editor(ui.ctx(), &mut p, &mut s)
+        });
+        assert!((s.flex.pitch_editor.as_ref().unwrap().draft + 0.3).abs() < 0.1);
+        assert_eq!(p.song_rev, rev, "draft does not change the project");
+        let apply = h
+            .ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("flex_pitch_test_apply")))
+            .unwrap();
+        h.click(apply.center(), |ui| {
+            show_pitch_editor(ui.ctx(), &mut p, &mut s)
+        });
+        assert_eq!(p.song_rev, rev + 1);
+        settle(&mut p, &mut s);
+        let a = p.tracks[t].regions[0].audio.as_ref().unwrap();
+        let f = a.flex.as_ref().unwrap();
+        assert_eq!(f.markers, markers);
+        assert_eq!(f.pitch.len(), 2);
+        assert_eq!(f.pitch[0], old);
+        assert!((f.pitch[1].semitones + 0.3).abs() < 0.1);
+        assert_eq!(a.file.frames, f.original.frames);
+        let edited = f.pitch.clone();
+        let stereo = a.file.read_stereo().unwrap();
+        let mono: Vec<f32> = stereo
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| (c[0] + c[1]) * 0.5)
+            .collect();
+        let notes = prowave_engine::detect_notes(&mono, a.file.sample_rate, &[1.0]);
+        assert!((notes[0].pitch - 64.0).abs() < 0.2, "{notes:?}");
+        assert!((notes[1].pitch - 63.0).abs() < 0.2, "{notes:?}");
+        assert_eq!(std::fs::read(&wav).unwrap(), original_bytes);
+        let path = crate::project_io::save_project(&p, &dir.path().join("pitch.prowave")).unwrap();
+        let (mut reopened, warnings) =
+            crate::project_io::open_project(&path, &egui::Context::default()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut restored_ui = UiState::new();
+        settle(&mut reopened, &mut restored_ui);
+        let a = reopened.tracks[t].regions[0].audio.as_ref().unwrap();
+        assert_eq!(a.flex.as_ref().unwrap().pitch, edited);
+        assert_eq!(a.flex.as_ref().unwrap().markers, markers);
+        assert!(history.record(&p));
+        assert!(history.undo(&mut p));
+        assert_eq!(
+            p.tracks[t].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .flex
+                .as_ref()
+                .unwrap()
+                .pitch,
+            vec![old]
+        );
+        assert!(history.redo(&mut p));
+        assert_eq!(
+            p.tracks[t].regions[0]
+                .audio
+                .as_ref()
+                .unwrap()
+                .flex
+                .as_ref()
+                .unwrap()
+                .pitch,
+            edited
+        );
+    }
+
+    #[test]
+    fn pitch_editor_refuses_stale_time_mapping_or_partial_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("stale.wav");
+        write_notes(&wav, &[(0.0, 0.8, 60.0)], 1.0);
+        let (mut p, t) = project_with(&wav);
+        let mut s = UiState::new();
+        start(&p, &mut s, t, 0, Command::PitchEditor);
+        settle(&mut p, &mut s);
+        let e = s.flex.pitch_editor.as_ref().unwrap();
+        let note = e.notes[0];
+        let target = e.target.clone();
+        p.tracks[t].regions[0].start_bar = 2.0;
+        assert!(apply_note_edit(&mut p, &target, note, Some(1.0), None).is_err());
+        assert!(p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .flex
+            .is_none());
+        p.tracks[t].regions[0].audio.as_mut().unwrap().start_frame = 10;
+        assert!(PitchTarget::of(&p, t, 0).is_none());
+    }
+
+    #[test]
     fn old_sounds_are_cleaned_and_other_files_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["a.wav", "b.wav.part", "notes.txt"] {
@@ -1111,6 +2157,63 @@ mod tests {
         edit.markers = markers_from([(0.5, 1.0), (1.5, 3.0)]);
         // The last marker plays at 3.0 s; the half second of recording after it follows.
         assert!((edit.length() - 3.5).abs() < 1e-9, "{}", edit.length());
+    }
+
+    #[test]
+    fn completed_render_cannot_discard_other_pending_flex_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("two-loops.wav");
+        write_clicks(&wav, &[0.5], 1.0);
+        let (mut p, t) = project_with(&wav);
+        let mut second = p.tracks[t].regions[0].clone();
+        second.start_bar += 1.0;
+        p.tracks[t].regions.push(second);
+        set_mode(&mut p, t, 0, FlexMode::Polyphonic);
+        set_mode(&mut p, t, 1, FlexMode::Rhythmic);
+        let file = p.tracks[t].regions[0].audio.as_ref().unwrap().file.clone();
+        let first = p.tracks[t].regions[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap();
+        first.markers.push(WarpPoint { src: 0.5, dst: 0.6 });
+        let fp = first.fingerprint();
+        let second = p.tracks[t].regions[1]
+            .audio
+            .as_mut()
+            .unwrap()
+            .flex
+            .as_mut()
+            .unwrap();
+        second.markers.push(WarpPoint { src: 0.5, dst: 0.4 });
+        let second_fp = second.fingerprint();
+        let mut s = UiState::new();
+        let (tx, result) = channel();
+        tx.send(Ok(file)).unwrap();
+        s.flex.renders.push(Render {
+            fingerprint: fp,
+            result,
+        });
+        poll_renders(&egui::Context::default(), &mut p, &mut s);
+        let first = p.tracks[t].regions[0]
+            .audio
+            .as_ref()
+            .unwrap()
+            .flex
+            .as_ref()
+            .unwrap();
+        let second = p.tracks[t].regions[1]
+            .audio
+            .as_ref()
+            .unwrap()
+            .flex
+            .as_ref()
+            .unwrap();
+        assert_eq!(first.rendered, fp);
+        assert_eq!(second.fingerprint(), second_fp);
+        assert_eq!(second.rendered, 0);
     }
 
     #[test]

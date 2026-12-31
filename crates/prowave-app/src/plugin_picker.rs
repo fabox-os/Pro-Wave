@@ -40,13 +40,19 @@ pub enum Pick {
 
 /// The formats of hosted plug-ins, in the order of the picker's submenus (Logic has one,
 /// "Audio Units").
-const FORMATS: [Format; 4] = [Format::AudioUnit, Format::Clap, Format::Vst3, Format::Lv2];
+const FORMATS: [Format; 5] = [
+    Format::Bundled,
+    Format::AudioUnit,
+    Format::Clap,
+    Format::Vst3,
+    Format::Lv2,
+];
 
 /// The category Logic files `kind` under.
 pub fn category(kind: FxKind) -> &'static str {
     match kind {
         FxKind::Amp => "Amps and Pedals",
-        FxKind::Delay => "Delay",
+        FxKind::Delay | FxKind::SampleDelay => "Delay",
         FxKind::Overdrive | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => "Distortion",
         FxKind::Compressor
         | FxKind::MultiComp
@@ -54,21 +60,27 @@ pub fn category(kind: FxKind) -> &'static str {
         | FxKind::Limiter
         | FxKind::FetComp
         | FxKind::Transient
-        | FxKind::VortexPulse => "Dynamics",
+        | FxKind::VortexPulse
+        | FxKind::Expander
+        | FxKind::DeEsser => "Dynamics",
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => "EQ",
         FxKind::Filter => "Filter",
-        FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => "Modulation",
+        FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan | FxKind::Tremolo => "Modulation",
+        FxKind::StereoSpread => "Imaging",
+        FxKind::Gain => "Utility",
+        FxKind::Plumbline | FxKind::FreqShift => "Pitch",
         FxKind::Reverb => "Reverb",
         FxKind::Plugin => "Specialized",
-        FxKind::Plumbline | FxKind::FreqShift => "Pitch",
     }
 }
 
-/// Whether `kind` matches a search: its name, ignoring case and surrounding spaces. An empty
-/// search matches everything.
-pub fn matches(kind: FxKind, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty() || kind.name().to_lowercase().contains(&query)
+/// Localized labels for the native utilities; saved names and third-party names remain stable.
+pub(crate) fn effect_label(kind: FxKind) -> &'static str {
+    if FxKind::UTILITY.contains(&kind) {
+        tr(kind.name())
+    } else {
+        kind.name()
+    }
 }
 
 /// The tallest a list in a menu may be: about as tall as the main menu (the categories), and
@@ -81,6 +93,10 @@ fn list_height(ui: &Ui) -> f32 {
     (ui.ctx().content_rect().height() * 0.75).clamp(120.0, LIST_HEIGHT)
 }
 
+/// The least width of the picker: just room for its category names and their arrows. A longer
+/// translation widens it.
+const MENU_WIDTH: f32 = 122.0;
+
 /// The look of the picker's menus: egui's menu style, but with no space above the first row and
 /// below the last. A submenu opens with its top at the top of the row that opened it, so with
 /// the usual 6-point margin its first row sat 7 points lower than the name it belongs to.
@@ -90,8 +106,7 @@ pub fn popup_style(style: &mut egui::Style) {
 }
 
 /// The popup of a slot's plug-in menu: it closes when the user clicks outside it or chooses
-/// something (the caller closes it then), not when the user clicks inside, which used to close
-/// it as soon as the search field was clicked.
+/// something (the caller closes it then), not when the user clicks inside it.
 pub fn popup(slot: &egui::Response) -> egui::Popup<'_> {
     egui::Popup::menu(slot)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -109,77 +124,33 @@ fn scrolled<R>(ui: &mut Ui, add_rows: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// Draws the picker into `ui` and returns the choice, if the user made one. `search` is kept
-/// by the caller so the field survives the frames the menu is open.
-pub fn show(ui: &mut Ui, search: &mut String) -> Option<Pick> {
+/// Draws the picker into `ui` and returns the choice, if the user made one.
+pub fn show(ui: &mut Ui) -> Option<Pick> {
     // The first time a picker opens, the installed plug-ins are listed in the background.
     crate::hosted_plugins::scan(false);
     let catalog = crate::hosted_plugins::catalog();
-    ui.set_min_width(200.0);
-    ui.add(
-        egui::TextEdit::singleline(search)
-            .hint_text(tr("Search"))
-            .desired_width(f32::INFINITY),
-    );
+    ui.set_min_width(MENU_WIDTH);
     let mut picked = None;
-    if search.trim().is_empty() {
-        for name in CATEGORIES {
-            let kinds: Vec<FxKind> = FxKind::ALL
-                .iter()
-                .copied()
-                .filter(|kind| category(*kind) == name)
-                .collect();
-            ui.add_enabled_ui(!kinds.is_empty(), |ui| {
-                ui.menu_button(tr(name), |ui| {
-                    scrolled(ui, |ui| {
-                        for kind in kinds {
-                            if ui.button(kind.name()).clicked() {
-                                picked = Some(Pick::Effect(kind));
-                            }
+    for name in CATEGORIES {
+        let kinds: Vec<FxKind> = FxKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| category(*kind) == name)
+            .collect();
+        ui.add_enabled_ui(!kinds.is_empty(), |ui| {
+            ui.menu_button(tr(name), |ui| {
+                scrolled(ui, |ui| {
+                    for kind in kinds {
+                        if ui.button(effect_label(kind)).clicked() {
+                            picked = Some(Pick::Effect(kind));
                         }
-                    });
+                    }
                 });
             });
-        }
-        picked = picked.or(plugin_menu(ui));
-        hosted_menus(ui, &catalog, &mut picked);
-    } else {
-        let mut any = false;
-        let query = search.trim().to_lowercase();
-        // Every match is listed, in a list that scrolls: a bundle of hundreds of plug-ins
-        // must not hide the ones past the first few.
-        scrolled(ui, |ui| {
-            for info in crate::plugins::catalog().effects() {
-                if info.name.to_lowercase().contains(&query) {
-                    any = true;
-                    if ui.button(&info.name).clicked() {
-                        picked = Some(Pick::Plugin(crate::plugins::intern(&info.plugin_ref())));
-                    }
-                }
-            }
-            for kind in FxKind::ALL {
-                if matches(kind, search) {
-                    any = true;
-                    if ui.button(kind.name()).clicked() {
-                        picked = Some(Pick::Effect(kind));
-                    }
-                }
-            }
-            for info in catalog
-                .iter()
-                .filter(|info| info.name.to_lowercase().contains(&query))
-            {
-                any = true;
-                let label = format!("{} ({})", info.name, info.format.name());
-                if ui.button(label).clicked() {
-                    picked = Some(Pick::Hosted(info.clone()));
-                }
-            }
         });
-        if !any {
-            ui.weak(tr("No plug-ins match"));
-        }
     }
+    picked = picked.or(plugin_menu(ui));
+    hosted_menus(ui, &catalog, &mut picked);
     picked
 }
 
@@ -214,17 +185,28 @@ fn plugin_menu(ui: &mut Ui) -> Option<Pick> {
     picked
 }
 
+/// A separator in a shrink-to-content picker: the ordinary separator would consume the
+/// available width of a large parent (notably a Replace With submenu on a wide display).
+/// Size its own scope to what the category rows already need, without capping later labels.
+fn menu_separator(ui: &mut Ui) {
+    let width = ui.min_rect().width().max(MENU_WIDTH);
+    ui.scope(|ui| {
+        ui.set_width(width);
+        ui.separator();
+    });
+}
+
 /// The installed plug-ins below the categories: a submenu for each format, then one for each
 /// manufacturer, as Logic's "Audio Units" submenu has.
 fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) {
     if matches!(crate::hosted_plugins::scan_status(), Scan::Running(..)) {
-        ui.separator();
+        menu_separator(ui);
         ui.weak(tr("Scanning plug-ins…"));
     }
     if catalog.is_empty() {
         return;
     }
-    ui.separator();
+    menu_separator(ui);
     for format in FORMATS {
         let of_format: Vec<&PluginInfo> = catalog.iter().filter(|i| i.format == format).collect();
         if of_format.is_empty() {
@@ -241,6 +223,11 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
                     ui.menu_button(vendor, |ui| {
                         // One manufacturer can have hundreds (a whole bundle): scroll them.
                         scrolled(ui, |ui| {
+                            // Guitarix's hundred are in groups, as a pedalboard's are.
+                            if format == Format::Bundled && group.len() > 1 {
+                                grouped(ui, group, picked);
+                                return;
+                            }
                             for info in group {
                                 if ui.button(&info.name).clicked() {
                                     *picked = Some(Pick::Hosted((*info).clone()));
@@ -248,6 +235,32 @@ fn hosted_menus(ui: &mut Ui, catalog: &[PluginInfo], picked: &mut Option<Pick>) 
                             }
                         });
                     });
+                }
+            });
+        });
+    }
+}
+
+/// Guitarix's effects under a submenu for each kind; the cabinet stands on its own.
+fn grouped(ui: &mut Ui, effects: &[&PluginInfo], picked: &mut Option<Pick>) {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&PluginInfo>>::new();
+    for info in effects {
+        if info.id == "gx:cabinet" {
+            if ui.button(&info.name).clicked() {
+                *picked = Some(Pick::Hosted((*info).clone()));
+            }
+        } else {
+            let group = prowave_plugin_host::bundled_group(&info.id);
+            groups.entry(group).or_default().push(info);
+        }
+    }
+    for (name, list) in groups {
+        ui.menu_button(name, |ui| {
+            scrolled(ui, |ui| {
+                for info in list {
+                    if ui.button(&info.name).clicked() {
+                        *picked = Some(Pick::Hosted(info.clone()));
+                    }
                 }
             });
         });
@@ -278,44 +291,21 @@ mod tests {
     }
 
     #[test]
-    fn typing_a_search_lists_the_matching_effects() {
+    fn the_menu_stays_narrow_in_a_wide_window() {
         use crate::ui_test::Harness;
-        let mut h = Harness::new(400.0, 600.0);
-        let mut search = String::new();
-        let mut picked = None;
-        let keep = |ui: &mut Ui, search: &mut String, picked: &mut Option<Pick>| {
-            if let Some(found) = show(ui, search) {
-                *picked = Some(found);
-            }
-        };
-        h.frame(vec![], |ui| keep(ui, &mut search, &mut picked));
-        // The search field is the first widget, at the top left.
-        h.click(egui::pos2(80.0, 12.0), |ui| {
-            keep(ui, &mut search, &mut picked)
+        let mut h = Harness::new(1366.0, 768.0);
+        let mut width = 0.0;
+        h.settle(|ui| {
+            ui.scope(|ui| {
+                popup_style(ui.style_mut());
+                show(ui);
+                width = ui.min_rect().width();
+            });
         });
-        h.frame(vec![egui::Event::Text("channel".to_string())], |ui| {
-            keep(ui, &mut search, &mut picked)
-        });
-        assert_eq!(search, "channel", "the field keeps what was typed");
-        assert_eq!(picked, None, "nothing is chosen yet");
-        // The one result is the first row below the field; its exact band depends on the
-        // text style, so try the few rows it can occupy.
-        for y in [26.0, 30.0, 34.0, 38.0, 42.0, 46.0] {
-            h.click(egui::pos2(80.0, y), |ui| keep(ui, &mut search, &mut picked));
-            if picked.is_some() {
-                break;
-            }
-        }
-        assert_eq!(picked, Some(Pick::Effect(FxKind::ChannelEq)));
-    }
-
-    #[test]
-    fn search_matches_a_name_ignoring_case_and_spaces() {
-        assert!(matches(FxKind::ChannelEq, " channel "));
-        assert!(matches(FxKind::ChannelEq, "EQ"));
-        assert!(matches(FxKind::MultiComp, "band"));
-        assert!(!matches(FxKind::Delay, "reverb"));
-        assert!(matches(FxKind::Delay, ""), "an empty search shows all");
+        assert!(
+            width <= MENU_WIDTH + 24.0,
+            "the menu is {width} points wide"
+        );
     }
 
     #[test]
@@ -362,12 +352,11 @@ mod tests {
 
     #[test]
     #[allow(deprecated)]
-    fn clicking_the_search_field_keeps_the_menu_open() {
+    fn clicking_inside_keeps_the_menu_open() {
         use crate::ui_test::Harness;
         let mut h = Harness::new(600.0, 600.0);
-        let mut search = String::new();
         let mut shown = 0;
-        let frame = |ui: &mut Ui, search: &mut String, shown: &mut u32| {
+        let frame = |ui: &mut Ui, shown: &mut u32| {
             let slot = ui.interact(
                 egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(120.0, 20.0)),
                 egui::Id::new("slot"),
@@ -375,20 +364,18 @@ mod tests {
             );
             popup(&slot).show(|ui| {
                 *shown += 1;
-                ui.add(egui::TextEdit::singleline(search).desired_width(f32::INFINITY));
+                ui.label("A row that does nothing");
             });
         };
-        h.click(egui::pos2(60.0, 30.0), |ui| {
-            frame(ui, &mut search, &mut shown)
-        });
-        h.settle(|ui| frame(ui, &mut search, &mut shown));
+        h.click(egui::pos2(60.0, 30.0), |ui| frame(ui, &mut shown));
+        h.settle(|ui| frame(ui, &mut shown));
         assert!(shown > 0, "the click on the slot opens the menu");
-        // The field is the first row of the menu, just under the slot.
+        // The row is the first of the menu, just under the slot.
         for y in [46.0, 52.0, 58.0] {
-            h.click(egui::pos2(70.0, y), |ui| frame(ui, &mut search, &mut shown));
+            h.click(egui::pos2(70.0, y), |ui| frame(ui, &mut shown));
         }
         shown = 0;
-        h.settle(|ui| frame(ui, &mut search, &mut shown));
+        h.settle(|ui| frame(ui, &mut shown));
         assert!(shown > 0, "clicking inside the menu left it open");
     }
 }

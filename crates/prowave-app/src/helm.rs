@@ -215,6 +215,10 @@ mod tests {
     #[test]
     fn the_listing_holds_every_entry_with_a_key() {
         let ctx = egui::Context::default();
+        // macOS looks up the key symbols in the fonts, which the first frame loads.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         let listed = listed(&ctx);
         assert!(listed.iter().any(|(l, _)| *l == "Join"));
         assert!(listed.iter().any(|(l, _)| *l == "Undo"));

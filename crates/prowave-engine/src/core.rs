@@ -12,7 +12,9 @@ use crate::routing::AutoPoint;
 use crate::routing::SendSpec;
 use crate::routing::{send_gain, AutoLane, AutoTarget, Route, MAX_BUSES, MAX_SENDS};
 use crate::soundfont::SfPlayer;
-use crate::synth::{kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS};
+use crate::synth::{
+    fm_pair, kit_voice, leslie_hz, osc, Kit, Svf, SynthPatch, VoiceKind, DRAWBAR_RATIOS,
+};
 use crate::tempo_map::{SmpteRate, TempoMap};
 use crate::triple::{triple_buffer, Reader, Writer};
 use rtrb::{Consumer, Producer};
@@ -56,8 +58,8 @@ pub struct MidiOutEvent {
     pub value: u16,
 }
 
-/// A controller change on a track's timeline (beats are 0-based quarter notes). Only tracks
-/// that play an external instrument send them (as [`MidiOutEvent`]s).
+/// A controller change on a track's timeline (beats are 0-based quarter notes). External
+/// tracks send MIDI; hosted instrument tracks receive their declared MIDI mappings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ControlEvent {
     pub beat: f64,
@@ -85,6 +87,9 @@ pub struct TrackMix {
     pub gain_db: f32,
     pub mute: bool,
     pub solo: bool,
+    /// Solo Safe: the track stays audible while other tracks are soloed (Logic's Solo Safe),
+    /// as an Aux strip does.
+    pub solo_safe: bool,
     /// -1.0 (left) .. 1.0 (right), equal-power, unity at centre.
     pub pan: f32,
 }
@@ -95,6 +100,7 @@ impl Default for TrackMix {
             gain_db: 0.0,
             mute: false,
             solo: false,
+            solo_safe: false,
             pan: 0.0,
         }
     }
@@ -152,6 +158,23 @@ impl Song {
         self.clips = clips;
         self
     }
+}
+
+/// A prepared replacement clip, retaining the already-playing disk stream when its
+/// arrangement identity is unchanged. The UI creates all new streams and storage.
+pub enum ClipSlot {
+    Keep(usize),
+    New(Box<AudioClip>),
+}
+
+/// Bounded, allocation-free clip/notes replacement for a staged arrangement change.
+/// The consumed payload carries all discarded streams and allocations back to the UI.
+pub struct ClipUpdate {
+    expected: usize,
+    slots: Vec<Option<AudioClip>>,
+    reuse: Vec<(usize, usize)>,
+    output: Vec<AudioClip>,
+    notes: Vec<NoteEvent>,
 }
 
 /// Audio-thread side of a streamed audio region (Logic Pro: audio region on an audio track).
@@ -364,6 +387,15 @@ pub enum Command {
         clicks: u8,
         beats_per_click: f64,
     },
+    /// A scale for the built-in synth (Project Settings > Tuning): the pitch of each key against
+    /// the pitch it has in equal temperament, as made by [`crate::ScaleTuning`]; `None` is equal
+    /// temperament. The table is copied and the box comes back as [`Garbage::Scale`]. Ratios
+    /// that are not finite or not above zero are taken as 1. It reaches the built-in synth, the
+    /// SoundFont players (not their drum sets) and the native instruments that have a pitch
+    /// of their own to tune; Audio Units and VST3 plug-ins keep their own tuning.
+    SetScale {
+        ratios: Option<Box<[f32; 128]>>,
+    },
     /// Every finished frame (the master mix, after the master fader) goes into this sink, for
     /// a bounce; a full ring drops the frame and counts it. `None` stops capturing.
     SetCapture(Option<CaptureSink>),
@@ -421,6 +453,8 @@ pub enum Command {
         mix: TrackMix,
     },
     SetSong(Box<Song>),
+    /// Replace staged clips and notes together without seeking or killing existing voices.
+    UpdateClips(Box<ClipUpdate>),
     /// Replaces only the song's notes (sorted by start; build with [`Command::set_notes`]).
     /// Streamed audio clips keep playing and sounding voices are not cut, so MIDI edits while
     /// playing cause no audio dropout. Use `SetSong` when clips or the track count change.
@@ -474,6 +508,21 @@ pub enum Command {
     /// Makes `track` play its notes with a SoundFont instrument (`None`: back to its synth
     /// patch). The player is made off the audio thread; the one it replaces, and the notes
     /// sounding on it, go away with it.
+    SetTrackInstrumentParameter {
+        track: u16,
+        index: u32,
+        value: f32,
+    },
+    /// Remove a stopped instrument from audio ownership for a UI-side state snapshot.
+    TakeTrackInstrument {
+        track: u16,
+        token: u64,
+    },
+    SetTrackInstrument {
+        track: u16,
+        instrument: Option<Box<crate::InstrumentSlot>>,
+    },
+    /// Installs the native sampler/SoundFont player.
     SetTrackSoundFont {
         track: u16,
         player: Option<Box<SfPlayer>>,
@@ -558,6 +607,7 @@ impl Command {
         matches!(
             self,
             Self::SetSong(_)
+                | Self::UpdateClips(_)
                 | Self::SetNotes(_)
                 | Self::SetControls(_)
                 | Self::SetTempoMap(_)
@@ -567,7 +617,48 @@ impl Command {
                 | Self::SetPdc { .. }
                 | Self::SetAutomation(_)
                 | Self::SetInput(_)
+                | Self::SetTrackInstrument { .. }
+                | Self::TakeTrackInstrument { .. }
         )
+    }
+
+    /// Prepare a bounded replacement while preserving the identities of unchanged streams.
+    /// Reused indexes refer to the preceding accepted clip layout, not the current playhead.
+    pub fn update_clips(
+        expected: usize,
+        clips: Vec<ClipSlot>,
+        mut notes: Vec<NoteEvent>,
+    ) -> Option<Self> {
+        if expected > 512 || clips.len() > 512 {
+            return None;
+        }
+        let count = clips.len();
+        let mut slots = Vec::with_capacity(count);
+        let mut reuse = Vec::new();
+        let mut seen = [false; 512];
+        for (i, c) in clips.into_iter().enumerate() {
+            match c {
+                ClipSlot::Keep(old) => {
+                    if old >= expected || seen[old] {
+                        return None;
+                    }
+                    seen[old] = true;
+                    reuse.push((old, i));
+                    slots.push(None);
+                }
+                ClipSlot::New(clip) => slots.push(Some(*clip)),
+            }
+        }
+        // Descending removals keep every remaining referenced old index valid.
+        reuse.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        notes.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
+        Some(Self::UpdateClips(Box::new(ClipUpdate {
+            expected,
+            slots,
+            reuse,
+            output: Vec::with_capacity(count),
+            notes,
+        })))
     }
 
     /// [`Command::SetControls`] with `controls` sorted as the engine requires.
@@ -592,6 +683,7 @@ pub struct CaptureSink {
 
 pub enum Garbage {
     Song(Box<Song>),
+    Clips(Box<ClipUpdate>),
     Notes(Vec<NoteEvent>),
     Controls(Vec<ControlEvent>),
     TempoMap(Box<TempoMap>),
@@ -601,20 +693,33 @@ pub enum Garbage {
     Automation(Vec<AutoLane>),
     Input(Box<InputFeed>),
     SoundFont(Box<SfPlayer>),
+    Instrument(Option<Box<crate::InstrumentSlot>>),
+    InstrumentSnapshot {
+        token: u64,
+        slot: Option<Box<crate::InstrumentSlot>>,
+    },
     /// A finished bounce's capture sink, handed back to the UI thread to be dropped there.
     Capture(Box<CaptureSink>),
+    Scale(Box<[f32; 128]>),
 }
 
 /// What the engine shows the UI after each audio block: the playhead, the transport and the
 /// meters, all from the same block. Read with [`StateReader::read`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EngineState {
+    /// Counts actual audio-thread cycle edges, independent of UI refresh and user seeks.
+    pub cycle_wraps: u64,
+    /// Explicit transport position command serial (internal cycle repositioning does not count).
+    pub transport_seeks: u64,
+    pub last_seek_beat: f64,
     pub position_beats: f64,
     pub playing: bool,
     /// Master output peak (left, right), linear, falling back slowly like a meter.
     pub peaks: (f32, f32),
     /// Post-fader stereo peak per track, linear, for the mixer meters.
     pub track_peaks: [(f32, f32); MAX_TRACKS],
+    /// Track signal after inserts and before fader/pan, for pre-fader metering.
+    pub pre_fader_peaks: [(f32, f32); MAX_TRACKS],
     /// Gain reduction in dB (0 or more) of the compressors of each strip, for the mixer's
     /// Gain Reduction meter.
     pub gain_reduction: [f32; MAX_TRACKS],
@@ -635,10 +740,14 @@ pub struct EngineState {
 impl Default for EngineState {
     fn default() -> Self {
         Self {
+            cycle_wraps: 0,
+            transport_seeks: 0,
+            last_seek_beat: 0.0,
             position_beats: 0.0,
             playing: false,
             peaks: (0.0, 0.0),
             track_peaks: [(0.0, 0.0); MAX_TRACKS],
+            pre_fader_peaks: [(0.0, 0.0); MAX_TRACKS],
             gain_reduction: [0.0; MAX_TRACKS],
             fx_input: [0.0; MAX_TRACKS],
             pitch: [[f32::NAN; 3]; MAX_TRACKS],
@@ -757,6 +866,7 @@ struct Voice {
     pitch_env: f32,
     /// Drawbar phases for the organ voice, and its percussion, key click and Leslie state.
     phases: [f32; 9],
+    drawbar_levels: [f32; 9],
     perc_env: f32,
     perc_phase: f32,
     perc_ratio: f32,
@@ -764,6 +874,8 @@ struct Voice {
     click_env: f32,
     click_block: f32,
     rotor_phase: f32,
+    rotor_hz: f32,
+    rotor_depth: f32,
     leslie_amp: f32,
     /// Oscillator B / A frequency ratio (fixed per note).
     ratio_b: f32,
@@ -810,10 +922,17 @@ pub(crate) struct Readers {
     pub midi: Option<Consumer<MidiOutEvent>>,
     pub mtc: Option<Consumer<MtcMessage>>,
     pub clock: Option<Consumer<ClockMessage>>,
+    pub live: Option<crate::live_input::LiveSender>,
 }
 
 pub struct EngineCore {
     sr: f32,
+    /// The pitch of each key against equal temperament (see [`crate::ScaleTuning`]).
+    scale: [f32; 128],
+    /// Live notes from a MIDI keyboard, stamped (see [`crate::live_input`]): the engine's end,
+    /// and the other one until the interface takes it.
+    live: crate::live_input::LiveReceiver,
+    live_sender: Option<crate::live_input::LiveSender>,
     rx: Consumer<Command>,
     trash: Producer<Garbage>,
     shared: Arc<Shared>,
@@ -863,11 +982,15 @@ pub struct EngineCore {
     mix_ramp_remaining: u32,
     track_pk_l: Vec<f32>,
     track_pk_r: Vec<f32>,
+    pre_pk_l: Vec<f32>,
+    pre_pk_r: Vec<f32>,
     track_audible: Vec<bool>,
     track_patch: Vec<SynthPatch>,
     track_external: Vec<bool>,
     /// SoundFont instruments per track (`None`: the track plays its synth patch).
     sf: Vec<Option<Box<SfPlayer>>>,
+    instruments: Vec<Option<Box<crate::InstrumentSlot>>>,
+    instrument_tracks: Vec<u16>,
     /// The tracks that have a SoundFont instrument, rendered every frame.
     sf_tracks: Vec<u16>,
     /// The SoundFont notes sounding now (a fixed table: nothing is allocated per note).
@@ -978,7 +1101,11 @@ impl EngineCore {
         let (midi_out, midi_out_reader) = rtrb::RingBuffer::new(1024);
         let (mtc_out, mtc_out_reader) = rtrb::RingBuffer::new(256);
         let (clock_out, clock_out_reader) = rtrb::RingBuffer::new(1024);
+        let (live_sender, live) = crate::live_input::live_queue();
         Self {
+            live,
+            live_sender: Some(live_sender),
+            scale: [1.0; 128],
             sr: sample_rate.max(1) as f32,
             rx,
             trash,
@@ -1021,10 +1148,14 @@ impl EngineCore {
             mix_ramp_remaining: 0,
             track_pk_l: vec![0.0; MAX_TRACKS],
             track_pk_r: vec![0.0; MAX_TRACKS],
+            pre_pk_l: vec![0.0; MAX_TRACKS],
+            pre_pk_r: vec![0.0; MAX_TRACKS],
             track_audible: vec![true; MAX_TRACKS],
             track_patch: vec![SynthPatch::default(); MAX_TRACKS],
             track_external: vec![false; MAX_TRACKS],
             sf: (0..MAX_TRACKS).map(|_| None).collect(),
+            instruments: (0..MAX_TRACKS).map(|_| None).collect(),
+            instrument_tracks: Vec::with_capacity(MAX_TRACKS),
             sf_tracks: Vec::with_capacity(MAX_TRACKS),
             sf_notes: [SfNote::default(); MAX_SF_NOTES],
             chains: (0..MAX_TRACKS).map(|_| None).collect(),
@@ -1079,6 +1210,9 @@ impl EngineCore {
         for chain in self.chains.iter_mut().flatten() {
             chain.set_offline(offline);
         }
+        for slot in self.instruments.iter_mut().flatten() {
+            slot.set_offline(offline);
+        }
     }
 
     /// Tells every hosted plug-in where the song is at the first frame of this buffer: the
@@ -1105,6 +1239,9 @@ impl EngineCore {
         }
         for chain in self.chains.iter_mut().flatten() {
             chain.set_clock(&clock, rate);
+        }
+        for instrument in self.instruments.iter_mut().flatten() {
+            instrument.set_clock(&clock, rate);
         }
     }
 
@@ -1153,6 +1290,11 @@ impl EngineCore {
         self.clock_tick = tick_index(self.beat);
     }
 
+    /// The sending end of the live note queue. There is one; `None` once taken.
+    pub fn take_live_sender(&mut self) -> Option<crate::live_input::LiveSender> {
+        self.live_sender.take()
+    }
+
     /// Every reader the app takes from the core, together.
     pub(crate) fn take_readers(&mut self) -> Readers {
         Readers {
@@ -1160,6 +1302,7 @@ impl EngineCore {
             midi: self.take_midi_out_reader(),
             mtc: self.take_mtc_reader(),
             clock: self.take_clock_reader(),
+            live: self.take_live_sender(),
         }
     }
 
@@ -1289,6 +1432,9 @@ impl EngineCore {
         for n in self.sf_notes.iter_mut().filter(|n| n.active && !n.live) {
             n.released = true;
         }
+        for instrument in self.instruments.iter_mut().flatten() {
+            instrument.kill_timeline();
+        }
         // The external instruments' timeline notes stop as well (live ones are kept).
         let mut i = 0;
         while i < self.ext_notes.len() {
@@ -1353,9 +1499,10 @@ impl EngineCore {
                     // Solo affects every channel, but another channel's gain/pan
                     // target is unchanged. Preserve full immediate resets when silent.
                     // An Aux strip stays audible under solo: it carries the sends of the
-                    // soloed strips (the others have no signal to send).
+                    // soloed strips (the others have no signal to send). So does a strip
+                    // with Solo Safe.
                     let aux = self.routes[i].bus_in > 0;
-                    self.track_audible[i] = !t.mute && (!any_solo || t.solo || aux);
+                    self.track_audible[i] = !t.mute && (!any_solo || t.solo || t.solo_safe || aux);
                     if samples > 0 && changed_track.is_some_and(|track| track != i) {
                         continue;
                     }
@@ -1435,6 +1582,11 @@ impl EngineCore {
                         *level = Some(v.clamp(0.0, 1.0));
                     }
                 }
+                AutoTarget::Instrument { param } => {
+                    if let Some(slot) = self.instruments[t].as_mut() {
+                        slot.automate(param, v);
+                    }
+                }
                 AutoTarget::Fx { slot, param } => {
                     if let Some(chain) = self.chains[t].as_mut() {
                         chain.set_param_norm(slot as usize, param as usize, v);
@@ -1496,6 +1648,8 @@ impl EngineCore {
             xr * self.track_gain_r[t] as f64,
         );
         if audible {
+            self.pre_pk_l[t] = self.pre_pk_l[t].max(xl.abs() as f32);
+            self.pre_pk_r[t] = self.pre_pk_r[t].max(xr.abs() as f32);
             if route.bus_in == 0 {
                 for (slot, s) in route.sends.iter().enumerate() {
                     if s.bus > 0 && !s.pre {
@@ -1588,6 +1742,8 @@ impl EngineCore {
                 self.in_l[t] * self.track_gain_l[t] as f64,
                 self.in_r[t] * self.track_gain_r[t] as f64,
             );
+            self.pre_pk_l[t] = self.pre_pk_l[t].max(self.in_l[t].abs() as f32);
+            self.pre_pk_r[t] = self.pre_pk_r[t].max(self.in_r[t].abs() as f32);
             self.in_l[t] = 0.0;
             self.in_r[t] = 0.0;
             out.0 += yl;
@@ -1677,7 +1833,11 @@ impl EngineCore {
                     let b = self.start_beat;
                     self.seek(b);
                 }
-                Command::SetPosition { beat } => self.seek(beat),
+                Command::SetPosition { beat } => {
+                    self.seek(beat);
+                    self.shown.transport_seeks = self.shown.transport_seeks.wrapping_add(1);
+                    self.shown.last_seek_beat = self.beat;
+                }
                 Command::SetTempoMap(map) => {
                     let old = std::mem::replace(&mut self.tempo_map, map);
                     let _ = self.trash.push(Garbage::TempoMap(old));
@@ -1713,6 +1873,25 @@ impl EngineCore {
                     if linear.is_finite() {
                         let samples = self.smoothing_samples();
                         self.master.set(linear.clamp(0.0, 2.0), samples);
+                    }
+                }
+                Command::SetScale { ratios } => {
+                    match ratios {
+                        Some(table) => {
+                            for (to, from) in self.scale.iter_mut().zip(table.iter()) {
+                                *to = if from.is_finite() && *from > 0.0 {
+                                    *from
+                                } else {
+                                    1.0
+                                };
+                            }
+                            let _ = self.trash.push(Garbage::Scale(table));
+                        }
+                        None => self.scale = [1.0; 128],
+                    }
+                    let scale = self.scale;
+                    for player in self.sf.iter_mut().flatten() {
+                        player.set_scale(&scale);
                     }
                 }
                 Command::SetCapture(sink) => {
@@ -1766,6 +1945,9 @@ impl EngineCore {
                             number,
                             value,
                         });
+                    } else if let Some(Some(instrument)) = self.instruments.get_mut(track as usize)
+                    {
+                        instrument.control(number, value, true);
                     } else if let Some(Some(player)) = self.sf.get_mut(track as usize) {
                         player.control(number, value);
                     }
@@ -1789,13 +1971,89 @@ impl EngineCore {
                 }
                 Command::SetTrackPatch { track, patch } => {
                     if let Some(slot) = self.track_patch.get_mut(track as usize) {
-                        *slot = patch.sanitized();
+                        let patch = patch.sanitized();
+                        *slot = patch;
+                        // Organ registrations and rotor controls act on held notes; switching
+                        // instrument families never changes the model of an already ringing voice.
+                        if patch.voice == VoiceKind::DrawbarOrgan {
+                            for v in self.voices.iter_mut().filter(|v| {
+                                v.active
+                                    && v.track == track
+                                    && v.patch.voice == VoiceKind::DrawbarOrgan
+                            }) {
+                                v.patch.drawbars = patch.drawbars;
+                                v.patch.leslie = patch.leslie;
+                                v.patch.leslie_depth = patch.leslie_depth;
+                                v.patch.percussion_level = if patch.percussion == 0 {
+                                    0.
+                                } else {
+                                    patch.percussion_level
+                                };
+                                v.patch.vibrato_hz = patch.vibrato_hz;
+                                v.patch.vibrato_cents = patch.vibrato_cents;
+                            }
+                        }
                     }
+                }
+                Command::SetTrackInstrumentParameter {
+                    track,
+                    index,
+                    value,
+                } => {
+                    if let Some(Some(slot)) = self.instruments.get_mut(track as usize) {
+                        slot.set_parameter(index, value);
+                    }
+                }
+                Command::TakeTrackInstrument { track, token } => {
+                    let slot = if !self.playing && !self.counting {
+                        let mut slot = self
+                            .instruments
+                            .get_mut(track as usize)
+                            .and_then(Option::take);
+                        if let Some(slot) = slot.as_mut() {
+                            slot.snapshot_stop();
+                            self.instrument_tracks.retain(|&t| t != track);
+                        }
+                        slot
+                    } else {
+                        None
+                    };
+                    let _ = self.trash.push(Garbage::InstrumentSnapshot { token, slot });
+                }
+                Command::SetTrackInstrument {
+                    track,
+                    mut instrument,
+                } => {
+                    if let Some(slot) = instrument.as_mut() {
+                        slot.set_offline(self.offline);
+                    }
+                    let t = track as usize;
+                    let old = if t < MAX_TRACKS {
+                        for v in self.voices.iter_mut().filter(|v| v.track == track) {
+                            v.active = false;
+                        }
+                        self.instrument_tracks.retain(|&x| x != track);
+                        if instrument.is_some() {
+                            self.sf_stop_track(track);
+                            if let Some(player) = self.sf[t].as_mut() {
+                                player.all_notes_off();
+                            }
+                            self.instrument_tracks.push(track);
+                        }
+                        std::mem::replace(&mut self.instruments[t], instrument)
+                    } else {
+                        instrument
+                    };
+                    let _ = self.trash.push(Garbage::Instrument(old));
                 }
                 Command::SetTrackSoundFont { track, player } => {
                     let t = track as usize;
                     if t < MAX_TRACKS {
                         self.sf_stop_track(track);
+                        let mut player = player;
+                        if let Some(p) = player.as_mut() {
+                            p.set_scale(&self.scale);
+                        }
                         let old = std::mem::replace(&mut self.sf[t], player);
                         if let Some(mut old) = old {
                             old.all_notes_off();
@@ -1918,10 +2176,18 @@ impl EngineCore {
                     for chain in self.chains.iter_mut().flatten() {
                         chain.restore();
                     }
+                    for slot in self.instruments.iter_mut().flatten() {
+                        slot.restore_automation();
+                    }
                     self.auto_any = self.automation.iter().any(|l| l.follow);
                     for lane in self.automation.iter().filter(|l| {
                         l.follow
-                            && !matches!(l.target, AutoTarget::Fx { .. } | AutoTarget::Send { .. })
+                            && !matches!(
+                                l.target,
+                                AutoTarget::Fx { .. }
+                                    | AutoTarget::Send { .. }
+                                    | AutoTarget::Instrument { .. }
+                            )
                     }) {
                         let t = lane.track as usize;
                         if t < MAX_TRACKS && !self.auto_on[t] {
@@ -1950,6 +2216,39 @@ impl EngineCore {
                     self.rebuild_mix(false, None);
                     let b = self.beat;
                     self.seek(b);
+                }
+                Command::UpdateClips(mut update) => {
+                    if self.song.clips.len() == update.expected {
+                        // New future clips can use their prefilled generation-zero ring.
+                        // An existing stream never changes generation, position or buffer.
+                        let map = &self.tempo_map;
+                        let now = map.seconds_at(self.beat);
+                        for c in update.slots.iter_mut().flatten() {
+                            let start = map.seconds_at(c.start_beat);
+                            c.end_beat = map.beat_at(start + c.len_frames as f64 / self.sr as f64);
+                            let offset = ((now - start) * self.sr as f64).round() as i64;
+                            if offset <= 0 {
+                                c.pos = offset;
+                            } else {
+                                c.reposition(offset);
+                            }
+                        }
+                        for &(old, target) in &update.reuse {
+                            update.slots[target] = Some(self.song.clips.swap_remove(old));
+                        }
+                        for slot in &mut update.slots {
+                            if let Some(clip) = slot.take() {
+                                update.output.push(clip);
+                            }
+                        }
+                        std::mem::swap(&mut self.song.clips, &mut update.output);
+                        std::mem::swap(&mut self.song.notes, &mut update.notes);
+                        self.next_note = self
+                            .song
+                            .notes
+                            .partition_point(|n| n.start_beat < self.beat);
+                    }
+                    let _ = self.trash.push(Garbage::Clips(update));
                 }
                 Command::SetControls(controls) => {
                     let old = std::mem::replace(&mut self.song.controls, controls);
@@ -1980,6 +2279,10 @@ impl EngineCore {
             return 0;
         }
         let sf_track = n.track.min(MAX_TRACKS as u16 - 1);
+        if let Some(slot) = self.instruments[sf_track as usize].as_mut() {
+            slot.note_on(n.pitch, n.vel, n.end_beat, false);
+            return 0;
+        }
         if self.sf.get(sf_track as usize).is_some_and(Option::is_some) {
             self.sf_note_on(sf_track, n.pitch, n.vel, n.end_beat, false);
             return 0;
@@ -1992,7 +2295,8 @@ impl EngineCore {
             .unwrap_or_default();
         let track = n.track.min(MAX_TRACKS as u16 - 1);
         let mut patch = self.track_patch[track as usize];
-        let mut base_hz = midi_hz(n.pitch, self.tuning_hz);
+        let mut base_hz =
+            midi_hz(n.pitch, self.tuning_hz) * self.scale[usize::from(n.pitch.min(127))];
         if patch.kit != Kit::None {
             (patch, base_hz) = kit_voice(&patch, n.pitch);
         }
@@ -2017,6 +2321,7 @@ impl EngineCore {
             noise: 0x9E37_79B9 ^ (n.pitch as u32).wrapping_mul(2_654_435_761) | 1,
             pitch_env: patch.pitch_drop,
             phases: [0.0; 9],
+            drawbar_levels: patch.drawbars.map(|v| v as f32 / 8.),
             perc_env: if patch.voice == VoiceKind::DrawbarOrgan && patch.percussion != 0 {
                 1.0
             } else {
@@ -2036,6 +2341,12 @@ impl EngineCore {
             },
             click_block: (-(CTRL_BLOCK as f32) / (0.004 * self.sr)).exp(),
             rotor_phase: 0.0,
+            rotor_hz: leslie_hz(patch.leslie),
+            rotor_depth: if patch.leslie > 0 {
+                patch.leslie_depth
+            } else {
+                0.
+            },
             leslie_amp: 1.0,
             ratio_b: 2f32.powf((patch.semi_b + patch.detune_b / 100.0) / 12.0),
             pitch_decay_block: (-(CTRL_BLOCK as f32) / (patch.pitch_decay.max(0.001) * self.sr))
@@ -2071,6 +2382,10 @@ impl EngineCore {
             return;
         }
         let sf_track = track.min(MAX_TRACKS as u16 - 1);
+        if let Some(slot) = self.instruments[sf_track as usize].as_mut() {
+            slot.note_on(pitch, vel, f64::MAX, true);
+            return;
+        }
         if self.sf.get(sf_track as usize).is_some_and(Option::is_some) {
             self.sf_note_on(sf_track, pitch, vel, f64::MAX, true);
             return;
@@ -2089,7 +2404,26 @@ impl EngineCore {
         v.live_left = live_left;
     }
 
+    /// A note from the keyboard's own queue, on the frame it falls on.
+    fn start_live(&mut self, event: crate::live_input::LiveEvent) {
+        match event.kind {
+            crate::live_input::LiveKind::On { pitch, vel } => {
+                self.live_note_on(pitch.min(127), vel.clamp(1, 127), event.track)
+            }
+            // As the Piano Roll's keys release: the pitch on every track, so a key that went
+            // down on one track and up after the selection moved is let go.
+            crate::live_input::LiveKind::Off { pitch } => self.live_note_off(pitch.min(127), None),
+        }
+    }
+
     fn live_note_off(&mut self, pitch: u8, track: Option<u16>) {
+        for &t in &self.instrument_tracks {
+            if track.is_none_or(|x| x == t) {
+                if let Some(slot) = self.instruments[t as usize].as_mut() {
+                    slot.live_off(pitch);
+                }
+            }
+        }
         let mut i = 0;
         while i < self.ext_notes.len() {
             let e = self.ext_notes[i];
@@ -2166,6 +2500,9 @@ impl EngineCore {
     fn sf_render(&mut self) {
         for k in 0..self.sf_tracks.len() {
             let t = self.sf_tracks[k] as usize;
+            if self.instruments[t].is_some() {
+                continue;
+            }
             let Some(Some(player)) = self.sf.get_mut(t) else {
                 continue;
             };
@@ -2186,6 +2523,8 @@ impl EngineCore {
         flush_denormals();
         self.drain_commands();
         self.tell_plugins_the_song_position();
+        self.live
+            .begin_block(crate::live_input::clock_us(), out.len() / 2, self.sr);
         let frame_secs = 1.0 / self.sr as f64;
         let (mut pk_l, mut pk_r) = (0f32, 0f32);
         for c in self.song.clips.iter_mut() {
@@ -2193,11 +2532,16 @@ impl EngineCore {
         }
         self.track_pk_l.fill(0.0);
         self.track_pk_r.fill(0.0);
+        self.pre_pk_l.fill(0.0);
+        self.pre_pk_r.fill(0.0);
         if let Some(feed) = self.input.as_mut() {
             feed.trim(self.monitor_count > 0);
         }
 
-        for frame in out.as_chunks_mut::<2>().0 {
+        for (frame_i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            while let Some(event) = self.live.due(frame_i) {
+                self.start_live(event);
+            }
             if self.counting {
                 self.tick_count_in();
             }
@@ -2240,7 +2584,18 @@ impl EngineCore {
                         break;
                     }
                     self.next_control += 1;
-                    self.send_control(c);
+                    if self
+                        .track_external
+                        .get(c.track as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        self.send_control(c);
+                    } else if let Some(Some(instrument)) =
+                        self.instruments.get_mut(c.track as usize)
+                    {
+                        instrument.control(c.number, c.value, false);
+                    }
                 }
                 for c in self.song.clips.iter_mut() {
                     if let Some((cl, cr)) = c.tick(self.offline) {
@@ -2317,16 +2672,21 @@ impl EngineCore {
                     };
                     // The Leslie is an amplitude and pitch modulation of the organ; it is
                     // computed with the other control-rate values and held for the block.
-                    let leslie = if organ && pt.leslie > 0 {
-                        v.rotor_phase = wrap_phase(
-                            v.rotor_phase + leslie_hz(pt.leslie) * CTRL_BLOCK as f32 / sr,
-                        );
+                    let leslie = if organ {
+                        // Smooth motor acceleration/deceleration and depth, including switching
+                        // off, instead of an instantaneous rotor-speed or amplitude step.
+                        let blend = (CTRL_BLOCK as f32 / sr * 3.).min(1.);
+                        v.rotor_hz += (leslie_hz(pt.leslie) - v.rotor_hz) * blend;
+                        let depth = if pt.leslie > 0 { pt.leslie_depth } else { 0. };
+                        v.rotor_depth += (depth - v.rotor_depth) * blend;
+                        v.rotor_phase =
+                            wrap_phase(v.rotor_phase + v.rotor_hz * CTRL_BLOCK as f32 / sr);
                         let s = (v.rotor_phase * std::f32::consts::TAU).sin();
-                        v.leslie_amp = 1.0 + pt.leslie_depth * 0.25 * s;
-                        pt.leslie_depth * 12.0 * s / 1200.0
+                        v.leslie_amp = 1. + v.rotor_depth * 0.25 * s;
+                        v.rotor_depth * 12. * s / 1200.
                     } else {
-                        v.leslie_amp = 1.0;
-                        0.0
+                        v.leslie_amp = 1.;
+                        0.
                     };
                     // Percussion and key click fade out; at control rate that is smooth.
                     v.perc_env *= v.perc_block;
@@ -2363,8 +2723,11 @@ impl EngineCore {
                     let mut sum = 0.0;
                     for (i, phase) in v.phases.iter_mut().enumerate() {
                         *phase = wrap_phase(*phase + dt_a * DRAWBAR_RATIOS[i]);
-                        sum += (*phase * std::f32::consts::TAU).sin()
-                            * (pt.drawbars[i].min(8) as f32 / 8.0);
+                        let target = pt.drawbars[i].min(8) as f32 / 8.;
+                        // Five-millisecond smoothing avoids drawbar discontinuities.
+                        v.drawbar_levels[i] +=
+                            (target - v.drawbar_levels[i]) * (1. / (sr * 0.005)).min(1.);
+                        sum += (*phase * std::f32::consts::TAU).sin() * v.drawbar_levels[i];
                     }
                     let mut x = sum * 0.2;
                     if v.perc_env > 0.0 {
@@ -2381,8 +2744,12 @@ impl EngineCore {
                     }
                     x * v.leslie_amp
                 } else {
-                    let mut x = osc(pt.wave_a, v.phase_a, dt_a, pt.pulse_width) * pt.level_a
-                        + osc(pt.wave_b, v.phase_b, dt_b, pt.pulse_width) * pt.level_b;
+                    let mut x = if pt.fm {
+                        fm_pair(pt, v.phase_a, v.phase_b, dt_a, dt_b)
+                    } else {
+                        osc(pt.wave_a, v.phase_a, dt_a, pt.pulse_width) * pt.level_a
+                            + osc(pt.wave_b, v.phase_b, dt_b, pt.pulse_width) * pt.level_b
+                    };
                     if pt.noise > 0.0 {
                         v.noise ^= v.noise << 13;
                         v.noise ^= v.noise >> 17;
@@ -2413,6 +2780,20 @@ impl EngineCore {
                 }
             }
             self.sf_render();
+            for k in 0..self.instrument_tracks.len() {
+                let t = self.instrument_tracks[k] as usize;
+                if let Some(slot) = self.instruments[t].as_mut() {
+                    let (x, y) = slot.render(self.beat, self.playing);
+                    if self.track_audible[t] {
+                        self.in_l[t] += finite_or_zero(x) as f64;
+                        self.in_r[t] += finite_or_zero(y) as f64;
+                        if !self.touched[t] {
+                            self.touched[t] = true;
+                            self.dirty.push(t as u16);
+                        }
+                    }
+                }
+            }
             let (ml, mr) = self.mix_strips();
             l += ml;
             r += mr;
@@ -2482,6 +2863,7 @@ impl EngineCore {
                             let wrapped =
                                 self.tempo_map.beat_at(start + excess.rem_euclid(duration));
                             self.seek(wrapped);
+                            self.shown.cycle_wraps = self.shown.cycle_wraps.wrapping_add(1);
                             // A fractional-sample wrap must still trigger notes at cycle start.
                             self.next_note = self.song.notes.partition_point(|n| n.start_beat < s);
                             self.next_control = self.song.controls.partition_point(|c| c.beat < s);
@@ -2535,6 +2917,10 @@ impl EngineCore {
         for (t, (l, r)) in shown.track_peaks.iter_mut().enumerate() {
             *l = decayed_peak(self.track_pk_l[t], *l);
             *r = decayed_peak(self.track_pk_r[t], *r);
+        }
+        for (t, (l, r)) in shown.pre_fader_peaks.iter_mut().enumerate() {
+            *l = decayed_peak(self.pre_pk_l[t], *l);
+            *r = decayed_peak(self.pre_pk_r[t], *r);
         }
         for &t in self.complex.iter().chain(self.aux.iter()) {
             let t = t as usize;
@@ -2601,6 +2987,62 @@ mod tests {
             vel: 100,
             track: 0,
         }
+    }
+
+    #[test]
+    fn staged_clip_update_reuses_live_stream_without_seek_or_allocation() {
+        let (mut core, mut tx, _) = rig();
+        let (_p0, c0) = rtrb::RingBuffer::new(8);
+        let (_p1, c1) = rtrb::RingBuffer::new(8);
+        let shared = Arc::new(ClipShared::default());
+        let old0 = AudioClip::new(
+            0,
+            0.,
+            48_000,
+            ClipEdit::default(),
+            c0,
+            Arc::new(ClipShared::default()),
+        );
+        let old1 = AudioClip::new(1, 0., 48_000, ClipEdit::default(), c1, shared.clone());
+        assert!(tx
+            .push(Command::SetSong(Box::new(
+                Song::new(vec![note(0., 4.)], vec![TrackMix::default(); 2])
+                    .with_clips(vec![old0, old1])
+            )))
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut [0.; 64]));
+        let (beat, gen, pos) = (core.beat, core.song.clips[1].gen, core.song.clips[1].pos);
+        let (_p2, c2) = rtrb::RingBuffer::new(8);
+        let added = AudioClip::new(
+            0,
+            2.,
+            48_000,
+            ClipEdit::default(),
+            c2,
+            Arc::new(ClipShared::default()),
+        );
+        let Some(update) = Command::update_clips(
+            2,
+            vec![ClipSlot::New(Box::new(added)), ClipSlot::Keep(1)],
+            vec![note(2., 3.)],
+        ) else {
+            panic!("valid staged clip update");
+        };
+        assert!(tx.push(update).is_ok());
+        assert_no_alloc::assert_no_alloc(|| core.process(&mut []));
+        assert_eq!(core.beat, beat);
+        assert_eq!(core.song.clips[1].gen, gen);
+        assert_eq!(core.song.clips[1].pos, pos);
+        assert!(Arc::ptr_eq(&core.song.clips[1].shared, &shared));
+        assert_eq!(
+            core.song.clips[0].gen, 0,
+            "new future clip keeps prefilled stream generation"
+        );
+        assert!(core.song.clips[0].pos < 0);
+        assert!(
+            Command::update_clips(2, vec![ClipSlot::Keep(1), ClipSlot::Keep(1)], vec![]).is_none()
+        );
     }
 
     #[test]
@@ -2737,6 +3179,7 @@ mod tests {
                 pan,
                 mute,
                 solo,
+                solo_safe: false,
             };
             assert!(changed_tx.push(Command::SetTrackMix { track, mix }).is_ok());
             reference.song.tracks[track as usize] = mix;
@@ -3043,6 +3486,108 @@ mod tests {
             .is_ok());
         e.process(&mut buf);
         assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn hosted_instrument_receives_live_and_timeline_controllers_at_block_offsets() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+        struct Probe {
+            log: Arc<([AtomicU64; 16], AtomicUsize)>,
+        }
+        impl crate::BlockInstrument for Probe {
+            fn control(&mut self, number: u8, value: u16, offset: u32) {
+                let i = self.log.1.fetch_add(1, Ordering::Relaxed);
+                if let Some(slot) = self.log.0.get(i) {
+                    slot.store(
+                        (u64::from(number) << 32) | (u64::from(value) << 16) | u64::from(offset),
+                        Ordering::Relaxed,
+                    );
+                }
+            }
+            fn process(
+                &mut self,
+                _: &[crate::InstrumentEvent],
+                l: &mut [f32],
+                r: &mut [f32],
+                _: &crate::HostPosition,
+            ) {
+                l.fill(0.);
+                r.fill(0.);
+            }
+        }
+        let log = Arc::new((
+            std::array::from_fn(|_| AtomicU64::new(0)),
+            AtomicUsize::new(0),
+        ));
+        let (mut e, mut tx, _) = rig();
+        let song = Song::new(vec![], vec![TrackMix::default()]).with_controls(vec![
+            ControlEvent {
+                beat: 0.0005,
+                track: 0,
+                number: 128,
+                value: 12000,
+            },
+            ControlEvent {
+                beat: 0.001,
+                track: 0,
+                number: 129,
+                value: 90,
+            },
+            ControlEvent {
+                beat: 0.0015,
+                track: 0,
+                number: 64,
+                value: 127,
+            },
+            ControlEvent {
+                beat: 0.002,
+                track: 0,
+                number: 130,
+                value: 240,
+            },
+        ]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        assert!(tx
+            .push(Command::SetTrackInstrument {
+                track: 0,
+                instrument: Some(Box::new(crate::InstrumentSlot::new(Box::new(Probe {
+                    log: log.clone()
+                }))))
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::LiveControl {
+                track: 0,
+                number: 74,
+                value: 110
+            })
+            .is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut audio = [0.; 128];
+        e.process(&mut audio);
+        assert!(tx.push(Command::Pause).is_ok());
+        e.process(&mut audio);
+        let count = log.1.load(Ordering::Relaxed);
+        assert_eq!(
+            count, 5,
+            "unsupported SysEx is ignored; timeline pedal is released on pause"
+        );
+        let v: Vec<_> = log.0[..count]
+            .iter()
+            .map(|slot| {
+                let x = slot.load(Ordering::Relaxed);
+                ((x >> 32) as u8, (x >> 16) as u16, x as u16)
+            })
+            .collect();
+        assert_eq!(v[0], (74, 110, 0));
+        assert_eq!((v[1].0, v[1].1), (128, 12000));
+        assert_eq!((v[2].0, v[2].1), (129, 90));
+        assert_eq!((v[3].0, v[3].1), (64, 127));
+        assert!(
+            v[1].2 > 0 && v[1].2 < v[2].2 && v[2].2 < v[3].2 && v[3].2 < 64,
+            "{v:?}"
+        );
+        assert_eq!(v[4], (64, 0, 0));
     }
 
     #[test]
@@ -3366,6 +3911,7 @@ mod tests {
                 gain_db: 0.0,
                 mute: true,
                 solo: false,
+                solo_safe: false,
                 pan: 0.0,
             }],
         );
@@ -3663,6 +4209,44 @@ mod tests {
         assert!(left > 0.05, "left {left}");
         let (tl, tr) = s.read().track_peaks(0);
         assert!(tl > 0.05 && tr < 1e-6, "meters {tl} {tr}");
+        let (pre_l, pre_r) = s.read().pre_fader_peaks[0];
+        assert!(pre_l > 0.05 && pre_r > 0.05, "pre fader {pre_l} {pre_r}");
+        assert!((pre_l - pre_r).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pre_fader_meter_taps_post_insert_before_volume_without_changing_audio() {
+        let measure = |gain_db: f32, insert_gain: f32| {
+            let (mut e, mut tx, mut s) = rig();
+            let mix = TrackMix {
+                gain_db,
+                ..TrackMix::default()
+            };
+            assert!(tx
+                .push(Command::SetSong(Box::new(Song::new(
+                    vec![note(0.0, 2.0)],
+                    vec![mix]
+                ))))
+                .is_ok());
+            assert!(tx
+                .push(Command::SetInserts {
+                    track: 0,
+                    chain: effect(crate::fx::FxKind::Gain, &[(0, insert_gain)])
+                })
+                .is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            let mut buf = vec![0.0; 4800 * 2];
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            let state = s.read();
+            (state.pre_fader_peaks[0].0, state.track_peaks(0).0)
+        };
+        let full = measure(0.0, 0.0);
+        let quiet = measure(-20.0, 0.0);
+        let insert = measure(0.0, -6.0);
+        assert!(full.0 > 0.05 && full.1 > 0.05);
+        assert!((quiet.0 / full.0 - 1.0).abs() < 0.01);
+        assert!((quiet.1 / quiet.0 - 0.1).abs() < 0.02);
+        assert!((insert.0 / full.0 - 10f32.powf(-6.0 / 20.0)).abs() < 0.02);
     }
 
     #[test]
@@ -3925,6 +4509,7 @@ mod tests {
                     gain_db: -6.0,
                     mute: false,
                     solo: true,
+                    solo_safe: false,
                     pan: 0.0,
                 },
             },
@@ -4135,6 +4720,67 @@ mod tests {
         // The held note survives; the next note to play is the one at beat 0.5.
         assert!(e.voices.iter().any(|v| v.active && v.end_beat == 8.0));
         assert_eq!(e.song.notes[e.next_note].start_beat, 0.5);
+    }
+
+    #[test]
+    fn a_solo_safe_track_keeps_playing_while_another_is_soloed() {
+        let (mut e, mut tx, mut s) = rig();
+        let on = |track| NoteEvent {
+            start_beat: 0.0,
+            end_beat: 8.0,
+            pitch: 60,
+            vel: 100,
+            track,
+        };
+        let mix = |solo, solo_safe, mute| TrackMix {
+            solo,
+            solo_safe,
+            mute,
+            ..TrackMix::default()
+        };
+        let song = Song::new(
+            vec![on(0), on(1), on(2)],
+            vec![
+                mix(false, false, false),
+                mix(true, false, false),
+                mix(false, true, false),
+            ],
+        );
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        assert!(tx.push(Command::Play).is_ok());
+        let mut buf = vec![0.0f32; 4_800 * 2];
+        e.process(&mut buf);
+        assert_eq!(
+            s.read().track_peaks(0),
+            (0.0, 0.0),
+            "not soloed, not safe: silent"
+        );
+        assert!(s.read().track_peaks(1).0 > 0.0, "soloed: audible");
+        assert!(s.read().track_peaks(2).0 > 0.0, "solo safe: audible");
+
+        // Mute still wins over Solo Safe.
+        let muted = mix(false, true, true);
+        assert!(tx
+            .push(Command::SetTrackMix {
+                track: 2,
+                mix: muted
+            })
+            .is_ok());
+        e.process(&mut buf);
+        assert!(!e.track_audible[2], "muted: silent");
+        assert!(e.track_audible[1], "the soloed track plays on");
+
+        // Taking Solo Safe away silences the track again.
+        let plain = mix(false, false, false);
+        assert!(tx
+            .push(Command::SetTrackMix {
+                track: 2,
+                mix: plain
+            })
+            .is_ok());
+        e.process(&mut buf);
+        assert!(!e.track_audible[2], "not safe any more: silent");
+        assert!(!e.track_audible[0] && e.track_audible[1]);
     }
 
     #[test]
@@ -4685,6 +5331,163 @@ mod tests {
         assert!(heard.pop().is_err(), "a stopped tap hears no more");
     }
 
+    /// The left channel of one block of `frames` frames in which the live events `events` are
+    /// queued: each is (microseconds after the start of the block before, what was played), and
+    /// the block before began at 1 s.
+    fn live_block(events: &[(u64, crate::live_input::LiveKind)], frames: usize) -> Vec<f32> {
+        let (mut e, mut tx, _s) = rig();
+        let song = Song::new(Vec::new(), vec![TrackMix::default()]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        let Some(mut sender) = e.live_sender.take() else {
+            panic!("the sender is there")
+        };
+        // The song is taken by a first, empty block.
+        let mut first = vec![0.0f32; 64];
+        e.process(&mut first);
+        e.live.set_prev_block_us(1_000_000);
+        for (after, kind) in events {
+            assert!(sender.push(crate::live_input::LiveEvent {
+                stamp_us: 1_000_000 + after,
+                track: 0,
+                kind: *kind,
+            }));
+        }
+        let mut buf = vec![0.0f32; frames * 2];
+        e.process(&mut buf);
+        buf.iter().step_by(2).copied().collect()
+    }
+
+    fn first_sound(left: &[f32]) -> Option<usize> {
+        left.iter().position(|x| x.abs() > 1.0e-6)
+    }
+
+    #[test]
+    fn a_stamped_live_note_starts_on_the_frame_it_was_played_on() {
+        use crate::live_input::LiveKind::On;
+        let key = On {
+            pitch: 60,
+            vel: 100,
+        };
+        let now = first_sound(&live_block(&[(0, key)], 1024));
+        let Some(now) = now else {
+            panic!("a note stamped at the start of the block sounds")
+        };
+        // 2 ms later is 96 frames, 10 ms 480: the same sound, that much later.
+        for (after, frames) in [(2_000u64, 96usize), (10_000, 480), (15_000, 720)] {
+            let later = first_sound(&live_block(&[(after, key)], 1024));
+            assert_eq!(later, Some(now + frames), "{after} us");
+        }
+        // A stamp past the block puts the note on its last frame, not beyond it.
+        let far = live_block(&[(900_000, key)], 1024);
+        assert!(
+            first_sound(&far).is_some_and(|f| f >= 1023 - 8),
+            "{:?}",
+            first_sound(&far)
+        );
+        // Nothing queued: nothing sounds.
+        assert_eq!(first_sound(&live_block(&[], 1024)), None);
+    }
+
+    #[test]
+    fn a_stamped_note_off_releases_on_its_frame_and_two_notes_keep_their_spacing() {
+        use crate::live_input::LiveKind::{Off, On};
+        let key = On {
+            pitch: 60,
+            vel: 100,
+        };
+        let held = live_block(&[(0, key)], 2048);
+        let released = live_block(&[(0, key), (10_000, Off { pitch: 60 })], 2048);
+        // The same until the release at frame 480, and not after: the note's tail is shorter.
+        assert_eq!(&held[..480], &released[..480]);
+        assert!(held[480..] != released[480..]);
+        // Two notes 5 ms apart start 240 frames apart.
+        let one = first_sound(&live_block(&[(0, key)], 1024));
+        let two = live_block(
+            &[
+                (0, key),
+                (
+                    5_000,
+                    On {
+                        pitch: 64,
+                        vel: 100,
+                    },
+                ),
+            ],
+            1024,
+        );
+        let alone = live_block(&[(0, key)], 1024);
+        let differs = (0..1024).find(|i| two[*i] != alone[*i]);
+        assert!(
+            differs.is_some_and(|d| d >= one.unwrap_or(0) + 240),
+            "{differs:?}"
+        );
+    }
+
+    #[test]
+    fn stamped_live_notes_do_not_allocate_on_the_audio_thread() {
+        use crate::live_input::{LiveEvent, LiveKind};
+        let (mut e, mut tx, _s) = rig();
+        let song = Song::new(Vec::new(), vec![TrackMix::default()]);
+        assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+        let Some(mut sender) = e.live_sender.take() else {
+            panic!("the sender is there")
+        };
+        let mut buf = vec![0.0f32; 512 * 2];
+        e.process(&mut buf);
+        for block in 0..8u64 {
+            for k in 0..4u64 {
+                let kind = if block % 2 == 0 {
+                    LiveKind::On {
+                        pitch: 60 + k as u8,
+                        vel: 90,
+                    }
+                } else {
+                    LiveKind::Off {
+                        pitch: 60 + k as u8,
+                    }
+                };
+                assert!(sender.push(LiveEvent {
+                    stamp_us: crate::live_input::clock_us(),
+                    track: 0,
+                    kind,
+                }));
+            }
+            assert_no_alloc::assert_no_alloc(|| e.process(&mut buf));
+            assert!(buf.iter().all(|x| x.is_finite()));
+        }
+    }
+
+    #[test]
+    fn a_scale_retunes_the_built_in_synth() {
+        // Upward zero crossings of a second of the A above middle C.
+        let crossings = |ratios: Option<Box<[f32; 128]>>| {
+            let (mut e, mut tx, _s) = rig();
+            assert!(tx.push(Command::SetScale { ratios }).is_ok());
+            let note = NoteEvent {
+                start_beat: 0.0,
+                end_beat: 8.0,
+                pitch: 69,
+                vel: 100,
+                track: 0,
+            };
+            let song = Song::new(vec![note], vec![TrackMix::default()]);
+            assert!(tx.push(Command::SetSong(Box::new(song))).is_ok());
+            assert!(tx.push(Command::Play).is_ok());
+            let mut buf = vec![0.0f32; 48_000 * 2];
+            e.process(&mut buf);
+            let left: Vec<f32> = buf.iter().step_by(2).copied().collect();
+            left.windows(2)
+                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+                .count() as f32
+        };
+        let plain = crossings(None);
+        let mut ratios = [1.0f32; 128];
+        ratios[69] = 1.5;
+        let scaled = crossings(Some(Box::new(ratios)));
+        assert!(plain > 100.0);
+        assert!((scaled / plain - 1.5).abs() < 0.05, "{plain} {scaled}");
+    }
+
     #[test]
     fn a_full_capture_ring_counts_the_frames_it_loses() {
         let (mut e, mut tx, _s) = rig();
@@ -4853,6 +5656,43 @@ mod tests {
     }
 
     #[test]
+    fn native_two_operator_fm_creates_real_sidebands_and_zero_index_is_carrier() {
+        let zero = SynthPatch {
+            fm: true,
+            fm_index: 0.,
+            level_a: 1.,
+            level_b: 1.,
+            semi_b: 12.,
+            ..SynthPatch::default()
+        };
+        let pm = SynthPatch {
+            fm_index: 2.,
+            ..zero
+        };
+        let carrier = play_note_with(zero, 69, 24_000);
+        let modulated = play_note_with(pm, 69, 24_000);
+        assert!(carrier.iter().chain(&modulated).all(|s| s.is_finite()));
+        assert!(energy_at(&carrier, 440.) > 0.008);
+        assert!(
+            energy_at(&carrier, 880.) < energy_at(&carrier, 440.) * 0.02,
+            "no direct B oscillator in FM"
+        );
+        assert!(energy_at(&modulated, 1320.) > 0.003, "real upper sideband");
+        assert!(energy_at(&modulated, 1320.) > energy_at(&carrier, 1320.) * 20.);
+        let extreme = play_note_with(
+            SynthPatch {
+                fm_index: 8.,
+                level_b: 4.,
+                semi_b: 48.,
+                ..pm
+            },
+            120,
+            4_800,
+        );
+        assert!(extreme.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
     fn drawbar_organ_plays_the_selected_harmonics() {
         // A4: the 8' drawbar is the 440 Hz fundamental, the 16' drawbar the octave below.
         let eight = play_note_with(organ([0, 0, 8, 0, 0, 0, 0, 0, 0]), 69, 24_000);
@@ -4865,6 +5705,45 @@ mod tests {
         let sub = energy_at(&sixteen, 220.0);
         assert!(sub > 0.008, "sub-octave {sub}");
         assert!(energy_at(&sixteen, 440.0) < sub * 0.1);
+    }
+
+    #[test]
+    fn organ_drawbars_change_a_held_note_without_retrigger_or_allocation() {
+        let (mut e, mut tx, _) = rig();
+        assert!(tx
+            .push(Command::SetSong(Box::new(Song::new(
+                vec![],
+                vec![TrackMix::default()],
+            ))))
+            .is_ok());
+        assert!(tx
+            .push(Command::SetTrackPatch {
+                track: 0,
+                patch: organ([0, 0, 8, 0, 0, 0, 0, 0, 0])
+            })
+            .is_ok());
+        assert!(tx
+            .push(Command::NoteOn {
+                pitch: 69,
+                vel: 110,
+                track: 0
+            })
+            .is_ok());
+        let mut a = vec![0.; 24_000];
+        e.process(&mut a);
+        assert!(tx
+            .push(Command::SetTrackPatch {
+                track: 0,
+                patch: organ([8, 0, 0, 0, 0, 0, 0, 0, 0])
+            })
+            .is_ok());
+        let mut b = vec![0.; 24_000];
+        assert_no_alloc::assert_no_alloc(|| e.process(&mut b));
+        let a: Vec<_> = a.iter().step_by(2).copied().collect();
+        let b: Vec<_> = b[4800..].iter().step_by(2).copied().collect();
+        assert!(energy_at(&a, 440.) > energy_at(&a, 220.) * 10.);
+        assert!(energy_at(&b, 220.) > energy_at(&b, 440.) * 10.);
+        assert!(energy_at(&b, 220.) > 0.008);
     }
 
     #[test]

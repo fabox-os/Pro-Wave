@@ -200,6 +200,23 @@ impl SfPlayer {
         }
     }
 
+    /// Tunes each key to a scale: `ratios` is the pitch of each key against equal temperament
+    /// (see [`crate::ScaleTuning`]), 1 for no change. Notes that start from now on follow it; a
+    /// sounding note keeps its pitch. A drum set is left as it is. Does not allocate.
+    pub fn set_scale(&mut self, ratios: &[f32; 128]) {
+        let mut detune = [0f32; 128];
+        if self.channel != DRUM_CHANNEL {
+            for (semitones, ratio) in detune.iter_mut().zip(ratios) {
+                if ratio.is_finite() && *ratio > 0.0 {
+                    *semitones = 12.0 * ratio.log2();
+                }
+            }
+        }
+        if let Some(synth) = self.synth.as_mut() {
+            synth.set_key_detune(&detune);
+        }
+    }
+
     /// A player that plays [`Deepwater`], the sub bass (built off the audio thread).
     pub fn deepwater(deep: Deepwater) -> Self {
         Self {
@@ -534,6 +551,69 @@ mod tests {
         soft.note_on(69, 20);
         hard.note_on(69, 127);
         assert!(energy(&mut hard, 4_800) > energy(&mut soft, 4_800) * 4.0);
+    }
+
+    /// Upward zero crossings of the left channel in `frames` frames (about the pitch in Hz for
+    /// one second).
+    fn crossings(p: &mut SfPlayer, frames: usize) -> usize {
+        let mut last = 0.0f32;
+        let mut n = 0;
+        for _ in 0..frames {
+            let (l, _) = p.render();
+            if last <= 0.0 && l > 0.0 {
+                n += 1;
+            }
+            last = l;
+        }
+        n
+    }
+
+    #[test]
+    fn a_scale_moves_each_key_by_its_own_amount_and_leaves_drums_alone() {
+        let bank = sine_bank();
+        let hz = |ratios: Option<&[f32; 128]>, key: u8| {
+            let mut p = SfPlayer::new(&bank, &preset(&bank, "Test Sine"), 48_000.0)
+                .unwrap_or_else(|e| panic!("{e}"));
+            if let Some(r) = ratios {
+                p.set_scale(r);
+            }
+            p.note_on(key, 100);
+            crossings(&mut p, 4_800);
+            crossings(&mut p, 48_000) as f32
+        };
+        let mut ratios = [1.0f32; 128];
+        ratios[69] = 1.5;
+        ratios[70] = 0.9;
+        assert!((hz(Some(&ratios), 69) - 660.0).abs() < 4.0);
+        assert!((hz(Some(&ratios), 70) - 466.16 * 0.9).abs() < 4.0);
+        // A key the table leaves as it is, and a table of ones, sound as they did.
+        let plain = hz(None, 60);
+        assert!((plain - 261.63).abs() < 3.0, "{plain}");
+        assert_eq!(hz(Some(&ratios), 60), plain);
+        assert_eq!(hz(Some(&[1.0; 128]), 69), hz(None, 69));
+        // Values that are not ratios are not heard as anything.
+        let mut bad = [f32::NAN; 128];
+        bad[1] = -3.0;
+        assert_eq!(hz(Some(&bad), 69), hz(None, 69));
+        // A note that is sounding keeps its pitch; the next one has the new tuning.
+        let mut p = SfPlayer::new(&bank, &preset(&bank, "Test Sine"), 48_000.0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        p.note_on(69, 100);
+        p.set_scale(&ratios);
+        crossings(&mut p, 4_800);
+        let held = crossings(&mut p, 48_000) as f32;
+        assert!((held - 440.0).abs() < 3.0, "{held}");
+        // A drum set is not tuned: the same notes give the same sound.
+        let render = |scale: Option<&[f32; 128]>| {
+            let mut d = SfPlayer::new(&bank, &preset(&bank, "Test Drums"), 48_000.0)
+                .unwrap_or_else(|e| panic!("{e}"));
+            if let Some(r) = scale {
+                d.set_scale(r);
+            }
+            d.note_on(36, 100);
+            (0..4_800).map(|_| d.render().0).collect::<Vec<f32>>()
+        };
+        assert_eq!(render(None), render(Some(&ratios)));
     }
 
     #[test]

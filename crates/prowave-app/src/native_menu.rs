@@ -320,6 +320,9 @@ mod mac {
         /// up to date. Call once per frame, before the panels are drawn.
         pub fn update(&mut self, ctx: &egui::Context, p: &mut Project, s: &mut UiState) {
             while let Ok(id) = self.events.try_recv() {
+                if s.picker_busy {
+                    continue;
+                }
                 if id == QUIT {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else if id == RECENT_CLEAR {
@@ -339,7 +342,8 @@ mod mac {
             }
             for (label, item, shown, was_enabled) in &mut self.checks {
                 let now = menus::checked(label, p, s);
-                if now != *shown {
+                if now != *shown || item.is_checked() != now {
+                    // A native check item may toggle itself before dispatch (including radio-like choices).
                     item.set_checked(now);
                     *shown = now;
                 }
@@ -411,12 +415,8 @@ mod tests {
     #[test]
     fn every_checkable_entry_is_in_a_menu() {
         for label in crate::menus::CHECKABLE {
-            assert!(
-                crate::menus::MENUS
-                    .iter()
-                    .any(|(_, items)| items.contains(label)),
-                "{label}"
-            );
+            // In a menu, or in one of its submenus (File > Bounce).
+            assert!(crate::menus::all_entries().contains(label), "{label}");
         }
     }
 }

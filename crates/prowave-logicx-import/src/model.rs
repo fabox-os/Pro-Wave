@@ -98,7 +98,7 @@ pub struct MidiRegion {
 }
 
 /// An audio region: a piece of an audio file placed on a track.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AudioRegion {
     /// The region name as the record stores it (`Inst 1_bip`, or `Inst 1_bip.1` for a second
     /// region on the same file).
@@ -176,11 +176,21 @@ pub struct FullProject {
     pub tracks: Vec<Track>,
     /// Plug-ins that belong to no active strip, such as the metronome.
     pub unassigned_plugins: Vec<PluginSlot>,
-    /// Every audio region record, in file order. A region that has a placement event carries its
-    /// start; the owning track is in [`Track::audio_regions`].
+    /// Every distinct decoded placement, followed by unplaced source-region records. A shared
+    /// region record may have multiple placements; the owning track is in [`Track::audio_regions`].
     pub audio_regions: Vec<AudioRegion>,
     /// The audio files the regions play, with their descriptors.
     pub audio_files: Vec<AudioFileInfo>,
+    /// The files the project refers to in plain plists of `ProjectData`, each once, in the order
+    /// they were found: the samples of an instrument, as Logic stores their paths (a path that
+    /// starts with `LOGIC_CONTENT/` is a file of Logic's own library, which a project does not
+    /// carry). Empty when the scan found none.
+    pub referenced_files: Vec<String>,
+    /// The tempo the project's song record holds, in beats a minute: a second reading of what
+    /// [`Project::tempo`] says, to check it against. `None` when there is no such record or it is
+    /// not a tempo. **Unconfirmed:** the field and its unit were seen in one project, at one
+    /// constant tempo, so it is not used to set a tempo and tempo changes are not read from it.
+    pub song_tempo: Option<f64>,
     /// The ticks per quarter note of every tick value in this crate: 960, as the reference
     /// writer documents, and as the note and region positions in the real file fit.
     pub ticks_per_quarter: u32,

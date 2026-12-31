@@ -20,9 +20,17 @@
 //! and every scan bounds-checks each read, so a corrupt file gives an [`Error`], never a panic.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+mod bundle;
+mod embedded;
 mod model;
 mod project_data;
 
+pub use bundle::{
+    copy, set_metadata, verify, BundleError, Changes, CopyReport, SetReport, VerifyReport,
+    MAX_FILES, TEMPO_RANGE,
+};
+
+pub use embedded::{Embedded, FileRef, JsonDocument};
 pub use model::{
     AudioRegion, FullProject, MidiNote, MidiRegion, PluginFormat, PluginSlot, Track, TrackKind,
 };
@@ -128,13 +136,13 @@ pub fn read(path: &Path) -> Result<Project, Error> {
     let alternative_dir = bundle
         .join("Alternatives")
         .join(format!("{alternative:03}"));
-    let metadata = read_plist(&bundle, &alternative_dir.join("MetaData.plist"))?;
+    let metadata = metadata_for(&bundle, &alternative_dir)?;
     let project_data_bytes = check_project_data(&bundle, &alternative_dir.join("ProjectData"))?;
     Ok(Project {
         name,
-        tempo: number(&metadata, "tempo").unwrap_or(DEFAULT_TEMPO),
-        key_signature: string(&metadata, "keySignature"),
-        time_signature: string(&metadata, "timeSignature"),
+        tempo: metadata_tempo(&metadata).unwrap_or(DEFAULT_TEMPO),
+        key_signature: metadata_key(&metadata),
+        time_signature: metadata_time_signature(&metadata),
         sample_rate: number(&metadata, "sampleRate"),
         channels: integer(&metadata, "channelCount"),
         alternative,
@@ -156,12 +164,61 @@ pub fn read_full(path: &Path) -> Result<FullProject, Error> {
         .join(format!("{:03}", info.alternative));
     let project_data = alternative_dir.join("ProjectData");
     let bytes = read_project_data(&bundle, &project_data)?;
-    let metadata = read_plist(&bundle, &alternative_dir.join("MetaData.plist"))?;
-    let audio_files = string_list(&metadata, "AudioFiles");
-    let assembly =
-        project_data::assemble(&bytes, &project_data.display().to_string(), &audio_files)?;
+    let metadata = metadata_for(&bundle, &alternative_dir)?;
+    let mut audio_files = string_list(&metadata, "AudioFiles");
+    if audio_files.is_empty() {
+        if let Ok(media) = bundle.join("Media").canonicalize() {
+            if bundle
+                .canonicalize()
+                .is_ok_and(|root| media.starts_with(root))
+            {
+                audio_files = local_audio_files(&media);
+            }
+        }
+    }
+    decode_project_data(
+        info,
+        &bytes,
+        &audio_files,
+        &project_data.display().to_string(),
+    )
+}
+
+/// Decodes a compatible ProjectData payload already extracted from a user-provided
+/// GarageBand archive. Unknown headers are rejected rather than guessed. The
+/// caller supplies only verified project metadata and audio-file ordering.
+pub fn read_embedded_project_data(
+    mut info: Project,
+    bytes: &[u8],
+    audio_files: &[String],
+) -> Result<FullProject, Error> {
+    let source = format!("{}: embedded ProjectData", info.name);
+    info.project_data_bytes = bytes.len() as u64;
+    decode_project_data(info, bytes, audio_files, &source)
+}
+
+fn decode_project_data(
+    info: Project,
+    bytes: &[u8],
+    audio_files: &[String],
+    source: &str,
+) -> Result<FullProject, Error> {
+    if bytes.len() > MAX_PROJECT_DATA_BYTES {
+        return Err(Error::TooLarge {
+            path: source.to_string(),
+            limit: MAX_PROJECT_DATA_BYTES,
+        });
+    }
+    let assembly = project_data::assemble(bytes, source, audio_files)?;
+    let referenced_files = embedded::scan(bytes)
+        .paths()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     Ok(FullProject {
         info,
+        referenced_files,
+        song_tempo: assembly.song_tempo,
         tracks: assembly.tracks,
         unassigned_plugins: assembly.unassigned,
         audio_regions: assembly.audio_regions,
@@ -170,8 +227,89 @@ pub fn read_full(path: &Path) -> Result<FullProject, Error> {
     })
 }
 
+/// What the active alternative's `ProjectData` holds in plain sight: its binary plists, its JSON
+/// documents and the files it refers to (see [`Embedded`]). Errors as [`read_full`] does when the
+/// bundle or `ProjectData` cannot be read.
+pub fn read_embedded(path: &Path) -> Result<Embedded, Error> {
+    let info = read(path)?;
+    let bundle = locate_bundle(path)?;
+    let data = bundle
+        .join("Alternatives")
+        .join(format!("{:03}", info.alternative))
+        .join("ProjectData");
+    Ok(embedded::scan(&read_project_data(&bundle, &data)?))
+}
+
 /// The ticks per quarter note of every tick value. See [`FullProject::ticks_per_quarter`].
 const TICKS_PER_QUARTER: u32 = 960;
+
+/// Actual playable media paths below the already selected bundle Media directory. No links or
+/// paths outside this directory are followed. This is a conservative name list, not an
+/// arrangement: it may only be used to match a record's exact, unique file name.
+pub fn local_audio_files(media: &Path) -> Vec<String> {
+    let Ok(root) = media.canonicalize() else {
+        return Vec::new();
+    };
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    let mut dirs = vec![root.clone()];
+    let mut visited = 0;
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_FILES {
+                paths.clear();
+                return paths;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                dirs.push(entry.path());
+                continue;
+            }
+            let path = entry.path();
+            if !kind.is_file()
+                || !path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    matches!(
+                        e.to_ascii_lowercase().as_str(),
+                        "wav"
+                            | "wave"
+                            | "aif"
+                            | "aiff"
+                            | "aifc"
+                            | "caf"
+                            | "flac"
+                            | "mp3"
+                            | "m4a"
+                            | "aac"
+                            | "ogg"
+                    )
+                })
+            {
+                continue;
+            }
+            if let Ok(rel) = path.strip_prefix(&root) {
+                paths.push(
+                    rel.iter()
+                        .map(|p| p.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                );
+            }
+        }
+    }
+    paths.sort_unstable();
+    paths
+}
 
 /// The strings of an array in a plist (such as `AudioFiles`), in order; other entries are
 /// skipped.
@@ -224,8 +362,11 @@ fn locate_bundle(path: &Path) -> Result<PathBuf, Error> {
     for entry in entries {
         let entry = entry.map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
         let candidate = entry.path();
-        if candidate.is_dir()
-            && candidate.extension().and_then(|e| e.to_str()) == Some("logicx")
+        if entry.file_type().is_ok_and(|t| t.is_dir())
+            && candidate
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("logicx"))
             && has_alternatives(&candidate)
         {
             if found.is_some() {
@@ -238,17 +379,91 @@ fn locate_bundle(path: &Path) -> Result<PathBuf, Error> {
     found.ok_or(Error::NotABundle)
 }
 
+/// The tempo of a `MetaData.plist`: `BeatsPerMinute` as Logic writes it, or `tempo`.
+fn metadata_tempo(metadata: &Dictionary) -> Option<f64> {
+    number(metadata, "BeatsPerMinute")
+        .or_else(|| number(metadata, "tempo"))
+        .filter(|tempo| tempo.is_finite() && *tempo > 0.0)
+}
+
+/// The key of a `MetaData.plist` as "C Major": `SongKey` and `SongGenderKey` as Logic writes
+/// them, or `keySignature`.
+fn metadata_key(metadata: &Dictionary) -> Option<String> {
+    if let Some(key) = string(metadata, "SongKey") {
+        let mode = string(metadata, "SongGenderKey").unwrap_or_default();
+        let mut mode = mode.trim().to_string();
+        if let Some(first) = mode.get(..1) {
+            mode = first.to_uppercase() + &mode[1..];
+        }
+        return Some(format!("{} {}", key.trim(), mode).trim().to_string());
+    }
+    string(metadata, "keySignature")
+}
+
+/// The time signature of a `MetaData.plist` as "4/4": `SongSignatureNumerator` and
+/// `SongSignatureDenominator` as Logic writes them, or `timeSignature`.
+fn metadata_time_signature(metadata: &Dictionary) -> Option<String> {
+    match (
+        integer(metadata, "SongSignatureNumerator"),
+        integer(metadata, "SongSignatureDenominator"),
+    ) {
+        (Some(n), Some(d)) if n > 0 && d > 0 => Some(format!("{n}/{d}")),
+        _ => string(metadata, "timeSignature"),
+    }
+}
+
 /// The active alternative and the Logic version, from `Resources/ProjectInformation.plist`.
 fn project_information(bundle: &Path) -> Result<(u32, Option<String>), Error> {
     let path = bundle.join("Resources/ProjectInformation.plist");
-    if !path.exists() {
-        return Ok((0, None));
+    let info = if path.exists() {
+        Some(read_plist(bundle, &path)?)
+    } else {
+        None
+    };
+    // Without an explicit active alternative, prefer 000, then the first numbered folder
+    // holding valid project data. Never silently switch away from an explicitly selected one.
+    let chosen = info
+        .as_ref()
+        .and_then(|d| integer(d, "activeAlternative"))
+        .or_else(|| default_alternative(bundle))
+        .unwrap_or(0);
+    let version = info
+        .as_ref()
+        .and_then(|d| string(d, "logicVersion").or_else(|| string(d, "LastSavedFrom")));
+    Ok((chosen, version))
+}
+fn default_alternative(bundle: &Path) -> Option<u32> {
+    let root = bundle.canonicalize().ok()?;
+    let alternatives = root.join("Alternatives").canonicalize().ok()?;
+    if !alternatives.starts_with(&root) {
+        return None;
     }
-    let info = read_plist(bundle, &path)?;
-    Ok((
-        integer(&info, "activeAlternative").unwrap_or(0),
-        string(&info, "logicVersion"),
-    ))
+    std::fs::read_dir(alternatives)
+        .ok()?
+        .take(MAX_FILES)
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            let index = name.parse::<u32>().ok()?;
+            if name != format!("{index:03}") {
+                return None;
+            }
+            let data = entry.path().join("ProjectData");
+            (data.is_file() && data.canonicalize().is_ok_and(|p| p.starts_with(&root)))
+                .then_some(index)
+        })
+        .min()
+}
+
+fn metadata_for(bundle: &Path, alternative: &Path) -> Result<Dictionary, Error> {
+    let path = alternative.join("MetaData.plist");
+    if !path.exists() && bundle.join("MetaData.plist").exists() {
+        read_plist(bundle, &bundle.join("MetaData.plist"))
+    } else {
+        read_plist(bundle, &path)
+    }
 }
 
 /// Reads a plist inside the bundle, with the size cap applied before the file is read.

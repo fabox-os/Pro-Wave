@@ -24,14 +24,28 @@ const FILTER_BLUE: Color32 = Color32::from_rgb(29, 74, 134);
 const FILTER_TEXT: Color32 = Color32::from_rgb(190, 214, 245);
 const HEAD_BG: Color32 = Color32::from_rgb(45, 45, 45);
 
+/// The tab shown in the List Editors (Logic's four lists).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ListTab {
+    /// MIDI events of the selected region or track.
+    #[default]
+    Event,
+    /// The song's markers (Waymarks).
+    Marker,
+    /// Tempo changes (Tempo list).
+    Tempo,
+    /// Time signature changes (Signature list).
+    Signature,
+}
+
 /// The list's own state.
 pub struct ListView {
     /// Pixels the list is scrolled down.
     pub scroll: f32,
     /// Logic's Catch Playhead: the list follows the playhead while the song plays.
     pub follow: bool,
-    /// The tab shown: the Event list, or the Marker list (Waymarks).
-    pub markers: bool,
+    /// The tab shown.
+    pub tab: ListTab,
 }
 
 impl Default for ListView {
@@ -39,7 +53,7 @@ impl Default for ListView {
         Self {
             scroll: 0.0,
             follow: true,
-            markers: false,
+            tab: ListTab::Event,
         }
     }
 }
@@ -185,7 +199,7 @@ pub(crate) fn length_parts(len: f64, bpb: f64) -> [i64; 4] {
 }
 
 /// Logic names the octaves so that pitch 60 is C3.
-fn note_name(pitch: u8) -> String {
+pub(crate) fn note_name(pitch: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
@@ -300,23 +314,25 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
     g.rect_filled(area, 0.0, BG);
     let events = events(p, s);
 
-    // Tabs: Event / Marker / Tempo / Signature (only the Event list exists so far).
+    // Tabs: Event / Marker / Tempo / Signature — Logic's four lists.
     let mut y = area.top();
-    let tabs = [tr("Event"), tr("Marker"), tr("Tempo"), tr("Signature")];
+    let tabs = [
+        (tr("Event"), ListTab::Event),
+        (tr("Marker"), ListTab::Marker),
+        (tr("Tempo"), ListTab::Tempo),
+        (tr("Signature"), ListTab::Signature),
+    ];
     let tab_w = area.width() / tabs.len() as f32;
-    for (i, label) in tabs.iter().enumerate() {
+    for (i, (label, tab)) in tabs.iter().enumerate() {
         let r = Rect::from_min_size(pos2(area.left() + i as f32 * tab_w, y), vec2(tab_w, 26.0));
-        // The Event and Marker tabs work; the other two are drawn only.
-        let on = (i == 0 && !s.lists.markers) || (i == 1 && s.lists.markers);
-        if i < 2 {
-            let resp = ui.interact(
-                r,
-                egui::Id::unique(("event_list", "tab", i)),
-                Sense::click(),
-            );
-            if resp.clicked() {
-                s.lists.markers = i == 1;
-            }
+        let on = s.lists.tab == *tab;
+        let resp = ui.interact(
+            r,
+            egui::Id::unique(("event_list", "tab", i)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            s.lists.tab = *tab;
         }
         g.rect_filled(r, 0.0, if on { TAB_ON } else { TAB_OFF });
         g.text(
@@ -328,9 +344,20 @@ pub fn show(ui: &mut Ui, p: &mut Project, s: &mut UiState) {
         );
     }
     y += 26.0;
-    if s.lists.markers {
-        crate::waymarks::show(ui, p, area, y);
-        return;
+    match s.lists.tab {
+        ListTab::Marker => {
+            crate::waymarks::show(ui, p, area, y);
+            return;
+        }
+        ListTab::Tempo => {
+            crate::tempo_list::show(ui, p, area, y);
+            return;
+        }
+        ListTab::Signature => {
+            crate::signature_list::show(ui, p, area, y);
+            return;
+        }
+        ListTab::Event => {}
     }
 
     // Toolbar: back, Edit / Functions / View, Catch Playhead.

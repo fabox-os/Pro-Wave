@@ -129,6 +129,10 @@ impl History {
         state.selected_track = state
             .selected_track
             .min(state.tracks.len().saturating_sub(1));
+        for track in &mut state.tracks {
+            track.auto.held = None;
+            track.auto.end_pass();
+        }
         *p = state;
         self.base = p.clone();
         self.base_doc = content(p);

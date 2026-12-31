@@ -26,6 +26,6 @@ None of the files is code signed, so your system will warn before running them:
 
 ## How well tested is it?
 
-Windows is the developer's daily platform. The Linux and macOS packages were built and install-checked on GitHub's build servers (Ubuntu and Fedora installs, and a 15-second launch under a virtual display on Linux), but have **not yet been run on real Linux or macOS hardware**. Please [report what works and what doesn't](https://github.com/fabox-os/Pro-Wave/issues).
+The app was developed and run on a Linux PC (Ubuntu). The Windows, macOS and other Linux packages were built and tested on GitHub's build servers, but have **not been tried by hand on real Windows or macOS computers**. Please [report what works and what doesn't](https://github.com/fabox-os/Pro-Wave/issues).
 
 Licensed under the GNU General Public License v3 or later.

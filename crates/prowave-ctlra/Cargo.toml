@@ -1,0 +1,11 @@
+[package]
+name = "prowave-ctlra"
+version = "0.1.0"
+edition = "2021"
+description = "Hardware controllers through OpenAV Ctlra (C), Linux only"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1.2"

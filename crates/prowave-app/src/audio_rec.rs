@@ -308,7 +308,9 @@ impl AudioRecorder {
         latency_us: u32,
         ctx: &egui::Context,
     ) -> Outcome {
-        let changed = std::mem::take(&mut choice.changed);
+        // Do not consume a requested input switch while actively recording: the current take
+        // must finish on its original device, then the next update can open the new device.
+        let changed = self.takes.is_empty() && std::mem::take(&mut choice.changed);
         let wanted = needs_input(p);
         if self.takes.is_empty() && (changed || !wanted) {
             self.capture = None;
@@ -734,6 +736,178 @@ mod tests {
         assert_eq!(stall_action(480, late, 0), Stall::Fine, "it delivers");
         assert_eq!(stall_action(0, late, 0), Stall::Reopen);
         assert_eq!(stall_action(0, late, 1), Stall::GiveUp);
+    }
+
+    #[test]
+    fn synthetic_input_records_channels_meters_and_reopens_a_real_project() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = project(&[TrackKind::Audio, TrackKind::Audio]);
+        p.tracks[0].name = "SyntheticMonoTest".into();
+        p.tracks[1].name = "SyntheticStereoTest".into();
+        p.tracks[0].rec = true;
+        p.tracks[1].rec = true;
+        p.tracks[0].input = InputSource::Mono(1);
+        p.tracks[1].input = InputSource::Stereo(0);
+        // The transport goes straight to the song here (count_in.rs tests the count-in).
+        p.count_in = false;
+        let (capture, mut input) = prowave_engine::SyntheticInput::new(2, 48_000);
+        let mut rec = AudioRecorder {
+            capture: Some(capture),
+            ..Default::default()
+        };
+        let mut choice = InputChoice::default();
+        let samples = [-0.125, 0.375].repeat(480);
+        input.push(&samples);
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        let mut meters = vec![(0., 0.); 2];
+        rec.show_levels(&p, &mut meters);
+        assert_eq!(meters, vec![(0.375, 0.375), (0.125, 0.375)]);
+        p.position_beats = 4.0;
+        p.playing = true;
+        p.recording = true;
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        for _ in 0..100 {
+            input.push(&samples);
+            p.position_beats += 0.02;
+            assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        }
+        assert!(rec.active());
+        assert_eq!(rec.regions().collect::<Vec<_>>(), vec![(0, 0), (1, 0)]);
+        // Selecting another device mid-take must be deferred, not discarded.
+        choice.pick(Some("another-device".into()));
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        assert!(choice.changed);
+        p.playing = false;
+        assert_eq!(
+            rec.update(&mut choice, &mut p, 0, &ctx),
+            Outcome::Finished(Some((1, 0)), None)
+        );
+        assert!(choice.changed);
+        for (i, channels) in [1, 2].into_iter().enumerate() {
+            let r = &p.tracks[i].regions[0];
+            let f = &r.audio.as_ref().unwrap().file;
+            assert_eq!(r.start_bar, 2.0);
+            assert_eq!(f.frames, 48_000);
+            assert_eq!(f.channels, channels);
+            let audio = f.read_stereo().unwrap();
+            let expected = if i == 0 {
+                [0.375, 0.375]
+            } else {
+                [-0.125, 0.375]
+            };
+            assert!(
+                audio
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|frame| *frame == expected),
+                "actual WAV channel routing"
+            );
+        }
+        let saved =
+            crate::project_io::save_project(&p, &dir.path().join("recorded.prowave")).unwrap();
+        let (reopened, warnings) = crate::project_io::open_project(&saved, &ctx).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for i in 0..2 {
+            let f = &reopened.tracks[i].regions[0].audio.as_ref().unwrap().file;
+            assert_eq!(f.frames, 48_000);
+            assert_eq!(
+                f.read_stereo().unwrap(),
+                p.tracks[i].regions[0]
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .file
+                    .read_stereo()
+                    .unwrap()
+            );
+        }
+        // Never open the replacement real device in tests: disarm before update.
+        p.tracks.iter_mut().for_each(|t| t.rec = false);
+        assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+        assert!(!rec.listening() && !choice.changed);
+    }
+
+    #[test]
+    fn synthetic_monitor_and_engine_transport_record_after_count_in_only() {
+        let ctx = egui::Context::default();
+        let mut p = project(&[TrackKind::Audio]);
+        p.tracks[0].name = "SyntheticTransportTest".into();
+        p.tracks[0].rec = true;
+        p.tracks[0].monitor = true;
+        p.tracks[0].input = InputSource::Stereo(0);
+        p.tempo = 120.0;
+        p.count_in = true;
+        p.count_in_bars = 1;
+        p.cycle = false;
+        let (capture, mut source) = prowave_engine::SyntheticInput::new(2, 48_000);
+        let mut rec = AudioRecorder {
+            capture: Some(capture),
+            ..Default::default()
+        };
+        let mut choice = InputChoice::default();
+        let mut sync = crate::engine_sync::EngineSync::new(
+            prowave_engine::Engine::offline(48_000).unwrap(),
+            &p,
+        );
+        assert!(sync
+            .engine
+            .send(prowave_engine::Command::SetInput(rec.take_feed())));
+        let mut block = [0.0; 1024];
+        let before = [0.1, -0.2].repeat(512);
+        let after = [0.4, -0.25].repeat(512);
+        let mut monitored: f32 = 0.0;
+        for _ in 0..10 {
+            source.push(&before);
+            sync.sync(&mut p);
+            sync.engine.render_offline(&mut block).unwrap();
+            monitored = monitored.max(block.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+        }
+        assert!(monitored > 0.01, "live monitor is audible while stopped");
+        p.recording = true;
+        p.playing = true;
+        sync.sync(&mut p);
+        assert!(p.counting_in);
+        let mut recorded_blocks = 0;
+        let mut count_in_frames = 0;
+        for _ in 0..300 {
+            sync.sync(&mut p);
+            assert_eq!(rec.update(&mut choice, &mut p, 0, &ctx), Outcome::Nothing);
+            if rec.active() {
+                source.push(&after);
+                recorded_blocks += 1;
+            } else {
+                assert!(p.counting_in, "no take before count-in ends");
+                source.push(&before);
+                count_in_frames += 512;
+            }
+            sync.engine.render_offline(&mut block).unwrap();
+            if recorded_blocks == 100 {
+                break;
+            }
+        }
+        assert!(count_in_frames >= 90_000, "{count_in_frames}");
+        assert_eq!(recorded_blocks, 100);
+        assert!(p.position_beats > 1.0 && rec.active());
+        p.playing = false;
+        sync.sync(&mut p);
+        assert_eq!(
+            rec.update(&mut choice, &mut p, 0, &ctx),
+            Outcome::Finished(Some((0, 0)), None)
+        );
+        let f = &p.tracks[0].regions[0].audio.as_ref().unwrap().file;
+        assert_eq!(f.frames, 51_200);
+        assert!(
+            f.read_stereo()
+                .unwrap()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|frame| *frame == [0.4, -0.25]),
+            "pre-roll is not recorded"
+        );
+        assert!(!p.recording && !rec.active());
     }
 
     /// The same path as the running program, on real hardware: the output engine plays, the

@@ -36,6 +36,11 @@ pub enum LiveNote {
     Modulation {
         val: u8,
     },
+    /// A conventional MIDI CC (0..119), kept for export and external/SoundFont playback.
+    Controller {
+        num: u8,
+        val: u8,
+    },
 }
 
 /// What [`update`] did, for the app to react to (selection, messages).
@@ -91,6 +96,19 @@ const MAX_PLAYED: usize = 20_000;
 
 /// The track to record on: an armed one (R button), else the selected one if it is an
 /// instrument, else the first instrument.
+fn age(ages: &[u32], i: usize) -> u32 {
+    ages.get(i).copied().unwrap_or(0)
+}
+
+/// The song position `us` microseconds before the playhead read `raw`.
+fn played_beat(p: &Project, raw: f64, us: u32) -> f64 {
+    if us == 0 {
+        return raw;
+    }
+    let map = p.tempo_map();
+    map.beat_at(map.seconds_at(raw) - f64::from(us) * 1e-6)
+}
+
 fn record_track(p: &Project) -> Option<usize> {
     let is_midi = |t: &crate::model::Track| {
         matches!(
@@ -111,10 +129,18 @@ fn record_track(p: &Project) -> Option<usize> {
 }
 
 /// Call once per frame with the notes played since the last one.
+#[cfg(test)]
 pub fn update(rec: &mut Recorder, p: &mut Project, input: &[LiveNote]) -> Outcome {
+    update_at(rec, p, input, &[])
+}
+
+/// Call once per frame with the notes played since the last one, and how long ago in
+/// microseconds each was played (`ages[i]` for `input[i]`; a note with no age was played now).
+/// A note goes where the song was when it was played.
+pub fn update_at(rec: &mut Recorder, p: &mut Project, input: &[LiveNote], ages: &[u32]) -> Outcome {
     let active = rec.active();
     let want = crate::count_in::wants_recording(p, &mut rec.count_in, active);
-    remember_played(rec, p, input, want);
+    remember_played(rec, p, input, ages, want);
     let pedal_before = rec.pedal;
     for ev in input {
         if let LiveNote::Sustain { val } = *ev {
@@ -133,7 +159,7 @@ pub fn update(rec: &mut Recorder, p: &mut Project, input: &[LiveNote]) -> Outcom
                 *rec = Recorder::default();
                 return Outcome::Finished(None);
             }
-            record(rec, p, t, r, input);
+            record(rec, p, t, r, input, ages);
             Outcome::Nothing
         }
     }
@@ -141,7 +167,13 @@ pub fn update(rec: &mut Recorder, p: &mut Project, input: &[LiveNote]) -> Outcom
 
 /// Keeps what is played along with the song and not recorded. Starting the song again, or
 /// the cycle jumping back, begins a new performance.
-fn remember_played(rec: &mut Recorder, p: &Project, input: &[LiveNote], recording: bool) {
+fn remember_played(
+    rec: &mut Recorder,
+    p: &Project,
+    input: &[LiveNote],
+    ages: &[u32],
+    recording: bool,
+) {
     let now = p.position_beats;
     if p.playing {
         let jumped = rec.played.last().is_some_and(|(at, _)| *at > now + 0.25);
@@ -150,8 +182,13 @@ fn remember_played(rec: &mut Recorder, p: &Project, input: &[LiveNote], recordin
         }
         if !recording {
             let room = MAX_PLAYED.saturating_sub(rec.played.len());
-            rec.played
-                .extend(input.iter().take(room).map(|note| (now, *note)));
+            rec.played.extend(
+                input
+                    .iter()
+                    .enumerate()
+                    .take(room)
+                    .map(|(i, note)| (played_beat(p, now, age(ages, i)), *note)),
+            );
         }
     }
     rec.was_playing = p.playing;
@@ -209,6 +246,11 @@ pub fn capture(rec: &mut Recorder, p: &mut Project) -> Option<(usize, usize)> {
             LiveNote::Modulation { val } => controls.push(Control {
                 start: now as f32,
                 num: MODULATION_WHEEL,
+                val: u16::from(val),
+            }),
+            LiveNote::Controller { num, val } => controls.push(Control {
+                start: now as f32,
+                num,
                 val: u16::from(val),
             }),
         }
@@ -303,8 +345,19 @@ fn bars_between(p: &Project, start: f64, len: f64) -> f32 {
     (p.beats_to_bar(start + len) - p.beats_to_bar(start)) as f32
 }
 
-fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[LiveNote]) {
+fn record(
+    rec: &mut Recorder,
+    p: &mut Project,
+    t: usize,
+    r: usize,
+    input: &[LiveNote],
+    ages: &[u32],
+) {
     let raw = p.position_beats;
+    // Where the song was when each note was played, for the notes that have an age.
+    let played_at: Vec<Option<f64>> = (0..input.len())
+        .map(|i| (age(ages, i) > 0).then(|| played_beat(p, raw, age(ages, i))))
+        .collect();
     let region = &mut p.tracks[t].regions[r];
     // The cycle jumped back: the pass is over and the next one is a new take.
     if let Some(len) = rec.cycle_len {
@@ -330,7 +383,12 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
     if let Some(len) = rec.cycle_len {
         now = now.min(len);
     }
-    for ev in input {
+    let frame_now = now;
+    for (i, ev) in input.iter().enumerate() {
+        let now = played_at[i].map_or(frame_now, |at| {
+            let now = (at - rec.start_beat).max(0.0);
+            rec.cycle_len.map_or(now, |len| now.min(len))
+        });
         match *ev {
             LiveNote::On { pitch, vel } => {
                 if let Some(i) = rec.open.remove(&pitch) {
@@ -367,6 +425,11 @@ fn record(rec: &mut Recorder, p: &mut Project, t: usize, r: usize, input: &[Live
             LiveNote::Modulation { val } => region.controls.push(Control {
                 start: now as f32,
                 num: MODULATION_WHEEL,
+                val: u16::from(val),
+            }),
+            LiveNote::Controller { num, val } => region.controls.push(Control {
+                start: now as f32,
+                num,
                 val: u16::from(val),
             }),
         }
@@ -562,6 +625,28 @@ mod tests {
     }
 
     #[test]
+    fn a_note_with_an_age_is_recorded_where_the_song_was_when_it_was_played() {
+        let mut p = project();
+        let mut rec = Recorder::default();
+        p.recording = true;
+        p.playing = true;
+        p.position_beats = 4.0;
+        update(&mut rec, &mut p, &[]);
+        p.position_beats = 6.0;
+        let on = [LiveNote::On { pitch: 60, vel: 90 }];
+        // 100 ms ago at 120 BPM is a fifth of a beat before.
+        p.tempo = 120.0;
+        update_at(&mut rec, &mut p, &on, &[100_000]);
+        let (t, r) = rec.target.expect("recording");
+        let start = p.tracks[t].regions[r].notes[0].start;
+        let region_start = p.region_start_beats(&p.tracks[t].regions[r]);
+        assert!(
+            (f64::from(start) + region_start - 5.8).abs() < 1e-3,
+            "{start}"
+        );
+    }
+
+    #[test]
     fn record_needs_an_instrument_track() {
         let mut p = Project::empty();
         p.count_in = false;
@@ -599,10 +684,12 @@ mod tests {
             &[
                 on(60),
                 LiveNote::Modulation { val: 76 },
+                LiveNote::Controller { num: 74, val: 55 },
                 LiveNote::Bend { val: 16383 },
             ],
         );
         let controls = &p.tracks[0].regions[0].controls;
+        assert!(controls.iter().any(|c| c.num == 74 && c.val == 55));
         assert!(controls
             .iter()
             .any(|c| c.num == MODULATION_WHEEL && c.val == 76));

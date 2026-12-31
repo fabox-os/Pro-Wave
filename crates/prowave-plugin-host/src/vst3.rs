@@ -10,12 +10,22 @@
 use crate::{Backend, Error, Format, ParamInfo, PluginInfo, MAX_CHANGES};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
+#[cfg(target_pointer_width = "64")]
+use std::collections::HashSet;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
+
+#[cfg(target_pointer_width = "64")]
+mod events;
+#[cfg(target_pointer_width = "64")]
+pub use events::{
+    InstrumentBlockError, InstrumentControlEvent, InstrumentControlKind, InstrumentNoteEvent,
+    InstrumentNoteKind, MAX_INSTRUMENT_CONTROLS, MAX_INSTRUMENT_EVENTS,
+};
 
 type Tuid = [u8; 16];
 type TResult = i32;
@@ -33,11 +43,18 @@ const NOT_IMPLEMENTED: TResult = 3;
 const FALSE: TResult = 1;
 
 const AUDIO: i32 = 0;
+const EVENT: i32 = 1;
 const INPUT: i32 = 0;
 const OUTPUT: i32 = 1;
 const PARAM_READ_ONLY: i32 = 1 << 1;
 const PARAM_HIDDEN: i32 = 1 << 4;
 const PARAM_BYPASS: i32 = 1 << 16;
+const MAX_CONTROL_POINTS: usize = 256;
+// One point at the previous sample and one at the new sample express a discontinuous
+// MIDI-controller move in VST3's linear-interpolated parameter queue.
+const MAX_RAW_POINTS: usize = MAX_CHANGES + MAX_CONTROL_POINTS;
+const MAX_QUEUE_POINTS: usize = MAX_CHANGES + MAX_CONTROL_POINTS * 2;
+const MIDI_ASSIGNMENT_CHANGED: i32 = 1 << 5;
 
 /// The most classes one module may list, and audio buses of one direction.
 const MAX_CLASSES: i32 = 4096;
@@ -73,6 +90,11 @@ const IID_FACTORY2: Tuid = iid(0x0007_B650, 0xF24B_4C0B, 0xA464_EDB9, 0xF00B_2AB
 const IID_COMPONENT: Tuid = iid(0xE831_FF31, 0xF2D5_4301, 0x928E_BBEE, 0x2569_7802);
 const IID_PROCESSOR: Tuid = iid(0x4204_3F99, 0xB7DA_453C, 0xA569_E79D, 0x9AAE_C33D);
 const IID_CONTROLLER: Tuid = iid(0xDCD7_BBE3, 0x7742_448D, 0xA874_AACC, 0x979C_759E);
+// IMidiMapping: public Steinberg VST3 interface, ivsteditcontroller.h, no SDK code linked.
+#[cfg(target_pointer_width = "64")]
+const IID_MIDI_MAPPING: Tuid = iid(0xDF0F_F9F7, 0x49B7_4669, 0xB63A_B732, 0x7ADB_F5E5);
+#[cfg(target_pointer_width = "64")]
+const MIDI_CONTROLLER_COUNT: usize = 130;
 const IID_CONNECTION: Tuid = iid(0x70A4_156F, 0x6E6E_4026, 0x9891_48BF, 0xAA60_D8D1);
 const IID_STREAM: Tuid = iid(0xC3BF_6EA2, 0x3099_4752, 0x9B6B_F990, 0x1EE3_3E9B);
 const IID_CHANGES: Tuid = iid(0xA477_9663, 0x0BB6_4A56, 0xB443_84A8, 0x466F_EB9D);
@@ -303,6 +325,14 @@ struct ControllerTable {
     set_norm: unsafe extern "system" fn(Object, u32, f64) -> TResult,
     set_handler: unsafe extern "system" fn(Object, Object) -> TResult,
     create_view: unsafe extern "system" fn(Object, *const c_char) -> Object,
+}
+
+/// IMidiMapping extends FUnknown, not IEditController; CtrlNumber is a signed 16-bit value.
+#[cfg(target_pointer_width = "64")]
+#[repr(C)]
+struct MidiMappingTable {
+    unknown: Unknown,
+    get_assignment: unsafe extern "system" fn(Object, i32, i16, i16, *mut u32) -> TResult,
 }
 
 #[repr(C)]
@@ -539,13 +569,34 @@ struct QueueTable {
     add: unsafe extern "system" fn(Object, i32, f64, *mut i32) -> TResult,
 }
 
-/// An `IParamValueQueue` with one point: a parameter's new value at the start of the block.
+/// Consumer-visible VST3 points in a preallocated per-block pool.
+#[derive(Clone, Copy, Default)]
+struct ParamPoint {
+    offset: i32,
+    value: f64,
+}
+#[derive(Clone, Copy, Default)]
+struct RawPoint {
+    id: u32,
+    offset: i32,
+    value: f64,
+    order: usize,
+}
+#[derive(Clone, Copy, Default)]
+struct MappedControl {
+    id: u32,
+    offset: i32,
+    value: f64,
+}
+/// An IParamValueQueue belongs to a single parameter and refers to a contiguous slice of the
+/// owning Changes object's stable point pool. Only during the processor's synchronous call.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Queue {
     table: *const QueueTable,
     id: u32,
-    value: f64,
+    points: *const ParamPoint,
+    count: i32,
 }
 
 static QUEUE_TABLE: QueueTable = QueueTable {
@@ -570,8 +621,9 @@ unsafe extern "system" fn queue_id(this: Object) -> u32 {
     unsafe { (*this.cast::<Queue>()).id }
 }
 
-unsafe extern "system" fn queue_count(_: Object) -> i32 {
-    1
+unsafe extern "system" fn queue_count(this: Object) -> i32 {
+    // SAFETY: this is a queue valid for the duration of the processor call.
+    unsafe { (*this.cast::<Queue>()).count }
 }
 
 unsafe extern "system" fn queue_point(
@@ -580,13 +632,19 @@ unsafe extern "system" fn queue_point(
     offset: *mut i32,
     value: *mut f64,
 ) -> TResult {
-    if index != 0 || offset.is_null() || value.is_null() {
+    if index < 0 || offset.is_null() || value.is_null() {
         return FALSE;
     }
-    // SAFETY: `this` is a `Queue` of the block being processed; both out pointers are writable.
+    // SAFETY: this is a Queue held by the block and the backing point pool is stable and
+    // initialized for every index below count. The plugin supplies writable output pointers.
     unsafe {
-        *offset = 0;
-        *value = (*this.cast::<Queue>()).value;
+        let queue = &*this.cast::<Queue>();
+        if index >= queue.count || queue.points.is_null() {
+            return FALSE;
+        }
+        let point = &*queue.points.add(index as usize);
+        *offset = point.offset;
+        *value = point.value;
     }
     OK
 }
@@ -603,15 +661,17 @@ struct ChangesTable {
     add: unsafe extern "system" fn(Object, *const u32, *mut i32) -> Object,
 }
 
-/// An `IParameterChanges`: the parameter moves of one block. The same type with no moves is
-/// the list a plug-in may write its own moves to; those are not followed yet, so adding fails.
+/// IParameterChanges for input (read-only by the processor). The same empty object is sent
+/// for output changes, which this host does not consume. Group all samples by actual ParamID.
 #[repr(C)]
 struct Changes {
     table: *const ChangesTable,
     count: i32,
-    queues: [Queue; MAX_CHANGES],
+    queues: [Queue; MAX_RAW_POINTS],
+    points: [ParamPoint; MAX_QUEUE_POINTS],
+    raw: [RawPoint; MAX_RAW_POINTS],
+    raw_count: usize,
 }
-
 impl Changes {
     fn new() -> Self {
         Self {
@@ -620,8 +680,89 @@ impl Changes {
             queues: [Queue {
                 table: &QUEUE_TABLE,
                 id: 0,
-                value: 0.0,
-            }; MAX_CHANGES],
+                points: std::ptr::null(),
+                count: 0,
+            }; MAX_RAW_POINTS],
+            points: [ParamPoint::default(); MAX_QUEUE_POINTS],
+            raw: [RawPoint::default(); MAX_RAW_POINTS],
+            raw_count: 0,
+        }
+    }
+    fn reset(&mut self) {
+        self.count = 0;
+        self.raw_count = 0;
+    }
+    fn push(&mut self, id: u32, offset: i32, value: f64) {
+        if self.raw_count >= MAX_RAW_POINTS
+            || offset < 0
+            || !value.is_finite()
+            || !(0.0..=1.0).contains(&value)
+        {
+            return;
+        }
+        self.raw[self.raw_count] = RawPoint {
+            id,
+            offset,
+            value,
+            order: self.raw_count,
+        };
+        self.raw_count += 1;
+    }
+    fn finish(&mut self, last_values: &HashMap<u32, f64>) {
+        // In-place sorting never allocates in the audio callback. Last message at a given
+        // parameter/offset wins; normal edits at sample zero come before MIDI events.
+        self.raw[..self.raw_count].sort_unstable_by_key(|p| (p.id, p.offset, p.order));
+        let mut i = 0;
+        let mut written = 0usize;
+        while i < self.raw_count {
+            let id = self.raw[i].id;
+            let first = written;
+            let mut prior = last_values.get(&id).copied();
+            let mut prev_offset = -1;
+            while i < self.raw_count && self.raw[i].id == id {
+                let mut point = self.raw[i];
+                i += 1;
+                while i < self.raw_count
+                    && self.raw[i].id == id
+                    && self.raw[i].offset == point.offset
+                {
+                    point = self.raw[i];
+                    i += 1;
+                }
+                if point.offset > 0 && prev_offset < point.offset - 1 {
+                    if let Some(value) = prior {
+                        self.points[written] = ParamPoint {
+                            offset: point.offset - 1,
+                            value,
+                        };
+                        written += 1;
+                    }
+                }
+                self.points[written] = ParamPoint {
+                    offset: point.offset,
+                    value: point.value,
+                };
+                written += 1;
+                prior = Some(point.value);
+                prev_offset = point.offset;
+            }
+            // Exactly one queue per parameter. The points array is inside this heap-pinned
+            // Changes allocation; the pointer remains valid until the synchronous process call.
+            self.queues[self.count as usize] = Queue {
+                table: &QUEUE_TABLE,
+                id,
+                points: self.points[first..written].as_ptr(),
+                count: (written - first) as i32,
+            };
+            self.count += 1;
+        }
+    }
+    fn commit(&self, last_values: &mut HashMap<u32, f64>) {
+        // Update the preallocated cache only after the processor accepted the block.
+        for p in &self.raw[..self.raw_count] {
+            if let Some(value) = last_values.get_mut(&p.id) {
+                *value = p.value;
+            }
         }
     }
 }
@@ -1135,7 +1276,7 @@ fn registry() -> &'static Mutex<HashMap<PathBuf, Loaded>> {
 }
 
 /// The library inside a VST3 bundle for this system (a plain file is the library itself).
-fn library_file(path: &Path) -> Option<PathBuf> {
+pub(crate) fn library_file(path: &Path) -> Option<PathBuf> {
     if !path.is_dir() {
         return Some(path.to_path_buf());
     }
@@ -1150,7 +1291,10 @@ fn library_file(path: &Path) -> Option<PathBuf> {
         (format!("{arch}-linux"), "so")
     };
     let dir = path.join("Contents").join(folder);
-    let named = dir.join(stem).with_extension(ext);
+    let mut filename = stem.to_os_string();
+    filename.push(".");
+    filename.push(ext);
+    let named = dir.join(filename);
     if named.is_file() {
         return Some(named);
     }
@@ -1370,6 +1514,21 @@ mod bundle_tests {
         std::fs::write(folder.join("DejaVu.so"), b"x")?;
         assert_eq!(library_file(&bundle), Some(folder.join("DejaVu.so")));
 
+        let stamp = crate::file_stamp(crate::Format::Vst3, &bundle);
+        std::fs::write(folder.join("DejaVu.so"), b"updated library")?;
+        assert_ne!(stamp, crate::file_stamp(crate::Format::Vst3, &bundle));
+
+        // The entire stem matters when the vendor puts a version number in the name.
+        let versioned = root.join("Effect 1.2.vst3");
+        let versioned_dir = versioned.join("Contents").join(format!("{arch}-linux"));
+        std::fs::create_dir_all(&versioned_dir)?;
+        std::fs::write(versioned_dir.join("AAA.so"), b"other")?;
+        std::fs::write(versioned_dir.join("Effect 1.2.so"), b"expected")?;
+        assert_eq!(
+            library_file(&versioned),
+            Some(versioned_dir.join("Effect 1.2.so"))
+        );
+
         // A bundle with no library at all is not a plug-in.
         let empty = root.join("Empty.vst3");
         std::fs::create_dir_all(empty.join("Contents"))?;
@@ -1497,6 +1656,10 @@ fn unhex(id: &str) -> Option<Tuid> {
 }
 
 pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
+    scan_kind(path, false)
+}
+
+fn scan_kind(path: &Path, instrument: bool) -> Result<Vec<PluginInfo>, Error> {
     with_factory(path, |factory| {
         // SAFETY: `factory` is the module's `IPluginFactory`; every structure passed is plain
         // data that all-zero is valid for, and writable.
@@ -1514,13 +1677,15 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     continue;
                 }
                 let mut vendor = crate::buffer_text(&factory_info.vendor);
+                let mut classified = false;
                 if !factory2.is_null() {
                     let mut info2: ClassInfo2 = std::mem::zeroed();
                     if (table::<FactoryTable>(factory2).class2)(factory2, i, &mut info2) == OK {
                         let kinds = crate::buffer_text(&info2.sub_categories);
-                        if !kinds.split('|').any(|k| k == "Fx")
-                            || kinds.split('|').any(|k| k == "Instrument")
-                        {
+                        classified = true;
+                        let is_instrument = kinds.split('|').any(|k| k == "Instrument");
+                        let is_effect = kinds.split('|').any(|k| k == "Fx") && !is_instrument;
+                        if (instrument && !is_instrument) || (!instrument && !is_effect) {
                             continue;
                         }
                         let own = crate::buffer_text(&info2.vendor);
@@ -1528,6 +1693,9 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                             vendor = own;
                         }
                     }
+                }
+                if instrument && !classified {
+                    continue;
                 }
                 out.push(PluginInfo {
                     format: Format::Vst3,
@@ -1566,6 +1734,9 @@ struct Audio {
     out_buses: Vec<BusBuffers>,
     in_changes: Box<Changes>,
     out_changes: Box<Changes>,
+    /// Existing values of declared parameters, initialized off the RT thread. No insertions
+    /// during processing; needed to encode step changes without interpolation ramps.
+    last_values: HashMap<u32, f64>,
     context: Context,
     mono_out: bool,
 }
@@ -1585,6 +1756,7 @@ struct HandlerTable {
 struct Handler {
     table: *const HandlerTable,
     edits: Mutex<rtrb::Producer<(u32, f64)>>,
+    mapping_changed: AtomicBool,
 }
 
 static HANDLER_TABLE: HandlerTable = HandlerTable {
@@ -1622,8 +1794,17 @@ unsafe extern "system" fn handler_perform(this: Object, id: u32, value: f64) -> 
     OK
 }
 
-unsafe extern "system" fn handler_restart(_: Object, _: i32) -> TResult {
-    // A changed latency is read again at the next idle; nothing else is restarted.
+unsafe extern "system" fn handler_restart(this: Object, flags: i32) -> TResult {
+    // Do not call the controller on RT. Suppress stale mapping immediately; off-RT load/state
+    // restore/configure recaches it. A changed latency is still read at the next idle.
+    if flags & MIDI_ASSIGNMENT_CHANGED != 0 {
+        // SAFETY: this is the live Handler handed to the plugin.
+        unsafe {
+            (*this.cast::<Handler>())
+                .mapping_changed
+                .store(true, Ordering::Release);
+        }
+    }
     OK
 }
 
@@ -2069,7 +2250,55 @@ unsafe fn buses(component: Object, direction: i32) -> Vec<i32> {
     }
 }
 
+/// A no-audio-input instrument can expose optional secondary outputs. Preserve the plugin's
+/// default speaker arrangements, but verify every exact channel count and require a main
+/// mono/stereo output at index zero. A Control Voltage bus must never be routed to speakers.
+/// SAFETY: component is a live initialized IComponent and all bus info is writable plain data.
+unsafe fn instrument_outputs(component: Object) -> Option<Vec<i32>> {
+    unsafe {
+        let t = table::<ComponentTable>(component);
+        if (t.bus_count)(component, AUDIO, INPUT) != 0 {
+            return None;
+        }
+        let count = (t.bus_count)(component, AUDIO, OUTPUT);
+        if !(1..=MAX_BUSES).contains(&count) {
+            return None;
+        }
+        let mut channels = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let mut info: BusInfo = std::mem::zeroed();
+            if (t.bus_info)(component, AUDIO, OUTPUT, index, &mut info) != OK
+                || info.media != AUDIO
+                || info.direction != OUTPUT
+                || !(0..=MAX_CHANNELS).contains(&info.channels)
+            {
+                return None;
+            }
+            // VST3 BusType kMain=0 and BusFlags::kIsControlVoltage=1<<1.
+            if index == 0
+                && (!(1..=2).contains(&info.channels)
+                    || info.kind != 0
+                    || info.flags & (1 << 1) != 0)
+            {
+                return None;
+            }
+            channels.push(info.channels);
+        }
+        Some(channels)
+    }
+}
+
 pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst3Backend, Error> {
+    load_kind(path, id, rate, block, false).map(|(backend, _)| backend)
+}
+
+fn load_kind(
+    path: &Path,
+    id: &str,
+    rate: f64,
+    block: usize,
+    instrument: bool,
+) -> Result<(Vst3Backend, i32), Error> {
     let cid = unhex(id).ok_or_else(|| Error::NotAPlugin(format!("a bad VST3 class id {id}")))?;
     let create = |class: &Tuid, interface: &Tuid| {
         with_factory(path, |factory| {
@@ -2110,11 +2339,37 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
         }
         let proc_ = table::<ProcessorTable>(processor);
         let ins = buses(component, INPUT);
-        let outs = buses(component, OUTPUT);
+        let mut outs = buses(component, OUTPUT);
         let main = |list: &[i32]| list.first().is_some_and(|c| (1..=2).contains(c));
-        if !main(&ins) || !main(&outs) {
-            return Err(stop(processor, Error::NotAnEffect));
-        }
+        let event_channels = if instrument {
+            // Only the primary main output is routed. Optional output buses remain inactive;
+            // this is not multi-out routing or support for audio-input instruments.
+            outs = match instrument_outputs(component) {
+                Some(outs) => outs,
+                None => {
+                    return Err(stop(
+                        processor,
+                        Error::Refused("instrument audio bus layout"),
+                    ))
+                }
+            };
+            let mut bus: BusInfo = std::mem::zeroed();
+            if !(1..=MAX_BUSES).contains(&(comp.bus_count)(component, EVENT, INPUT))
+                || (comp.bus_info)(component, EVENT, INPUT, 0, &mut bus) != OK
+                || bus.media != EVENT
+                || bus.direction != INPUT
+                || bus.kind != 0
+                || !(1..=16).contains(&bus.channels)
+            {
+                return Err(stop(processor, Error::Refused("note input bus")));
+            }
+            bus.channels
+        } else {
+            if !main(&ins) || !main(&outs) {
+                return Err(stop(processor, Error::NotAnEffect));
+            }
+            0
+        };
 
         // The controller: the component itself, or a class of its own that is told the
         // component's state and connected to it.
@@ -2160,11 +2415,29 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             max_block: block as i32,
             rate,
         };
-        (comp.activate_bus)(component, AUDIO, INPUT, 0, 1);
-        (comp.activate_bus)(component, AUDIO, OUTPUT, 0, 1);
-        let started =
-            (proc_.setup)(processor, &mut setup) == OK && (comp.set_active)(component, 1) == OK;
-        if !started {
+        let started = if instrument {
+            // IComponent::activateBus is a UI-thread, post-setup operation. All buses begin
+            // inactive; explicitly deactivate every secondary audio output and require success.
+            // Verify that the exact advertised layout remains stable before supplying buffers.
+            (proc_.setup)(processor, &mut setup) == OK
+                && (comp.activate_bus)(component, EVENT, INPUT, 0, 1) == OK
+                && (comp.activate_bus)(component, AUDIO, OUTPUT, 0, 1) == OK
+                && (1..outs.len()).all(|index| {
+                    (comp.activate_bus)(component, AUDIO, OUTPUT, index as i32, 0) == OK
+                })
+                && instrument_outputs(component).is_some_and(|layout| layout == outs)
+                && (comp.set_active)(component, 1) == OK
+        } else {
+            // Existing effect hosting is unchanged.
+            (comp.activate_bus)(component, AUDIO, INPUT, 0, 1);
+            (comp.activate_bus)(component, AUDIO, OUTPUT, 0, 1);
+            (proc_.setup)(processor, &mut setup) == OK && (comp.set_active)(component, 1) == OK
+        };
+        let processing = started && (proc_.set_processing)(processor, 1) == OK;
+        if !started || (instrument && !processing) {
+            if started {
+                (comp.set_active)(component, 0);
+            }
             for c in connections {
                 release(c);
             }
@@ -2174,12 +2447,12 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             release(controller);
             return Err(stop(processor, Error::Refused("activate")));
         }
-        (proc_.set_processing)(processor, 1);
 
         let (edits_tx, edits_rx) = rtrb::RingBuffer::new(1024);
         let handler = Box::new(Handler {
             table: &HANDLER_TABLE,
             edits: Mutex::new(edits_tx),
+            mapping_changed: AtomicBool::new(false),
         });
         let mut params = Vec::new();
         let mut names = Vec::new();
@@ -2225,6 +2498,7 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
             out_buses: Vec::new(),
             in_changes: Box::new(Changes::new()),
             out_changes: Box::new(Changes::new()),
+            last_values: HashMap::new(),
             context: std::mem::zeroed(),
             mono_out: outs.first() == Some(&1),
             edits: edits_rx,
@@ -2256,6 +2530,10 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
                     .map(|c| match (bus, c) {
                         (0, 0) => audio.output[0].as_mut_ptr(),
                         (0, 1) => audio.output[1].as_mut_ptr(),
+                        // VST3 AudioBusBuffers requires one pointer for each declared channel
+                        // even on inactive buses, but its actual sample address may be null.
+                        // Keep all indices/counts, with no possible secondary-output routing.
+                        _ if instrument => std::ptr::null_mut(),
                         _ => audio.spare.as_mut_ptr(),
                     })
                     .collect()
@@ -2271,24 +2549,27 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Vst
         audio._in_channels = in_channels;
         audio._out_channels = out_channels;
 
-        Ok(Vst3Backend {
-            handler,
-            frame: Box::new(Frame {
-                table: &FRAME_TABLE,
-                wanted: AtomicU64::new(0),
-                #[cfg(target_os = "linux")]
-                run_loop: RunLoop::new(),
-            }),
-            view: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
-            component,
-            processor,
-            controller,
-            separate,
-            connections,
-            params,
-            names,
-            audio: UnsafeCell::new(audio),
-        })
+        Ok((
+            Vst3Backend {
+                handler,
+                frame: Box::new(Frame {
+                    table: &FRAME_TABLE,
+                    wanted: AtomicU64::new(0),
+                    #[cfg(target_os = "linux")]
+                    run_loop: RunLoop::new(),
+                }),
+                view: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+                component,
+                processor,
+                controller,
+                separate,
+                connections,
+                params,
+                names,
+                audio: UnsafeCell::new(audio),
+            },
+            event_channels,
+        ))
     }
 }
 
@@ -2296,6 +2577,134 @@ impl Vst3Backend {
     fn controller(&self) -> Option<&ControllerTable> {
         // SAFETY: a non-null `controller` is a live `IEditController` until `drop`.
         (!self.controller.is_null()).then(|| unsafe { table::<ControllerTable>(self.controller) })
+    }
+    #[cfg(target_pointer_width = "64")]
+    fn midi_mapping(&mut self, channels: i32) -> Box<[Option<u32>; 16 * MIDI_CONTROLLER_COUNT]> {
+        let mut map = Box::new([None; 16 * MIDI_CONTROLLER_COUNT]);
+        self.handler.mapping_changed.store(false, Ordering::Release);
+        let mut known = HashMap::new();
+        let mut allowed = HashSet::new();
+        if let Some(ctl) = self.controller() {
+            // SAFETY: exclusive off-RT owner, live controller. Querying the optional interface
+            // and parameter metadata is done only here, never in the audio callback.
+            unsafe {
+                let count = (ctl.param_count)(self.controller).clamp(0, crate::MAX_PARAMS as i32);
+                for i in 0..count {
+                    let mut raw: RawParam = std::mem::zeroed();
+                    if (ctl.param_info)(self.controller, i, &mut raw) != OK || raw.id > 0x7FFF_FFFF
+                    {
+                        continue;
+                    }
+                    let value = (ctl.get_norm)(self.controller, raw.id);
+                    if value.is_finite() && (0.0..=1.0).contains(&value) {
+                        known.insert(raw.id, value);
+                    }
+                    // Hidden helper parameters are a legitimate way to expose MIDI mapping;
+                    // never write read-only or bypass IDs, nor an ID not declared by the plugin.
+                    if raw.flags & (PARAM_READ_ONLY | PARAM_BYPASS) == 0 {
+                        allowed.insert(raw.id);
+                    }
+                }
+                let mapping = query(self.controller, &IID_MIDI_MAPPING);
+                if !mapping.is_null() {
+                    let table = table::<MidiMappingTable>(mapping);
+                    for channel in 0..channels.min(16) as usize {
+                        for number in 0..MIDI_CONTROLLER_COUNT {
+                            let mut id = u32::MAX;
+                            if (table.get_assignment)(
+                                mapping,
+                                0,
+                                channel as i16,
+                                number as i16,
+                                &mut id,
+                            ) == OK
+                                && allowed.contains(&id)
+                            {
+                                map[channel * MIDI_CONTROLLER_COUNT + number] = Some(id);
+                            }
+                        }
+                    }
+                    release(mapping);
+                }
+            }
+        }
+        self.audio.get_mut().last_values = known;
+        map
+    }
+    fn render_block(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+        events: Object,
+        mapped: &[MappedControl],
+    ) -> bool {
+        // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
+        let audio = unsafe { &mut *self.audio.get() };
+        let frames = left.len().min(right.len()).min(audio.block);
+        if frames == 0 {
+            return false;
+        }
+        audio.in_changes.reset();
+        let mut count = 0;
+        for (index, norm) in changes.iter().take(MAX_CHANGES) {
+            if let Some(param) = self.params.get(*index as usize) {
+                audio.in_changes.push(param.id, 0, f64::from(*norm));
+                count += 1;
+            }
+        }
+        while count < MAX_CHANGES {
+            let Ok((id, value)) = audio.edits.pop() else {
+                break;
+            };
+            audio.in_changes.push(id, 0, value);
+            count += 1;
+        }
+        for control in mapped.iter().take(MAX_CONTROL_POINTS) {
+            audio
+                .in_changes
+                .push(control.id, control.offset, control.value);
+        }
+        audio.in_changes.finish(&audio.last_values);
+        audio.input[0][..frames].copy_from_slice(&left[..frames]);
+        audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        if !events.is_null() {
+            // Instrument outputs are fresh for each block, even if a plugin leaves silence unwritten.
+            audio.output[0][..frames].fill(0.0);
+            audio.output[1][..frames].fill(0.0);
+        }
+        audio.context.set_position(pos);
+        let mut data = ProcessData {
+            mode: 0,
+            sample_size: 0,
+            frames: frames as i32,
+            input_count: audio.in_buses.len() as i32,
+            output_count: audio.out_buses.len() as i32,
+            inputs: if audio.in_buses.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                audio.in_buses.as_mut_ptr()
+            },
+            outputs: audio.out_buses.as_mut_ptr(),
+            in_changes: std::ptr::from_mut::<Changes>(&mut audio.in_changes).cast(),
+            out_changes: std::ptr::from_mut::<Changes>(&mut audio.out_changes).cast(),
+            in_events: events,
+            out_events: std::ptr::null_mut(),
+            context: &mut audio.context,
+        };
+        // SAFETY: `processor` is a live, active `IAudioProcessor`; every buffer holds
+        // `block >= frames` samples and lives in `audio`.
+        let result =
+            unsafe { (table::<ProcessorTable>(self.processor).process)(self.processor, &mut data) };
+        audio.context.continuous_samples += frames as i64;
+        if result != OK {
+            return false;
+        }
+        audio.in_changes.commit(&mut audio.last_values);
+        left[..frames].copy_from_slice(&audio.output[0][..frames]);
+        right[..frames].copy_from_slice(&audio.output[usize::from(!audio.mono_out)][..frames]);
+        true
     }
 }
 
@@ -2411,56 +2820,7 @@ impl Backend for Vst3Backend {
         changes: &[(u32, f32)],
         pos: &crate::SongPosition,
     ) {
-        // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
-        let audio = unsafe { &mut *self.audio.get() };
-        let frames = left.len().min(right.len()).min(audio.block);
-        if frames == 0 {
-            return;
-        }
-        let mut count = 0;
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                audio.in_changes.queues[count].id = param.id;
-                audio.in_changes.queues[count].value = f64::from(*norm);
-                count += 1;
-            }
-        }
-        while count < MAX_CHANGES {
-            let Ok((id, value)) = audio.edits.pop() else {
-                break;
-            };
-            audio.in_changes.queues[count].id = id;
-            audio.in_changes.queues[count].value = value;
-            count += 1;
-        }
-        audio.in_changes.count = count as i32;
-        audio.input[0][..frames].copy_from_slice(&left[..frames]);
-        audio.input[1][..frames].copy_from_slice(&right[..frames]);
-        audio.context.set_position(pos);
-        let mut data = ProcessData {
-            mode: 0,
-            sample_size: 0,
-            frames: frames as i32,
-            input_count: audio.in_buses.len() as i32,
-            output_count: audio.out_buses.len() as i32,
-            inputs: audio.in_buses.as_mut_ptr(),
-            outputs: audio.out_buses.as_mut_ptr(),
-            in_changes: std::ptr::from_mut::<Changes>(&mut audio.in_changes).cast(),
-            out_changes: std::ptr::from_mut::<Changes>(&mut audio.out_changes).cast(),
-            in_events: std::ptr::null_mut(),
-            out_events: std::ptr::null_mut(),
-            context: &mut audio.context,
-        };
-        // SAFETY: `processor` is a live, active `IAudioProcessor`; every buffer holds
-        // `block >= frames` samples and lives in `audio`.
-        let result =
-            unsafe { (table::<ProcessorTable>(self.processor).process)(self.processor, &mut data) };
-        audio.context.continuous_samples += frames as i64;
-        if result != OK {
-            return;
-        }
-        left[..frames].copy_from_slice(&audio.output[0][..frames]);
-        right[..frames].copy_from_slice(&audio.output[usize::from(!audio.mono_out)][..frames]);
+        let _ = self.render_block(left, right, changes, pos, std::ptr::null_mut(), &[]);
     }
 
     fn main_idle(&self) {
@@ -2585,6 +2945,220 @@ impl Drop for Vst3Backend {
             (comp.terminate)(self.component);
             release(self.component);
         }
+    }
+}
+
+/// Experimental native VST3 instrument processor. NOT connected to the project engine or
+/// remote plug-in sandbox; it is deliberately not exposed by the app's effect/instrument UI.
+/// Loading and dropping must be done off the audio callback, just as local effect hosting.
+#[cfg(target_pointer_width = "64")]
+pub struct ExperimentalVst3Instrument {
+    backend: Vst3Backend,
+    event_list: Box<events::EventList>,
+    block: usize,
+    rate: f64,
+    channels: i32,
+    midi_map: Box<[Option<u32>; 16 * MIDI_CONTROLLER_COUNT]>,
+}
+// SAFETY: this wrapper owns every host/plug-in object exclusively; only its mutable owner can
+// process blocks. It is constructed/dropped on the UI thread, transferred through the engine
+// command/garbage queues, and processed serially on the audio thread, as with local effects.
+#[cfg(target_pointer_width = "64")]
+unsafe impl Send for ExperimentalVst3Instrument {}
+#[cfg(target_pointer_width = "64")]
+impl ExperimentalVst3Instrument {
+    /// A separately scanned, explicitly classified VST3 instrument, not an ordinary effect.
+    /// This runs third-party native code in-process; callers must trust the binary.
+    pub fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
+        scan_kind(path, true)
+    }
+
+    /// Loads a no-audio-input, one mono/stereo-output VST3 instrument with a note input bus.
+    pub fn load(info: &PluginInfo, rate: f64, block: usize) -> Result<Self, Error> {
+        if info.format != Format::Vst3
+            || !rate.is_finite()
+            || !(8000.0..=384000.0).contains(&rate)
+            || !(1..=8192).contains(&block)
+        {
+            return Err(Error::Refused("invalid instrument configuration"));
+        }
+        let (mut backend, channels) = load_kind(&info.path, &info.id, rate, block, true)?;
+        let midi_map = backend.midi_mapping(channels);
+        Ok(Self {
+            backend,
+            midi_map,
+            event_list: Box::new(events::EventList::new()),
+            block,
+            rate,
+            channels,
+        })
+    }
+
+    /// Latency the plug-in itself reports, in samples (excludes the engine block delay).
+    pub fn latency_samples(&self) -> usize {
+        self.backend.main_latency()
+    }
+
+    pub fn parameters(&self) -> Vec<crate::ParamInfo> {
+        self.backend.params()
+    }
+    pub fn parameter(&self, index: usize) -> f32 {
+        self.backend.main_param(index)
+    }
+    /// Applies parameters on a stopped, exclusively owned instance before transferring it.
+    /// Process an empty block so the processor, not just its controller, receives the moves.
+    pub fn configure(&mut self, changes: &[(u32, f32)]) -> bool {
+        if changes.len() > MAX_CHANGES
+            || changes.iter().any(|(i, x)| {
+                *i as usize >= self.backend.params.len()
+                    || !x.is_finite()
+                    || !(0.0..=1.0).contains(x)
+            })
+        {
+            return false;
+        }
+        for (i, x) in changes {
+            self.backend.main_set_param(*i as usize, *x);
+        }
+        let mut l = [0.0; 1];
+        let mut r = [0.0; 1];
+        let pos = crate::SongPosition::default();
+        if self
+            .event_list
+            .prepare(&[], 1, &pos, self.rate, self.channels)
+            .is_err()
+        {
+            return false;
+        }
+        let ok =
+            self.backend
+                .render_block(&mut l, &mut r, changes, &pos, self.event_list.object(), &[]);
+        self.midi_map = self.backend.midi_mapping(self.channels);
+        ok
+    }
+
+    /// Restore a plug-in state before transferring ownership to the audio engine.
+    pub fn load_state(&mut self, state: &[u8]) -> bool {
+        let result = self.backend.main_load(state);
+        self.midi_map = self.backend.midi_mapping(self.channels);
+        result
+    }
+    /// Capture state while the instance is owned off the audio callback.
+    pub fn save_state(&self) -> Option<Vec<u8>> {
+        self.backend.main_save()
+    }
+
+    /// Process one block. The note events must be sorted by offset within the block; events
+    /// crossing block boundaries belong in the next call. Invalid blocks/events return an
+    /// error, clear outputs, and do not call the plug-in, so note batches are never truncated.
+    pub fn process(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        notes: &[InstrumentNoteEvent],
+        pos: &crate::SongPosition,
+    ) -> Result<(), InstrumentBlockError> {
+        self.process_with_parameters(left, right, notes, &[], pos)
+    }
+    /// Real-time parameter changes are sent directly to the processor at block start.
+    /// The controller is not called from this thread.
+    pub fn process_with_parameters(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        notes: &[InstrumentNoteEvent],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) -> Result<(), InstrumentBlockError> {
+        self.process_with_controls(left, right, notes, &[], changes, pos)
+    }
+    /// Return the declared raw parameter ID for one MIDI controller, or None when unsupported.
+    /// This is a cache lookup: no third-party interface call is made on the audio thread.
+    pub fn midi_assignment(&self, channel: u8, kind: InstrumentControlKind) -> Option<u32> {
+        if i32::from(channel) >= self.channels
+            || self.backend.handler.mapping_changed.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        self.midi_map
+            .get(channel as usize * MIDI_CONTROLLER_COUNT + kind.number()?)
+            .copied()
+            .flatten()
+    }
+    /// Apply bounded ordered note and hardware-controller events. Unsupported controller kinds
+    /// for the plugin/channel are ignored, never guessed. Parameter moves use ordered queues.
+    pub fn process_with_controls(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        notes: &[InstrumentNoteEvent],
+        controls: &[InstrumentControlEvent],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+    ) -> Result<(), InstrumentBlockError> {
+        left.fill(0.0);
+        right.fill(0.0);
+        if left.is_empty() || left.len() != right.len() || left.len() > self.block {
+            return Err(InstrumentBlockError::InvalidBlock);
+        }
+        if changes.len() > MAX_CHANGES
+            || changes.iter().any(|(i, x)| {
+                *i as usize >= self.backend.params.len()
+                    || !x.is_finite()
+                    || !(0.0..=1.0).contains(x)
+            })
+        {
+            return Err(InstrumentBlockError::InvalidBlock);
+        }
+        if controls.len() > MAX_INSTRUMENT_CONTROLS {
+            return Err(InstrumentBlockError::TooManyEvents);
+        }
+        let mut last = 0;
+        for (i, c) in controls.iter().enumerate() {
+            if c.sample_offset as usize >= left.len()
+                || i32::from(c.channel) >= self.channels
+                || c.kind.number().is_none()
+                || !c.value.is_finite()
+                || !(0.0..=1.0).contains(&c.value)
+            {
+                return Err(InstrumentBlockError::InvalidControl);
+            }
+            if i > 0 && c.sample_offset < last {
+                return Err(InstrumentBlockError::UnsortedEvents);
+            }
+            last = c.sample_offset;
+        }
+        let mut mapped = [MappedControl::default(); MAX_CONTROL_POINTS];
+        let mut count = 0;
+        for c in controls {
+            if let Some(id) = self.midi_assignment(c.channel, c.kind) {
+                mapped[count] = MappedControl {
+                    id,
+                    offset: c.sample_offset as i32,
+                    value: f64::from(c.value),
+                };
+                count += 1;
+            }
+        }
+        let pos = pos.sanitized();
+        self.event_list
+            .prepare(notes, left.len(), &pos, self.rate, self.channels)?;
+        if !self.backend.render_block(
+            left,
+            right,
+            changes,
+            &pos,
+            self.event_list.object(),
+            &mapped[..count],
+        ) {
+            return Err(InstrumentBlockError::PluginRefused);
+        }
+        for sample in left.iter_mut().chain(right.iter_mut()) {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+        }
+        Ok(())
     }
 }
 

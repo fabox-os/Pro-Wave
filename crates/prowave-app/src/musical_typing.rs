@@ -130,6 +130,8 @@ pub struct MusicalTyping {
     bend_up: bool,
     sustain: bool,
     down: Vec<Down>,
+    /// Physical playing key to the logical key reported as held by egui.
+    key_aliases: Vec<(Key, Key)>,
     /// Notes whose key came up while Sustain was held: they end when it is let go.
     sustained: Vec<u8>,
     /// The live notes made since the app last took them.
@@ -154,6 +156,7 @@ impl MusicalTyping {
             bend_up: false,
             sustain: false,
             down: Vec::new(),
+            key_aliases: Vec::new(),
             sustained: Vec::new(),
             pending: Vec::new(),
         }
@@ -314,6 +317,7 @@ impl MusicalTyping {
     /// Lets go of everything (the window closed, or the app lost the keyboard): every note ends,
     /// the bend returns to the centre and the pedal comes up.
     pub fn release_all(&mut self) {
+        self.key_aliases.clear();
         let sources: Vec<Source> = self.down.iter().map(|d| d.source).collect();
         self.sustain = false;
         for s in sources {
@@ -334,7 +338,7 @@ impl MusicalTyping {
             return;
         }
         // Typing in a text field is typing, not playing (a focused button is not).
-        if ctx.text_edit_focused() {
+        if ctx.text_edit_focused() || !ctx.input(|i| i.focused) {
             self.release_all();
             return;
         }
@@ -352,7 +356,8 @@ impl MusicalTyping {
             else {
                 continue;
             };
-            let key = physical_key.unwrap_or(key);
+            let logical = key;
+            let key = physical_key.unwrap_or(logical);
             let Some(action) = action_of(key) else {
                 continue;
             };
@@ -366,8 +371,11 @@ impl MusicalTyping {
                 {
                     continue;
                 }
+                self.key_aliases.retain(|(physical, _)| *physical != key);
+                self.key_aliases.push((key, logical));
                 self.press(Source::Key(key), action);
             } else {
+                self.key_aliases.retain(|(physical, _)| *physical != key);
                 self.release(Source::Key(key));
             }
         }
@@ -376,7 +384,13 @@ impl MusicalTyping {
         let held: Vec<Source> = self.down.iter().map(|d| d.source).collect();
         for s in held {
             if let Source::Key(k) = s {
-                if !ctx.input(|i| i.key_down(k)) {
+                let logical = self
+                    .key_aliases
+                    .iter()
+                    .find(|(physical, _)| *physical == k)
+                    .map_or(k, |(_, logical)| *logical);
+                if !ctx.input(|i| i.key_down(logical)) {
+                    self.key_aliases.retain(|(physical, _)| *physical != k);
                     self.release(s);
                 }
             }
@@ -1022,6 +1036,26 @@ mod tests {
         t.open = false;
         h.frame(vec![], |ui| t.read_keys(ui.ctx()));
         assert_eq!(t.take(), vec![LiveNote::Off { pitch: 64 }]);
+    }
+
+    #[test]
+    fn non_qwerty_physical_note_keeps_sounding_until_logical_release() {
+        let mut h = crate::ui_test::Harness::new(400., 300.);
+        let mut t = MusicalTyping::new();
+        t.open = true;
+        let event = |pressed| egui::Event::Key {
+            key: Key::Q,
+            physical_key: Some(Key::A),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(vec![event(true)], |ui| t.read_keys(ui.ctx()));
+        assert_eq!(t.take(), vec![on(60, 93)]);
+        h.frame(vec![], |ui| t.read_keys(ui.ctx()));
+        assert!(t.take().is_empty());
+        h.frame(vec![event(false)], |ui| t.read_keys(ui.ctx()));
+        assert_eq!(t.take(), vec![LiveNote::Off { pitch: 60 }]);
     }
 
     #[test]

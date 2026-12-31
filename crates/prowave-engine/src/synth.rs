@@ -51,6 +51,10 @@ pub enum Kit {
 pub struct SynthPatch {
     pub wave_a: Wave,
     pub wave_b: Wave,
+    /// Two sine operators in phase modulation (digital FM) instead of additive oscillators.
+    pub fm: bool,
+    /// Phase modulation index in radians before oscillator B's level.
+    pub fm_index: f32,
     pub level_a: f32,
     pub level_b: f32,
     /// Oscillator B pitch relative to A, in semitones and extra cents (detune).
@@ -101,6 +105,8 @@ impl Default for SynthPatch {
         Self {
             wave_a: Wave::Sine,
             wave_b: Wave::Sine,
+            fm: false,
+            fm_index: 2.,
             level_a: 1.0,
             level_b: 0.25,
             semi_b: 12.0,
@@ -145,6 +151,7 @@ impl SynthPatch {
             }
         };
         Self {
+            fm_index: finite(self.fm_index, d.fm_index, 0., 8.),
             level_a: finite(self.level_a, d.level_a, 0.0, 4.0),
             level_b: finite(self.level_b, d.level_b, 0.0, 4.0),
             semi_b: finite(self.semi_b, d.semi_b, -48.0, 48.0),
@@ -209,6 +216,20 @@ pub fn osc(wave: Wave, phase: f32, dt: f32, pulse_width: f32) -> f32 {
         }
         Wave::Triangle => 1.0 - 4.0 * (phase - 0.5).abs(),
     }
+}
+
+/// Original two-operator digital FM: phase modulation of a sine carrier by a sine
+/// modulator. Bound the effective deviation using an approximate sideband bandwidth
+/// at high pitches; a zero index always yields only the carrier. This is not a
+/// claim of perfectly alias-free FM.
+pub(crate) fn fm_pair(p: &SynthPatch, phase_a: f32, phase_b: f32, dt_a: f32, dt_b: f32) -> f32 {
+    if dt_a >= 0.48 {
+        return 0.;
+    }
+    // Carson-style bandwidth estimate, leaving Nyquist headroom for the sidebands.
+    let max_index = ((0.45 - dt_a) / dt_b.max(1e-6) - 1.).clamp(0., 12.);
+    let index = (p.fm_index * p.level_b).clamp(0., max_index);
+    (phase_a * TAU + index * (phase_b * TAU).sin()).sin() * p.level_a
 }
 
 /// Chamberlin state-variable filter.

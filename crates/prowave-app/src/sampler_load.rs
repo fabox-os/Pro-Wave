@@ -32,7 +32,75 @@ pub enum SamplerSource {
         path: PathBuf,
         root: u8,
         looped: bool,
+        edit: AudioEdit,
     },
+}
+
+/// Non-destructive Quick Sampler settings. Trim positions use 1/100 percent units;
+/// slice count 1 means normal pitch tracking, greater than 1 maps unpitched slices to keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioEdit {
+    pub trim_start: u16,
+    pub trim_end: u16,
+    pub one_shot: bool,
+    pub slices: u8,
+    pub transient_slices: bool,
+    pub beat_slices: bool,
+    /// Source tempo in tenths of BPM; integer storage gives stable job equality.
+    pub beat_bpm_tenths: u16,
+    /// Grid subdivisions per quarter note (1, 2, 4, 8).
+    pub beat_division: u8,
+    /// A source tempo was explicitly entered or accepted from file metadata.
+    pub beat_tempo_set: bool,
+}
+
+impl Default for AudioEdit {
+    fn default() -> Self {
+        Self {
+            trim_start: 0,
+            trim_end: 10_000,
+            one_shot: false,
+            slices: 1,
+            transient_slices: false,
+            beat_slices: false,
+            beat_bpm_tenths: 1200,
+            beat_division: 1,
+            beat_tempo_set: false,
+        }
+    }
+}
+
+impl AudioEdit {
+    /// Apply a known file tag only once; a chosen source tempo is never silently replaced.
+    pub fn use_tagged_tempo_if_unset(&mut self, tagged: Option<u16>) -> bool {
+        if self.beat_slices && !self.beat_tempo_set {
+            if let Some(bpm) = tagged.filter(|b| (300..=3000).contains(b)) {
+                self.beat_bpm_tenths = bpm;
+                self.beat_tempo_set = true;
+                return true;
+            }
+        }
+        false
+    }
+    pub fn sanitized(mut self) -> Self {
+        self.trim_start = self.trim_start.min(9_999);
+        self.trim_end = self.trim_end.clamp(self.trim_start + 1, 10_000);
+        self.slices = self.slices.clamp(1, 32);
+        self.transient_slices &= self.slices > 1;
+        self.beat_slices &= self.slices > 1;
+        if self.beat_slices {
+            self.transient_slices = false;
+        }
+        self.beat_bpm_tenths = if self.beat_bpm_tenths == 0 {
+            1200
+        } else {
+            self.beat_bpm_tenths.clamp(300, 3000)
+        };
+        if !matches!(self.beat_division, 1 | 2 | 4 | 8) {
+            self.beat_division = 1;
+        }
+        self
+    }
 }
 
 impl SamplerSource {
@@ -111,22 +179,305 @@ pub fn build_zones(source: &SamplerSource) -> Result<Vec<Zone>, String> {
     let result = match source {
         SamplerSource::Sfz(path) => zones_from_sfz(path),
         SamplerSource::Exs(path) => zones_from_exs(path),
-        SamplerSource::Audio { path, root, looped } => zone_from_audio(path, *root, *looped),
+        SamplerSource::Audio {
+            path,
+            root,
+            looped,
+            edit,
+        } => zones_from_audio(path, *root, *looped, *edit),
     };
+    if result.is_err() && matches!(source, SamplerSource::Audio { .. }) {
+        audio_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(source.path());
+    }
     set_error(source.path(), result.as_ref().err().cloned());
     result
 }
 
-fn zone_from_audio(path: &Path, root: u8, looped: bool) -> Result<Vec<Zone>, String> {
-    let sample = Arc::new(read_sample(path)?);
-    let mut zone = Zone::new(sample);
-    zone.root_key = root.min(127);
-    if looped {
-        zone.loop_mode = LoopMode::Continuous;
+/// Find positive envelope edges in the trimmed waveform, using stereo absolute amplitude
+/// rather than phase-sensitive mono summing. The user-facing count is a maximum; choose strongest
+/// separated attacks, preserve their real positions, and fall back to equal divisions only when
+/// no reliable onset exists.
+fn transient_boundaries(sample: &SampleData, start: usize, end: usize, limit: usize) -> Vec<usize> {
+    let count = limit.max(1).min(end - start);
+    let equal = || {
+        (0..=count)
+            .map(|i| start + (end - start) * i / count)
+            .collect::<Vec<_>>()
+    };
+    if count < 2 {
+        return equal();
     }
-    // A short fade-out when the key is let go; the Release dial adds to it.
-    zone.release = 0.02;
-    Ok(vec![zone])
+    let hop = (sample.sample_rate as usize / 400).max(1); // 2.5 ms
+    let gap = (sample.sample_rate as usize / 50).max(hop); // 20 ms
+    let frames = &sample.frames[start..end];
+    let envelope: Vec<f32> = frames
+        .chunks(hop)
+        .map(|block| {
+            block
+                .iter()
+                .map(|f| f[0].abs().max(f[1].abs()))
+                .sum::<f32>()
+                / block.len() as f32
+        })
+        .collect();
+    let peak = envelope.iter().copied().fold(0., f32::max);
+    if peak < 0.00001 {
+        return equal();
+    }
+    let mut candidates = Vec::new();
+    for i in 1..envelope.len() {
+        let before = envelope[i - 1];
+        let rise = envelope[i] - before;
+        let threshold = (peak * 0.035).max(before * 0.12);
+        if rise <= threshold {
+            continue;
+        }
+        // Refine from the frame envelope into this block: first real rise above the local floor.
+        let from = i * hop;
+        let to = (from + hop).min(frames.len());
+        let crossing = frames[from..to]
+            .iter()
+            .position(|f| f[0].abs().max(f[1].abs()) > before + threshold)
+            .unwrap_or(0);
+        let at = start + from + crossing;
+        if at.saturating_sub(start) >= gap && end.saturating_sub(at) >= gap {
+            candidates.push((at, rise));
+        }
+    }
+    candidates.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut boundaries = vec![start, end];
+    for (at, _) in candidates {
+        if boundaries.len() > count {
+            break;
+        }
+        if boundaries.iter().all(|other| other.abs_diff(at) >= gap) {
+            boundaries.push(at);
+        }
+    }
+    if boundaries.len() == 2 {
+        return equal();
+    }
+    boundaries.sort_unstable();
+    boundaries
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioInfo {
+    pub frames: usize,
+    pub sample_rate: u32,
+    pub tagged_bpm_tenths: Option<u16>,
+}
+struct CachedAudio {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    sample: std::sync::Weak<SampleData>,
+    info: AudioInfo,
+}
+fn audio_cache() -> &'static Mutex<HashMap<PathBuf, CachedAudio>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedAudio>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn tagged_tempo(path: &Path) -> Option<u16> {
+    crate::apple_loops::read_file(path)?
+        .tempo
+        .filter(|bpm| (30.0..=300.0).contains(bpm))
+        .map(|bpm| (bpm * 10.).round() as u16)
+}
+/// Read actual file information recorded by the background loader; never decode from the UI.
+pub fn audio_info(path: &Path) -> Option<AudioInfo> {
+    audio_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .map(|p| p.info)
+}
+fn audio_sample(path: &Path) -> Result<Arc<SampleData>, String> {
+    let metadata = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let len = metadata.len();
+    let modified = metadata.modified().ok();
+    {
+        let cache = audio_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache
+            .get(path)
+            .filter(|e| e.len == len && e.modified == modified)
+        {
+            if let Some(sample) = entry.sample.upgrade() {
+                return Ok(sample);
+            }
+        }
+    }
+    let sample = Arc::new(read_sample(path)?);
+    if sample.frames.is_empty() || sample.frames.len() > MAX_TOTAL_FRAMES {
+        return Err("Audio sample is empty or too large".into());
+    }
+    let info = AudioInfo {
+        frames: sample.frames.len(),
+        sample_rate: sample.sample_rate,
+        tagged_bpm_tenths: tagged_tempo(path),
+    };
+    let after = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if after.len() != len || after.modified().ok() != modified {
+        return Err("Sample changed during loading".into());
+    }
+    let mut cache = audio_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= 64 && !cache.contains_key(path) {
+        let remove = cache
+            .iter()
+            .find(|(_, v)| v.sample.strong_count() == 0)
+            .or_else(|| cache.iter().next())
+            .map(|(k, _)| k.clone());
+        if let Some(k) = remove {
+            cache.remove(&k);
+        }
+    }
+    cache.insert(
+        path.to_path_buf(),
+        CachedAudio {
+            len,
+            modified,
+            sample: Arc::downgrade(&sample),
+            info,
+        },
+    );
+    Ok(sample)
+}
+
+fn trim_bounds(len: usize, edit: AudioEdit) -> (usize, usize) {
+    let start = (len as u64 * u64::from(edit.trim_start) / 10_000) as usize;
+    let end = ((len as u64 * u64::from(edit.trim_end) / 10_000) as usize).clamp(start + 1, len);
+    (start, end)
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BeatLayout {
+    pub count: u8,
+    pub first_key: u8,
+    pub last_key: u8,
+    pub mapped_seconds: f32,
+    pub trimmed_seconds: f32,
+}
+/// Exactly the same beat rounding and root clamp as the playable zones. Useful during
+/// tempo/trim changes even while the next instrument is being built.
+pub fn beat_layout(info: AudioInfo, root: u8, edit: AudioEdit) -> Option<BeatLayout> {
+    if info.frames == 0 || info.sample_rate == 0 {
+        return None;
+    }
+    let edit = edit.sanitized();
+    let (start, end) = trim_bounds(info.frames, edit);
+    let boundaries = beat_boundaries(
+        info.sample_rate,
+        start,
+        end,
+        usize::from(edit.slices).min(end - start),
+        edit,
+    );
+    let count = (boundaries.len() - 1) as u8;
+    let first_key = root.min(128 - count);
+    Some(BeatLayout {
+        count,
+        first_key,
+        last_key: first_key + count - 1,
+        mapped_seconds: (boundaries.last().copied()? - start) as f32 / info.sample_rate as f32,
+        trimmed_seconds: (end - start) as f32 / info.sample_rate as f32,
+    })
+}
+
+/// Source-tempo beat grid anchored at the non-destructive trim start. Round each absolute
+/// cumulative boundary, not the previous slice duration, so fractional frame steps do not drift.
+/// The maximum count intentionally leaves later audio unmapped rather than making an oversized
+/// last slice. A short final beat is clipped at the selected sample end.
+fn beat_boundaries(
+    sample_rate: u32,
+    start: usize,
+    end: usize,
+    limit: usize,
+    edit: AudioEdit,
+) -> Vec<usize> {
+    let edit = edit.sanitized();
+    let den = u64::from(edit.beat_bpm_tenths) * u64::from(edit.beat_division);
+    let num = u64::from(sample_rate.max(1)) * 600;
+    let mut boundaries = vec![start];
+    for n in 1..=limit.clamp(1, 32) {
+        let offset = (num * n as u64 + den / 2) / den;
+        let next = start
+            .saturating_add(offset as usize)
+            .max(boundaries.last().copied().unwrap_or(start) + 1)
+            .min(end);
+        boundaries.push(next);
+        if next == end {
+            break;
+        }
+    }
+    boundaries
+}
+
+fn zones_from_audio(
+    path: &Path,
+    root: u8,
+    looped: bool,
+    edit: AudioEdit,
+) -> Result<Vec<Zone>, String> {
+    let sample = audio_sample(path)?;
+    let len = sample.frames.len();
+    if len == 0 || len > MAX_TOTAL_FRAMES {
+        return Err("Audio sample is empty or too large".into());
+    }
+    let edit = edit.sanitized();
+    let (start, end) = trim_bounds(len, edit);
+    let count = usize::from(edit.slices).min(end - start);
+    if edit.slices > 1 {
+        let boundaries: Vec<_> = if edit.beat_slices {
+            beat_boundaries(sample.sample_rate, start, end, count, edit)
+        } else if edit.transient_slices {
+            transient_boundaries(&sample, start, end, count)
+        } else {
+            (0..=count)
+                .map(|n| start + (end - start) * n / count)
+                .collect()
+        };
+        let mapped = (boundaries.len() - 1) as u8;
+        let root = root.min(
+            128 - if edit.beat_slices {
+                mapped
+            } else {
+                edit.slices
+            },
+        );
+        let mut zones = Vec::with_capacity(boundaries.len() - 1);
+        for (n, pair) in boundaries.windows(2).enumerate() {
+            let key = root + n as u8;
+            let mut z = Zone::new(sample.clone());
+            z.root_key = key;
+            z.key_low = key;
+            z.key_high = key;
+            z.pitch_track = false;
+            z.start = pair[0];
+            z.end = pair[1];
+            z.loop_start = z.start;
+            z.loop_end = z.end;
+            z.loop_mode = LoopMode::OneShot;
+            zones.push(z);
+        }
+        Ok(zones)
+    } else {
+        let mut z = Zone::new(sample);
+        z.root_key = root.min(127);
+        z.start = start;
+        z.end = end;
+        z.loop_start = start;
+        z.loop_end = end;
+        z.loop_mode = if edit.one_shot {
+            LoopMode::OneShot
+        } else if looped {
+            LoopMode::Continuous
+        } else {
+            LoopMode::NoLoop
+        };
+        z.release = 0.02;
+        Ok(vec![z])
+    }
 }
 
 fn zones_from_sfz(path: &Path) -> Result<Vec<Zone>, String> {
@@ -340,6 +691,7 @@ mod tests {
             path: file.clone(),
             root: 48,
             looped: true,
+            edit: AudioEdit::default(),
         })
         .expect("zones");
         assert_eq!(zones.len(), 1);
@@ -354,6 +706,7 @@ mod tests {
             path: file,
             root: 200,
             looped: false,
+            edit: AudioEdit::default(),
         })
         .expect("zones");
         assert_eq!(
@@ -368,9 +721,386 @@ mod tests {
             path: junk.clone(),
             root: 60,
             looped: false,
+            edit: AudioEdit::default(),
         };
         assert!(build_zones(&src).is_err());
         assert!(error(&junk).is_some());
+    }
+
+    #[test]
+    fn quick_sampler_trim_and_one_shot_render_the_selected_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("trim.wav");
+        std::fs::write(&file, wav(4_800, 0.5)).unwrap();
+        let edit = AudioEdit {
+            trim_start: 2500,
+            trim_end: 5000,
+            one_shot: true,
+            slices: 1,
+            transient_slices: false,
+            beat_slices: false,
+            beat_bpm_tenths: 1200,
+            beat_division: 1,
+            beat_tempo_set: false,
+        };
+        let zones = build_zones(&SamplerSource::Audio {
+            path: file,
+            root: 60,
+            looped: false,
+            edit,
+        })
+        .unwrap();
+        assert_eq!((zones[0].start, zones[0].end), (1200, 2400));
+        assert_eq!(zones[0].loop_mode, LoopMode::OneShot);
+        let mut sampler = prowave_engine::sampler::Sampler::new(
+            zones,
+            48_000.,
+            prowave_engine::sampler::defaults(),
+        );
+        sampler.note_on(60, 127);
+        for _ in 0..10 {
+            sampler.render();
+        }
+        sampler.note_off(60);
+        let (l, r) = sampler.render();
+        assert!(
+            l.abs() + r.abs() > 0.001,
+            "one shot plays after key release"
+        );
+        for _ in 0..1200 {
+            sampler.render();
+        }
+        let (l, r) = sampler.render();
+        assert!(l.abs() + r.abs() < 1e-5, "trimmed end stops the sample");
+    }
+
+    #[test]
+    fn quick_sampler_slices_partition_trim_and_map_keys_without_transposition() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("slices.wav");
+        std::fs::write(&file, wav(4_800, 0.5)).unwrap();
+        let edit = AudioEdit {
+            trim_start: 2500,
+            trim_end: 7500,
+            one_shot: false,
+            slices: 8,
+            transient_slices: false,
+            beat_slices: false,
+            beat_bpm_tenths: 1200,
+            beat_division: 1,
+            beat_tempo_set: false,
+        };
+        let zones = build_zones(&SamplerSource::Audio {
+            path: file,
+            root: 127,
+            looped: true,
+            edit,
+        })
+        .unwrap();
+        assert_eq!(zones.len(), 8);
+        for (i, z) in zones.iter().enumerate() {
+            assert_eq!((z.start, z.end), (1200 + 300 * i, 1500 + 300 * i));
+            assert_eq!(
+                (z.key_low, z.key_high, z.root_key),
+                (120 + i as u8, 120 + i as u8, 120 + i as u8)
+            );
+            assert!(!z.pitch_track);
+            assert_eq!(z.loop_mode, LoopMode::OneShot);
+        }
+        let mut sampler = prowave_engine::sampler::Sampler::new(
+            zones,
+            48_000.,
+            prowave_engine::sampler::defaults(),
+        );
+        sampler.note_on(119, 127);
+        assert_eq!(sampler.active_voices(), 0);
+        sampler.note_on(124, 127);
+        assert_eq!(sampler.active_voices(), 1);
+        let (l, r) = sampler.render();
+        assert!(l.is_finite() && r.is_finite());
+        for _ in 0..310 {
+            sampler.render();
+        }
+        assert_eq!(sampler.active_voices(), 0);
+    }
+
+    #[test]
+    fn transient_slicing_uses_detected_attacks_and_real_note_playback() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("attacks.wav");
+        // Synthetic uneven stereo-independent events: no copyrighted musical material.
+        let mut bytes = wav(14_400, 0.);
+        for attack in [2400, 6600, 10_200] {
+            for i in attack..attack + 300 {
+                bytes[44 + i * 4..48 + i * 4].copy_from_slice(&0.7f32.to_le_bytes());
+            }
+        }
+        std::fs::write(&file, bytes).unwrap();
+        let source = SamplerSource::Audio {
+            path: file,
+            root: 48,
+            looped: false,
+            edit: AudioEdit {
+                transient_slices: true,
+                slices: 8,
+                ..Default::default()
+            },
+        };
+        let zones = build_zones(&source).unwrap();
+        assert_eq!(zones.len(), 4, "maximum count does not invent transients");
+        assert_eq!(
+            zones.iter().map(|z| z.start).collect::<Vec<_>>(),
+            vec![0, 2400, 6600, 10_200]
+        );
+        assert_eq!(zones.last().unwrap().end, 14_400);
+        let mut sampler = prowave_engine::sampler::Sampler::new(
+            zones,
+            48_000.,
+            prowave_engine::sampler::defaults(),
+        );
+        sampler.note_on(49, 127);
+        let peak = (0..100)
+            .map(|_| {
+                let (l, r) = sampler.render();
+                l.abs().max(r.abs())
+            })
+            .fold(0., f32::max);
+        assert!(peak > 0.01, "the mapped attack key really plays audio");
+        let equal = transient_boundaries(
+            &SampleData::new(vec![[0.25, 0.25]; 5000], 48_000),
+            0,
+            5000,
+            4,
+        );
+        assert_eq!(
+            equal,
+            vec![0, 1250, 2500, 3750, 5000],
+            "steady samples use equal divisions"
+        );
+    }
+
+    #[test]
+    fn beat_slicer_maps_exact_trimmed_grid_and_plays_one_shot_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("beat-grid.wav");
+        std::fs::write(&file, wav(96_000, 0.5)).unwrap();
+        let edit = AudioEdit {
+            trim_start: 2500,
+            trim_end: 7500,
+            slices: 8,
+            beat_slices: true,
+            beat_bpm_tenths: 1200,
+            beat_division: 2,
+            ..Default::default()
+        };
+        let zones = build_zones(&SamplerSource::Audio {
+            path: file.clone(),
+            root: 48,
+            looped: false,
+            edit,
+        })
+        .unwrap();
+        assert_eq!(zones.len(), 4);
+        for (i, z) in zones.iter().enumerate() {
+            assert_eq!((z.start, z.end), (24_000 + i * 12_000, 36_000 + i * 12_000));
+            assert_eq!(
+                (z.key_low, z.key_high, z.root_key),
+                (48 + i as u8, 48 + i as u8, 48 + i as u8)
+            );
+            assert!(!z.pitch_track);
+            assert_eq!(z.loop_mode, LoopMode::OneShot);
+        }
+        let mut sampler = prowave_engine::sampler::Sampler::new(
+            zones,
+            48_000.,
+            prowave_engine::sampler::defaults(),
+        );
+        sampler.note_on(52, 127);
+        assert_eq!(sampler.active_voices(), 0);
+        sampler.note_on(49, 127);
+        for _ in 0..10 {
+            sampler.render();
+        }
+        sampler.note_off(49);
+        let (l, r) = sampler.render();
+        assert!(l.abs() + r.abs() > 0.01);
+        for _ in 0..12_100 {
+            sampler.render();
+        }
+        assert_eq!(sampler.active_voices(), 0);
+        let short = build_zones(&SamplerSource::Audio {
+            path: file,
+            root: 48,
+            looped: false,
+            edit: AudioEdit { slices: 2, ..edit },
+        })
+        .unwrap();
+        assert_eq!(short.len(), 2);
+        assert_eq!(
+            short.last().unwrap().end,
+            48_000,
+            "unmapped tail is not merged"
+        );
+        let grid = beat_boundaries(
+            44_100,
+            123,
+            500_000,
+            32,
+            AudioEdit {
+                beat_slices: true,
+                slices: 32,
+                beat_bpm_tenths: 1234,
+                beat_division: 4,
+                ..Default::default()
+            },
+        );
+        assert_eq!(grid.len(), 33);
+        for (i, &frame) in grid.iter().enumerate() {
+            assert_eq!(
+                frame,
+                123 + (i as f64 * 44_100.0 * 60.0 / 123.4 / 4.0).round() as usize
+            );
+        }
+    }
+
+    #[test]
+    fn short_beat_grid_keeps_high_valid_root_and_reuses_decoded_sample_for_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("short.wav");
+        std::fs::write(&file, wav(33_600, 0.5)).unwrap();
+        let edit = AudioEdit {
+            beat_slices: true,
+            slices: 32,
+            beat_bpm_tenths: 1200,
+            beat_division: 1,
+            ..Default::default()
+        };
+        let first = build_zones(&SamplerSource::Audio {
+            path: file.clone(),
+            root: 126,
+            looped: false,
+            edit,
+        })
+        .unwrap();
+        assert_eq!(
+            first.iter().map(|z| z.key_low).collect::<Vec<_>>(),
+            vec![126, 127]
+        );
+        let layout = beat_layout(audio_info(&file).unwrap(), 126, edit).unwrap();
+        assert_eq!(
+            (layout.count, layout.first_key, layout.last_key),
+            (2, 126, 127)
+        );
+        assert!((layout.mapped_seconds - 0.7).abs() < 1e-5);
+        let next = AudioEdit {
+            beat_division: 4,
+            trim_end: 5000,
+            ..edit
+        };
+        let second = build_zones(&SamplerSource::Audio {
+            path: file.clone(),
+            root: 126,
+            looped: false,
+            edit: next,
+        })
+        .unwrap();
+        let layout = beat_layout(audio_info(&file).unwrap(), 126, next).unwrap();
+        assert_eq!(second.len(), 3);
+        assert_eq!((layout.first_key, layout.last_key), (125, 127));
+        assert_eq!(
+            (second[0].key_low, second.last().unwrap().key_high),
+            (125, 127)
+        );
+        assert!(
+            Arc::ptr_eq(&first[0].sample, &second[0].sample),
+            "tempo/trim edits reuse the active decoded audio"
+        );
+        assert!((layout.trimmed_seconds - 0.35).abs() < 1e-5);
+    }
+
+    #[test]
+    fn explicit_caf_tempo_is_accepted_once_and_never_guessed_or_overwrites_manual() {
+        // Minimal CAF headers and original synthetic metadata, no protected recording.
+        fn chunk(kind: &[u8; 4], body: &[u8], out: &mut Vec<u8>) {
+            out.extend_from_slice(kind);
+            out.extend_from_slice(&(body.len() as i64).to_be_bytes());
+            out.extend_from_slice(body);
+        }
+        let mut bytes = b"caff".to_vec();
+        bytes.extend_from_slice(&[0, 1, 0, 0]);
+        let mut desc = 48_000f64.to_be_bytes().to_vec();
+        desc.extend_from_slice(b"lpcm");
+        for n in [0u32, 4, 1, 2, 16] {
+            desc.extend_from_slice(&n.to_be_bytes());
+        }
+        chunk(b"desc", &desc, &mut bytes);
+        let mut meta = vec![
+            0x29, 0x81, 0x92, 0x73, 0xb5, 0xbf, 0x4a, 0xef, 0xb7, 0x8d, 0x62, 0xd1, 0xef, 0x90,
+            0xbb, 0x2c,
+        ];
+        meta.extend_from_slice(&1u32.to_be_bytes());
+        meta.extend_from_slice(b"beat count\0");
+        meta.extend_from_slice(b"4\0");
+        chunk(b"uuid", &meta, &mut bytes);
+        // Four beats in 1.875 seconds at 48 kHz = 128 BPM.
+        chunk(b"data", &vec![0; 4 + 4 * 90_000], &mut bytes);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tagged.caf");
+        std::fs::write(&file, bytes).unwrap();
+        let tempo = tagged_tempo(&file);
+        assert_eq!(tempo, Some(1280));
+        let unknown = dir.path().join("120bpm.wav");
+        std::fs::write(&unknown, wav(4800, 0.5)).unwrap();
+        assert_eq!(tagged_tempo(&unknown), None);
+        let mut edit = AudioEdit {
+            beat_slices: true,
+            slices: 8,
+            ..Default::default()
+        };
+        assert!(edit.use_tagged_tempo_if_unset(tempo));
+        assert_eq!(edit.beat_bpm_tenths, 1280);
+        edit.beat_bpm_tenths = 1111;
+        assert!(!edit.use_tagged_tempo_if_unset(tempo));
+        assert_eq!(edit.beat_bpm_tenths, 1111);
+    }
+
+    #[test]
+    fn quick_sampler_gate_keeps_the_expected_octave_pitch_ratio() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ramp.wav");
+        let mut bytes = wav(4800, 0.);
+        for i in 0..4800 {
+            let value = i as f32 / 4800. * 0.8;
+            bytes[44 + i * 4..48 + i * 4].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&file, bytes).unwrap();
+        let zones = build_zones(&SamplerSource::Audio {
+            path: file,
+            root: 60,
+            looped: false,
+            edit: AudioEdit::default(),
+        })
+        .unwrap();
+        let render = |key| {
+            let mut s = prowave_engine::sampler::Sampler::new(
+                zones.clone(),
+                48_000.,
+                prowave_engine::sampler::defaults(),
+            );
+            s.note_on(key, 127);
+            let mut last = 0.;
+            for _ in 0..120 {
+                last = s.render().0;
+            }
+            last
+        };
+        let root = render(60);
+        let octave = render(72);
+        assert!(
+            root > 0.001 && (octave / root - 2.).abs() < 0.05,
+            "actual sample speed ratio: {}",
+            octave / root
+        );
     }
 
     #[test]

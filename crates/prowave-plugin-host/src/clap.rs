@@ -16,6 +16,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_pointer_width = "64")]
+mod instrument;
+#[cfg(target_pointer_width = "64")]
+pub use instrument::ExperimentalClapInstrument;
+
 /// The most plug-ins one file may list.
 const MAX_PLUGINS: u32 = 4096;
 /// The most audio ports of one direction, and channels of one port.
@@ -299,6 +304,19 @@ struct RawPort {
     in_place_pair: u32,
 }
 
+#[repr(C)]
+struct NotePortsExt {
+    count: Option<unsafe extern "C" fn(*const Plugin, bool) -> u32>,
+    get: Option<unsafe extern "C" fn(*const Plugin, u32, bool, *mut RawNotePort) -> bool>,
+}
+#[repr(C)]
+struct RawNotePort {
+    id: u32,
+    supported: u32,
+    preferred: u32,
+    name: [u8; 256],
+}
+
 /// A loaded CLAP library: its factory, valid for the rest of the program.
 #[derive(Clone, Copy)]
 struct Loaded(*const Factory);
@@ -313,7 +331,7 @@ fn registry() -> &'static Mutex<HashMap<PathBuf, Loaded>> {
 }
 
 /// The library file of a CLAP path: the program inside a macOS bundle, else the path itself.
-fn library_file(path: &Path) -> PathBuf {
+pub(crate) fn library_file(path: &Path) -> PathBuf {
     if path.is_dir() {
         crate::bundle_binary(path).unwrap_or_else(|| path.to_path_buf())
     } else {
@@ -390,6 +408,9 @@ unsafe fn has_feature(features: *const *const c_char, wanted: &CStr) -> bool {
 }
 
 pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
+    scan_kind(path, false)
+}
+fn scan_kind(path: &Path, instrument: bool) -> Result<Vec<PluginInfo>, Error> {
     with_factory(path, |factory| {
         let (Some(count), Some(descriptor)) = (factory.count, factory.descriptor) else {
             return Vec::new();
@@ -412,7 +433,11 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, Error> {
                     c_text(desc.id),
                     c_text(desc.name),
                     c_text(desc.vendor),
-                    has_feature(desc.features, c"audio-effect"),
+                    if instrument {
+                        has_feature(desc.features, c"instrument")
+                    } else {
+                        has_feature(desc.features, c"audio-effect")
+                    },
                 )
             };
             if effect && !id.is_empty() {
@@ -474,6 +499,9 @@ struct Audio {
     /// Silence for the inputs nobody feeds, and a place for the outputs nobody hears.
     silence: Vec<f32>,
     spare: Vec<f32>,
+    /// Independent mono/stereo instrument auxiliary buses, folded into the track.
+    /// Preallocated before processing; a shared scratch channel would alias plugin writes.
+    aux_output: Vec<Vec<Vec<f32>>>,
     in_ports: Vec<Port>,
     out_ports: Vec<Port>,
     in_buffers: Vec<AudioBuffer>,
@@ -623,16 +651,21 @@ unsafe extern "C" fn host_callback(host: *const Host) {
     }
 }
 
-unsafe extern "C" fn events_size(list: *const InputEvents) -> u32 {
-    // SAFETY: `ctx` is the `Audio` of the block being processed (set in `process`).
-    unsafe { (*(*list).ctx.cast::<Audio>()).event_count }
+/// Bounded borrowed event pointers for one synchronous process call. Param events first, then
+/// note/control events in sample order; all storage outlives the CLAP callback.
+struct EventsList {
+    headers: [*const EventHeader; MAX_CHANGES + 512],
+    count: u32,
 }
-
+unsafe extern "C" fn events_size(list: *const InputEvents) -> u32 {
+    // SAFETY: ctx is a live EventsList for this process call.
+    unsafe { (*(*list).ctx.cast::<EventsList>()).count }
+}
 unsafe extern "C" fn events_get(list: *const InputEvents, index: u32) -> *const EventHeader {
-    // SAFETY: as in `events_size`.
-    let audio = unsafe { &*(*list).ctx.cast::<Audio>() };
-    if index < audio.event_count {
-        &audio.events[index as usize].header
+    // SAFETY: ctx is a live EventsList for this process call; checked index.
+    let list = unsafe { &*(*list).ctx.cast::<EventsList>() };
+    if index < list.count {
+        list.headers[index as usize]
     } else {
         std::ptr::null()
     }
@@ -670,32 +703,76 @@ unsafe extern "C" fn stream_read(stream: *const InStream, data: *mut c_void, n: 
 
 /// The channel counts of the plug-in's audio ports in one direction (none without the
 /// audio-ports extension: CLAP gives such a plug-in no audio).
-fn ports(plugin: *const Plugin, ext: *const AudioPortsExt, input: bool) -> Vec<u32> {
+fn ports(
+    plugin: *const Plugin,
+    ext: *const AudioPortsExt,
+    input: bool,
+    strict: bool,
+) -> Option<Vec<u32>> {
     if ext.is_null() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     // SAFETY: a non-null extension is static data of the plug-in.
     let ext = unsafe { &*ext };
     let (Some(count), Some(get)) = (ext.count, ext.get) else {
-        return Vec::new();
+        return if strict { None } else { Some(Vec::new()) };
     };
     // SAFETY: the extension's functions, called with the plug-in on the main thread.
-    let n = unsafe { count(plugin, input) }.min(MAX_PORTS);
-    (0..n)
-        .map(|i| {
-            // SAFETY: `RawPort` is plain data; all-zero is a valid value.
-            let mut raw: RawPort = unsafe { std::mem::zeroed() };
-            // SAFETY: `i` is below the count; `raw` is a writable `clap_audio_port_info`.
-            if unsafe { get(plugin, i, input, &mut raw) } {
-                raw.channel_count.min(MAX_CHANNELS)
-            } else {
-                0
+    let count = unsafe { count(plugin, input) };
+    // For instruments negotiate the exact layout or refuse; never truncate announced
+    // buses or channels and give the plugin a mismatched process buffer count.
+    if strict && count > MAX_PORTS {
+        return None;
+    }
+    let mut result = Vec::new();
+    let mut ids = Vec::new();
+    for i in 0..count.min(MAX_PORTS) {
+        // SAFETY: `RawPort` is plain data; all-zero is a valid value.
+        let mut raw: RawPort = unsafe { std::mem::zeroed() };
+        // SAFETY: `i` is below the count; `raw` is a writable `clap_audio_port_info`.
+        let ok = unsafe { get(plugin, i, input, &mut raw) };
+        if strict {
+            if !ok
+                || !(1..=2).contains(&raw.channel_count)
+                || raw.id == u32::MAX
+                || ids.contains(&raw.id)
+                || (raw.flags & 1 != 0 && i != 0)
+            {
+                return None;
             }
-        })
-        .collect()
+            // The public CLAP ABI permits unspecified types; accept those by channel
+            // count, but never reinterpret explicit custom/CV/surround port types.
+            if !raw.port_type.is_null() {
+                // SAFETY: successful get supplies a plugin-owned NUL-terminated type.
+                let kind = unsafe { CStr::from_ptr(raw.port_type) };
+                if !kind.is_empty()
+                    && (raw.channel_count != 1 || kind != c"mono")
+                    && (raw.channel_count != 2 || kind != c"stereo")
+                {
+                    return None;
+                }
+            }
+            ids.push(raw.id);
+        }
+        result.push(if ok {
+            raw.channel_count.min(MAX_CHANNELS)
+        } else {
+            0
+        });
+    }
+    Some(result)
 }
 
 pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<ClapBackend, Error> {
+    load_kind(path, id, rate, block, false).map(|(backend, _)| backend)
+}
+fn load_kind(
+    path: &Path,
+    id: &str,
+    rate: f64,
+    block: usize,
+    instrument: bool,
+) -> Result<(ClapBackend, u32), Error> {
     let c_id = CString::new(id).map_err(|_| Error::NotAPlugin("a bad plug-in id".into()))?;
     let state = Box::new(HostState {
         callback: AtomicBool::new(false),
@@ -746,13 +823,46 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
     let gui_ext = extension(c"clap.gui").cast::<GuiExt>();
     let ports_ext = extension(c"clap.audio-ports").cast::<AudioPortsExt>();
 
-    let ins = ports(plugin, ports_ext, true);
-    let outs = ports(plugin, ports_ext, false);
+    let Some(ins) = ports(plugin, ports_ext, true, instrument) else {
+        return Err(destroy("invalid instrument input layout"));
+    };
+    let Some(outs) = ports(plugin, ports_ext, false, instrument) else {
+        return Err(destroy("invalid instrument output layout"));
+    };
     let main = |list: &[u32]| list.first().is_some_and(|c| (1..=2).contains(c));
-    if !main(&ins) || !main(&outs) {
-        destroy("");
-        return Err(Error::NotAnEffect);
-    }
+    let dialects = if instrument {
+        if !ins.is_empty() || !main(&outs) {
+            return Err(destroy("instrument audio layout"));
+        }
+        let ext = extension(c"clap.note-ports").cast::<NotePortsExt>();
+        // SAFETY: extension table is static plugin-owned data, after init/before activate.
+        let Some(ext) = (unsafe { ext.as_ref() }) else {
+            return Err(destroy("note ports"));
+        };
+        let (Some(count), Some(get)) = (ext.count, ext.get) else {
+            return Err(destroy("note ports"));
+        };
+        let mut info = RawNotePort {
+            id: 0,
+            supported: 0,
+            preferred: 0,
+            name: [0; 256],
+        };
+        // SAFETY: first note port is checked against count; info is writable ABI struct.
+        if unsafe { count(plugin, true) } == 0
+            || !unsafe { get(plugin, 0, true, &mut info) }
+            || info.supported & 3 == 0
+        {
+            return Err(destroy("CLAP or MIDI note dialect"));
+        }
+        info.supported
+    } else {
+        if !main(&ins) || !main(&outs) {
+            destroy("");
+            return Err(Error::NotAnEffect);
+        }
+        0
+    };
 
     let mut params = Vec::new();
     let mut names = Vec::new();
@@ -805,6 +915,14 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
         output: [vec![0.0; block], vec![0.0; block]],
         silence: vec![0.0; block],
         spare: vec![0.0; block],
+        aux_output: if instrument {
+            outs.iter()
+                .skip(1)
+                .map(|channels| (0..*channels).map(|_| vec![0.0; block]).collect())
+                .collect()
+        } else {
+            Vec::new()
+        },
         in_ports: Vec::new(),
         out_ports: Vec::new(),
         in_buffers: Vec::new(),
@@ -844,6 +962,7 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
             .map(|c| match (index, c) {
                 (0, 0) => audio.output[0].as_mut_ptr(),
                 (0, 1) => audio.output[1].as_mut_ptr(),
+                (index, c) if instrument => audio.aux_output[index - 1][c as usize].as_mut_ptr(),
                 _ => audio.spare.as_mut_ptr(),
             })
             .collect();
@@ -859,25 +978,169 @@ pub(crate) fn load(path: &Path, id: &str, rate: f64, block: usize) -> Result<Cla
     audio.in_buffers = audio.in_ports.iter_mut().map(buffer).collect();
     audio.out_buffers = audio.out_ports.iter_mut().map(buffer).collect();
 
-    Ok(ClapBackend {
-        plugin,
-        _host: host,
-        state,
-        gui_ext,
-        editor: AtomicBool::new(false),
-        params_ext,
-        latency_ext,
-        state_ext,
-        params,
-        names,
-        audio: UnsafeCell::new(audio),
-    })
+    Ok((
+        ClapBackend {
+            plugin,
+            _host: host,
+            state,
+            gui_ext,
+            editor: AtomicBool::new(false),
+            params_ext,
+            latency_ext,
+            state_ext,
+            params,
+            names,
+            audio: UnsafeCell::new(audio),
+        },
+        dialects,
+    ))
 }
 
 impl ClapBackend {
     fn plugin(&self) -> &Plugin {
         // SAFETY: `plugin` was checked at load and lives until `drop`.
         unsafe { &*self.plugin }
+    }
+    fn render_block(
+        &self,
+        left: &mut [f32],
+        right: &mut [f32],
+        changes: &[(u32, f32)],
+        pos: &crate::SongPosition,
+        extra: &[*const EventHeader],
+        instrument: bool,
+    ) -> bool {
+        // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
+        let audio = unsafe { &mut *self.audio.get() };
+        let frames = left.len().min(right.len()).min(audio.block);
+        if audio.failed || frames == 0 {
+            return false;
+        }
+        let plugin = self.plugin();
+        if !audio.started {
+            // SAFETY: `start_processing` on the audio thread, after `activate`.
+            let ok = plugin
+                .start_processing
+                .is_none_or(|start| unsafe { start(self.plugin) });
+            if !ok {
+                audio.failed = true;
+                return false;
+            }
+            audio.started = true;
+        }
+        audio.event_count = 0;
+        for (index, norm) in changes.iter().take(MAX_CHANGES) {
+            if let Some(param) = self.params.get(*index as usize) {
+                let event = &mut audio.events[audio.event_count as usize];
+                event.param_id = param.id;
+                event.cookie = param.cookie;
+                event.value = param.plain(*norm);
+                audio.event_count += 1;
+            }
+        }
+        audio.input[0][..frames].copy_from_slice(&left[..frames]);
+        audio.input[1][..frames].copy_from_slice(&right[..frames]);
+        // The song position goes to the plug-in as the block's transport (at its first frame).
+        let transport = TransportEvent::from_position(pos);
+        if instrument {
+            audio.output[0][..frames].fill(0.);
+            audio.output[1][..frames].fill(0.);
+            for bus in &mut audio.aux_output {
+                for channel in bus {
+                    channel[..frames].fill(0.);
+                }
+            }
+        }
+        let mut list = EventsList {
+            headers: [std::ptr::null(); MAX_CHANGES + 512],
+            count: 0,
+        };
+        for p in &audio.events[..audio.event_count as usize] {
+            list.headers[list.count as usize] = &p.header;
+            list.count += 1;
+        }
+        for &p in extra.iter().take(512) {
+            list.headers[list.count as usize] = p;
+            list.count += 1;
+        }
+        let in_events = InputEvents {
+            ctx: std::ptr::from_mut(&mut list).cast(),
+            size: events_size,
+            get: events_get,
+        };
+        let out_events = OutputEvents {
+            ctx: std::ptr::null_mut(),
+            try_push: events_push,
+        };
+        let process = Process {
+            steady_time: -1,
+            frames: frames as u32,
+            transport: std::ptr::from_ref(&transport).cast(),
+            inputs: if audio.in_buffers.is_empty() {
+                std::ptr::null()
+            } else {
+                audio.in_buffers.as_ptr()
+            },
+            outputs: audio.out_buffers.as_mut_ptr(),
+            input_count: audio.in_buffers.len() as u32,
+            output_count: audio.out_buffers.len() as u32,
+            in_events: &in_events,
+            out_events: &out_events,
+        };
+        let Some(run) = plugin.process else {
+            return false;
+        };
+        // SAFETY: `process` on the audio thread between `start_processing` and
+        // `stop_processing`; every buffer holds `block >= frames` samples and lives in `audio`.
+        let status = unsafe { run(self.plugin, &process) };
+        if status == 0 {
+            // CLAP_PROCESS_ERROR: the output is not to be used; the sound passes dry.
+            return false;
+        }
+        let mono = audio
+            .out_ports
+            .first()
+            .is_some_and(|p| p.channels.len() == 1);
+        left[..frames].copy_from_slice(&audio.output[0][..frames]);
+        right[..frames].copy_from_slice(&audio.output[usize::from(!mono)][..frames]);
+        // An instrument track currently has a single stereo mixer destination.
+        // Sum every announced stereo/mono output into that destination rather than
+        // reject multi-output instruments or lose the sound assigned to auxiliary buses.
+        // No gain normalization or separate bus routing is implied.
+        if instrument && !audio.aux_output.is_empty() {
+            // Recover each independently valid contribution; a bad auxiliary sample
+            // cannot erase a valid main output. Accumulate in f64 so large finite
+            // values can cancel without an intermediate f32 overflow.
+            let finite = |sample: f32| {
+                if sample.is_finite() {
+                    f64::from(sample)
+                } else {
+                    0.
+                }
+            };
+            let output = |sum: f64| {
+                let result = sum as f32;
+                if result.is_finite() {
+                    result
+                } else {
+                    0.
+                }
+            };
+            for (frame, (left, right)) in left[..frames]
+                .iter_mut()
+                .zip(&mut right[..frames])
+                .enumerate()
+            {
+                let (mut l, mut r) = (finite(*left), finite(*right));
+                for bus in &audio.aux_output {
+                    l += finite(bus[0][frame]);
+                    r += finite(bus[usize::from(bus.len() == 2)][frame]);
+                }
+                *left = output(l);
+                *right = output(r);
+            }
+        }
+        true
     }
 }
 
@@ -1062,74 +1325,7 @@ impl Backend for ClapBackend {
         changes: &[(u32, f32)],
         pos: &crate::SongPosition,
     ) {
-        // SAFETY: only the audio thread calls `process`, one call at a time (see `Shared`).
-        let audio = unsafe { &mut *self.audio.get() };
-        let frames = left.len().min(right.len()).min(audio.block);
-        if audio.failed || frames == 0 {
-            return;
-        }
-        let plugin = self.plugin();
-        if !audio.started {
-            // SAFETY: `start_processing` on the audio thread, after `activate`.
-            let ok = plugin
-                .start_processing
-                .is_none_or(|start| unsafe { start(self.plugin) });
-            if !ok {
-                audio.failed = true;
-                return;
-            }
-            audio.started = true;
-        }
-        audio.event_count = 0;
-        for (index, norm) in changes {
-            if let Some(param) = self.params.get(*index as usize) {
-                let event = &mut audio.events[audio.event_count as usize];
-                event.param_id = param.id;
-                event.cookie = param.cookie;
-                event.value = param.plain(*norm);
-                audio.event_count += 1;
-            }
-        }
-        audio.input[0][..frames].copy_from_slice(&left[..frames]);
-        audio.input[1][..frames].copy_from_slice(&right[..frames]);
-        // The song position goes to the plug-in as the block's transport (at its first frame).
-        let transport = TransportEvent::from_position(pos);
-        let in_events = InputEvents {
-            ctx: std::ptr::from_mut(audio).cast(),
-            size: events_size,
-            get: events_get,
-        };
-        let out_events = OutputEvents {
-            ctx: std::ptr::null_mut(),
-            try_push: events_push,
-        };
-        let process = Process {
-            steady_time: -1,
-            frames: frames as u32,
-            transport: std::ptr::from_ref(&transport).cast(),
-            inputs: audio.in_buffers.as_ptr(),
-            outputs: audio.out_buffers.as_mut_ptr(),
-            input_count: audio.in_buffers.len() as u32,
-            output_count: audio.out_buffers.len() as u32,
-            in_events: &in_events,
-            out_events: &out_events,
-        };
-        let Some(run) = plugin.process else {
-            return;
-        };
-        // SAFETY: `process` on the audio thread between `start_processing` and
-        // `stop_processing`; every buffer holds `block >= frames` samples and lives in `audio`.
-        let status = unsafe { run(self.plugin, &process) };
-        if status == 0 {
-            // CLAP_PROCESS_ERROR: the output is not to be used; the sound passes dry.
-            return;
-        }
-        let mono = audio
-            .out_ports
-            .first()
-            .is_some_and(|p| p.channels.len() == 1);
-        left[..frames].copy_from_slice(&audio.output[0][..frames]);
-        right[..frames].copy_from_slice(&audio.output[usize::from(!mono)][..frames]);
+        let _ = self.render_block(left, right, changes, pos, &[], false);
     }
 
     fn reset(&self) {

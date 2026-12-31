@@ -5,6 +5,8 @@ use crate::core::{
 };
 use crate::disk::{AudioError, AudioFile, DiskThread, FileSpan};
 use crate::mtc::MtcMessage;
+use crate::preview::{preview_channel, PreviewMixer, PreviewQueue};
+use crate::sample_file::SampleData;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, Error, ErrorKind, FromSample, OutputCallbackInfo, SampleFormat, SizedSample,
@@ -24,13 +26,23 @@ struct CommandQueue {
     tx: Producer<Command>,
     garbage: rtrb::Consumer<Garbage>,
     credits: usize,
+    snapshot: Option<(u64, Option<Box<crate::InstrumentSlot>>)>,
+    snapshot_token: Option<u64>,
 }
 
 impl CommandQueue {
-    fn send(&mut self, cmd: Command) -> bool {
-        while self.garbage.pop().is_ok() {
+    fn collect(&mut self) {
+        while let Ok(garbage) = self.garbage.pop() {
             self.credits += 1;
+            if let Garbage::InstrumentSnapshot { token, slot } = garbage {
+                if self.snapshot_token == Some(token) {
+                    self.snapshot = Some((token, slot));
+                }
+            }
         }
+    }
+    fn send(&mut self, cmd: Command) -> bool {
+        self.collect();
         let retires = cmd.retires_state();
         if retires && self.credits == 0 {
             return false;
@@ -57,6 +69,8 @@ mod queue_tests {
             tx,
             garbage,
             credits: 1,
+            snapshot: None,
+            snapshot_token: None,
         };
         assert!(queue.send(Command::SetSong(Box::default())));
         assert!(!queue.send(Command::SetTempoMap(Box::default())));
@@ -78,6 +92,8 @@ mod queue_tests {
             tx,
             garbage,
             credits: 1,
+            snapshot: None,
+            snapshot_token: None,
         };
         assert!(queue.send(Command::Play));
         assert!(!queue.send(Command::SetNotes(vec![])));
@@ -262,7 +278,10 @@ enum Output {
 
 /// UI-thread handle. Not `Send` on some platforms (cpal `Stream`); keep it on the UI thread.
 pub struct Engine {
+    /// The sending end of the live note queue, until the interface takes it.
+    live_in: Option<crate::live_input::LiveSender>,
     commands: CommandQueue,
+    preview: Option<PreviewQueue>,
     shared: Arc<Shared>,
     state: StateReader,
     midi_out: Option<rtrb::Consumer<MidiOutEvent>>,
@@ -285,6 +304,7 @@ pub struct Engine {
 pub(crate) struct Renderer {
     core: EngineCore,
     shared: Arc<Shared>,
+    preview: PreviewMixer,
     scratch: Vec<f32>,
     channels: usize,
     sample_rate: u32,
@@ -296,10 +316,12 @@ impl Renderer {
         shared: Arc<Shared>,
         channels: usize,
         sample_rate: u32,
+        preview: PreviewMixer,
     ) -> Self {
         Self {
             core,
             shared,
+            preview,
             // Pre-allocated once, before the stream starts; the callback never allocates.
             scratch: vec![0f32; MAX_BLOCK_FRAMES * 2],
             channels: channels.max(1),
@@ -323,7 +345,14 @@ impl Renderer {
             let frames = chunk.len() / channels;
             let buf = &mut self.scratch[..frames * 2];
             let core = &mut self.core;
-            assert_no_alloc::assert_no_alloc(|| core.process(buf));
+            let preview = &mut self.preview;
+            let rate = self.sample_rate;
+            assert_no_alloc::assert_no_alloc(|| {
+                core.process(buf);
+                // The core already sent bounce/capture and meter frames. Browser audition is
+                // heard only by the output device, never in the project or its exports.
+                preview.mix(buf, rate);
+            });
             for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
                 let (l, r) = (buf[i * 2], buf[i * 2 + 1]);
                 for (c, s) in frame.iter_mut().enumerate() {
@@ -341,6 +370,12 @@ impl Renderer {
 }
 
 impl Engine {
+    /// The queue live notes go straight to the engine by (see [`crate::live_input`]); there is
+    /// one, `None` once taken.
+    pub fn take_live_input(&mut self) -> Option<crate::live_input::LiveSender> {
+        self.live_in.take()
+    }
+
     /// macOS, Linux and Windows: starts Slipstream on the system's default output (see `slipstream.rs`): the
     /// output and the same device's input in one callback, so monitoring has no drift. An
     /// error means the caller should start the usual way.
@@ -356,7 +391,14 @@ impl Engine {
         let state = readers
             .state
             .ok_or_else(|| EngineError::Backend("no state reader".into()))?;
-        let renderer = Renderer::new(core, shared.clone(), format.out_channels, format.rate);
+        let (preview, preview_rt) = preview_channel();
+        let renderer = Renderer::new(
+            core,
+            shared.clone(),
+            format.out_channels,
+            format.rate,
+            preview_rt,
+        );
         let (bridge, feed) = crate::slipstream::Bridge::new(renderer, &format);
         let stream = crate::slipstream::Stream::start(device, bridge, &format)
             .map_err(EngineError::Backend)?;
@@ -365,18 +407,22 @@ impl Engine {
                 tx,
                 garbage: grx,
                 credits: GARBAGE_CAPACITY,
+                snapshot: None,
+                snapshot_token: None,
             },
             shared,
             state,
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            live_in: readers.live,
             sample_rate: format.rate,
             device_name: "Slipstream (system default output)".into(),
             device_id: None,
             buffer_frames: Some(format.buffer),
             _output: Output::Slipstream(stream, feed),
             disk: DiskThread::spawn(),
+            preview: Some(preview),
             offline: None,
         })
     }
@@ -493,17 +539,21 @@ impl Engine {
                 tx,
                 garbage: grx,
                 credits: GARBAGE_CAPACITY,
+                snapshot: None,
+                snapshot_token: None,
             },
             shared,
             state,
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            live_in: readers.live,
             sample_rate,
             device_name: "offline".to_string(),
             device_id: None,
             buffer_frames: None,
             _output: Output::Offline,
+            preview: None,
             disk: DiskThread::spawn(),
             offline: Some(Box::new(core)),
         })
@@ -540,12 +590,13 @@ impl Engine {
         let (tx, rx) = RingBuffer::<Command>::new(1024);
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
+        let (preview, preview_rt) = preview_channel();
         let shared_rt = shared.clone();
         let make = move |sample_rate: u32, channels: usize| {
             let mut core = EngineCore::new(sample_rate, rx, gtx, shared_rt.clone());
             let readers = core.take_readers();
             (
-                Renderer::new(core, shared_rt, channels, sample_rate),
+                Renderer::new(core, shared_rt, channels, sample_rate, preview_rt),
                 readers,
             )
         };
@@ -559,18 +610,22 @@ impl Engine {
                 tx,
                 garbage: grx,
                 credits: GARBAGE_CAPACITY,
+                snapshot: None,
+                snapshot_token: None,
             },
             shared,
             state,
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            live_in: readers.live,
             sample_rate: format.rate,
             device_name: "Slipstream (system default output and input)".into(),
             device_id: None,
             buffer_frames: Some(format.buffer),
             _output: Output::Slipstream(stream, feed),
             disk: DiskThread::spawn(),
+            preview: Some(preview),
             offline: None,
         })
     }
@@ -581,11 +636,12 @@ impl Engine {
         let (gtx, grx) = RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
         let shared = Arc::new(Shared::new());
         let shared_rt = shared.clone();
+        let (preview, preview_rt) = preview_channel();
         let make = move |sample_rate: u32, channels: usize| {
             let mut core = EngineCore::new(sample_rate, rx, gtx, shared_rt.clone());
             let readers = core.take_readers();
             (
-                Renderer::new(core, shared_rt, channels, sample_rate),
+                Renderer::new(core, shared_rt, channels, sample_rate, preview_rt),
                 readers,
             )
         };
@@ -605,17 +661,21 @@ impl Engine {
                 tx,
                 garbage: grx,
                 credits: GARBAGE_CAPACITY,
+                snapshot: None,
+                snapshot_token: None,
             },
             shared,
             state,
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            live_in: readers.live,
             sample_rate: info.sample_rate,
             device_name: info.device_name,
             device_id: None,
             buffer_frames: Some(info.period_frames),
             _output: Output::Wasapi(stream),
+            preview: Some(preview),
             disk: DiskThread::spawn(),
             offline: None,
         })
@@ -697,7 +757,14 @@ impl Engine {
         let state = readers
             .state
             .ok_or_else(|| EngineError::Backend("no state reader".into()))?;
-        let renderer = Renderer::new(core, shared.clone(), config.channels as usize, sample_rate);
+        let (preview, preview_rt) = preview_channel();
+        let renderer = Renderer::new(
+            core,
+            shared.clone(),
+            config.channels as usize,
+            sample_rate,
+            preview_rt,
+        );
 
         let stream = match format {
             SampleFormat::F32 => build::<f32>(device, config, renderer),
@@ -718,17 +785,21 @@ impl Engine {
                 tx,
                 garbage: grx,
                 credits: GARBAGE_CAPACITY,
+                snapshot: None,
+                snapshot_token: None,
             },
             shared,
             state,
             midi_out: readers.midi,
             mtc_out: readers.mtc,
             clock_out: readers.clock,
+            live_in: readers.live,
             sample_rate,
             device_name,
             device_id: None,
             buffer_frames,
             _output: Output::Cpal(stream),
+            preview: Some(preview),
             disk: DiskThread::spawn(),
             offline: None,
         })
@@ -743,6 +814,67 @@ impl Engine {
             tracing::error!("engine command or reclamation queue full; command dropped");
         }
         ok
+    }
+
+    /// One pending stopped-transport snapshot at a time; the returned slot is exclusively UI-owned.
+    pub fn request_instrument_snapshot(&mut self, track: u16, token: u64) -> bool {
+        self.commands.collect();
+        if self.commands.snapshot_token.is_some() {
+            return false;
+        }
+        if !self.send(Command::TakeTrackInstrument { track, token }) {
+            return false;
+        }
+        self.commands.snapshot_token = Some(token);
+        true
+    }
+    pub fn take_instrument_snapshot(
+        &mut self,
+        token: u64,
+    ) -> Option<Option<Box<crate::InstrumentSlot>>> {
+        self.commands.collect();
+        if self
+            .commands
+            .snapshot
+            .as_ref()
+            .is_some_and(|(t, _)| *t == token)
+        {
+            self.commands.snapshot_token = None;
+            return self.commands.snapshot.take().map(|(_, slot)| slot);
+        }
+        None
+    }
+    /// Cancel interest; any already transferred slot is reclaimed on the UI thread.
+    pub fn cancel_instrument_snapshot(&mut self, token: u64) {
+        if self.commands.snapshot_token == Some(token) {
+            self.commands.snapshot_token = None;
+            self.commands.snapshot = None;
+            self.commands.collect();
+        }
+    }
+
+    /// Play a bounded, already decoded sample through the current output device. Does not
+    /// start/stop transport, modify the project, or become part of a captured/offline bounce.
+    /// Call on the UI thread after decoding with [`crate::read_preview`] in a background task.
+    /// Busy queue, invalid sample and no-device (offline) errors are returned to the caller.
+    pub fn preview(&mut self, sample: SampleData, gain: f32) -> Result<(), EngineError> {
+        let preview = self.preview.as_mut().ok_or(EngineError::NoOutputDevice)?;
+        preview.start(sample, gain).map_err(EngineError::Backend)
+    }
+
+    /// Stop browser audition (not the transport). Returns false if offline or queue is busy.
+    pub fn stop_preview(&mut self) -> bool {
+        self.preview.as_mut().is_some_and(PreviewQueue::stop)
+    }
+
+    /// Set linear audition gain, clamped to 0..1. Returns false if invalid, offline or busy.
+    pub fn set_preview_gain(&mut self, gain: f32) -> bool {
+        self.preview.as_mut().is_some_and(|p| p.gain(gain))
+    }
+
+    /// True for a queued/playing preview until it completes or Stop is accepted.
+    pub fn preview_active(&self) -> bool {
+        self.preview.as_ref().is_some_and(PreviewQueue::active)
     }
 
     /// The MIDI the engine sends to external instruments, once: the app plays it out on the
@@ -1123,5 +1255,54 @@ mod offline_tests {
                 .all(|(a, b)| a.to_bits() == b.to_bits()),
             "the capture and the offline render are identical"
         );
+    }
+
+    #[test]
+    fn device_preview_plays_while_transport_is_stopped_and_never_reaches_capture_or_meters() {
+        let (mut tx, rx) = RingBuffer::<Command>::new(16);
+        let (trash_tx, _trash_rx) = RingBuffer::new(16);
+        let shared = Arc::new(Shared::new());
+        let mut core = EngineCore::new(48_000, rx, trash_tx, shared.clone());
+        let mut state = core
+            .take_readers()
+            .state
+            .unwrap_or_else(|| panic!("state reader"));
+        let (capture_tx, mut capture) = RingBuffer::new(16);
+        assert!(tx
+            .push(Command::SetCapture(Some(CaptureSink {
+                frames: capture_tx,
+                dropped: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            })))
+            .is_ok());
+        let (mut ui, rt) = preview_channel();
+        assert!(ui
+            .start(SampleData::new(vec![[0.25, -0.5]; 4], 48_000), 1.0)
+            .is_ok());
+        let mut renderer = Renderer::new(core, shared, 2, 48_000, rt);
+        let mut sound = [0.0f32; 8];
+        assert_no_alloc::assert_no_alloc(|| renderer.fill(&mut sound, 0));
+        assert_eq!(sound, [0.25, -0.5, 0.25, -0.5, 0.25, -0.5, 0.25, -0.5]);
+        for _ in 0..4 {
+            assert_eq!(capture.pop().ok(), Some([0.0, 0.0]));
+        }
+        let s = state.read();
+        assert!(!s.playing);
+        assert_eq!(s.position_beats, 0.0);
+        assert_eq!(s.peaks, (0.0, 0.0));
+        assert!(!ui.active());
+    }
+
+    #[test]
+    fn preview_is_unavailable_to_offline_engine() {
+        let mut engine = Engine::offline(48_000).unwrap_or_else(|e| panic!("offline: {e}"));
+        let buffer = SampleData::new(vec![[0.5, -0.5]; 8], 48_000);
+        assert!(matches!(
+            engine.preview(buffer, 1.0),
+            Err(EngineError::NoOutputDevice)
+        ));
+        assert!(!engine.preview_active());
+        assert!(!engine.stop_preview());
+        assert!(!engine.set_preview_gain(0.5));
+        assert_eq!(render(&mut engine, 8), vec![0.0; 16]);
     }
 }

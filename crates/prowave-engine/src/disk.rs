@@ -1457,6 +1457,7 @@ mod tests {
             gain_db: 0.0,
             mute: true,
             solo: false,
+            solo_safe: false,
             pan: 0.0,
         };
         assert!(r.tx.push(Command::SetTrackMix { track: 0, mix }).is_ok());

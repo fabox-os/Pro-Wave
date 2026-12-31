@@ -223,7 +223,18 @@ impl PluginSlot {
             match self.plugin.as_mut() {
                 Some(p) => {
                     p.set_position(&self.block_start);
-                    p.process(&self.in_l, &self.in_r, &mut self.out_l, &mut self.out_r);
+                    // Stopped with a silent block: the plug-in still hears where the
+                    // song is, but running its DSP on zeros earns nothing. (While
+                    // playing, silent blocks always run: tails and tempo-synced
+                    // modulation are part of the sound.)
+                    let silent = !self.block_start.playing
+                        && self.in_l.iter().chain(&self.in_r).all(|s| *s == 0.0);
+                    if silent {
+                        self.out_l.fill(0.0);
+                        self.out_r.fill(0.0);
+                    } else {
+                        p.process(&self.in_l, &self.in_r, &mut self.out_l, &mut self.out_r);
+                    }
                 }
                 None => {
                     self.out_l = self.in_l;

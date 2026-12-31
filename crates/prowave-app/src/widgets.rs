@@ -24,6 +24,27 @@ pub fn context_click(resp: &Response) -> bool {
 
 /// Right-click menu at the pointer for `resp` (see [`context_click`]). Closes when an entry is
 /// clicked, the pointer clicks elsewhere or Escape is pressed.
+/// The right-click menu of a Solo key: Solo Safe, which keeps the track playing while other
+/// tracks are soloed. A tick shows it is on.
+pub fn solo_safe_menu(resp: &Response, safe: &mut bool) {
+    context_menu(resp, |ui| {
+        if ui.checkbox(safe, tr("Solo Safe")).clicked() {
+            ui.close();
+        }
+    });
+}
+
+/// The bar under a key's legend that marks a Solo key with Solo Safe: `size` is the legend's
+/// type size, `color` the legend's colour.
+pub fn legend_bar(g: &Painter, centre: Pos2, size: f32, color: Color32) {
+    let y = centre.y + size * 0.62;
+    let half = size * 0.34;
+    g.line_segment(
+        [pos2(centre.x - half, y), pos2(centre.x + half, y)],
+        Stroke::new(1.5, color),
+    );
+}
+
 pub fn context_menu(resp: &Response, add_contents: impl FnOnce(&mut Ui)) {
     context_menu_shown(resp, false, add_contents);
 }

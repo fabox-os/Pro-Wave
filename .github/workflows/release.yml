@@ -35,8 +35,20 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Qualify native VST3 and CLAP instrument hosts
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+          PROWAVE_REQUIRE_NATIVE_CLAP_FIXTURE: "1"
+        run: cargo test -p prowave-plugin-host --test vst3_native_fixture --test vst3_sandbox --test vst3_instrument --test clap_instrument -- --nocapture
+      # LV2 hosting needs lilv, which many systems do not have. The packages without a package
+      # manager carry it in lib/prowave, which the program looks in first ($ORIGIN is the
+      # program's own folder; the old-style tag covers the libraries lilv itself needs).
       - name: Build
-        run: cargo build --release -p prowave-app
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,--disable-new-dtags -C link-arg=-Wl,-rpath,$ORIGIN/lib/prowave:$ORIGIN/../lib/prowave"
+        run: |
+          cargo build --release -p prowave-app
+          readelf -d target/release/prowave | grep -F 'RPATH' | grep -F '$ORIGIN/../lib/prowave'
       # Same layout as the locally built dist/prowave-linux-x86_64.tar.gz: program, user
       # install script, menu entry, icon, .prowave MIME type and the Linux README.
       # `install -m` sets modes explicitly, so the scripts stay executable whatever git recorded.
@@ -48,6 +60,11 @@ jobs:
           install -m 644 dist/linux/prowave-studio.desktop dist/linux/prowave.png \
             dist/linux/prowave-mime.xml "$pkg/"
           install -m 644 dist/README-linux.txt "$pkg/README.txt"
+          mkdir -p "$pkg/lib/prowave"
+          for lib in lilv serd sord sratom; do
+            cp -L "/usr/lib/x86_64-linux-gnu/lib$lib-0.so.0" "$pkg/lib/prowave/"
+            cat "/usr/share/doc/lib$lib-0-0/copyright" >> "$pkg/lib/prowave/COPYRIGHT.txt"
+          done
           tar -C dist -czf prowave-linux-x86_64.tar.gz prowave-linux-x86_64
       - name: Check package contents and install.sh
         run: |
@@ -64,12 +81,14 @@ jobs:
           home=$(mktemp -d)
           HOME="$home" "$pkg/install.sh"
           test -x "$home/.local/bin/prowave"
+          test -f "$home/.local/lib/prowave/liblilv-0.so.0"
           test -f "$home/.local/share/applications/prowave-studio.desktop"
           test -f "$home/.local/share/icons/hicolor/512x512/apps/prowave.png"
           test -f "$home/.local/share/mime/packages/prowave.xml"
           grep -q 'application/x-prowave' "$home/.local/share/mime/globs2"
           HOME="$home" "$pkg/install.sh" --uninstall
           test ! -e "$home/.local/bin/prowave"
+          test ! -e "$home/.local/lib/prowave"
           test ! -e "$home/.local/share/applications/prowave-studio.desktop"
       # Starts the packaged binary under a virtual X display with software OpenGL and
       # checks it is still running after 15 s (timeout's exit code 124). The runner has no
@@ -113,6 +132,7 @@ jobs:
         run: |
           tar -xzf prowave-linux-x86_64.tar.gz
           install -D -m 755 prowave-linux-x86_64/prowave target/release/prowave
+          mkdir -p target/release/lib && cp -r prowave-linux-x86_64/lib/prowave target/release/lib/
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/prowave-app/Cargo.toml | head -1)" >> "$GITHUB_ENV"
       # Same files as install.sh puts in ~/.local, under /usr. Menu, icon and MIME caches are
       # refreshed by the dpkg triggers of desktop-file-utils, hicolor-icon-theme and
@@ -164,6 +184,7 @@ jobs:
         run: |
           tar -xzf prowave-linux-x86_64.tar.gz
           install -D -m 755 prowave-linux-x86_64/prowave target/release/prowave
+          mkdir -p target/release/lib && cp -r prowave-linux-x86_64/lib/prowave target/release/lib/
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/prowave-app/Cargo.toml | head -1)" >> "$GITHUB_ENV"
       - name: Build .rpm
         run: |
@@ -214,13 +235,15 @@ jobs:
         run: |
           tar -xzf prowave-linux-x86_64.tar.gz
           install -D -m 755 prowave-linux-x86_64/prowave target/release/prowave
+          mkdir -p target/release/lib && cp -r prowave-linux-x86_64/lib/prowave target/release/lib/
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/prowave-app/Cargo.toml | head -1)" >> "$GITHUB_ENV"
-      # Only the program is bundled: ALSA, GPU and windowing libraries come from the host, like
+      # Only the program and lilv are bundled: ALSA, GPU and windowing libraries come from the host, like
       # the tarball (glibc 2.31+). appimagetool is pinned to 1.9.1 and checked by SHA-256.
       - name: Build AppImage
         run: |
           app=ProWave.AppDir
           install -D -m 755 target/release/prowave "$app/usr/bin/prowave"
+          mkdir -p "$app/usr/lib" && cp -r target/release/lib/prowave "$app/usr/lib/"
           install -D -m 644 dist/linux/prowave-studio.desktop "$app/usr/share/applications/prowave-studio.desktop"
           install -D -m 644 dist/linux/prowave.png "$app/usr/share/icons/hicolor/512x512/apps/prowave.png"
           install -D -m 644 dist/linux/prowave-mime.xml "$app/usr/share/mime/packages/prowave.xml"
@@ -241,6 +264,7 @@ jobs:
           work=$(mktemp -d) && cd "$work"
           "$img" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/prowave
+          test -f squashfs-root/usr/lib/prowave/liblilv-0.so.0
           test -f squashfs-root/prowave-studio.desktop
           cmp squashfs-root/usr/bin/prowave "$GITHUB_WORKSPACE/target/release/prowave"
       # Same check as the tarball's smoke test, through the AppImage runtime. Reported, but
@@ -278,6 +302,7 @@ jobs:
         run: |
           tar -xzf prowave-linux-x86_64.tar.gz
           install -D -m 755 prowave-linux-x86_64/prowave target/release/prowave
+          mkdir -p target/release/lib && cp -r prowave-linux-x86_64/lib/prowave target/release/lib/
           echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/prowave-app/Cargo.toml | head -1)" >> "$GITHUB_ENV"
       # Runtime org.freedesktop.Platform 24.08 comes from Flathub; the bundle refers users'
       # flatpak to Flathub for it when they install the .flatpak file.
@@ -316,12 +341,23 @@ jobs:
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      - name: Qualify native VST3 instrument host
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: cargo test -p prowave-plugin-host --test vst3_native_fixture --test vst3_sandbox -- --nocapture
       - name: Build both architectures
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
-          cargo build --release -p prowave-app --target aarch64-apple-darwin
-          cargo build --release -p prowave-app --target x86_64-apple-darwin
+          # Only the actually tested architecture loses the preview designation.
+          if [ "$(uname -m)" = arm64 ]; then
+            PROWAVE_NATIVE_VST3I_VERIFIED=1 cargo build --release -p prowave-app --target aarch64-apple-darwin
+            cargo build --release -p prowave-app --target x86_64-apple-darwin
+          else
+            cargo build --release -p prowave-app --target aarch64-apple-darwin
+            PROWAVE_NATIVE_VST3I_VERIFIED=1 cargo build --release -p prowave-app --target x86_64-apple-darwin
+          fi
       - name: Bundle Pro Wave.app
         run: |
           APP="dist/Pro Wave.app"
@@ -365,7 +401,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Qualify native VST3 instrument host
+        shell: pwsh
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $install) { throw 'Native Visual C++ toolchain not found' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+          $script = Join-Path $env:RUNNER_TEMP 'prowave-vst3i-release-ci.cmd'
+          @"
+          @echo off
+          call "$vcvars"
+          if errorlevel 1 exit /b 1
+          cargo test -p prowave-plugin-host --test vst3_native_fixture --test vst3_sandbox -- --nocapture
+          exit /b %errorlevel%
+          "@ | Set-Content -Path $script -Encoding ascii
+          & cmd.exe /d /c $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build
+        env:
+          PROWAVE_NATIVE_VST3I_VERIFIED: "1"
         run: cargo build --release -p prowave-app
       - name: Package
         shell: pwsh

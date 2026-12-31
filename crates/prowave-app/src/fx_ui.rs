@@ -14,14 +14,10 @@ use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense,
     Shape, Stroke, StrokeKind, Ui,
 };
-use prowave_engine::{FxKind, ParamInfo, AMP_CABS, AMP_MODELS};
+use prowave_engine::{FxKind, ParamInfo};
 
 /// Sample rate the curve of the EQs is drawn for.
 const CURVE_RATE: f32 = 48_000.0;
-
-/// Width and height of the Amp Designer's faceplate.
-const AMP_W: f32 = 470.0;
-const AMP_H: f32 = 146.0;
 
 // The window palette: a warm charcoal rack, one signal accent per effect family.
 const WIN_BG: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x1e);
@@ -72,15 +68,22 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
         | FxKind::Limiter
         | FxKind::FetComp
         | FxKind::Transient
-        | FxKind::VortexPulse => (Family::Dynamics, "Dynamics", DYN_AMBER),
+        | FxKind::VortexPulse
+        | FxKind::Expander
+        | FxKind::DeEsser => (Family::Dynamics, "Dynamics", DYN_AMBER),
         FxKind::Reverb => (Family::Space, "Space", SPACE_VIOLET),
-        FxKind::Delay | FxKind::Chorus | FxKind::Phaser | FxKind::AutoPan => {
-            (Family::Time, "Time", TIME_BLUE)
-        }
+        FxKind::Delay
+        | FxKind::Chorus
+        | FxKind::Phaser
+        | FxKind::AutoPan
+        | FxKind::Tremolo
+        | FxKind::SampleDelay => (Family::Time, "Time", TIME_BLUE),
         FxKind::Overdrive | FxKind::Amp | FxKind::Decimator | FxKind::LoFi | FxKind::SoftClip => {
             (Family::Drive, "Drive", DRIVE_RUST)
         }
         FxKind::Filter => (Family::Filter, "Filter", FILTER_TEAL),
+        FxKind::Gain => (Family::Filter, "Utility", FILTER_TEAL),
+        FxKind::StereoSpread => (Family::Filter, "Imaging", EQ_BLUE),
         FxKind::Plumbline | FxKind::FreqShift => (Family::Pitch, "Pitch", PITCH_GREEN),
     }
 }
@@ -88,8 +91,6 @@ fn family(kind: FxKind) -> (Family, &'static str, Color32) {
 fn window_width(kind: FxKind) -> f32 {
     match kind {
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => 632.0,
-        FxKind::Amp => AMP_W + 28.0,
-        FxKind::MultiComp => 604.0,
         _ => 560.0,
     }
 }
@@ -97,7 +98,7 @@ fn window_width(kind: FxKind) -> f32 {
 /// Draws the effect window for the insert the Mixer opened, if any.
 pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Meters) {
     let Some((ti, slot)) = s.mixer.fx_window else {
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer, None);
         return;
     };
     // The Stereo Out strip has effects but no automation lanes: a stand-in track with none.
@@ -109,13 +110,37 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     };
     let Some(insert) = found.copied() else {
         s.mixer.fx_window = None;
+        forget_editor(&mut s.mixer, None);
         return;
     };
     // One plug-in window at a time, as in Logic with its Link button on: another slot's
     // window takes the place of the one that was open.
-    forget_editor(s, (insert.hosted != 0).then_some(insert.hosted));
+    let keep = (insert.hosted != 0
+        && !s.mixer.shows_controls()
+        && !crate::hosted_plugins::blocked(insert.hosted))
+    .then_some(insert.hosted);
+    forget_editor(&mut s.mixer, keep);
     if insert.hosted != 0 {
         plugin_window(ctx, p, s, ti, slot, insert);
+        return;
+    }
+    if insert.kind == FxKind::Plugin {
+        let owner = if master {
+            tr("Stereo Out")
+        } else {
+            &p.tracks[ti].name
+        };
+        let track = (!master).then(|| &p.tracks[ti]);
+        let (edited, edits, open) = crate::bundled_fx_ui::ladspa_window(
+            ctx,
+            insert,
+            track,
+            slot,
+            p.position_beats,
+            owner,
+            &mut s.mixer.plugin_search,
+        );
+        finish(p, s, ti, slot, insert, edited, edits, open);
         return;
     }
     let stand_in;
@@ -133,6 +158,17 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
             meters.fx_input.get(ti).copied().unwrap_or(0.0),
         )
     };
+    if insert.kind == FxKind::ChannelEq {
+        let owner = if master {
+            tr("Stereo Out")
+        } else {
+            &track.name
+        };
+        let (edited, edits, open) =
+            crate::channel_eq_ui::window(ctx, &insert, track, slot, p.position_beats, owner);
+        finish(p, s, ti, slot, insert, edited, edits, open);
+        return;
+    }
     if insert.kind == FxKind::Reverb {
         #[allow(deprecated)]
         let id = egui::Id::new(("space_designer", ti, slot));
@@ -196,51 +232,6 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
-    if insert.kind == FxKind::Delay {
-        // The Tape Delay has its own face.
-        #[allow(deprecated)]
-        let id = egui::Id::new(("tape_delay_window", ti, slot));
-        let title = if master {
-            format!("{} · {}", tr("Stereo Out"), insert.label())
-        } else {
-            format!("{} · {}", p.tracks[ti].name, insert.label())
-        };
-        let out = crate::tape_delay_ui::window(
-            ctx,
-            &insert,
-            track,
-            slot,
-            p.position_beats,
-            id,
-            &title,
-            &insert.label(),
-        );
-        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
-        return;
-    }
-    if insert.kind == FxKind::Compressor {
-        // The Compressor has its own face.
-        #[allow(deprecated)]
-        let id = egui::Id::new(("compressor_window", ti, slot));
-        let title = if master {
-            format!("{} · {}", tr("Stereo Out"), insert.label())
-        } else {
-            format!("{} · {}", p.tracks[ti].name, insert.label())
-        };
-        let out = crate::compressor_ui::window(
-            ctx,
-            &insert,
-            track,
-            slot,
-            p.position_beats,
-            id,
-            &title,
-            &insert.label(),
-            reduction,
-        );
-        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
-        return;
-    }
     if insert.kind == FxKind::Chorus {
         // The Chorus has its own face.
         #[allow(deprecated)]
@@ -263,26 +254,75 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
         finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
         return;
     }
-    if insert.kind == FxKind::ChannelEq {
-        // The Channel EQ has its own face.
-        #[allow(deprecated)]
-        let id = egui::Id::new(("channel_eq_window", ti, slot));
-        let title = if master {
-            format!("{} · {}", tr("Stereo Out"), insert.label())
-        } else {
-            format!("{} · {}", p.tracks[ti].name, insert.label())
+    if matches!(
+        insert.kind,
+        FxKind::Compressor | FxKind::MultiComp | FxKind::Gate
+    ) {
+        let draw = match insert.kind {
+            FxKind::MultiComp => crate::multicomp_ui::window,
+            FxKind::Gate => crate::noise_gate_ui::window,
+            _ => crate::compressor_ui::window,
         };
-        let out = crate::channel_eq_ui::window(
+        let owner = if master {
+            tr("Stereo Out").to_string()
+        } else {
+            track.name.clone()
+        };
+        let (edited, edits, open) = draw(
             ctx,
             &insert,
             track,
             slot,
             p.position_beats,
-            id,
-            &title,
-            &insert.label(),
+            &owner,
+            reduction,
         );
-        finish(p, s, ti, slot, insert, out.edited, out.edits, out.open);
+        finish(p, s, ti, slot, insert, edited, edits, open);
+        return;
+    }
+    // The effects with a painted window of their own.
+    if matches!(
+        insert.kind,
+        FxKind::Amp
+            | FxKind::Delay
+            | FxKind::Overdrive
+            | FxKind::Decimator
+            | FxKind::LoFi
+            | FxKind::SoftClip
+    ) {
+        let owner = if master {
+            tr("Stereo Out").to_string()
+        } else {
+            p.tracks[ti].name.clone()
+        };
+        let beat = p.position_beats;
+        let draw = match insert.kind {
+            FxKind::Amp => crate::amp_designer_ui::window,
+            FxKind::Overdrive => crate::overdrive_ui::window,
+            FxKind::Decimator => crate::mosaic_ui::window,
+            FxKind::LoFi => crate::dustbowl_ui::window,
+            FxKind::SoftClip => crate::breakwater_ui::window,
+            _ => crate::tape_delay_ui::window,
+        };
+        let (edited, edits, open) = draw(ctx, &insert, track, slot, beat, &owner);
+        finish(p, s, ti, slot, insert, edited, edits, open);
+        return;
+    }
+    let owner = if master {
+        tr("Stereo Out")
+    } else {
+        &track.name
+    };
+    if let Some((edited, edits, open)) = crate::hardware_fx_ui::window(
+        ctx,
+        &insert,
+        track,
+        slot,
+        p.position_beats,
+        owner,
+        reduction,
+    ) {
+        finish(p, s, ti, slot, insert, edited, edits, open);
         return;
     }
     let mut open = true;
@@ -294,7 +334,8 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
     let beat = p.position_beats;
     let mut edited = insert;
     let mut edits: Vec<Edit> = Vec::new();
-    let (_, family_name, accent) = family(edited.kind);
+    let (_, family_name, family_accent) = family(edited.kind);
+    let accent = faceplate_accent(edited.kind).unwrap_or(family_accent);
     let frame = egui::Frame::NONE
         .fill(WIN_BG)
         .stroke(Stroke::new(1.0, LINE))
@@ -311,14 +352,33 @@ pub fn show(ctx: &egui::Context, p: &mut Project, s: &mut UiState, meters: &Mete
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width(window_width(edited.kind));
-                    visual(ui, &edited, reduction, beat, accent);
+                    if edited.kind != FxKind::Plugin {
+                        faceplate(ui, &edited, accent);
+                    }
+                    // Render the same automated values that the parameter knobs show.
+                    let mut shown = edited;
+                    for (k, info) in shown.kind.params().iter().enumerate() {
+                        let target = AutoTarget::Fx {
+                            slot: slot as u8,
+                            param: k as u8,
+                        };
+                        if let Some(value) = track.auto.played(target, beat) {
+                            shown.params[k] = info.from_norm(value);
+                        }
+                    }
+                    visual(ui, &shown, reduction, beat, accent);
                     ui.add_space(10.0);
-                    if edited.kind == FxKind::Amp {
-                        amp_faceplate(ui, &mut edited, track, slot, beat, &mut edits);
-                    } else if edited.kind == FxKind::Plugin {
+                    if edited.kind == FxKind::Plugin {
                         plugin_rack(ui, &edited, track, slot, beat, accent, &mut edits);
                     } else {
-                        knob_rack(ui, &mut edited, track, slot, beat, accent, &mut edits);
+                        egui::Frame::NONE
+                            .fill(INSET)
+                            .stroke(Stroke::new(1.0, accent.gamma_multiply(0.28)))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                knob_rack(ui, &mut edited, track, slot, beat, accent, &mut edits);
+                            });
                     }
                     ui.add_space(6.0);
                     ui.label(
@@ -401,13 +461,13 @@ pub(crate) fn plugin_view(
 }
 
 /// Closes the plug-in window that is not the one the Mixer has open any more.
-fn forget_editor(s: &mut UiState, keep: Option<u32>) {
-    if let Some(editor) = s.mixer.plugin_editor {
+pub(crate) fn forget_editor(view: &mut crate::mixer::MixerView, keep: Option<u32>) {
+    if let Some(editor) = view.plugin_editor {
         if keep != Some(editor.plugin) {
             if let Some(instance) = crate::hosted_plugins::instance(editor.plugin) {
                 instance.close_editor();
             }
-            s.mixer.plugin_editor = None;
+            view.plugin_editor = None;
         }
     }
 }
@@ -444,12 +504,64 @@ fn plugin_window(
     );
     if view == PluginView::Sliders {
         // Controls (or a plug-in without a usable view) must not leave its window behind.
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer, None);
     }
     let mut open = true;
     let mut bypass = insert.bypass;
     let mut reload = false;
     let now = ctx.input(|i| i.time);
+
+    // Integrated Guitarix/NAM units have our painted editor. External plug-ins retain their
+    // own native Editor and original Controls fallback, including process-crash recovery.
+    if let Some(info) = info
+        .as_ref()
+        .filter(|i| i.format == crate::hosted_plugins::Format::Bundled)
+    {
+        let error = crate::hosted_plugins::error(insert.hosted);
+        let track = (!master).then(|| &p.tracks[ti]);
+        let result = crate::bundled_fx_ui::window(
+            ctx,
+            info,
+            insert.hosted,
+            &owner,
+            bypass,
+            crashed,
+            instance.as_ref(),
+            error.as_deref(),
+            &mut s.mixer.plugin_search,
+            track,
+            slot,
+            p.position_beats,
+        );
+        if let Some(instance) = &instance {
+            let (beat, playing) = (p.position_beats, p.playing);
+            for e in result.edits {
+                if master || e.param >= 256 {
+                    instance.set_param(e.param, e.value);
+                } else {
+                    let target = AutoTarget::Fx {
+                        slot: slot as u8,
+                        param: e.param as u8,
+                    };
+                    automation::moved(&mut p.tracks[ti], target, e.value);
+                    if e.ended {
+                        automation::released(&mut p.tracks[ti], target, beat, playing);
+                    }
+                }
+            }
+        }
+        apply_plugin_window(
+            p,
+            s,
+            ti,
+            slot,
+            insert,
+            result.bypass,
+            result.open,
+            result.reload,
+        );
+        return;
+    }
 
     // The Editor view: the plug-in's own window, until it is closed there.
     let wants_editor = view == PluginView::Editor;
@@ -479,6 +591,57 @@ fn plugin_window(
             apply_plugin_window(p, s, ti, slot, insert, bypass, open, false);
             return;
         }
+    }
+
+    if let Some(info) = &info {
+        let error = crate::hosted_plugins::error(insert.hosted);
+        let track = (!master).then(|| &p.tracks[ti]);
+        let result = crate::bundled_fx_ui::window(
+            ctx,
+            info,
+            insert.hosted,
+            &owner,
+            bypass,
+            crashed,
+            instance.as_ref(),
+            error.as_deref(),
+            &mut s.mixer.plugin_search,
+            track,
+            slot,
+            p.position_beats,
+        );
+        if result.to_editor {
+            s.mixer.plugin_view_override = Some(PluginUiMode::Editor);
+            s.mixer.plugin_editor = None;
+        }
+        if let Some(instance) = &instance {
+            let (beat, playing) = (p.position_beats, p.playing);
+            for e in result.edits {
+                if master || e.param >= 256 {
+                    instance.set_param(e.param, e.value);
+                } else {
+                    let target = AutoTarget::Fx {
+                        slot: slot as u8,
+                        param: e.param as u8,
+                    };
+                    automation::moved(&mut p.tracks[ti], target, e.value);
+                    if e.ended {
+                        automation::released(&mut p.tracks[ti], target, beat, playing);
+                    }
+                }
+            }
+        }
+        apply_plugin_window(
+            p,
+            s,
+            ti,
+            slot,
+            insert,
+            result.bypass,
+            result.open,
+            result.reload,
+        );
+        return;
     }
 
     let frame = egui::Frame::NONE
@@ -544,6 +707,13 @@ fn plugin_window(
                         ui.label(RichText::new(text).color(DIM));
                         return;
                     };
+                    let nam = info.as_ref().is_some_and(|i| {
+                        i.format == crate::hosted_plugins::Format::Bundled
+                            && i.id == prowave_plugin_host::NAM_ID
+                    });
+                    if nam {
+                        nam_row(ui, insert.hosted);
+                    }
                     ui.add(
                         egui::TextEdit::singleline(&mut s.mixer.plugin_search)
                             .hint_text(tr("Search"))
@@ -606,8 +776,36 @@ fn apply_plugin_window(
     }
     if !open {
         s.mixer.fx_window = None;
-        forget_editor(s, None);
+        forget_editor(&mut s.mixer, None);
     }
+}
+
+/// The NAM player's model: a button to load one, and the file that is loaded.
+pub(crate) fn nam_row(ui: &mut Ui, plugin: u32) {
+    let failed = egui::Id::unique(("nam model failed", plugin));
+    ui.horizontal(|ui| {
+        if ui.button(tr("Load Model…")).clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(tr("NAM model"), &["nam"])
+                .pick_file()
+            {
+                let ok = crate::hosted_plugins::load_nam_model(plugin, &path);
+                ui.data_mut(|d| d.insert_temp(failed, !ok));
+            }
+        }
+        let name = match crate::hosted_plugins::nam_model(plugin) {
+            Some(path) => path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            None => tr("No model loaded").to_string(),
+        };
+        ui.add(egui::Label::new(RichText::new(name).color(TXT)).truncate());
+    });
+    if ui.data(|d| d.get_temp::<bool>(failed)) == Some(true) {
+        ui.label(RichText::new(tr("The model cannot be read.")).color(FAINT));
+    }
+    ui.add_space(6.0);
 }
 
 /// The rows of Logic's Controls view for the parameters whose name has `search` in it: the
@@ -766,6 +964,57 @@ fn header(
     ui.painter().rect_filled(rect, 0.0, LINE);
 }
 
+/// Each built-in rack editor has its own faceplate identity, independent of the DSP.
+fn faceplate_accent(kind: FxKind) -> Option<Color32> {
+    let rgb = match kind {
+        FxKind::ChannelEq => (92, 207, 240),
+        FxKind::MultiEq => (99, 175, 255),
+        FxKind::PultEq => (237, 181, 108),
+        FxKind::KestrelEq => (120, 213, 171),
+        FxKind::Limiter => (255, 170, 123),
+        FxKind::FetComp => (244, 202, 76),
+        FxKind::VortexPulse => (210, 165, 255),
+        FxKind::Chorus => (126, 201, 255),
+        FxKind::Phaser => (187, 155, 255),
+        FxKind::Filter => (118, 230, 201),
+        FxKind::AutoPan => (81, 219, 190),
+        FxKind::FreqShift => (245, 127, 185),
+        FxKind::Transient => (242, 154, 97),
+        FxKind::Plumbline => (145, 226, 139),
+        _ => return None,
+    };
+    Some(Color32::from_rgb(rgb.0, rgb.1, rgb.2))
+}
+
+fn faceplate(ui: &mut Ui, insert: &Insert, accent: Color32) {
+    let caption = match insert.kind {
+        FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
+            "Frequency response"
+        }
+        FxKind::Limiter | FxKind::FetComp => "Input / output transfer",
+        FxKind::VortexPulse | FxKind::Transient => "Dynamics shaping",
+        FxKind::Chorus => "Stereo modulation",
+        FxKind::Phaser => "Swept notches",
+        FxKind::Filter => "Filter response",
+        FxKind::AutoPan => "Stereo motion · one cycle",
+        FxKind::FreqShift => "Frequency offset",
+        FxKind::Plumbline => "Pitch correction settings",
+        _ => return,
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(caption).size(12.0).strong().color(accent));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (label, color) = if insert.bypass {
+                (tr("Bypass"), DIM)
+            } else {
+                (tr("On"), accent)
+            };
+            ui.label(RichText::new(label).monospace().size(10.0).color(color));
+        });
+    });
+    ui.add_space(5.0);
+}
+
 /// The bespoke visualization of each effect.
 fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color32) {
     let params = insert.kind.clamp_params(insert.params);
@@ -773,27 +1022,33 @@ fn visual(ui: &mut Ui, insert: &Insert, reduction: f32, beat: f64, accent: Color
         FxKind::ChannelEq | FxKind::MultiEq | FxKind::PultEq | FxKind::KestrelEq => {
             eq_curve(ui, insert.kind, &params, accent)
         }
-        FxKind::Compressor | FxKind::Gate | FxKind::Limiter | FxKind::FetComp => {
-            transfer_curve(ui, insert.kind, &params, reduction, accent)
-        }
-        FxKind::MultiComp => multicomp(ui, &params, reduction, accent),
-        FxKind::Delay => delay_panel(ui, &params, accent),
+        FxKind::Limiter => limiter_curve(ui, &params, reduction, accent),
+        FxKind::FetComp => hornet_curve(ui, &params, accent),
+        FxKind::AutoPan => pan_curve(ui, &params, accent),
+        FxKind::VortexPulse => setting_bars(ui, insert.kind, &params, &[0, 1, 2, 3], accent),
+        FxKind::FreqShift => setting_bars(ui, insert.kind, &params, &[0, 1, 2, 3], accent),
+        FxKind::Transient => setting_bars(ui, insert.kind, &params, &[0, 1, 2, 3], accent),
+        FxKind::Plumbline => pitch_settings(ui, &params, accent),
         FxKind::Chorus => chorus_panel(ui, &params, accent),
         FxKind::Phaser => phaser_panel(ui, &params, beat, accent),
-        FxKind::Overdrive => drive_panel(ui, &params, accent),
         FxKind::Filter => filter_panel(ui, &params, accent),
-        FxKind::Plumbline => plumbline_panel(ui, &params, accent),
-        // The pedal has its own window, which does not come through here.
         FxKind::Amp
+        | FxKind::Delay
+        | FxKind::Overdrive
         | FxKind::Reverb
         | FxKind::Plugin
         | FxKind::Decimator
         | FxKind::LoFi
-        | FxKind::VortexPulse
-        | FxKind::AutoPan
-        | FxKind::FreqShift
         | FxKind::SoftClip
-        | FxKind::Transient => {}
+        | FxKind::Compressor
+        | FxKind::MultiComp
+        | FxKind::Gate
+        | FxKind::Gain
+        | FxKind::Tremolo
+        | FxKind::SampleDelay
+        | FxKind::StereoSpread
+        | FxKind::Expander
+        | FxKind::DeEsser => {}
     }
 }
 
@@ -819,7 +1074,7 @@ fn knob_rack(
             let value = played
                 .map(|n| info.from_norm(n))
                 .unwrap_or(insert.params[k]);
-            let locked = played.is_some() || !automation::editable(track, target);
+            let locked = !automation::editable(track, target);
             let automated = !track.auto.lane(target).is_empty();
             let change = param_knob(
                 ui,
@@ -894,7 +1149,7 @@ fn plugin_rack(
             let played = track.auto.played(target, beat);
             let norm = played.unwrap_or(insert.params[k]);
             let value = c.at_norm(norm);
-            let locked = played.is_some() || !automation::editable(track, target);
+            let locked = !automation::editable(track, target);
             let automated = !track.auto.lane(target).is_empty();
             let (lo, hi) = c.range();
             let knob = ParamInfo {
@@ -995,6 +1250,18 @@ fn param_knob(
 
 /// A parameter's value with the units the effect uses (and names for mode switches).
 pub(crate) fn param_text(kind: FxKind, info: &ParamInfo, v: f32) -> String {
+    if kind == FxKind::Gain && matches!(info.name, "Mono" | "Invert L" | "Invert R" | "Swap L/R")
+        || kind == FxKind::DeEsser && info.name == "Listen"
+    {
+        return tr(if v >= 0.5 { "On" } else { "Off" }).to_string();
+    }
+    if kind == FxKind::Tremolo && info.name == "Shape" {
+        return tr(prowave_engine::tideswing::SHAPES[v.round().clamp(0.0, 2.0) as usize])
+            .to_string();
+    }
+    if kind == FxKind::SampleDelay {
+        return format!("{:.0} samples", v);
+    }
     if kind == FxKind::Filter && info.name == "Mode" {
         return ["Low Pass", "High Pass", "Band Pass"][(v.round() as usize).min(2)].to_string();
     }
@@ -1220,23 +1487,8 @@ fn finish(
     }
 }
 
-/// What a control of the amplifier shows at `beat`: its lane's value while the strip plays
-/// one, else the setting the user made.
-fn shown(insert: &Insert, track: &Track, slot: usize, param: usize, beat: f64) -> f32 {
-    let info = &insert.kind.params()[param];
-    let target = AutoTarget::Fx {
-        slot: slot as u8,
-        param: param as u8,
-    };
-    track
-        .auto
-        .played(target, beat)
-        .map(|n| info.from_norm(n))
-        .unwrap_or(insert.params[param])
-}
-
 /// A setting under a knob, in its own units.
-fn knob_text(info: &ParamInfo, v: f32) -> String {
+pub(crate) fn knob_text(info: &ParamInfo, v: f32) -> String {
     if info.unit == "dB" {
         format!("{v:+.1} dB")
     } else if info.unit.is_empty() && info.min >= 0.0 && info.max <= 10.0 {
@@ -1246,219 +1498,6 @@ fn knob_text(info: &ParamInfo, v: f32) -> String {
     } else {
         format!("{v:.1} {}", info.unit)
     }
-}
-
-/// The Amp Designer's window: the faceplate with its six knobs, the amplifier and cabinet
-/// choices and the microphone position. All of it is automatable, like the sliders of the
-/// other effects.
-fn amp_faceplate(
-    ui: &mut Ui,
-    insert: &mut Insert,
-    track: &Track,
-    slot: usize,
-    beat: f64,
-    edits: &mut Vec<Edit>,
-) {
-    let model = shown(insert, track, slot, 0, beat).round().clamp(0.0, 4.0) as usize;
-    let cab = shown(insert, track, slot, 7, beat).round().clamp(0.0, 3.0) as usize;
-
-    // The amplifier itself: dark tolex, a cream piping and a speaker grille on the right.
-    let (rect, _) = ui.allocate_exact_size(vec2(AMP_W, AMP_H), Sense::hover());
-    let g = ui.painter_at(rect);
-    g.rect_filled(rect, 7.0, Color32::from_rgb(0x23, 0x21, 0x1e));
-    g.rect_stroke(
-        rect,
-        7.0,
-        Stroke::new(1.0, Color32::from_gray(0x0c)),
-        StrokeKind::Inside,
-    );
-    g.rect_stroke(
-        rect.shrink(4.0),
-        5.0,
-        Stroke::new(1.0, Color32::from_rgb(0x6d, 0x5f, 0x43)),
-        StrokeKind::Inside,
-    );
-    let cream = Color32::from_rgb(0xf1, 0xe7, 0xcd);
-    let dim = Color32::from_rgb(0x9c, 0x8f, 0x74);
-    g.text(
-        pos2(rect.left() + 18.0, rect.top() + 17.0),
-        Align2::LEFT_CENTER,
-        "PRO WAVE",
-        FontId::proportional(10.0),
-        Color32::from_rgb(0xc8, 0xb6, 0x8c),
-    );
-    g.text(
-        pos2(rect.left() + 18.0, rect.top() + 39.0),
-        Align2::LEFT_CENTER,
-        AMP_MODELS[model],
-        FontId::proportional(19.0),
-        cream,
-    );
-    g.text(
-        pos2(rect.left() + 18.0, rect.top() + 57.0),
-        Align2::LEFT_CENTER,
-        AMP_CABS[cab],
-        FontId::proportional(10.5),
-        dim,
-    );
-
-    let grille = Rect::from_min_max(
-        pos2(rect.right() - 130.0, rect.top() + 12.0),
-        pos2(rect.right() - 12.0, rect.bottom() - 12.0),
-    );
-    let cloth = g.with_clip_rect(grille);
-    cloth.rect_filled(grille, 4.0, Color32::from_rgb(0x3a, 0x32, 0x25));
-    let mut x = grille.left() - grille.height();
-    while x < grille.right() {
-        cloth.line_segment(
-            [
-                pos2(x, grille.bottom()),
-                pos2(x + grille.height(), grille.top()),
-            ],
-            Stroke::new(1.0, Color32::from_rgb(0x47, 0x3d, 0x2d)),
-        );
-        x += 5.0;
-    }
-    let c = grille.center();
-    g.circle_filled(c, 40.0, Color32::from_rgb(0x1b, 0x18, 0x13));
-    g.circle_stroke(
-        c,
-        40.0,
-        Stroke::new(2.0, Color32::from_rgb(0x5c, 0x50, 0x3a)),
-    );
-    g.circle_stroke(
-        c,
-        27.0,
-        Stroke::new(1.0, Color32::from_rgb(0x35, 0x2f, 0x24)),
-    );
-    g.circle_filled(c, 11.0, Color32::from_rgb(0x2a, 0x25, 0x1d));
-
-    // The six knobs: Gain, Bass, Mid, Treble, Presence, Master.
-    const KNOBS: [(usize, &str); 6] = [
-        (1, "Gain"),
-        (2, "Bass"),
-        (3, "Mid"),
-        (4, "Treble"),
-        (5, "Presence"),
-        (6, "Master"),
-    ];
-    for (i, (param, label)) in KNOBS.iter().enumerate() {
-        let info = &insert.kind.params()[*param];
-        let target = AutoTarget::Fx {
-            slot: slot as u8,
-            param: *param as u8,
-        };
-        let played = track.auto.played(target, beat);
-        let v = shown(insert, track, slot, *param, beat);
-        let kc = pos2(rect.left() + 42.0 + i as f32 * 54.0, rect.top() + 104.0);
-        g.text(
-            pos2(kc.x, rect.top() + 76.0),
-            Align2::CENTER_CENTER,
-            *label,
-            FontId::proportional(9.5),
-            dim,
-        );
-        g.text(
-            pos2(kc.x, rect.top() + 130.0),
-            Align2::CENTER_CENTER,
-            knob_text(info, v),
-            FontId::proportional(9.5),
-            cream,
-        );
-        crate::widgets::draw_knob(&g, kc, 13.0, info.to_norm(v) * 2.0 - 1.0);
-        if played.is_none() && automation::editable(track, target) {
-            let r = Rect::from_center_size(kc, vec2(32.0, 32.0));
-            let resp = ui.interact(
-                r,
-                ui.scope_id().with(("amp_knob", slot, param)),
-                Sense::click_and_drag(),
-            );
-            if resp.dragged() {
-                let n = info.to_norm(v) - resp.drag_delta().y * 0.006;
-                edits.push(Edit {
-                    param: *param,
-                    value: info.from_norm(n),
-                    ended: false,
-                });
-            }
-            if resp.drag_stopped() {
-                edits.push(Edit {
-                    param: *param,
-                    value: v,
-                    ended: true,
-                });
-            }
-            if resp.double_clicked() {
-                edits.push(Edit {
-                    param: *param,
-                    value: info.default,
-                    ended: true,
-                });
-            }
-        }
-    }
-
-    // The amplifier and cabinet choices, and where the microphone stands.
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let choices = |ui: &mut Ui,
-                       param: usize,
-                       label: &str,
-                       names: &[&'static str],
-                       current: usize,
-                       edits: &mut Vec<Edit>| {
-            ui.label(label);
-            let target = AutoTarget::Fx {
-                slot: slot as u8,
-                param: param as u8,
-            };
-            ui.add_enabled_ui(automation::editable(track, target), |ui| {
-                egui::ComboBox::from_id_salt(("amp_choice", slot, param))
-                    .width(140.0)
-                    .selected_text(names[current])
-                    .show_ui(ui, |ui| {
-                        for (i, name) in names.iter().enumerate() {
-                            if ui.selectable_label(i == current, *name).clicked() && i != current {
-                                edits.push(Edit {
-                                    param,
-                                    value: i as f32,
-                                    ended: true,
-                                });
-                            }
-                        }
-                    });
-            });
-        };
-        choices(ui, 0, tr("Amp"), &AMP_MODELS, model, edits);
-        ui.add_space(10.0);
-        choices(ui, 7, tr("Cabinet"), &AMP_CABS, cab, edits);
-        ui.add_space(10.0);
-        ui.label(tr("Mic"));
-        let target = AutoTarget::Fx {
-            slot: slot as u8,
-            param: 8,
-        };
-        let mut mic = shown(insert, track, slot, 8, beat);
-        let resp = ui.add_enabled(
-            automation::editable(track, target),
-            egui::Slider::new(&mut mic, 0.0..=1.0)
-                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-        );
-        if resp.changed() {
-            edits.push(Edit {
-                param: 8,
-                value: mic,
-                ended: !resp.dragged(),
-            });
-        } else if resp.drag_stopped() {
-            edits.push(Edit {
-                param: 8,
-                value: mic,
-                ended: true,
-            });
-        }
-        resp.on_hover_text(tr("From the edge of the cone to its centre"));
-    });
 }
 
 /// The EQ's gain over 20 Hz to 20 kHz, ±18 dB, with a node for each band.
@@ -1517,17 +1556,24 @@ fn eq_curve(
             ));
         }
         g.add(Shape::line(pts, Stroke::new(1.8, accent)));
-        let (low, mid, high) = if kind == FxKind::ChannelEq {
-            (params[0], params[1], params[4])
-        } else {
-            (params[0], params[6], params[12])
+        // Put nodes on the real response at the selected filter frequencies.
+        let centers: Vec<f32> = match kind {
+            FxKind::ChannelEq => vec![120.0, params[2], 8000.0],
+            FxKind::MultiEq => vec![
+                params[0], params[2], params[5], params[8], params[11], params[14],
+            ],
+            FxKind::KestrelEq => [
+                prowave_engine::kestrel_eq::hpf_hz(params[4]),
+                prowave_engine::kestrel_eq::low_freq_hz(params[5]),
+                prowave_engine::kestrel_eq::mid_freq_hz(params[7]),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            _ => Vec::new(),
         };
-        let mid_f = if kind == FxKind::ChannelEq {
-            params[2]
-        } else {
-            1_000.0
-        };
-        for (hz, db) in [(70.0, low), (mid_f, mid), (11_000.0, high)] {
+        let gains = prowave_engine::response_db(kind, *params, &centers, CURVE_RATE);
+        for (hz, db) in centers.into_iter().zip(gains) {
             let c = pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)));
             g.circle_filled(c, 4.5, accent);
             g.circle_stroke(c, 4.5, Stroke::new(1.2, Color32::from_black_alpha(180)));
@@ -1556,10 +1602,208 @@ fn eq_curve(
     });
 }
 
-/// Compressor, gate and limiter: the static transfer curve plus live gain reduction.
-fn transfer_curve(
+/// Hornet's actual steady-state transfer, before its dry/wet blend.
+fn hornet_curve(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
+    inset(ui, 150.0, |g, rect| {
+        let plot = rect.shrink2(vec2(16.0, 22.0));
+        graph_grid(
+            g,
+            plot,
+            &[0.0, 0.25, 0.5, 0.75, 1.0],
+            &[0.0, 0.25, 0.5, 0.75, 1.0],
+            LINE,
+        );
+        let point = |input: f32, output: f32| {
+            pos2(
+                plot.left() + (input + 60.0) / 60.0 * plot.width(),
+                plot.bottom() - (output.clamp(-60.0, 0.0) + 60.0) / 60.0 * plot.height(),
+            )
+        };
+        g.line_segment(
+            [plot.left_bottom(), plot.right_top()],
+            Stroke::new(1.0, FAINT),
+        );
+        let points: Vec<_> = (0..=120)
+            .map(|i| {
+                let input = -60.0 + 0.5 * i as f32;
+                point(input, prowave_engine::hornet::static_out_db(input, params))
+            })
+            .collect();
+        g.add(Shape::line(points, Stroke::new(2.2, accent)));
+        g.text(
+            rect.left_top() + vec2(12.0, 6.0),
+            Align2::LEFT_TOP,
+            "Steady-state · wet path",
+            FontId::monospace(9.0),
+            DIM,
+        );
+        g.text(
+            rect.right_bottom() - vec2(12.0, 6.0),
+            Align2::RIGHT_BOTTOM,
+            prowave_engine::hornet::ratio_name(params[4]),
+            FontId::monospace(10.0),
+            accent,
+        );
+    });
+}
+
+/// Tideswing's target pan position over a complete LFO cycle (not a live audio meter).
+fn pan_curve(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
+    inset(ui, 150.0, |g, rect| {
+        let plot = rect.shrink2(vec2(22.0, 22.0));
+        graph_grid(
+            g,
+            plot,
+            &[0.0, 0.25, 0.5, 0.75, 1.0],
+            &[0.0, 0.5, 1.0],
+            LINE,
+        );
+        let points: Vec<_> = (0..=160)
+            .map(|i| {
+                let phase = i as f32 / 160.0;
+                let s = (std::f32::consts::TAU * phase).sin();
+                let wave = match params[2].round() as u8 {
+                    1 => 2.0 / std::f32::consts::PI * s.asin(),
+                    2 => (4.0 * s).tanh() / 4.0f32.tanh(),
+                    _ => s,
+                };
+                let pan = ((params[3] + params[1] * wave) / 100.0).clamp(-1.0, 1.0);
+                pos2(
+                    plot.left() + phase * plot.width(),
+                    plot.center().y + pan * plot.height() * 0.5,
+                )
+            })
+            .collect();
+        g.add(Shape::line(points, Stroke::new(2.2, accent)));
+        g.text(
+            rect.left_top() + vec2(8.0, 5.0),
+            Align2::LEFT_TOP,
+            "L",
+            FontId::monospace(10.0),
+            DIM,
+        );
+        g.text(
+            rect.left_bottom() + vec2(8.0, -5.0),
+            Align2::LEFT_BOTTOM,
+            "R",
+            FontId::monospace(10.0),
+            DIM,
+        );
+        g.text(
+            rect.right_bottom() - vec2(8.0, 5.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{:.2} Hz", params[0]),
+            FontId::monospace(10.0),
+            accent,
+        );
+    });
+}
+
+/// A setting overview, not a fabricated live meter: each bar moves with the named knob.
+fn setting_bars(
     ui: &mut Ui,
     kind: FxKind,
+    params: &[f32; prowave_engine::MAX_FX_PARAMS],
+    indices: &[usize],
+    accent: Color32,
+) {
+    inset(ui, 150.0, |g, rect| {
+        let width = (rect.width() - 24.0) / indices.len() as f32;
+        for (i, &k) in indices.iter().enumerate() {
+            let info = &kind.params()[k];
+            let x = rect.left() + 12.0 + width * i as f32;
+            let bar = Rect::from_min_max(
+                pos2(x + 8.0, rect.top() + 42.0),
+                pos2(x + width - 8.0, rect.top() + 58.0),
+            );
+            g.rect_filled(bar, CornerRadius::same(5), LINE);
+            let origin = if info.min < 0.0 && info.max > 0.0 {
+                info.to_norm(0.0)
+            } else {
+                0.0
+            };
+            let n = info.to_norm(params[k]);
+            let x_of = |v| bar.left() + v * bar.width();
+            let fill = Rect::from_min_max(
+                pos2(x_of(origin.min(n)), bar.top()),
+                pos2(x_of(origin.max(n)), bar.bottom()),
+            );
+            g.rect_filled(fill, CornerRadius::same(5), accent.gamma_multiply(0.7));
+            g.circle_filled(pos2(x_of(n), bar.center().y), 4.0, accent);
+            let center = x + width * 0.5;
+            g.text(
+                pos2(center, rect.top() + 20.0),
+                Align2::CENTER_CENTER,
+                info.name,
+                FontId::proportional(11.0),
+                DIM,
+            );
+            g.text(
+                pos2(center, rect.top() + 82.0),
+                Align2::CENTER_CENTER,
+                param_text(kind, info, params[k]),
+                FontId::monospace(12.0),
+                accent,
+            );
+            g.text(
+                pos2(center, rect.top() + 111.0),
+                Align2::CENTER_CENTER,
+                format!("{:.0}–{:.0}", info.min, info.max),
+                FontId::monospace(9.0),
+                FAINT,
+            );
+        }
+    });
+}
+
+/// Plumbline's configured tonal and timing targets, without pretending to have live pitch data.
+fn pitch_settings(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
+    inset(ui, 150.0, |g, rect| {
+        use prowave_engine::plumbline::mixer_value_text;
+        let key = mixer_value_text(0, params[0]);
+        let scale = mixer_value_text(1, params[1]);
+        g.text(
+            rect.center_top() + vec2(0.0, 32.0),
+            Align2::CENTER_CENTER,
+            format!("{key} · {scale}"),
+            FontId::proportional(24.0),
+            accent,
+        );
+        g.text(
+            rect.center_top() + vec2(0.0, 65.0),
+            Align2::CENTER_CENTER,
+            format!(
+                "Retune {}   ·   Humanize {}   ·   Amount {}",
+                mixer_value_text(3, params[3]),
+                mixer_value_text(4, params[4]),
+                mixer_value_text(13, params[13])
+            ),
+            FontId::monospace(11.0),
+            DIM,
+        );
+        let bar = Rect::from_center_size(
+            rect.center_bottom() - vec2(0.0, 38.0),
+            vec2(rect.width() * 0.72, 10.0),
+        );
+        g.rect_filled(bar, CornerRadius::same(5), LINE);
+        let fill = Rect::from_min_max(
+            bar.left_top(),
+            pos2(bar.left() + bar.width() * params[13] / 100.0, bar.bottom()),
+        );
+        g.rect_filled(fill, CornerRadius::same(5), accent);
+        g.text(
+            bar.center_bottom() + vec2(0.0, 9.0),
+            Align2::CENTER_TOP,
+            "Correction amount",
+            FontId::proportional(10.0),
+            DIM,
+        );
+    });
+}
+
+/// Limiter: the static transfer curve plus live gain reduction.
+fn limiter_curve(
+    ui: &mut Ui,
     params: &[f32; prowave_engine::MAX_FX_PARAMS],
     reduction: f32,
     accent: Color32,
@@ -1581,81 +1825,30 @@ fn transfer_curve(
             [plot.left_bottom(), plot.right_top()],
             Stroke::new(1.0, Color32::from_gray(0x38)),
         );
-        // A gate's threshold can sit at -80 dB, so it gets the wider scale.
-        let span = if kind == FxKind::Gate { 80.0 } else { 60.0 };
+        let span = 60.0;
         let db_x = |x: f32| plot.left() + ((x.clamp(-span, 0.0) + span) / span) * plot.width();
         let db_y = |y: f32| plot.bottom() - ((y.clamp(-span, 0.0) + span) / span) * plot.height();
         let curve: Vec<Pos2> = (0..=120)
             .map(|i| {
                 let x = -span + span * i as f32 / 120.0;
-                let y = match kind {
-                    FxKind::Compressor => {
-                        let threshold = params[0];
-                        let ratio = params[1].max(1.0);
-                        let makeup = params[4];
-                        let y = if x <= threshold {
-                            x
-                        } else {
-                            threshold + (x - threshold) / ratio
-                        };
-                        y + makeup
-                    }
-                    FxKind::FetComp => prowave_engine::hornet::static_out_db(x, params),
-                    FxKind::Gate => {
-                        let threshold = params[0];
-                        let range = params[1];
-                        if x >= threshold {
-                            x
-                        } else {
-                            x + range
-                        }
-                    }
-                    _ => (x + params[0]).min(params[1]),
-                };
-                pos2(db_x(x), db_y(y))
+                pos2(db_x(x), db_y((x + params[0]).min(params[1])))
             })
             .collect();
         g.add(Shape::line(curve, Stroke::new(2.0, accent)));
-        // The threshold (dynamics) or ceiling (limiter) that shapes the curve.
-        match kind {
-            FxKind::Compressor | FxKind::Gate | FxKind::FetComp => {
-                // Hornet's threshold is fixed; Input moves the sound towards it.
-                let threshold = if kind == FxKind::FetComp {
-                    prowave_engine::hornet::THRESHOLD_DB
-                        - params[prowave_engine::hornet::idx::INPUT]
-                } else {
-                    params[0]
-                }
-                .clamp(-span, 0.0);
-                let x = db_x(threshold);
-                g.line_segment(
-                    [pos2(x, plot.top()), pos2(x, plot.bottom())],
-                    Stroke::new(1.0, accent.gamma_multiply(0.35)),
-                );
-                g.text(
-                    pos2(x + 3.0, plot.top() + 2.0),
-                    Align2::LEFT_TOP,
-                    format!("{threshold:.0} dB"),
-                    FontId::monospace(8.0),
-                    accent,
-                );
-            }
-            _ => {
-                let ceiling = params[1].clamp(-span, 0.0);
-                let y = db_y(ceiling);
-                g.line_segment(
-                    [pos2(plot.left(), y), pos2(plot.right(), y)],
-                    Stroke::new(1.0, accent.gamma_multiply(0.35)),
-                );
-                g.text(
-                    pos2(plot.right() - 2.0, y - 2.0),
-                    Align2::RIGHT_BOTTOM,
-                    format!("{ceiling:.1} dB"),
-                    FontId::monospace(8.0),
-                    accent,
-                );
-            }
-        }
+        // The ceiling that shapes the curve.
+        let ceiling = params[1].clamp(-span, 0.0);
+        let y = db_y(ceiling);
+        g.line_segment(
+            [pos2(plot.left(), y), pos2(plot.right(), y)],
+            Stroke::new(1.0, accent.gamma_multiply(0.35)),
+        );
+        g.text(
+            pos2(plot.right() - 2.0, y - 2.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{ceiling:.1} dB"),
+            FontId::monospace(8.0),
+            accent,
+        );
         // The live gain-reduction meter on the right.
         let meter = Rect::from_min_max(
             pos2(rect.right() - 34.0, plot.top()),
@@ -1691,139 +1884,6 @@ fn transfer_curve(
             "OUT",
             FontId::monospace(8.5),
             FAINT,
-        );
-    });
-}
-
-/// The three-band compressor: where the bands split and how each one is set.
-fn multicomp(
-    ui: &mut Ui,
-    params: &[f32; prowave_engine::MAX_FX_PARAMS],
-    reduction: f32,
-    accent: Color32,
-) {
-    inset(ui, 150.0, |g, rect| {
-        let plot = rect.shrink2(vec2(12.0, 18.0));
-        let low_mid = params[3].clamp(20.0, 20_000.0);
-        let mid_high = params[7].clamp(low_mid, 20_000.0);
-        let x = |hz: f32| plot.left() + (hz / 20.0).log10() / 3.0 * plot.width();
-        let bands = [
-            (plot.left(), x(low_mid), "LOW", params[0], params[1]),
-            (x(low_mid), x(mid_high), "MID", params[4], params[5]),
-            (x(mid_high), plot.right(), "HIGH", params[8], params[9]),
-        ];
-        for (a, b, name, threshold, ratio) in bands {
-            let band = Rect::from_x_y_ranges(a..=b, plot.top()..=plot.bottom());
-            g.rect_filled(
-                band.shrink(2.0),
-                CornerRadius::same(4),
-                accent.gamma_multiply(0.08),
-            );
-            g.rect_stroke(
-                band.shrink(2.0),
-                CornerRadius::same(4),
-                Stroke::new(1.0, accent.gamma_multiply(0.35)),
-                StrokeKind::Inside,
-            );
-            g.text(
-                band.center() - vec2(0.0, 12.0),
-                Align2::CENTER_CENTER,
-                name,
-                FontId::monospace(10.0),
-                accent,
-            );
-            g.text(
-                band.center() + vec2(0.0, 6.0),
-                Align2::CENTER_CENTER,
-                format!("{:.0} dB  {:.1}:1", threshold, ratio),
-                FontId::monospace(8.5),
-                DIM,
-            );
-        }
-        for crossover in [low_mid, mid_high] {
-            let cx = x(crossover);
-            g.line_segment(
-                [pos2(cx, plot.top()), pos2(cx, plot.bottom())],
-                Stroke::new(1.0, Color32::from_gray(0x4a)),
-            );
-            g.text(
-                pos2(cx, plot.top() - 4.0),
-                Align2::CENTER_BOTTOM,
-                format!("{crossover:.0} Hz"),
-                FontId::monospace(8.0),
-                FAINT,
-            );
-        }
-        let meter = Rect::from_min_max(
-            pos2(rect.right() - 16.0, plot.top()),
-            pos2(rect.right() - 6.0, plot.bottom()),
-        );
-        g.rect_filled(meter, CornerRadius::same(2), Color32::from_gray(0x0c));
-        let amount = reduction.clamp(0.0, 24.0) / 24.0;
-        g.rect_filled(
-            Rect::from_min_max(
-                pos2(meter.left(), meter.top()),
-                pos2(meter.right(), meter.top() + meter.height() * amount),
-            ),
-            CornerRadius::same(2),
-            accent,
-        );
-    });
-}
-
-/// The delay line: taps at multiples of the delay, with feedback fading them out.
-fn delay_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
-        let time = params[0].max(1.0);
-        let feedback = params[1].clamp(0.0, 0.95);
-        let ping = params[3] >= 0.5;
-        let mix = params[4].clamp(0.0, 1.0);
-        let mid = rect.center().y;
-        g.line_segment(
-            [
-                pos2(rect.left() + 16.0, mid),
-                pos2(rect.right() - 16.0, mid),
-            ],
-            Stroke::new(1.0, Color32::from_gray(0x3a)),
-        );
-        g.text(
-            pos2(rect.left() + 16.0, mid - 10.0),
-            Align2::LEFT_BOTTOM,
-            "dry",
-            FontId::monospace(8.5),
-            DIM,
-        );
-        let span = rect.width() - 52.0;
-        let last = 4.0f32;
-        for n in 1..=4 {
-            let frac = (time * n as f32 / 1000.0 / (time * last / 1000.0)).min(1.0);
-            let x = rect.left() + 26.0 + span * frac;
-            let level = feedback.powi(n - 1) * mix.max(0.1);
-            let y = if ping && n % 2 == 0 {
-                mid - 26.0
-            } else {
-                mid + 12.0
-            };
-            let alpha = (40.0 + 180.0 * level).min(220.0) as u8;
-            g.circle_filled(pos2(x, y), 5.5, accent.gamma_multiply(alpha as f32 / 255.0));
-            g.line_segment(
-                [pos2(x, mid), pos2(x, y)],
-                Stroke::new(1.0, accent.gamma_multiply(0.25)),
-            );
-            g.text(
-                pos2(x, y + 9.0),
-                Align2::CENTER_TOP,
-                format!("{:.0}", time * n as f32),
-                FontId::monospace(8.0),
-                DIM,
-            );
-        }
-        g.text(
-            pos2(rect.right() - 16.0, mid - 10.0),
-            Align2::RIGHT_BOTTOM,
-            format!("{:.0} ms · fb {:.0}%", time, feedback * 100.0),
-            FontId::monospace(8.5),
-            DIM,
         );
     });
 }
@@ -1907,44 +1967,6 @@ fn phaser_panel(
     });
 }
 
-/// Overdrive: the waveshaper's transfer curve, from the drive and tone.
-fn drive_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    inset(ui, 150.0, |g, rect| {
-        let plot = rect.shrink2(vec2(24.0, 14.0));
-        graph_grid(
-            g,
-            plot,
-            &[0.0, 0.25, 0.5, 0.75, 1.0],
-            &[0.0, 0.25, 0.5, 0.75, 1.0],
-            Color32::from_gray(0x25),
-        );
-        g.line_segment(
-            [plot.left_bottom(), plot.right_top()],
-            Stroke::new(1.0, Color32::from_gray(0x38)),
-        );
-        let drive = 10f32.powf(params[0].clamp(0.0, 40.0) / 20.0);
-        let norm = drive.tanh().max(1e-3);
-        let pts: Vec<Pos2> = (0..=140)
-            .map(|i| {
-                let x = -1.0 + 2.0 * i as f32 / 140.0;
-                let y = (x * drive).tanh() / norm;
-                pos2(
-                    plot.center().x + x * plot.width() / 2.0,
-                    plot.center().y - y * plot.height() / 2.0,
-                )
-            })
-            .collect();
-        g.add(Shape::line(pts, Stroke::new(2.0, accent)));
-        g.text(
-            pos2(rect.left() + 12.0, rect.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            format!("drive {:.0} dB · tone {:.0} Hz", params[0], params[1]),
-            FontId::monospace(8.5),
-            DIM,
-        );
-    });
-}
-
 /// Filter: the magnitude response of the selected mode, with a marker at the cutoff.
 fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
     inset(ui, 150.0, |g, rect| {
@@ -1985,54 +2007,6 @@ fn filter_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], acce
             pos2(rect.left() + 12.0, rect.bottom() - 8.0),
             Align2::LEFT_BOTTOM,
             format!("{mode_name} · {cutoff:.0} Hz · Q {resonance:.1}"),
-            FontId::monospace(8.5),
-            DIM,
-        );
-    });
-}
-
-/// Plumbline's panel: the twelve notes, those the key and scale allow lit.
-fn plumbline_panel(ui: &mut Ui, params: &[f32; prowave_engine::MAX_FX_PARAMS], accent: Color32) {
-    use prowave_engine::plumbline::key_scale;
-    let mask = key_scale::mask(
-        params[0].round() as i32,
-        params[1].round() as i32,
-        params[2].round().clamp(0.0, 4095.0) as u16,
-        0,
-        false,
-    );
-    inset(ui, 110.0, |g, rect| {
-        let keys = rect.shrink2(vec2(14.0, 18.0));
-        let w = keys.width() / 12.0;
-        for pc in 0..12usize {
-            let on = mask & (1 << pc) != 0;
-            let black = matches!(pc, 1 | 3 | 6 | 8 | 10);
-            let cell = Rect::from_min_size(
-                pos2(keys.left() + w * pc as f32 + 1.0, keys.top()),
-                vec2(w - 2.0, keys.height() * if black { 0.6 } else { 1.0 }),
-            );
-            let fill = match (on, black) {
-                (true, _) => accent,
-                (false, true) => Color32::from_gray(0x22),
-                (false, false) => Color32::from_gray(0x3a),
-            };
-            g.rect_filled(cell, 3.0, fill);
-            g.text(
-                pos2(cell.center().x, cell.bottom() - 5.0),
-                Align2::CENTER_BOTTOM,
-                key_scale::NAMES[pc],
-                FontId::monospace(9.0),
-                if on { Color32::from_gray(0x10) } else { DIM },
-            );
-        }
-        g.text(
-            pos2(rect.left() + 12.0, rect.bottom() - 6.0),
-            Align2::LEFT_BOTTOM,
-            format!(
-                "{} {}",
-                key_scale::KEYS[(params[0].round() as usize).min(12)],
-                key_scale::SCALES[(params[1].round() as usize).min(8)]
-            ),
             FontId::monospace(8.5),
             DIM,
         );
@@ -2107,36 +2081,21 @@ mod tests {
 
     #[test]
     fn every_effect_window_draws_without_changing_its_insert() {
-        use crate::model::Insert;
-        let kinds = [
-            FxKind::ChannelEq,
-            FxKind::MultiEq,
-            FxKind::Compressor,
-            FxKind::MultiComp,
-            FxKind::Delay,
-            FxKind::Chorus,
-            FxKind::Phaser,
-            FxKind::Overdrive,
-            FxKind::Filter,
-            FxKind::Gate,
-            FxKind::Limiter,
-            FxKind::Amp,
-            FxKind::Reverb,
-            FxKind::Plumbline,
-        ];
         let mut p = Project::empty();
-        p.tracks[0].inserts = kinds.iter().copied().map(Insert::new).collect();
         let mut s = UiState::new();
         let meters = Meters::default();
         let mut h = crate::ui_test::Harness::new(1000.0, 860.0);
-        for (slot, kind) in kinds.iter().enumerate() {
+        for kind in FxKind::ALL {
+            // One effect per track: the engine supports at most MAX_INSERTS.
+            p.tracks[0].inserts = vec![Insert::new(kind)];
+            let slot = 0;
             s.mixer.fx_window = Some((0, slot));
             for _ in 0..3 {
                 h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
             }
             assert_eq!(
                 p.tracks[0].inserts[slot],
-                Insert::new(*kind),
+                Insert::new(kind),
                 "{} changed while it was only looked at",
                 kind.name()
             );
@@ -2471,6 +2430,40 @@ mod tests {
         }
         assert_eq!(p.tracks[0].inserts[0].params[1], 12.0);
         assert_eq!(p.tracks[0].auto.lane(gain).len(), 1);
+    }
+
+    #[test]
+    fn a_knob_with_a_lane_is_grabbed_in_touch_and_latch() {
+        use crate::model::AutoMode;
+        for mode in [AutoMode::Touch, AutoMode::Latch] {
+            let mut p = Project::empty();
+            p.tracks[0].inserts = vec![Insert::new(FxKind::Compressor)];
+            let thr = AutoTarget::Fx { slot: 0, param: 0 };
+            p.tracks[0].auto.mode = mode;
+            p.tracks[0].auto.set_point(thr, 0.0, 0.5);
+            let mut s = UiState::new();
+            s.mixer.fx_window = Some((0, 0));
+            let meters = Meters::default();
+            let mut h = crate::ui_test::Harness::new(800.0, 600.0);
+            for _ in 0..4 {
+                h.frame(vec![], |ui| show(ui.ctx(), &mut p, &mut s, &meters));
+            }
+            let screen = Rect::from_min_size(Pos2::ZERO, h.size);
+            let knob = crate::compressor_ui::knob_at(screen, 0);
+            let path: Vec<Pos2> = (0..=10).map(|i| knob - vec2(0.0, 4.0 * i as f32)).collect();
+            h.press(path[0], egui::PointerButton::Primary, |ui| {
+                show(ui.ctx(), &mut p, &mut s, &meters)
+            });
+            for at in &path[1..] {
+                h.frame(vec![egui::Event::PointerMoved(*at)], |ui| {
+                    show(ui.ctx(), &mut p, &mut s, &meters)
+                });
+            }
+            assert_eq!(p.tracks[0].auto.held, Some(thr), "{mode:?}: held");
+            // The lane's value is -30 dB; dragging up raises it from there.
+            let now = p.tracks[0].inserts[0].params[0];
+            assert!(now > -30.0, "{mode:?}: {now}");
+        }
     }
 
     #[test]

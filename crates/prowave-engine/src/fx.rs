@@ -68,6 +68,12 @@ pub enum FxKind {
     SoftClip,
     /// Whitecap: a transient shaper (see [`crate::whitecap`]).
     Transient,
+    Gain,
+    Tremolo,
+    SampleDelay,
+    StereoSpread,
+    Expander,
+    DeEsser,
 }
 
 /// One parameter of an effect.
@@ -406,6 +412,61 @@ const PLUMBLINE_PARAMS: [ParamInfo; crate::plumbline::MIXER_PARAMS] = [
     p("Mix", 0.0, 100.0, 100.0, "%"),
     p("Output Gain", -24.0, 12.0, 0.0, "dB"),
 ];
+const GAIN_PARAMS: [ParamInfo; 6] = [
+    p("Gain", -96.0, 24.0, 0.0, "dB"),
+    p("Balance", -100.0, 100.0, 0.0, "%"),
+    p("Mono", 0.0, 1.0, 0.0, ""),
+    p("Invert L", 0.0, 1.0, 0.0, ""),
+    p("Invert R", 0.0, 1.0, 0.0, ""),
+    p("Swap L/R", 0.0, 1.0, 0.0, ""),
+];
+const TREMOLO_PARAMS: [ParamInfo; 5] = [
+    pl("Rate", 0.05, 20.0, 4.0, "Hz"),
+    p("Depth", 0.0, 100.0, 50.0, "%"),
+    p("Shape", 0.0, 2.0, 0.0, ""),
+    p("Stereo Phase", 0.0, 180.0, 0.0, "°"),
+    p("Mix", 0.0, 100.0, 100.0, "%"),
+];
+const SAMPLE_DELAY_PARAMS: [ParamInfo; 2] = [
+    p(
+        "Delay L",
+        0.0,
+        crate::utility_fx::MAX_SAMPLE_DELAY as f32,
+        0.0,
+        "samples",
+    ),
+    p(
+        "Delay R",
+        0.0,
+        crate::utility_fx::MAX_SAMPLE_DELAY as f32,
+        0.0,
+        "samples",
+    ),
+];
+const STEREO_SPREAD_PARAMS: [ParamInfo; 4] = [
+    p("Width", 0.0, 200.0, 100.0, "%"),
+    pl("Bass Frequency", 20.0, 2000.0, 150.0, "Hz"),
+    p("Bass Mono", 0.0, 100.0, 0.0, "%"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+const EXPANDER_PARAMS: [ParamInfo; 6] = [
+    p("Threshold", -80.0, 0.0, -30.0, "dB"),
+    p("Ratio", 1.0, 10.0, 2.0, ":1"),
+    p("Range", 0.0, 80.0, 24.0, "dB"),
+    pl("Attack", 0.1, 200.0, 10.0, "ms"),
+    pl("Release", 5.0, 2000.0, 120.0, "ms"),
+    p("Output", -24.0, 12.0, 0.0, "dB"),
+];
+const DEESSER_PARAMS: [ParamInfo; 8] = [
+    pl("Frequency", 2000.0, 12000.0, 6000.0, "Hz"),
+    p("Q", 0.5, 6.0, 2.0, ""),
+    p("Threshold", -60.0, 0.0, -24.0, "dB"),
+    p("Ratio", 1.0, 12.0, 4.0, ":1"),
+    p("Range", 0.0, 24.0, 12.0, "dB"),
+    pl("Attack", 0.1, 20.0, 1.0, "ms"),
+    pl("Release", 5.0, 300.0, 40.0, "ms"),
+    p("Listen", 0.0, 1.0, 0.0, ""),
+];
 const AMP_PARAMS: [ParamInfo; 9] = [
     p("Amp", 0.0, 4.0, 0.0, ""),
     p("Gain", 0.0, 40.0, 12.0, "dB"),
@@ -616,7 +677,16 @@ fn limiter_len(sr: f32) -> usize {
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 24] = [
+    /// Native utility, imaging and dynamics inserts added without altering old kind names.
+    pub const UTILITY: [FxKind; 6] = [
+        FxKind::Gain,
+        FxKind::Tremolo,
+        FxKind::SampleDelay,
+        FxKind::StereoSpread,
+        FxKind::Expander,
+        FxKind::DeEsser,
+    ];
+    pub const ALL: [FxKind; 30] = [
         FxKind::ChannelEq,
         FxKind::Compressor,
         FxKind::MultiComp,
@@ -641,6 +711,12 @@ impl FxKind {
         FxKind::FreqShift,
         FxKind::SoftClip,
         FxKind::Transient,
+        FxKind::Gain,
+        FxKind::Tremolo,
+        FxKind::SampleDelay,
+        FxKind::StereoSpread,
+        FxKind::Expander,
+        FxKind::DeEsser,
     ];
 
     /// The name the mixer shows in the slot.
@@ -671,6 +747,12 @@ impl FxKind {
             FxKind::FreqShift => "Riptide",
             FxKind::SoftClip => "Breakwater",
             FxKind::Transient => "Whitecap",
+            FxKind::Gain => "Gain",
+            FxKind::Tremolo => "Tremolo",
+            FxKind::SampleDelay => "Sample Delay",
+            FxKind::StereoSpread => "Stereo Spread",
+            FxKind::Expander => "Expander",
+            FxKind::DeEsser => "De-Esser",
         }
     }
 
@@ -729,6 +811,12 @@ impl FxKind {
             "riptide" | "frequency shifter" | "freq shifter" | "frequency shift" => {
                 FxKind::FreqShift
             }
+            "gain" | "gain utility" => FxKind::Gain,
+            "tremolo" => FxKind::Tremolo,
+            "sample delay" | "smpledly" | "sampledelay" => FxKind::SampleDelay,
+            "stereo spread" | "stereo width" | "stereospread" => FxKind::StereoSpread,
+            "expander" | "downward expander" => FxKind::Expander,
+            "de-esser" | "deesser" | "de esser" | "de-esser 2" => FxKind::DeEsser,
             _ => return None,
         })
     }
@@ -761,6 +849,12 @@ impl FxKind {
             FxKind::FreqShift => &RIPTIDE_PARAMS,
             FxKind::SoftClip => &BREAKWATER_PARAMS,
             FxKind::Transient => &WHITECAP_PARAMS,
+            FxKind::Gain => &GAIN_PARAMS,
+            FxKind::Tremolo => &TREMOLO_PARAMS,
+            FxKind::SampleDelay => &SAMPLE_DELAY_PARAMS,
+            FxKind::StereoSpread => &STEREO_SPREAD_PARAMS,
+            FxKind::Expander => &EXPANDER_PARAMS,
+            FxKind::DeEsser => &DEESSER_PARAMS,
         }
     }
 
@@ -1322,6 +1416,7 @@ enum State {
     Rip(Box<RiptideState>),
     Clip(Box<BreakwaterState>),
     Cap(Box<WhitecapState>),
+    Utility(Box<crate::utility_fx::UtilityState>),
 }
 
 /// One effect with its state. Make it with [`Fx::new`] off the audio thread.
@@ -1398,6 +1493,18 @@ impl Fx {
             FxKind::FreqShift => State::Rip(Box::new(RiptideState::new())),
             FxKind::SoftClip => State::Clip(Box::new(BreakwaterState::new())),
             FxKind::Transient => State::Cap(Box::new(WhitecapState::new())),
+            FxKind::Gain => State::Utility(Box::new(crate::utility_fx::UtilityState::gain())),
+            FxKind::Tremolo => State::Utility(Box::new(crate::utility_fx::UtilityState::tremolo())),
+            FxKind::SampleDelay => {
+                State::Utility(Box::new(crate::utility_fx::UtilityState::delay()))
+            }
+            FxKind::StereoSpread => {
+                State::Utility(Box::new(crate::utility_fx::UtilityState::spread()))
+            }
+            FxKind::Expander => {
+                State::Utility(Box::new(crate::utility_fx::UtilityState::expander()))
+            }
+            FxKind::DeEsser => State::Utility(Box::new(crate::utility_fx::UtilityState::deesser())),
         };
         let mut fx = Self {
             kind,
@@ -1600,6 +1707,7 @@ impl Fx {
             State::Rip(s) => s.retune(&pr, sr),
             State::Clip(s) => s.retune(&pr),
             State::Cap(s) => s.retune(&pr, sr),
+            State::Utility(s) => s.retune(&pr, sr),
             State::Amp(s) => {
                 let model = &AMP_VOICES[pr[0].round().clamp(0.0, 4.0) as usize];
                 // The Gain knob is spread over the four valves, so each one clips in turn.
@@ -1680,6 +1788,7 @@ impl Fx {
             State::Limiter(l) if !self.bypass => db(l.gain),
             State::Hornet(h) if !self.bypass => h.reduction_db(),
             State::Vortex(v) if !self.bypass => v.reduction_db(),
+            State::Utility(s) if !self.bypass => s.reduction_db(),
             _ => 0.0,
         }
     }
@@ -1884,6 +1993,7 @@ impl Fx {
             State::Rip(s) => s.process(l, r),
             State::Clip(s) => s.process(l, r),
             State::Cap(s) => s.process(l, r),
+            State::Utility(s) => s.process(l, r),
             State::Amp(s) => {
                 let input = [l, r];
                 let mut out = [0f32; 2];
@@ -2048,6 +2158,7 @@ impl Fx {
             State::Rip(s) => s.reset(),
             State::Clip(s) => s.reset(),
             State::Cap(s) => s.reset(),
+            State::Utility(s) => s.reset(),
             State::Amp(s) => {
                 s.input_hp.iter_mut().for_each(|b| *b = b.cleared());
                 s.pre_lp.iter_mut().for_each(|b| *b = b.cleared());
@@ -2119,6 +2230,12 @@ impl Chain {
     /// The loudest Space Designer input level in the chain (linear).
     pub fn input_level(&self) -> f32 {
         self.fx.iter().map(Fx::input_level).fold(0.0, f32::max)
+    }
+
+    /// Whether any effect in the chain is a hosted plug-in (which must keep being
+    /// fed blocks while stopped so it hears the song position).
+    pub fn has_hosted_plugin(&self) -> bool {
+        self.fx.iter().any(|f| f.has_plugin())
     }
 
     /// The delay of the whole chain, in samples.

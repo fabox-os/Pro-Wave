@@ -615,8 +615,12 @@ pub fn export(p: &Project, only: Option<(usize, usize)>) -> MidiFile {
 /// one region of its notes, from the bar of its first note to the end of its last. The
 /// tempo and signature changes of the file replace the project's when it has no regions yet.
 /// Returns how many tracks were made.
+#[cfg(test)]
 pub fn import(p: &mut Project, file: &MidiFile) -> usize {
-    if p.tracks.iter().all(|t| t.regions.is_empty()) {
+    import_with_timing(p, file, true)
+}
+fn import_with_timing(p: &mut Project, file: &MidiFile, allow_timing: bool) -> usize {
+    if allow_timing && p.tracks.iter().all(|t| t.regions.is_empty()) {
         apply_timing(p, file);
     }
     // SMPTE ticks are seconds (ticks a second); at the project's tempo a second is bpm/60
@@ -723,13 +727,21 @@ pub fn is_midi_path(path: &std::path::Path) -> bool {
 
 /// Reads the MIDI file at `path` into the project; returns how many tracks it made.
 pub fn import_path(p: &mut Project, path: &std::path::Path) -> Result<usize, String> {
+    import_path_with_timing(p, path, true)
+}
+/// Standalone MIDI recovered from an archive is not the authoritative project tempo map.
+pub(crate) fn import_path_with_timing(
+    p: &mut Project,
+    path: &std::path::Path,
+    allow_timing: bool,
+) -> Result<usize, String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_FILE_BYTES {
         return Err("the file is too big for a MIDI file".into());
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let file = parse(&bytes)?;
-    match import(p, &file) {
+    match import_with_timing(p, &file, allow_timing) {
         0 => Err("there are no notes in it".into()),
         n => Ok(n),
     }

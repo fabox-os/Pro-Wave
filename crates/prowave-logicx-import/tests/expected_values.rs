@@ -1,8 +1,9 @@
 //! The values the user entered in the real project (`Projet.logicx`, 120 bpm, 4/4, C major,
 //! 44.1 kHz), asserted against what `read_full` decodes.
 //!
-//! Notes and audio regions are asserted. Volume, pan, mute, solo and the record and monitor
-//! flags are not decoded yet, so their tests are ignored until a decoder finds the bytes.
+//! The real-project checks need the optional original fixture. The three mixer checks below
+//! also run on an independent synthetic channel-record fixture on every machine. Raw faders
+//! and pans are decoded; the unverified fader-to-dB curve and unidentified flags are not.
 //!
 //! Note and region times are in beats here: `FullProject::ticks_per_quarter` (960) ticks make one.
 
@@ -29,9 +30,17 @@ const EXPECTED_NOTES: [(u8, u8, f64, f64); 3] = [
 
 /// The project copied to a temporary folder: the metadata and `ProjectData` only.
 fn copy_project() -> Option<(tempfile::TempDir, std::path::PathBuf)> {
-    let real = Path::new(REAL_PROJECT.as_str());
-    if !real.join("Alternatives/000/ProjectData").exists() {
-        eprintln!("skipping: set PROWAVE_REAL_LOGICX to a Logic project to run this");
+    let requested = std::env::var_os("PROWAVE_LOGIC_PROJECT_FIXTURE");
+    let real = requested
+        .as_deref()
+        .map(Path::new)
+        .unwrap_or_else(|| Path::new(REAL_PROJECT.as_str()));
+    if !real.join("Alternatives/000/ProjectData").is_file() {
+        assert!(
+            requested.is_none(),
+            "PROWAVE_LOGIC_PROJECT_FIXTURE has no ProjectData"
+        );
+        eprintln!("optional real fixture unavailable: {}", real.display());
         return None;
     }
     let dir = tempfile::tempdir().expect("a temporary directory");
@@ -197,50 +206,97 @@ fn the_saved_faders_and_pans_are_read() {
     assert_eq!(track("Audio 3").pan, Some(-41.0));
 }
 
-/// The user's latest value for the Inst 1 fader (-2.2 dB). Ignored: the file does not hold it,
-/// and the fader curve to dB is not known, so `volume_db` stays `None`.
+/// Independent mixer-only fixture using the documented actual OCuA layout and raw values.
+/// No note sequence, audio, third-party plug-in state or proprietary project bytes.
+fn mixer_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let bundle = dir.path().join("Mixer.logicx");
+    let alternative = bundle.join("Alternatives/000");
+    fs::create_dir_all(&alternative).unwrap();
+    fs::create_dir_all(bundle.join("Resources")).unwrap();
+    fs::write(
+        alternative.join("MetaData.plist"),
+        br#"<plist version="1.0"><dict><key>tempo</key><real>120</real></dict></plist>"#,
+    )
+    .unwrap();
+    fs::write(bundle.join("Resources/ProjectInformation.plist"),
+        br#"<plist version="1.0"><dict><key>activeAlternative</key><integer>0</integer></dict></plist>"#).unwrap();
+    let mut payload = Vec::new();
+    for (name, descriptor, fader, pan) in [
+        ("Audio 1", [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0], 90, 64),
+        ("Inst 1", [0x29, 0xf5, 0xf7, 0xcf, 8, 0, 0, 0], 100, 93),
+        ("Audio 3", [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0], 117, 23),
+        ("Audio 4", [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0], 90, 0),
+        ("Audio 5", [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0], 90, 127),
+        ("Audio 6", [0xab, 0xf7, 0xd3, 0xcf, 8, 0, 0, 0], 90, 128),
+    ] {
+        let mut record = vec![0u8; 160];
+        record[..4].copy_from_slice(b"OCuA");
+        record[96] = b' ';
+        record[97..97 + name.len()].copy_from_slice(name.as_bytes());
+        record[112..120].copy_from_slice(&descriptor);
+        record[121] = fader;
+        record[125] = pan;
+        payload.extend(record);
+    }
+    let mut bytes = vec![
+        0x23, 0x47, 0xc0, 0xab, 0xcd, 9, 3, 0, 4, 0, 0, 0, 1, 0, 8, 0,
+    ];
+    bytes.extend((payload.len() as u32).to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend(payload);
+    fs::write(alternative.join("ProjectData"), bytes).unwrap();
+    (dir, bundle)
+}
+
 #[test]
-#[ignore = "the saved file holds a different fader, and the fader curve is not known"]
-fn inst_1_volume_is_minus_2_2_db() {
-    let Some((_dir, bundle)) = copy_project() else {
-        return;
-    };
+fn inst_1_original_fader_byte_is_read_but_decibels_are_not_invented() {
+    // The later screenshot's -2.2 dB was never saved in the studied fixture.
+    let (_dir, bundle) = mixer_fixture();
     let project = read_full(&bundle).expect("read_full");
+    assert_eq!(inst_1(&project).fader_raw, Some(100));
     assert_eq!(
-        inst_1(&project).volume_db.map(|v| (v * 10.0).round()),
-        Some(-22.0)
+        inst_1(&project).volume_db,
+        None,
+        "an unverified nonlinear fader curve must not turn a raw byte into a fabricated dB value"
     );
 }
 
-/// The user's latest value for the Audio 3 fader (+4.6 dB). Ignored: as above.
 #[test]
-#[ignore = "the saved file holds a different fader, and the fader curve is not known"]
-fn audio_3_volume_is_plus_4_6_db() {
-    let Some((_dir, bundle)) = copy_project() else {
-        return;
-    };
+fn audio_3_original_fader_byte_is_read_but_decibels_are_not_invented() {
+    let (_dir, bundle) = mixer_fixture();
     let project = read_full(&bundle).expect("read_full");
     let audio_3 = project
         .tracks
         .iter()
         .find(|t| t.name == "Audio 3")
         .expect("Audio 3");
-    assert_eq!(audio_3.volume_db.map(|v| (v * 10.0).round()), Some(46.0));
+    assert_eq!(audio_3.fader_raw, Some(117));
+    assert_eq!(
+        audio_3.volume_db, None,
+        "the later +4.6 dB was not verified from the saved file"
+    );
 }
 
-/// The user's latest pans: Inst 1 +36 and Audio 3 -64. Ignored: the saved file holds +29 and -41.
 #[test]
-#[ignore = "the saved file holds pans of +29 and -41"]
-fn pans_are_plus_36_and_minus_64() {
-    let Some((_dir, bundle)) = copy_project() else {
-        return;
-    };
+fn actual_saved_pan_bytes_and_scale_boundaries_are_read() {
+    // The later +36/-64 screenshot is not the saved project. The saved raw bytes
+    // are 93/23, and the known legal pan range runs 0..127 with 64 at centre.
+    let (_dir, bundle) = mixer_fixture();
     let project = read_full(&bundle).expect("read_full");
-    assert_eq!(inst_1(&project).pan, Some(36.0));
-    let audio_3 = project
-        .tracks
-        .iter()
-        .find(|t| t.name == "Audio 3")
-        .expect("Audio 3");
-    assert_eq!(audio_3.pan, Some(-64.0));
+    for (name, pan) in [
+        ("Audio 1", Some(0.0)),
+        ("Inst 1", Some(29.0)),
+        ("Audio 3", Some(-41.0)),
+        ("Audio 4", Some(-64.0)),
+        ("Audio 5", Some(63.0)),
+        ("Audio 6", None),
+    ] {
+        let track = project
+            .tracks
+            .iter()
+            .find(|t| t.name == name)
+            .expect("fixture strip");
+        assert_eq!(track.pan, pan, "pan of {name}");
+    }
 }

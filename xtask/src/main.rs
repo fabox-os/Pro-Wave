@@ -6,8 +6,11 @@
 //! - `rt-check`: the no-allocation tests for the audio thread (debug build, assert_no_alloc)
 //! - `bench`: release build checked against the lightweight targets (startup, memory, binary
 //!   size, 24-track DSP load); see bench.rs
+//! - `edisyn`: builds Edisyn's JAR from its Java sources (needs git and a JDK); Window > Open
+//!   Edisyn… runs it
 //! - `status`: counts the working menu entries and roadmap items for the README; see status.rs
 mod bench;
+mod edisyn;
 mod status;
 
 use std::path::{Path, PathBuf};
@@ -271,8 +274,18 @@ fn main() -> ExitCode {
                 false
             }
         },
+        "edisyn" => match edisyn::build(&root()) {
+            Ok(jar) => {
+                println!("Edisyn built: {}", jar.display());
+                true
+            }
+            Err(e) => {
+                eprintln!("xtask edisyn: {e}");
+                false
+            }
+        },
         _ => {
-            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|status>");
+            eprintln!("usage: cargo xtask <check|wasm-check|rt-check|bench|status|edisyn>");
             false
         }
     };

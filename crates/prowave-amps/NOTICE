@@ -1,0 +1,16 @@
+prowave-amps builds these projects from their C++ sources.
+
+vendor/guitarix  Guitarix (https://github.com/brummer10/guitarix, commit c1847964)
+                 DSP units generated from Faust, tube tables and cabinet impulse responses.
+                 GPL version 2 or later; see vendor/guitarix/README.upstream.md.
+vendor/guitarix/zita-resampler-1.1.0
+                 zita-resampler by Fons Adriaensen, GPL version 3 or later.
+vendor/nam/NAM   NeuralAmpModelerCore (https://github.com/sdatkinson/NeuralAmpModelerCore,
+                 commit 98e68362), MIT; see vendor/nam/LICENSE.
+vendor/nam/Dependencies/eigen      Eigen, MPL 2.0 (see the COPYING files there).
+vendor/nam/Dependencies/nlohmann   nlohmann/json, MIT.
+tests/models     Example models from NeuralAmpModelerCore, MIT.
+
+The upstream files are unchanged except zita-resampler's resampler-table.h, which uses
+std::mutex instead of pthread when built with MSVC. cpp/ (the bridges and one wrapper per unit) and src/ are
+Pro Wave's own. No model captured from a real amplifier is shipped.

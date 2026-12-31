@@ -8,8 +8,10 @@
 //! library that could not be read, or that was left alone after failing three times, is listed
 //! at the bottom with the folders the scan looks in.
 //!
-//! Not done: Logic's Version, Compatibility and Use columns (turning single plug-ins off).
-use crate::hosted_plugins::{self, Scan};
+//! Hosted CLAP/VST3 libraries and Audio Unit components can be disabled or re-enabled here.
+//! A disabled library is not executed during scans or loaded into a project, and the choice is
+//! local and persistent. Built-in DSP and the LADSPA/Vamp scanners are governed separately.
+use crate::hosted_plugins::{self, BlockKey, Scan};
 use crate::i18n::{tr, trf};
 use crate::mixer::PLUGIN_NOT_FOUND;
 use crate::model::Project;
@@ -19,25 +21,45 @@ use crate::vamp;
 use crate::UiState;
 
 const ROW: f32 = 18.0;
-/// The widths of the Type, Manufacturer and Latency columns; Name takes the rest.
-const COLUMNS: [f32; 3] = [78.0, 150.0, 64.0];
+/// The widths of the Type, Manufacturer, Latency and Status columns; Name takes the rest.
+const COLUMNS: [f32; 4] = [78.0, 130.0, 64.0, 60.0];
 
-/// One row of the table: four cells, the first as wide as what is left.
-fn row(ui: &mut egui::Ui, cells: [egui::RichText; 4]) {
+/// One row of the table, with a real toggle where the entry is eligible for blocking.
+fn row(
+    ui: &mut egui::Ui,
+    cells: [egui::RichText; 5],
+    toggle: Option<bool>,
+    can_toggle: bool,
+) -> bool {
+    let mut clicked = false;
     ui.horizontal(|ui| {
-        let name = (ui.available_width() - COLUMNS.iter().sum::<f32>() - 24.0).max(80.0);
-        let widths = [name, COLUMNS[0], COLUMNS[1], COLUMNS[2]];
-        for (cell, width) in cells.into_iter().zip(widths) {
+        let name = (ui.available_width() - COLUMNS.iter().sum::<f32>() - 32.0).max(80.0);
+        let widths = [name, COLUMNS[0], COLUMNS[1], COLUMNS[2], COLUMNS[3]];
+        for (i, (cell, width)) in cells.into_iter().zip(widths).enumerate() {
             ui.allocate_ui_with_layout(
                 egui::vec2(width, ROW),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_width(width);
-                    ui.add(egui::Label::new(cell).truncate());
+                    if let (4, Some(enabled)) = (i, toggle) {
+                        let label = if enabled { tr("On") } else { tr("Off") };
+                        let help = if enabled {
+                            tr("Disable the entire plug-in library")
+                        } else {
+                            tr("Re-enable the plug-in library")
+                        };
+                        clicked = ui
+                            .add_enabled(can_toggle, egui::Button::new(label))
+                            .on_hover_text(help)
+                            .clicked();
+                    } else {
+                        ui.add(egui::Label::new(cell).truncate());
+                    }
                 },
             );
         }
     });
+    clicked
 }
 
 /// The plug-ins the project uses that are not installed here, once each: name and format.
@@ -73,6 +95,8 @@ struct Entry {
     format: String,
     vendor: String,
     latency: String,
+    key: Option<BlockKey>,
+    enabled: bool,
 }
 
 /// Everything installed: hosted plug-ins, LADSPA effects and Vamp analysers, by manufacturer.
@@ -92,6 +116,8 @@ fn entries(
             name: info.name.clone(),
             format: info.format.name().to_string(),
             vendor: info.vendor.clone(),
+            key: BlockKey::of(info),
+            enabled: BlockKey::of(info).is_none_or(|key| !hosted_plugins::key_blocked(&key)),
         })
         .collect();
     all.extend(ladspa.effects().map(|info| Entry {
@@ -99,12 +125,16 @@ fn entries(
         format: "LADSPA".to_string(),
         vendor: info.maker.clone(),
         latency: String::new(),
+        key: None,
+        enabled: true,
     }));
     all.extend(vamp_catalog.plugins.iter().map(|info| Entry {
         name: info.name.clone(),
         format: "Vamp".to_string(),
         vendor: info.maker.clone(),
         latency: String::new(),
+        key: None,
+        enabled: true,
     }));
     all.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
     all
@@ -150,6 +180,58 @@ fn vamp_problems(ui: &mut egui::Ui, vamp_catalog: &vamp::Catalog) {
     }
 }
 
+/// A quarantined library may have no successfully scanned class at all. Show it independently
+/// of the catalog, with its path/component ID and the same persistent re-enable action.
+fn blocked_libraries(
+    ui: &mut egui::Ui,
+    blocked: &[hosted_plugins::BlockEntry],
+    can_toggle: bool,
+) -> Option<(BlockKey, String)> {
+    let mut release = None;
+    if !blocked.is_empty() {
+        egui::CollapsingHeader::new(tr("Blocked plug-ins"))
+            .default_open(true)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("blocked_libraries")
+                    .max_height(100.0)
+                    .show(ui, |ui| {
+                        for entry in blocked {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(can_toggle, egui::Button::new(tr("On")))
+                                    .on_hover_text(tr("Re-enable the plug-in library"))
+                                    .clicked()
+                                {
+                                    release = Some((entry.key.clone(), entry.name.clone()));
+                                }
+                                ui.label(egui::RichText::new(&entry.name).color(PLUGIN_NOT_FOUND))
+                                    .on_hover_text(entry.key.description());
+                                if !entry.manual {
+                                    ui.weak(tr("Left alone after failing three times"));
+                                }
+                            });
+                        }
+                    });
+            });
+        ui.separator();
+    }
+    release
+}
+
+/// Report a failed preference write instead of showing an unchecked box that won't survive restart.
+fn change_block(key: BlockKey, name: String, disable: bool, s: &mut UiState) {
+    let description = key.description();
+    match hosted_plugins::set_blocked(key, name, disable) {
+        Ok(()) => {
+            if !disable {
+                hosted_plugins::scan(true);
+            }
+        }
+        Err(error) => s.status = Some(trf("cannot save {}: {}", &[&description, &error])),
+    }
+}
+
 /// The Plugin Manager window, while `UiState::show_plugin_manager` is on.
 pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
     if !s.show_plugin_manager {
@@ -161,14 +243,30 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
     let status = hosted_plugins::scan_status();
     let ladspa = plugins::catalog();
     let vamp_catalog = vamp::catalog();
-    let catalog = entries(&hosted_plugins::catalog(), &ladspa, &vamp_catalog);
+    let mut catalog = entries(&hosted_plugins::manager_catalog(), &ladspa, &vamp_catalog);
+    catalog.extend(
+        hosted_plugins::manager_unlisted_libraries()
+            .into_iter()
+            .map(|key| Entry {
+                name: key.display_name(),
+                format: key.format().name().into(),
+                vendor: String::new(),
+                latency: String::new(),
+                enabled: !hosted_plugins::key_blocked(&key),
+                key: Some(key),
+            }),
+    );
+    catalog.sort_by_cached_key(|e| (e.vendor.to_lowercase(), e.name.to_lowercase()));
+    let blocked = hosted_plugins::blocked_entries();
+    let can_toggle = !matches!(status, Scan::Running(..));
+    let mut block_action = None;
     let in_use = not_found(p);
     let mut open = true;
     let mut done = false;
     egui::Window::new(tr("Plugin Manager"))
         .id(egui::Id::unique("plugin_manager_window"))
         .open(&mut open)
-        .default_width(680.0)
+        .default_width(780.0)
         .default_height(440.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -293,6 +391,9 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     }
                     ui.separator();
                 }
+                if let Some((key, name)) = blocked_libraries(ui, &blocked, can_toggle) {
+                    block_action = Some((key, name, false));
+                }
                 let query = s.plugin_manager_search.trim().to_lowercase();
                 let rows: Vec<&Entry> = catalog
                     .iter()
@@ -315,7 +416,10 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         head(tr("Type")),
                         head(tr("Manufacturer")),
                         head(tr("Latency")),
+                        head(tr("Status")),
                     ],
+                    None,
+                    false,
                 );
                 ui.separator();
                 if rows.is_empty()
@@ -330,15 +434,28 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     .auto_shrink(false)
                     .show_rows(ui, ROW, rows.len(), |ui, range| {
                         for info in &rows[range] {
-                            row(
+                            let toggle = info.key.as_ref().map(|_| info.enabled);
+                            if row(
                                 ui,
                                 [
                                     egui::RichText::new(&info.name),
                                     egui::RichText::new(&info.format),
                                     egui::RichText::new(&info.vendor),
                                     egui::RichText::new(&info.latency),
+                                    egui::RichText::new(if info.format == "Built-in" {
+                                        tr("On")
+                                    } else {
+                                        ""
+                                    }),
                                 ],
-                            );
+                                toggle,
+                                can_toggle,
+                            ) {
+                                if let Some(key) = &info.key {
+                                    block_action =
+                                        Some((key.clone(), info.name.clone(), info.enabled));
+                                }
+                            }
                         }
                     });
                 ui.add_space(6.0);
@@ -350,6 +467,9 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                     .show(ui, |ui| vamp_problems(ui, &vamp_catalog));
             });
         });
+    if let Some((key, name, disable)) = block_action {
+        change_block(key, name, disable, s);
+    }
     if !open || done {
         s.show_plugin_manager = false;
     }
@@ -358,6 +478,74 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_a_hosted_status_button_disables_and_reenables_the_library() {
+        let info = hosted_plugins::PluginInfo {
+            format: hosted_plugins::Format::Clap,
+            id: "org.prowave.test.manager-toggle".into(),
+            name: "Manager Test".into(),
+            vendor: "Pro Wave Test".into(),
+            path: "/nowhere/prowave-manager-toggle-test.clap".into(),
+        };
+        let key = BlockKey::of(&info).unwrap();
+        let mut h = crate::ui_test::Harness::new(700.0, 100.0);
+        let mut target = egui::Pos2::ZERO;
+        let mut state = UiState::new();
+        h.settle(|ui| {
+            target = egui::pos2(
+                ui.max_rect().right() - 45.0,
+                ui.next_widget_position().y + ROW / 2.0,
+            );
+            let enabled = !hosted_plugins::key_blocked(&key);
+            let _ = row(
+                ui,
+                ["Manager Test", "CLAP", "Pro Wave Test", "", ""].map(egui::RichText::new),
+                Some(enabled),
+                true,
+            );
+        });
+        // Compute the status column from the real layout rather than using a fixed screen point.
+        let click = target;
+        let mut render = |ui: &mut egui::Ui| {
+            let enabled = !hosted_plugins::key_blocked(&key);
+            if row(
+                ui,
+                ["Manager Test", "CLAP", "Pro Wave Test", "", ""].map(egui::RichText::new),
+                Some(enabled),
+                true,
+            ) {
+                change_block(key.clone(), info.name.clone(), enabled, &mut state);
+            }
+        };
+        h.click(click, &mut render);
+        assert!(
+            hosted_plugins::key_blocked(&key),
+            "status button must block the actual library"
+        );
+        let listed = entries(
+            std::slice::from_ref(&info),
+            &plugins::Catalog::default(),
+            &vamp::Catalog::default(),
+        );
+        assert!(!listed[0].enabled);
+        assert!(hosted_plugins::blocked_entries()
+            .iter()
+            .any(|e| e.key == key));
+        h.click(click, &mut render);
+        assert!(
+            !hosted_plugins::key_blocked(&key),
+            "status button must re-enable the actual library"
+        );
+        assert!(
+            entries(
+                &[info],
+                &plugins::Catalog::default(),
+                &vamp::Catalog::default()
+            )[0]
+            .enabled
+        );
+    }
 
     #[test]
     fn entries_include_vamp_analysers() {

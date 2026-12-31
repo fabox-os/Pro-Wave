@@ -1,0 +1,5 @@
+#define CTLRA_VERSION_STR "0.1"
+#define CTLRA_OPT_JACK 0
+#define CTLRA_OPT_LIBUSB 1
+#define CTLRA_OPT_ALSA 0
+#define CTLRA_OPT_CAIRO 0

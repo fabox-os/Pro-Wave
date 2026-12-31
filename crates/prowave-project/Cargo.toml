@@ -8,7 +8,10 @@ license = "GPL-3.0-or-later"
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+roxmltree = "=0.21.1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[dev-dependencies]
+# Pure header probing of embedded audio; use the same format support as the engine without
+# bringing native audio-device dependencies into the project archive crate.
+symphonia = { version = "0.5", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "caf", "ogg", "vorbis", "isomp4", "aac", "alac", "adpcm"] }
 tempfile = "3.27.0"

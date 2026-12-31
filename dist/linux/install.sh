@@ -4,12 +4,18 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin"; apps="$HOME/.local/share/applications"
 icons="$HOME/.local/share/icons/hicolor/512x512/apps"; mime="$HOME/.local/share/mime"
+lib="$HOME/.local/lib/prowave"
 if [ "$1" = "--uninstall" ]; then
   rm -f "$bin/prowave" "$apps/prowave-studio.desktop" "$icons/prowave.png" "$mime/packages/prowave.xml"
+  rm -rf "$lib"
   echo "Pro Wave removed."
 else
   mkdir -p "$bin" "$apps" "$icons" "$mime/packages"
   install -m 755 "$here/prowave" "$bin/prowave"
+  if [ -d "$here/lib/prowave" ]; then
+    mkdir -p "$lib"
+    install -m 644 "$here/lib/prowave/"* "$lib/"
+  fi
   install -m 644 "$here/prowave-studio.desktop" "$apps/"
   install -m 644 "$here/prowave.png" "$icons/"
   install -m 644 "$here/prowave-mime.xml" "$mime/packages/prowave.xml"

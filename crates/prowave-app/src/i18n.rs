@@ -430,6 +430,9 @@ pub(crate) mod tests {
         for kind in prowave_engine::drum_machine::PadKind::ALL {
             add(kind.name());
         }
+        for kind in prowave_engine::FxKind::UTILITY {
+            add(kind.name());
+        }
         for (t, _) in crate::inspector::QUANTIZE {
             add(t);
         }

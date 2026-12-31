@@ -27,6 +27,8 @@ modules:
     buildsystem: simple
     build-commands:
       - install -D -m 755 prowave /app/bin/prowave
+      # lilv (LV2 hosting) is not in the runtime; the program finds it here.
+      - mkdir -p /app/lib/prowave && cp lilv/* /app/lib/prowave/
       # Flatpak requires the desktop file, icon and MIME file to be named after the app id.
       - install -D -m 644 prowave-studio.desktop /app/share/applications/studio.prowave.Studio.desktop
       - sed -i 's/^Icon=.*/Icon=studio.prowave.Studio/' /app/share/applications/studio.prowave.Studio.desktop
@@ -35,6 +37,9 @@ modules:
     sources:
       - type: file
         path: ../../target/release/prowave
+      - type: dir
+        path: ../../target/release/lib/prowave
+        dest: lilv
       - type: file
         path: prowave-studio.desktop
       - type: file

@@ -104,9 +104,21 @@ fn flex_from_doc(d: &prowave_project::FlexDoc, original: AudioFile) -> crate::fl
             semitones: p.semitones.clamp(-24.0, 24.0),
         })
         .collect();
+    let gain = crate::flex_edit::clean_gain_ranges(
+        d.gain
+            .iter()
+            .take(MAX_FLEX_POINTS)
+            .filter(|g| ok(g.start) && ok(g.end) && g.end > g.start && g.db.is_finite())
+            .map(|g| crate::flex_edit::GainShift {
+                start: g.start,
+                end: g.end,
+                db: g.db.clamp(-30.0, 12.0),
+            }),
+    );
     crate::flex_edit::FlexEdit {
         markers,
         pitch,
+        gain,
         keep_formants: d.keep_formants,
         ..crate::flex_edit::FlexEdit::new(original, mode)
     }
@@ -244,14 +256,12 @@ fn is_hosted_doc(d: &prowave_project::PluginDoc) -> bool {
 /// save) and passes the sound through. A format this version does not know is left out.
 fn hosted_from_doc(d: &prowave_project::PluginDoc, bypass: bool) -> Option<crate::model::Insert> {
     let format = crate::hosted_plugins::Format::from_name(&d.format)?;
-    let info = crate::hosted_plugins::find(format, &d.id).unwrap_or_else(|| {
-        crate::hosted_plugins::PluginInfo {
-            format,
-            id: d.id.clone(),
-            name: d.name.clone(),
-            vendor: d.vendor.clone(),
-            path: std::path::PathBuf::from(&d.path),
-        }
+    let info = crate::hosted_plugins::resolve_saved(crate::hosted_plugins::PluginInfo {
+        format,
+        id: d.id.clone(),
+        name: d.name.clone(),
+        vendor: d.vendor.clone(),
+        path: std::path::PathBuf::from(&d.path),
     });
     let state = unhex(&d.state).filter(|state| !state.is_empty());
     let mut insert = crate::model::Insert::new_hosted(crate::hosted_plugins::add(&info, state));
@@ -357,7 +367,26 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
         ..Automation::default()
     };
     a.volume = points_from_doc(AutoTarget::Volume, &t.auto_volume);
+    if !a.volume.is_empty() {
+        a.volume_trim_db = Automation::safe_trim(t.auto_volume_trim_db);
+    }
     a.pan = points_from_doc(AutoTarget::Pan, &t.auto_pan);
+    a.smart_controls = t
+        .smart_controls
+        .iter()
+        .take(16)
+        .filter(|m| !m.name.is_empty() && m.name.len() <= 512 && m.name.chars().count() <= 128)
+        .cloned()
+        .filter_map(|mut m| {
+            m.additional_targets
+                .truncate(prowave_project::SmartControlDoc::MAX_TARGETS - 1);
+            if !m.edit_targets(|t| t.valid()) {
+                return None;
+            }
+            m.midi_cc = m.midi_cc.filter(|&cc| cc < 120 && cc != 64);
+            Some(m)
+        })
+        .collect();
     for l in t.auto_fx.iter().take(MAX_FX_LANES) {
         // A hosted plug-in has more parameters than Pro Wave's own effects do.
         let hosted =
@@ -387,6 +416,18 @@ fn automation_from_doc(t: &prowave_project::TrackDoc) -> crate::model::Automatio
             if !points.is_empty() {
                 a.sends.push(crate::model::SendLane {
                     slot: l.slot,
+                    points,
+                });
+            }
+        }
+    }
+    for l in t.auto_instrument.iter().take(128) {
+        let target = AutoTarget::Instrument { param: l.param };
+        if l.param < 128 && t.vst3_instrument.is_some() && a.lane(target).is_empty() {
+            let points = points_from_doc(target, &l.points);
+            if !points.is_empty() {
+                a.instrument.push(crate::model::InstrumentLane {
+                    param: l.param,
                     points,
                 });
             }
@@ -434,8 +475,26 @@ fn points_from_doc(
 
 /// The document for `p` plus the media files to embed (each distinct audio file once).
 pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
-    let mut media: Vec<MediaFile> = Vec::new();
-    let mut by_source: HashMap<PathBuf, String> = HashMap::new();
+    let mut media = Vec::new();
+    let mut by_source = HashMap::new();
+    let mut doc = arrangement_doc(p, &mut media, &mut by_source);
+    doc.active_alternative = p.active_alternative.clone();
+    doc.alternatives = p
+        .alternatives
+        .iter()
+        .map(|a| prowave_project::AlternativeDoc {
+            name: a.name.clone(),
+            arrangement: Box::new(arrangement_doc(&a.arrangement, &mut media, &mut by_source)),
+        })
+        .collect();
+    (doc, media)
+}
+
+fn arrangement_doc(
+    p: &Project,
+    media: &mut Vec<MediaFile>,
+    by_source: &mut HashMap<PathBuf, String>,
+) -> ProjectDoc {
     let tracks = p
         .tracks
         .iter()
@@ -445,6 +504,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             color: [t.color.r(), t.color.g(), t.color.b()],
             mute: t.mute,
             solo: t.solo,
+            solo_safe: t.solo_safe,
             volume_db: t.volume_db,
             pan: t.pan,
             inserts: t.inserts.iter().map(|s| s.name().to_string()).collect(),
@@ -462,6 +522,11 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 .collect(),
             auto_mode: t.auto.mode.label().into(),
             auto_volume: points_to_doc(&t.auto.volume),
+            auto_volume_trim_db: if t.auto.volume.is_empty() {
+                0.0
+            } else {
+                crate::model::Automation::safe_trim(t.auto.volume_trim_db)
+            },
             auto_pan: points_to_doc(&t.auto.pan),
             auto_fx: t
                 .auto
@@ -469,6 +534,15 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                 .iter()
                 .map(|l| prowave_project::AutoFxDoc {
                     slot: l.slot,
+                    param: l.param,
+                    points: points_to_doc(&l.points),
+                })
+                .collect(),
+            auto_instrument: t
+                .auto
+                .instrument
+                .iter()
+                .map(|l| prowave_project::AutoInstrumentDoc {
                     param: l.param,
                     points: points_to_doc(&l.points),
                 })
@@ -482,8 +556,20 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     points: points_to_doc(&l.points),
                 })
                 .collect(),
+            smart_controls: t.auto.smart_controls.clone(),
             group: t.group,
             instrument: t.instrument.map(str::to_string),
+            vst3_instrument: t.vst3_instrument.as_ref().map(|instrument| {
+                prowave_project::Vst3InstrumentDoc {
+                    format: instrument.format.clone(),
+                    path: instrument.path.clone(),
+                    class_id: instrument.class_id.clone(),
+                    name: instrument.name.clone(),
+                    state_hex: instrument.state_hex.clone(),
+                    parameters: instrument.parameters.clone(),
+                    parameter_info: instrument.parameter_info.clone(),
+                }
+            }),
             category: t.category.map(str::to_string),
             transpose: t.params.transpose,
             velocity: t.params.velocity,
@@ -506,6 +592,8 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             soundfont_program: t.soundfont.as_ref().map_or(0, |s| s.program),
             sampler: t.sampler.as_ref().map(sampler_doc),
             epiano: t.epiano.map(|e| e.params.to_vec()),
+            organ: t.organ.map(|o| o.sanitized()),
+            synth: t.synth.map(|s| s.sanitized()),
             drums: t.drums.as_ref().map(drums_doc),
             deepwater: t.deepwater.as_ref().map(|d| prowave_project::DeepwaterDoc {
                 sample: d.sample.clone().unwrap_or_default(),
@@ -533,133 +621,20 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
                     },
                 })
                 .collect(),
-            regions: t
-                .regions
+            regions: regions_doc(&t.regions, media, by_source),
+            active_playlist: t.playlist.active.clone(),
+            playlists: t
+                .playlist
+                .inactive
                 .iter()
-                .map(|r| RegionDoc {
-                    name: r.name.clone(),
-                    start_bar: r.start_bar,
-                    len_bars: r.len_bars,
-                    notes: r
-                        .notes
-                        .iter()
-                        .map(|n| NoteDoc {
-                            start: n.start,
-                            len: n.len,
-                            pitch: n.pitch,
-                            vel: n.vel,
-                        })
-                        .collect(),
-                    controls: r
-                        .controls
-                        .iter()
-                        .map(|c| ControlDoc {
-                            start: c.start,
-                            num: c.num,
-                            val: c.val,
-                        })
-                        .collect(),
-                    takes: r.folder.as_ref().map_or_else(Vec::new, |f| {
-                        f.takes
-                            .iter()
-                            .map(|t| TakeDoc {
-                                notes: t
-                                    .notes
-                                    .iter()
-                                    .map(|n| NoteDoc {
-                                        start: n.start,
-                                        len: n.len,
-                                        pitch: n.pitch,
-                                        vel: n.vel,
-                                    })
-                                    .collect(),
-                                controls: t
-                                    .controls
-                                    .iter()
-                                    .map(|c| ControlDoc {
-                                        start: c.start,
-                                        num: c.num,
-                                        val: c.val,
-                                    })
-                                    .collect(),
-                            })
-                            .collect()
-                    }),
-                    comp: r.folder.as_ref().map_or_else(Vec::new, |f| {
-                        f.comp
-                            .iter()
-                            .map(|s| CompDoc {
-                                start: s.start,
-                                end: s.end,
-                                take: s.take as u32,
-                            })
-                            .collect()
-                    }),
-                    // A Flex edit is saved as the recording plus the edit, never the sound
-                    // made from it.
-                    // An Aria region's sound is made from its notes and words, so only those
-                    // are saved.
-                    audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
-                        let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
-                        by_source
-                            .entry(file.path.clone())
-                            .or_insert_with(|| {
-                                let zip_path = media_path(media.len(), &file.path);
-                                media.push(MediaFile {
-                                    zip_path: zip_path.clone(),
-                                    source: file.path.clone(),
-                                });
-                                zip_path
-                            })
-                            .clone()
-                    }),
-                    flex: r.audio.as_ref().and_then(|a| a.flex.as_ref()).map(|f| {
-                        prowave_project::FlexDoc {
-                            mode: f.mode.name().into(),
-                            markers: f.markers.iter().map(|m| [m.src, m.dst]).collect(),
-                            pitch: f
-                                .pitch
-                                .iter()
-                                .map(|p| prowave_project::FlexPitchDoc {
-                                    start: p.start,
-                                    end: p.end,
-                                    semitones: p.semitones,
-                                })
-                                .collect(),
-                            keep_formants: f.keep_formants,
-                        }
-                    }),
-                    aria: r.aria.as_ref().map(aria_to_doc),
-                    audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
-                    audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
-                    mute: r.params.mute,
-                    quantize: r.params.quantize,
-                    transpose: r.params.transpose,
-                    velocity: r.params.velocity,
-                    gain_db: r.params.gain_db,
-                    fade_in: r.params.fade_in,
-                    fade_out: r.params.fade_out,
-                    fade_curve: curve_name(r.params.fade_curve).into(),
-                    reverse: r.params.reverse,
-                    crossfade: r.params.crossfade,
-
-                    color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
-
-                    loop_beats: r.params.loop_beats,
-
-                    pattern: match r.generated.as_ref().map(|g| &g.source) {
-                        Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
-                        _ => None,
-                    },
-                    drummer: match r.generated.as_ref().map(|g| &g.source) {
-                        Some(Generator::Drummer(d)) => Some(drummer_to_doc(d)),
-                        _ => None,
-                    },
+                .map(|a| prowave_project::TrackPlaylistDoc {
+                    name: a.name.clone(),
+                    regions: regions_doc(&a.regions, media, by_source),
                 })
                 .collect(),
         })
         .collect();
-    let doc = ProjectDoc {
+    ProjectDoc {
         name: p.name.clone(),
         tempo: p.tempo,
         sig: p.sig,
@@ -675,6 +650,7 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         master_fx: p.master_inserts.iter().map(insert_doc).collect(),
         selected_track: p.selected_track,
         tracks,
+        clip_bank: p.clip_bank.clone(),
         groups: p
             .groups
             .iter()
@@ -704,6 +680,12 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
         click_accent: Some(p.click_accent),
         count_in_bars: p.count_in_bars,
         tuning_hz: Some(p.tuning_hz),
+        scale_scl: p.scale.as_ref().map(|s| s.source.clone()),
+        scale_kbm: p
+            .scale
+            .as_ref()
+            .and_then(|s| s.keymap.as_ref())
+            .map(|k| k.source.clone()),
         midi_in_port: p.midi_in_port.clone(),
         midi_clock_out: p.midi_clock_out.clone(),
         midi_clock_in: p.midi_clock_in.clone(),
@@ -732,8 +714,157 @@ pub fn to_doc(p: &Project) -> (ProjectDoc, Vec<MediaFile>) {
             })
             .collect(),
         ..ProjectDoc::default()
+    }
+}
+
+fn regions_doc(
+    regions: &[Region],
+    media: &mut Vec<MediaFile>,
+    by_source: &mut HashMap<PathBuf, String>,
+) -> Vec<RegionDoc> {
+    regions
+        .iter()
+        .map(|r| RegionDoc {
+            name: r.name.clone(),
+            start_bar: r.start_bar,
+            len_bars: r.len_bars,
+            notes: r
+                .notes
+                .iter()
+                .map(|n| NoteDoc {
+                    start: n.start,
+                    len: n.len,
+                    pitch: n.pitch,
+                    vel: n.vel,
+                })
+                .collect(),
+            controls: r
+                .controls
+                .iter()
+                .map(|c| ControlDoc {
+                    start: c.start,
+                    num: c.num,
+                    val: c.val,
+                })
+                .collect(),
+            takes: r.folder.as_ref().map_or_else(Vec::new, |f| {
+                f.takes
+                    .iter()
+                    .map(|t| TakeDoc {
+                        notes: t
+                            .notes
+                            .iter()
+                            .map(|n| NoteDoc {
+                                start: n.start,
+                                len: n.len,
+                                pitch: n.pitch,
+                                vel: n.vel,
+                            })
+                            .collect(),
+                        controls: t
+                            .controls
+                            .iter()
+                            .map(|c| ControlDoc {
+                                start: c.start,
+                                num: c.num,
+                                val: c.val,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            }),
+            comp: r.folder.as_ref().map_or_else(Vec::new, |f| {
+                f.comp
+                    .iter()
+                    .map(|s| CompDoc {
+                        start: s.start,
+                        end: s.end,
+                        take: s.take as u32,
+                    })
+                    .collect()
+            }),
+            // A Flex edit is saved as the recording plus the edit, never the sound
+            // made from it.
+            audio: r.audio.as_ref().filter(|_| r.aria.is_none()).map(|a| {
+                let file = a.flex.as_ref().map_or(&a.file, |f| &f.original);
+                by_source
+                    .entry(file.path.clone())
+                    .or_insert_with(|| {
+                        let zip_path = media_path(media.len(), &file.path);
+                        media.push(MediaFile {
+                            zip_path: zip_path.clone(),
+                            source: file.path.clone(),
+                        });
+                        zip_path
+                    })
+                    .clone()
+            }),
+            flex: r.audio.as_ref().and_then(|a| a.flex.as_ref()).map(|f| {
+                prowave_project::FlexDoc {
+                    mode: f.mode.name().into(),
+                    keep_formants: f.keep_formants,
+                    markers: f.markers.iter().map(|m| [m.src, m.dst]).collect(),
+                    pitch: f
+                        .pitch
+                        .iter()
+                        .map(|p| prowave_project::FlexPitchDoc {
+                            start: p.start,
+                            end: p.end,
+                            semitones: p.semitones,
+                        })
+                        .collect(),
+                    gain: f
+                        .gain
+                        .iter()
+                        .map(|g| prowave_project::FlexGainDoc {
+                            start: g.start,
+                            end: g.end,
+                            db: g.db,
+                        })
+                        .collect(),
+                }
+            }),
+            aria: r.aria.as_ref().map(aria_to_doc),
+            audio_start: r.audio.as_ref().map_or(0, |a| a.start_frame),
+            audio_frames: r.audio.as_ref().and_then(|a| a.len_frames),
+            mute: r.params.mute,
+            quantize: r.params.quantize,
+            transpose: r.params.transpose,
+            velocity: r.params.velocity,
+            gain_db: r.params.gain_db,
+            fade_in: r.params.fade_in,
+            fade_out: r.params.fade_out,
+            fade_curve: curve_name(r.params.fade_curve).into(),
+            reverse: r.params.reverse,
+            crossfade: r.params.crossfade,
+            color: r.params.color.map(|c| [c.r(), c.g(), c.b()]),
+            loop_beats: r.params.loop_beats,
+            pattern: match r.generated.as_ref().map(|g| &g.source) {
+                Some(Generator::Pattern(p)) => Some(pattern_to_doc(p)),
+                _ => None,
+            },
+            drummer: match r.generated.as_ref().map(|g| &g.source) {
+                Some(Generator::Drummer(d)) => Some(drummer_to_doc(d)),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// Native MIDI event kinds above 127 are not ordinary CCs. Retain their full resolution
+/// on reopen, including individual SysEx bytes, and reject unknown reserved kinds.
+fn control_from_doc(c: &ControlDoc) -> Option<Control> {
+    let max = match c.num {
+        0..=127 | crate::model::CHANNEL_PRESSURE => 127,
+        crate::model::PITCH_BEND => 16383,
+        crate::model::SYSEX_BYTE => 255,
+        _ => return None,
     };
-    (doc, media)
+    Some(Control {
+        start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
+        num: c.num,
+        val: c.val.min(max),
+    })
 }
 
 /// Builds a project from `doc`; audio regions open their files from `media_dir`. Regions whose
@@ -758,15 +889,7 @@ fn folder_from_doc(r: &RegionDoc) -> Option<TakeFolder> {
                     vel: n.vel.clamp(1, 127),
                 })
                 .collect(),
-            controls: t
-                .controls
-                .iter()
-                .map(|c| Control {
-                    start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                    num: c.num.min(127),
-                    val: c.val.min(127),
-                })
-                .collect(),
+            controls: t.controls.iter().filter_map(control_from_doc).collect(),
         })
         .collect();
     let mut comp: Vec<CompSegment> = Vec::new();
@@ -839,95 +962,97 @@ pub fn from_doc_by(
     resolve: &dyn Fn(&str) -> PathBuf,
     ctx: &egui::Context,
 ) -> (Project, Vec<String>) {
+    let mut opened = HashMap::new();
+    let (mut p, mut warnings) = arrangement_from_doc(doc, resolve, ctx, &mut opened);
+    p.active_alternative = doc
+        .active_alternative
+        .as_deref()
+        .and_then(crate::project_alternatives::valid_name);
+    if !doc.alternatives.is_empty() && p.active_alternative.is_none() {
+        p.active_alternative = Some("Original".into());
+    }
+    for a in doc
+        .alternatives
+        .iter()
+        .take(crate::project_alternatives::MAX_ALTERNATIVES - 1)
+    {
+        let Some(name) = crate::project_alternatives::valid_name(&a.name) else {
+            warnings.push(format!("Invalid alternative name: {}", a.name));
+            continue;
+        };
+        if p.active_alternative.as_deref() == Some(&name)
+            || p.alternatives.iter().any(|other| other.name == name)
+        {
+            warnings.push(format!("Duplicate alternative name: {name}"));
+            continue;
+        }
+        if !a.arrangement.alternatives.is_empty() || a.arrangement.active_alternative.is_some() {
+            warnings.push(format!("Nested alternatives ignored in {name}"));
+        }
+        let (arrangement, w) = arrangement_from_doc(&a.arrangement, resolve, ctx, &mut opened);
+        warnings.extend(w);
+        p.alternatives
+            .push(crate::project_alternatives::Alternative {
+                name,
+                arrangement: std::sync::Arc::new(arrangement),
+            });
+    }
+    if doc.alternatives.len() >= crate::project_alternatives::MAX_ALTERNATIVES {
+        warnings.push("Project alternative count exceeds supported limit".into());
+    }
+    (p, warnings)
+}
+
+fn arrangement_from_doc(
+    doc: &ProjectDoc,
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+    opened: &mut HashMap<String, Option<AudioFile>>,
+) -> (Project, Vec<String>) {
     let mut warnings = Vec::new();
-    let mut opened: HashMap<String, Option<AudioFile>> = HashMap::new();
     let mut tracks = Vec::new();
     for t in &doc.tracks {
-        let mut regions = Vec::new();
-        for r in &t.regions {
-            let audio = match &r.audio {
-                None => None,
-                Some(zip_path) if !prowave_project::is_media_path(zip_path) => {
-                    // Never follow a path out of the project's media (e.g. `C:\…`, `../…`).
-                    warnings.push(format!("{zip_path}: not a media path in the project"));
+        let regions = regions_from_doc(&t.regions, resolve, ctx, opened, &mut warnings);
+        let mut playlist = crate::track_alternatives::Playlist::default();
+        if crate::track_alternatives::supports(kind_from_doc(t.kind)) {
+            playlist.active = t
+                .active_playlist
+                .as_deref()
+                .and_then(crate::project_alternatives::valid_name);
+            if !t.playlists.is_empty() && playlist.active.is_none() {
+                playlist.active = Some("Original".into());
+            }
+            for a in t
+                .playlists
+                .iter()
+                .take(crate::track_alternatives::MAX_PLAYLISTS - 1)
+            {
+                let Some(name) = crate::project_alternatives::valid_name(&a.name) else {
+                    warnings.push(format!("Invalid track alternative name: {}", a.name));
+                    continue;
+                };
+                if playlist.active.as_deref() == Some(&name)
+                    || playlist.inactive.iter().any(|other| other.name == name)
+                {
+                    warnings.push(format!("Duplicate track alternative name: {name}"));
                     continue;
                 }
-                Some(zip_path) => {
-                    let file = opened.entry(zip_path.clone()).or_insert_with(|| {
-                        match AudioFile::open(resolve(zip_path)) {
-                            Ok(f) => Some(f),
-                            Err(e) => {
-                                warnings.push(format!("{}: {e}", zip_path));
-                                None
-                            }
-                        }
+                let regions = regions_from_doc(&a.regions, resolve, ctx, opened, &mut warnings);
+                playlist
+                    .inactive
+                    .push(crate::track_alternatives::TrackAlternative {
+                        name,
+                        regions: std::sync::Arc::new(regions),
                     });
-                    match file {
-                        Some(f) => {
-                            let mut a = audio_region(f.clone(), ctx);
-                            a.flex = r.flex.as_ref().map(|d| flex_from_doc(d, f.clone()));
-                            // A region cut from its file plays the part it was saved with.
-                            a.start_frame = r.audio_start;
-                            a.len_frames = r.audio_frames;
-                            Some(a)
-                        }
-                        None => continue,
-                    }
-                }
-            };
-            let folder = folder_from_doc(r);
-            let mut region = Region {
-                name: r.name.clone(),
-                start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
-                len_bars: finite_in(r.len_bars, 1.0 / 64.0, MAX_BARS, 1.0),
-                notes: r
-                    .notes
-                    .iter()
-                    .map(|n| Note {
-                        start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
-                        len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
-                        pitch: n.pitch.min(127),
-                        vel: n.vel.clamp(1, 127),
-                    })
-                    .collect(),
-                controls: r
-                    .controls
-                    .iter()
-                    .map(|c| Control {
-                        start: finite_in(c.start, 0.0, MAX_BEATS, 0.0),
-                        num: c.num.min(127),
-                        val: c.val.min(127),
-                    })
-                    .collect(),
-                folder: None,
-                generated: generated_from_doc(r),
-                aria: r.aria.as_ref().map(aria_from_doc),
-                audio,
-                params: RegionParams {
-                    mute: r.mute,
-                    quantize: r.quantize.filter(|q| q.is_finite() && *q > 0.0),
-                    transpose: r.transpose,
-                    velocity: r.velocity,
-                    gain_db: finite_in(r.gain_db, MIN_REGION_GAIN, MAX_REGION_GAIN, 0.0),
-                    fade_in: finite_in(r.fade_in, 0.0, MAX_FADE, 0.0),
-                    fade_out: finite_in(r.fade_out, 0.0, MAX_FADE, 0.0),
-                    fade_curve: curve_from_name(&r.fade_curve),
-                    reverse: r.reverse,
-                    crossfade: r.crossfade,
-
-                    color: r
-                        .color
-                        .map(|[red, green, blue]| Color32::from_rgb(red, green, blue)),
-
-                    loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
-                },
-            };
-            // A take folder's notes are what its comp plays.
-            if let Some(folder) = folder {
-                folder.apply(&mut region.notes, &mut region.controls);
-                region.folder = Some(folder);
             }
-            regions.push(region);
+            if t.playlists.len() >= crate::track_alternatives::MAX_PLAYLISTS {
+                warnings.push("Track alternative count exceeds supported limit".into());
+            }
+        } else if t.active_playlist.is_some() || !t.playlists.is_empty() {
+            warnings.push(format!(
+                "Ignoring track alternatives of unsupported track {}",
+                t.name
+            ));
         }
         tracks.push(Track {
             name: t.name.clone(),
@@ -935,13 +1060,16 @@ pub fn from_doc_by(
             color: Color32::from_rgb(t.color[0], t.color[1], t.color[2]),
             mute: t.mute,
             solo: t.solo,
+            solo_safe: t.solo_safe,
             rec: false,
             monitor: false,
             volume_db: t.volume_db.clamp(-60.0, 6.0),
             pan: t.pan.clamp(-1.0, 1.0),
             inserts: inserts_from_doc(t),
             instrument: t.instrument.as_deref().map(intern),
+            vst3_instrument: vst3_instrument_of(t, &mut warnings),
             regions,
+            playlist,
             params: TrackParams {
                 transpose: t.transpose,
                 velocity: t.velocity,
@@ -965,6 +1093,8 @@ pub fn from_doc_by(
             soundfont: soundfont_of(t),
             sampler: sampler_of(t),
             epiano: epiano_of(t),
+            organ: t.organ.map(|o| o.sanitized()),
+            synth: t.synth.map(|s| s.sanitized()),
             drums: drums_of(t),
             deepwater: t.deepwater.as_ref().map(|d| crate::model::DeepwaterUse {
                 sample: Some(d.sample.clone()).filter(|s| !s.is_empty()),
@@ -1040,6 +1170,18 @@ pub fn from_doc_by(
         Some(hz) if hz.is_finite() => hz.clamp(MIN_TUNING_HZ, MAX_TUNING_HZ),
         _ => 440.0,
     };
+    // A scale that cannot be read is left out: the project plays in equal temperament. A
+    // keyboard mapping that cannot be read, or does not fit the scale, is left out alone.
+    p.scale = doc
+        .scale_scl
+        .as_deref()
+        .and_then(|text| prowave_engine::ScaleTuning::parse(text).ok())
+        .map(|scale| {
+            doc.scale_kbm
+                .as_deref()
+                .and_then(|kbm| scale.with_keymap(kbm).ok())
+                .unwrap_or(scale)
+        });
     p.markers = doc
         .markers
         .iter()
@@ -1105,6 +1247,13 @@ pub fn from_doc_by(
         });
     }
     p.tracks = tracks;
+    p.clip_bank = doc
+        .clip_bank
+        .iter()
+        .take(512)
+        .filter(|c| c.valid())
+        .cloned()
+        .collect();
     // A hand-edited file cannot nest tracks deeper than the folders above them allow.
     p.normalize_nesting();
     p.playing = false;
@@ -1112,6 +1261,90 @@ pub fn from_doc_by(
     // The notes of Pattern and Drummer regions are the ones the file holds.
     p.stamp_generated();
     (p, warnings)
+}
+
+fn regions_from_doc(
+    docs: &[RegionDoc],
+    resolve: &dyn Fn(&str) -> PathBuf,
+    ctx: &egui::Context,
+    opened: &mut HashMap<String, Option<AudioFile>>,
+    warnings: &mut Vec<String>,
+) -> Vec<Region> {
+    let mut regions = Vec::new();
+    for r in docs {
+        let audio = match &r.audio {
+            None => None,
+            Some(zip_path) if !prowave_project::is_media_path(zip_path) => {
+                // Never follow a path out of the project's media (e.g. `C:\…`, `../…`).
+                warnings.push(format!("{zip_path}: not a media path in the project"));
+                continue;
+            }
+            Some(zip_path) => {
+                let file = opened
+                    .entry(zip_path.clone())
+                    .or_insert_with(|| match AudioFile::open(resolve(zip_path)) {
+                        Ok(f) => Some(f),
+                        Err(e) => {
+                            warnings.push(format!("{}: {e}", zip_path));
+                            None
+                        }
+                    });
+                match file {
+                    Some(f) => {
+                        let mut a = audio_region(f.clone(), ctx);
+                        a.flex = r.flex.as_ref().map(|d| flex_from_doc(d, f.clone()));
+                        // A region cut from its file plays the part it was saved with.
+                        a.start_frame = r.audio_start;
+                        a.len_frames = r.audio_frames;
+                        Some(a)
+                    }
+                    None => continue,
+                }
+            }
+        };
+        let folder = folder_from_doc(r);
+        let mut region = Region {
+            name: r.name.clone(),
+            start_bar: finite_in(r.start_bar, 1.0, MAX_BARS, 1.0),
+            len_bars: finite_in(r.len_bars, 1.0 / 64.0, MAX_BARS, 1.0),
+            notes: r
+                .notes
+                .iter()
+                .map(|n| Note {
+                    start: finite_in(n.start, 0.0, MAX_BEATS, 0.0),
+                    len: finite_in(n.len, 1.0 / 960.0, MAX_BEATS, 0.25),
+                    pitch: n.pitch.min(127),
+                    vel: n.vel.clamp(1, 127),
+                })
+                .collect(),
+            controls: r.controls.iter().filter_map(control_from_doc).collect(),
+            folder: None,
+            aria: r.aria.as_ref().map(aria_from_doc),
+            generated: generated_from_doc(r),
+            audio,
+            params: RegionParams {
+                mute: r.mute,
+                quantize: r.quantize.filter(|q| q.is_finite() && *q > 0.0),
+                transpose: r.transpose,
+                velocity: r.velocity,
+                gain_db: finite_in(r.gain_db, MIN_REGION_GAIN, MAX_REGION_GAIN, 0.0),
+                fade_in: finite_in(r.fade_in, 0.0, MAX_FADE, 0.0),
+                fade_out: finite_in(r.fade_out, 0.0, MAX_FADE, 0.0),
+                fade_curve: curve_from_name(&r.fade_curve),
+                reverse: r.reverse,
+                crossfade: r.crossfade,
+                color: r.color.map(|c| Color32::from_rgb(c[0], c[1], c[2])),
+                loop_beats: finite_in(r.loop_beats, 0.0, MAX_LOOP_BEATS, 0.0),
+            },
+        };
+        // A take folder's notes are what its comp plays.
+        if let Some(folder) = folder {
+            folder.apply(&mut region.notes, &mut region.controls);
+            region.folder = Some(folder);
+        }
+        regions.push(region);
+    }
+    regions
 }
 
 /// Longest fade a file may ask for, in beats.
@@ -1260,6 +1493,55 @@ fn soundfont_of(t: &TrackDoc) -> Option<crate::model::SoundFontUse> {
     })
 }
 
+/// A saved VST3 instrument is data only. Do not scan, canonicalize, check existence or load a
+/// binary during deserialization: the engine must consult the user's separate local allowlist.
+/// A missing or foreign-OS path remains available for explicit recovery/relinking.
+fn vst3_instrument_of(
+    t: &TrackDoc,
+    warnings: &mut Vec<String>,
+) -> Option<crate::model::Vst3InstrumentUse> {
+    let v = t.vst3_instrument.as_ref()?;
+    if t.kind != TrackKindDoc::Instrument || !v.valid_identity() {
+        warnings.push(format!(
+            "{}: invalid hosted instrument reference ignored",
+            t.name
+        ));
+        return None;
+    }
+    Some(crate::model::Vst3InstrumentUse {
+        format: v.format.clone(),
+        path: v.path.clone(),
+        class_id: if v.format == "vst3" {
+            v.class_id.to_ascii_lowercase()
+        } else {
+            v.class_id.clone()
+        },
+        name: v.display_name(),
+        state_hex: if prowave_project::Vst3InstrumentDoc::valid_state_hex(&v.state_hex) {
+            v.state_hex.clone()
+        } else {
+            warnings.push(format!(
+                "{}: invalid hosted instrument state ignored",
+                t.name
+            ));
+            String::new()
+        },
+        parameters: v
+            .parameters
+            .iter()
+            .copied()
+            .filter(|(index, value)| *index < 128 && *value <= 1_000_000)
+            .take(128)
+            .collect(),
+        parameter_info: v
+            .parameter_info
+            .iter()
+            .take(128)
+            .map(|(name, value)| (name.chars().take(128).collect(), (*value).min(1_000_000)))
+            .collect(),
+    })
+}
+
 /// A track's Drum Machine as the project file keeps it.
 fn drums_doc(d: &crate::drum_kit::DrumsUse) -> prowave_project::DrumsDoc {
     prowave_project::DrumsDoc {
@@ -1314,15 +1596,26 @@ fn drums_of(t: &TrackDoc) -> Option<crate::drum_kit::DrumsUse> {
 /// A track's Sampler as the project file keeps it.
 fn sampler_doc(s: &crate::model::SamplerUse) -> prowave_project::SamplerDoc {
     use crate::sampler_load::SamplerSource;
-    let (root_key, looped) = match &s.source {
-        SamplerSource::Audio { root, looped, .. } => (*root, *looped),
-        _ => (60, false),
+    let (root_key, looped, edit) = match &s.source {
+        SamplerSource::Audio {
+            root, looped, edit, ..
+        } => (*root, *looped, *edit),
+        _ => (60, false, crate::sampler_load::AudioEdit::default()),
     };
     prowave_project::SamplerDoc {
         kind: s.source.kind().to_string(),
         path: s.source.path().to_string_lossy().into_owned(),
         root_key,
         looped,
+        trim_start: edit.trim_start,
+        trim_end: (edit.trim_end != 10_000).then_some(edit.trim_end),
+        one_shot: edit.one_shot,
+        slices: edit.slices,
+        transient_slices: edit.transient_slices,
+        beat_slices: edit.beat_slices,
+        beat_bpm_tenths: edit.beat_bpm_tenths,
+        beat_division: edit.beat_division,
+        beat_tempo_set: Some(edit.beat_tempo_set),
         params: s.params.to_vec(),
     }
 }
@@ -1339,11 +1632,32 @@ fn sampler_of(t: &TrackDoc) -> Option<crate::model::SamplerUse> {
     let source = match d.kind.as_str() {
         "sfz" => SamplerSource::Sfz(path),
         "exs" => SamplerSource::Exs(path),
-        "audio" => SamplerSource::Audio {
-            path,
-            root: d.root_key.min(127),
-            looped: d.looped,
-        },
+        "audio" => {
+            let edit = crate::sampler_load::AudioEdit {
+                trim_start: d.trim_start,
+                trim_end: d.trim_end.unwrap_or(10_000),
+                one_shot: d.one_shot,
+                slices: d.slices,
+                transient_slices: d.transient_slices,
+                beat_slices: d.beat_slices,
+                beat_bpm_tenths: d.beat_bpm_tenths,
+                beat_division: d.beat_division,
+                beat_tempo_set: d.beat_tempo_set.unwrap_or(
+                    d.beat_bpm_tenths != 0 && (d.beat_slices || d.beat_bpm_tenths != 1200),
+                ),
+            }
+            .sanitized();
+            SamplerSource::Audio {
+                path,
+                root: if edit.beat_slices {
+                    d.root_key.min(127)
+                } else {
+                    d.root_key.min(128 - edit.slices)
+                },
+                looped: d.looped && !edit.one_shot && edit.slices == 1,
+                edit,
+            }
+        }
         _ => return None,
     };
     let mut params = prowave_engine::sampler::defaults();
@@ -1416,8 +1730,14 @@ pub fn media_dir_for(path: &Path) -> PathBuf {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("project");
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    session_media_dir().join(format!("{stem}-{n}"))
+    loop {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = session_media_dir().join(format!("{stem}-{n}"));
+        // A crash followed by PID reuse must not read or overwrite a stale extraction.
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
 }
 
 /// On exit (after the engine has closed its files): delete the media this session extracted.
@@ -1497,6 +1817,108 @@ pub(crate) mod tests {
         b.extend_from_slice(&(n * 2).to_le_bytes());
         b.resize(b.len() + (n * 2) as usize, 0);
         std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn vst3_instrument_reference_survives_native_save_reopen_and_undo_without_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("not-installed.vst3");
+        let ctx = egui::Context::default();
+        let mut p = Project::empty();
+        let mut history = crate::undo::History::new(&p);
+        let instrument = crate::model::Vst3InstrumentUse {
+            format: "vst3".into(),
+            path: missing.to_string_lossy().into_owned(),
+            class_id: "0123456789abcdef0123456789abcdef".into(),
+            name: "Unavailable Test Synth".into(),
+            state_hex: String::new(),
+            parameters: Vec::new(),
+            parameter_info: Vec::new(),
+        };
+        p.tracks[0].vst3_instrument = Some(instrument.clone());
+        assert!(history.record(&p), "assignment is a real document edit");
+        let (doc, media) = to_doc(&p);
+        assert!(
+            media.is_empty(),
+            "a plug-in path is a reference, never bundled media"
+        );
+        let saved = doc.tracks[0].vst3_instrument.as_ref().unwrap();
+        assert_eq!(saved.path, instrument.path);
+        assert_eq!(saved.class_id, instrument.class_id);
+        assert_eq!(saved.name, instrument.name);
+        let path = save_project(&p, &dir.path().join("project.prowave")).unwrap();
+        let (q, warnings) = open_project(&path, &ctx).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(q.tracks[0].vst3_instrument, Some(instrument.clone()));
+        assert!(
+            !missing.exists(),
+            "load never creates/reads the instrument reference"
+        );
+        assert!(history.undo(&mut p));
+        assert!(p.tracks[0].vst3_instrument.is_none());
+        assert!(history.redo(&mut p));
+        assert_eq!(p.tracks[0].vst3_instrument, Some(instrument));
+    }
+
+    #[test]
+    fn invalid_vst3_reference_keeps_track_notes_and_portable_missing_path_is_recovered() {
+        let ctx = egui::Context::default();
+        let class = "ABCDEF0123456789ABCDEF0123456789";
+        let mk = |path: &str, class_id: &str, kind| TrackDoc {
+            name: "Keep track".into(),
+            kind,
+            vst3_instrument: Some(prowave_project::Vst3InstrumentDoc {
+                format: "vst3".into(),
+                path: path.into(),
+                class_id: class_id.into(),
+                name: "Missing".into(),
+                state_hex: String::new(),
+                parameters: Vec::new(),
+                parameter_info: Vec::new(),
+            }),
+            regions: vec![RegionDoc {
+                name: "Notes".into(),
+                start_bar: 1.0,
+                len_bars: 1.0,
+                notes: vec![NoteDoc {
+                    pitch: 60,
+                    vel: 90,
+                    start: 0.0,
+                    len: 1.0,
+                }],
+                ..RegionDoc::default()
+            }],
+            ..TrackDoc::default()
+        };
+        let portable = r"C:\Program Files\Common Files\VST3\Missing.vst3";
+        let doc = ProjectDoc {
+            tracks: vec![
+                mk(portable, class, TrackKindDoc::Instrument),
+                mk("../bad.vst3", class, TrackKindDoc::Instrument),
+                mk("/tmp/bad.vst3", "invalid", TrackKindDoc::Instrument),
+                mk("/tmp/bad.vst3", class, TrackKindDoc::Audio),
+            ],
+            ..ProjectDoc::default()
+        };
+        let (p, warnings) = from_doc_by(
+            &doc,
+            &|_| panic!("VST3 path must not use media extraction"),
+            &ctx,
+        );
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.contains("invalid hosted instrument"))
+                .count(),
+            3
+        );
+        let v = p.tracks[0].vst3_instrument.as_ref().unwrap();
+        assert_eq!(v.path, portable);
+        assert_eq!(v.class_id, class.to_ascii_lowercase());
+        for track in &p.tracks[1..] {
+            assert!(track.vst3_instrument.is_none());
+            assert_eq!(track.regions[0].notes[0].pitch, 60);
+        }
     }
 
     #[test]
@@ -1605,6 +2027,7 @@ pub(crate) mod tests {
         p.click_accent = false;
         p.count_in_bars = 3;
         p.tuning_hz = 432.0;
+        p.scale = prowave_engine::ScaleTuning::parse("Fifths\n2\n3/2\n2/1\n").ok();
         p.midi_in_port = Some("Keys".into());
         let (doc, _) = to_doc(&p);
         let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
@@ -1612,6 +2035,10 @@ pub(crate) mod tests {
         assert!(!q.click_accent);
         assert_eq!(q.count_in_bars, 3);
         assert_eq!(q.tuning_hz, 432.0);
+        assert!(
+            q.scale.is_some() && q.scale == p.scale,
+            "the scale is saved"
+        );
         assert_eq!(q.midi_in_port.as_deref(), Some("Keys"));
 
         // A file from before these settings has the old behaviour.
@@ -2193,6 +2620,7 @@ pub(crate) mod tests {
                 end: 0.2,
                 semitones: -1.5,
             }];
+            f.keep_formants = true;
             // The region plays a made file that is not the recording.
             f.rendered = 7;
         }
@@ -2448,6 +2876,7 @@ pub(crate) mod tests {
         };
         let doc = prowave_project::FlexDoc {
             mode: "Nonsense".into(),
+            keep_formants: false,
             markers: vec![
                 [f64::NAN, 1.0],
                 [1.0, 1e300],
@@ -2467,13 +2896,37 @@ pub(crate) mod tests {
                     semitones: 1.0,
                 },
             ],
-            keep_formants: false,
+            gain: vec![
+                prowave_project::FlexGainDoc {
+                    start: 0.0,
+                    end: 0.5,
+                    db: 500.0,
+                },
+                prowave_project::FlexGainDoc {
+                    start: 0.3,
+                    end: 0.7,
+                    db: 4.0,
+                },
+                prowave_project::FlexGainDoc {
+                    start: f64::NAN,
+                    end: 3.0,
+                    db: 1.0,
+                },
+                prowave_project::FlexGainDoc {
+                    start: 2.0,
+                    end: 3.0,
+                    db: -100.0,
+                },
+            ],
         };
         let f = flex_from_doc(&doc, original);
         assert_eq!(f.mode, prowave_engine::FlexMode::default());
         assert_eq!(f.markers.len(), 1);
         assert_eq!(f.pitch.len(), 1);
         assert_eq!(f.pitch[0].semitones, 24.0);
+        assert_eq!(f.gain.len(), 2);
+        assert_eq!(f.gain[0].db, 12.0);
+        assert_eq!(f.gain[1].db, -30.0);
     }
 
     #[test]
@@ -2498,6 +2951,8 @@ pub(crate) mod tests {
         p.tracks[1].category = Some("Piano");
         p.tracks[2].sends[0].pre = true;
         p.tracks[3].height = 2.5;
+        p.tracks[0].regions[0].params.color = Some(Color32::from_rgb(1, 2, 3));
+        p.tracks[1].solo_safe = true;
         let wav = dir.path().join("loop.wav");
         write_wav(&wav);
         crate::import::import_audio(&mut p, &wav, &ctx).unwrap();
@@ -2537,6 +2992,15 @@ pub(crate) mod tests {
         assert_eq!(q.tracks[1].category, Some("Piano"));
         assert!(q.tracks[2].sends[0].pre);
         assert_eq!(q.tracks[3].height, 2.5);
+        assert_eq!(
+            q.tracks[0].regions[0].params.color,
+            Some(Color32::from_rgb(1, 2, 3)),
+            "a region colour is saved"
+        );
+        assert!(
+            q.tracks[1].solo_safe && !q.tracks[0].solo_safe,
+            "Solo Safe is saved"
+        );
         assert_eq!(q.tracks[0].inserts, p.tracks[0].inserts);
         let audio = q.tracks.last().unwrap();
         assert_eq!(audio.regions.len(), 2);
@@ -2679,6 +3143,87 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn native_controller_kinds_and_resolution_survive_region_and_take_documents() {
+        use crate::model::{CHANNEL_PRESSURE, PITCH_BEND, SYSEX_BYTE};
+        let mut p = Project::demo();
+        let controls = vec![
+            Control {
+                start: 0.,
+                num: PITCH_BEND,
+                val: 8192,
+            },
+            Control {
+                start: 0.1,
+                num: CHANNEL_PRESSURE,
+                val: 64,
+            },
+            Control {
+                start: 0.2,
+                num: SYSEX_BYTE,
+                val: 0xf0,
+            },
+            Control {
+                start: 0.2,
+                num: SYSEX_BYTE,
+                val: 0x7d,
+            },
+            Control {
+                start: 0.2,
+                num: SYSEX_BYTE,
+                val: 0xf7,
+            },
+        ];
+        p.tracks[0].regions[0].controls = controls.clone();
+        let (mut doc, _) = to_doc(&p);
+        doc.tracks[0].regions[0].controls.push(ControlDoc {
+            start: 0.,
+            num: 255,
+            val: 65535,
+        });
+        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(q.tracks[0].regions[0].controls, controls);
+        let mut folder = TakeFolder::new(
+            vec![
+                Take {
+                    notes: vec![],
+                    controls: controls.clone(),
+                },
+                Take {
+                    notes: vec![],
+                    controls: controls.clone(),
+                },
+            ],
+            4.,
+        );
+        folder.swipe(0, 0., 1.);
+        let r = &mut p.tracks[0].regions[0];
+        folder.apply(&mut r.notes, &mut r.controls);
+        r.folder = Some(folder);
+        let (mut doc, _) = to_doc(&p);
+        doc.tracks[0].regions[0].takes[0].controls.push(ControlDoc {
+            start: 0.,
+            num: PITCH_BEND,
+            val: 65535,
+        });
+        doc.tracks[0].regions[0].takes[0].controls.push(ControlDoc {
+            start: 0.,
+            num: SYSEX_BYTE,
+            val: 65535,
+        });
+        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        let c = &q.tracks[0].regions[0].folder.as_ref().unwrap().takes[0].controls;
+        assert_eq!(&c[..controls.len()], controls.as_slice());
+        assert_eq!(
+            (c[controls.len()].num, c[controls.len()].val),
+            (PITCH_BEND, 16383)
+        );
+        assert_eq!(
+            (c[controls.len() + 1].num, c[controls.len() + 1].val),
+            (SYSEX_BYTE, 255)
+        );
+    }
+
+    #[test]
     fn a_take_folder_and_its_sustain_events_survive_saving() {
         use crate::model::{Control, Take, TakeFolder};
         let mut p = Project::demo();
@@ -2740,6 +3285,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn quick_sampler_edits_roundtrip_and_undo_without_touching_source_file() {
+        use crate::sampler_load::{AudioEdit, SamplerSource};
+        let mut p = Project::empty();
+        let source = SamplerSource::Audio {
+            path: "/missing/quick-sampler.wav".into(),
+            root: 48,
+            looped: false,
+            edit: AudioEdit::default(),
+        };
+        p.tracks[0].sampler = Some(crate::model::SamplerUse::new(source));
+        let before = p.tracks[0].sampler.clone();
+        let mut history = crate::undo::History::new(&p);
+        if let SamplerSource::Audio { edit, .. } = &mut p.tracks[0].sampler.as_mut().unwrap().source
+        {
+            *edit = AudioEdit {
+                trim_start: 1200,
+                trim_end: 8700,
+                one_shot: false,
+                slices: 12,
+                transient_slices: true,
+                beat_slices: false,
+                beat_bpm_tenths: 1200,
+                beat_division: 1,
+                beat_tempo_set: false,
+            };
+        }
+        let (doc, _) = to_doc(&p);
+        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(q.tracks[0].sampler, p.tracks[0].sampler);
+        assert!(history.record(&p));
+        assert!(history.undo(&mut p));
+        assert_eq!(p.tracks[0].sampler, before);
+    }
+
+    #[test]
+    fn beat_sampler_tempo_division_and_trim_roundtrip_and_undo() {
+        use crate::sampler_load::{AudioEdit, SamplerSource};
+        let mut p = Project::empty();
+        p.tracks[0].sampler = Some(crate::model::SamplerUse::new(SamplerSource::Audio {
+            path: "/missing/beat.wav".into(),
+            root: 48,
+            looped: false,
+            edit: AudioEdit::default(),
+        }));
+        let before = p.tracks[0].sampler.clone();
+        let mut history = crate::undo::History::new(&p);
+        if let SamplerSource::Audio { edit, .. } = &mut p.tracks[0].sampler.as_mut().unwrap().source
+        {
+            *edit = AudioEdit {
+                slices: 16,
+                beat_slices: true,
+                beat_bpm_tenths: 1234,
+                beat_division: 4,
+                beat_tempo_set: true,
+                trim_start: 1000,
+                trim_end: 9000,
+                ..Default::default()
+            };
+        }
+        let (doc, _) = to_doc(&p);
+        let (q, _) = from_doc(&doc, Path::new("."), &egui::Context::default());
+        assert_eq!(q.tracks[0].sampler, p.tracks[0].sampler);
+        assert!(history.record(&p));
+        assert!(history.undo(&mut p));
+        assert_eq!(p.tracks[0].sampler, before);
+    }
+
+    #[test]
     fn a_sampler_is_saved_with_its_source_and_dials_and_odd_saves_are_handled() {
         use crate::model::SamplerUse;
         use crate::sampler_load::SamplerSource;
@@ -2751,6 +3364,7 @@ pub(crate) mod tests {
                 path: "/s/pad.wav".into(),
                 root: 48,
                 looped: true,
+                edit: crate::sampler_load::AudioEdit::default(),
             },
             params: dials,
         });

@@ -49,6 +49,72 @@ jobs:
       - name: cargo xtask check
         run: cargo xtask check
 
+      # Exercise the actual instrument ABI on each native runner, rather than only type-checking
+      # Rust code. This dedicated step must have a C compiler and cannot silently skip the fixture.
+      - name: Native VST3 instrument ABI and state (Linux/macOS)
+        if: runner.os != 'Windows'
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+        run: cargo test -p prowave-plugin-host --test vst3_native_fixture -- --nocapture
+
+      - name: Isolated VST3 instrument crash and state (Linux/macOS)
+        if: runner.os != 'Windows'
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+        run: cargo test -p prowave-plugin-host --test vst3_sandbox -- --nocapture
+
+      - name: Native isolated CLAP instrument (Linux)
+        if: runner.os == 'Linux'
+        env:
+          PROWAVE_REQUIRE_NATIVE_CLAP_FIXTURE: "1"
+        run: cargo test -p prowave-plugin-host --test clap_instrument -- --nocapture
+
+      - name: Native VST3 instrument ABI and state (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PROWAVE_REQUIRE_NATIVE_VST3_FIXTURE: "1"
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $install) { throw 'Native Visual C++ toolchain not found' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+          $script = Join-Path $env:RUNNER_TEMP 'prowave-vst3i-ci.cmd'
+          @"
+          @echo off
+          call "$vcvars"
+          if errorlevel 1 exit /b 1
+          cargo test -p prowave-plugin-host --test vst3_native_fixture -- --nocapture
+          if errorlevel 1 exit /b 1
+          cargo test -p prowave-plugin-host --test vst3_sandbox -- --nocapture
+          exit /b %errorlevel%
+          "@ | Set-Content -Path $script -Encoding ascii
+          & cmd.exe /d /c $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Test MIDI against the native OS service, not just against parsed bytes.
+      # Core MIDI supports virtual endpoints; WinMM only enumerates existing devices.
+      - name: Native Core MIDI virtual keyboards (macOS)
+        if: runner.os == 'macOS'
+        env:
+          PROWAVE_REQUIRE_NATIVE_MIDI: "1"
+        run: cargo test -p prowave-app two_virtual_system_keyboards_are_actually_connected_and_merged -- --nocapture
+
+      - name: Native WinMM initialization (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test -p prowave-app native_windows_midi_backend_initializes -- --nocapture
+
+      # Hosted Linux runners may not expose /dev/snd/seq. Try the native test whenever
+      # the sequencer exists; otherwise make its absence visible rather than claim a pass.
+      - name: Native ALSA virtual keyboards (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if [ -e /dev/snd/seq ]; then
+            PROWAVE_REQUIRE_NATIVE_MIDI=1 cargo test -p prowave-app two_virtual_system_keyboards_are_actually_connected_and_merged -- --nocapture
+          else
+            echo "::notice::ALSA sequencer unavailable; native virtual MIDI test not run"
+          fi
+
       # The pure Wayland build (no X11); see README "Wayland without X11".
       - name: cargo check without X11
         if: runner.os == 'Linux'

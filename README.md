@@ -31,16 +31,84 @@
 
 ![Pro Wave: Tracks area with MIDI and audio regions, the Library, inspector and Mixer](docs/screenshots/tracks-and-mixer.webp)
 
+### New in 0.4.0
+
 <table>
   <tr>
-    <td><img src="docs/screenshots/piano-roll.webp" alt="Piano Roll editing the Drummer region, with Time Quantize, Scale Quantize and the velocity lane"></td>
-    <td><img src="docs/screenshots/playback.webp" alt="Playing back: green play button, moving playhead and live meters in the Mixer"></td>
+    <td width="50%"><img src="docs/screenshots/piano-roll.webp" alt="Piano Roll with quantize and velocity lane"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/fx-channel-eq.webp" alt="Channel EQ"></td>
   </tr>
   <tr>
     <td align="center">Piano Roll with quantize and velocity lane</td>
-    <td align="center">Playback with live channel meters</td>
+    <td align="center">Channel EQ</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/scene-launcher.webp" alt="Scene Launcher: launch clips and scenes, capture and append them"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/mastering-analysis-result.webp" alt="Mastering Assistant: measured loudness and a suggested chain"></td>
+  </tr>
+  <tr>
+    <td align="center">Scene Launcher: launch clips and scenes, capture and append them</td>
+    <td align="center">Mastering Assistant: measured loudness and a suggested chain</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/native-synth.webp" alt="The two-oscillator and FM synthesizer"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/drawbar-organ.webp" alt="Drawbar Organ with registrations and rotor"></td>
+  </tr>
+  <tr>
+    <td align="center">The two-oscillator and FM synthesizer</td>
+    <td align="center">Drawbar Organ with registrations and rotor</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/fx-noise-gate.webp" alt="Adaptive Noise Gate"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/fx-tape-delay.webp" alt="Tape Delay"></td>
+  </tr>
+  <tr>
+    <td align="center">Adaptive Noise Gate</td>
+    <td align="center">Tape Delay</td>
   </tr>
 </table>
+
+<details>
+<summary>More screenshots</summary>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/fx-breakwater.webp" alt="Breakwater, a soft clipper"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/fx-vortex-pulse.webp" alt="Vortex Pulse, a compression pedal"></td>
+  </tr>
+  <tr>
+    <td align="center">Breakwater, a soft clipper</td>
+    <td align="center">Vortex Pulse, a compression pedal</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/drum-machine.webp" alt="Drum Machine"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/ripplegrid-step-sequencer.webp" alt="Ripplegrid, a step grid for the Drum Machine"></td>
+  </tr>
+  <tr>
+    <td align="center">Drum Machine</td>
+    <td align="center">Ripplegrid, a step grid for the Drum Machine</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/audio-track-editor.webp" alt="Audio Track Editor"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/lookout-spectrogram.webp" alt="Lookout, a spectrogram of any audio region"></td>
+  </tr>
+  <tr>
+    <td align="center">Audio Track Editor</td>
+    <td align="center">Lookout, a spectrogram of any audio region</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/0.4.0/smart-controls.webp" alt="Smart Controls"></td>
+    <td width="50%"><img src="docs/screenshots/0.4.0/tidegauge-loudness-meter.webp" alt="Tidegauge, a loudness meter"></td>
+  </tr>
+  <tr>
+    <td align="center">Smart Controls</td>
+    <td align="center">Tidegauge, a loudness meter</td>
+  </tr>
+</table>
+
+</details>
+
+Everything that changed is in the [changelog](CHANGELOG.md); more pictures are in [`docs/screenshots/0.4.0`](docs/screenshots/0.4.0).
 
 ProWave is an independent project. It is not affiliated with, sponsored by or endorsed by Apple
 Inc. Logic Pro is a trademark of Apple Inc., used here only to describe the workflow ProWave
@@ -57,29 +125,31 @@ to update this section.
 
 | | Done | Started | Total | Done % |
 | --- | ---: | ---: | ---: | ---: |
-| Menu entries | 110 | 0 | 189 | 58.20% |
-| Roadmap items | 25 | 15 | 77 | 32.47% |
+| Menu entries | 162 | 0 | 238 | 68.07% |
+| Roadmap items | 26 | 35 | 77 | 33.77% |
 <!-- status:end -->
 
 Pro Wave does a lot, and aims to do it the way Logic Pro does. It is a full DAW: arranging, recording, editing, mixing and bouncing in one window, on an engine built so the audio thread never waits.
 
-> **Note:** Pro Wave is alpha software. The project file format may still change, so keep backups. Plug-in instruments, Live Loops and much of Logic's instrument list are still to come: [`ROADMAP.md`](ROADMAP.md) says what.
+> **Note:** Pro Wave is alpha software. Keep backups. The documented [VST3 instrument](docs/VST3_INSTRUMENTS.md), [CLAP instrument](docs/CLAP_INSTRUMENTS.md) supported paths and [Scene Launcher](docs/SCENE_LAUNCHER.md) have real tested playback, controls and persistence. Native non-qualified platform builds retain the VST3i Beta marker; full commercial plug-in compatibility, arbitrary independent Live Loops and much of Logic’s instrument list remain future work: [`ROADMAP.md`](ROADMAP.md) says what.
 
 ## Features
 
 - **Real-time engine.** Sample-accurate transport with cycle, metronome, count-in and a tempo and signature map (any meter, including 6/8 and 7/8). A lock-free command queue between the UI and the audio thread, with no allocation, locks or disk access on the audio thread. 64-bit summing and plug-in delay compensation.
 - **Tracks and regions.** Audio, Instrument, Drummer, Pattern, Aux, VCA, Folder and External MIDI tracks. Move, repeat, cut, copy, paste, split, join and delete regions with snapping; Paste Replace, Bounce in Place and Bounce and Join; undo with a jumpable history.
 - **Recording.** MIDI and audio recording with count-in, cycle and takes. Follow or send MIDI clock and MIDI Time Code; MIDI output with program, bank, pitch bend and SysEx.
+- **Play instruments and connect hardware.** Musical Typing from the Piano Roll or Ctrl/Cmd+K; multi-device MIDI inputs, hotplug discovery, pedal/key release and editable MIDI Learn bindings on Smart Controls. See [MIDI compatibility](docs/MIDI_COMPATIBILITY.md) for supported backends, shortcuts and hardware limits.
 - **Piano Roll, Score and more editors.** Draw, select, move and resize notes; time and scale quantize with strength and swing; velocity lane, Event List, Step Sequencer and MIDI Transform. A Score view with clefs, key and time signatures, rests and ties, and **MusicXML export**.
 - **Mixer and automation.** Channel strips with sends, buses, groups, VCA, pan, faders and meters. Automation for faders, pan, send levels and every effect parameter, with Read, Touch, Latch and Write modes.
 - **Real effects.** Channel EQ, Multi-Band EQ, **Pult EQ** (Pultec-style tube EQ), **Kestrel EQ** (console-style EQ with an input transformer), **Mosaic Decimator** (bit and sample-rate reducer), **Dustbowl Lo-Fi** (worn tape and vinyl), Compressor, **Multi-Band Compressor**, Noise Gate, Limiter, **Space Designer** convolution reverb (Volume and Filter envelopes, X-Over, Output EQ, mastering presets), Tape Delay, Chorus, Phaser, Overdrive, Filter and the **Amp Designer** for guitar and bass. They work on any strip, **including the Stereo Out**.
-- **Plug-ins.** LADSPA, CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS, and CLAP/VST3 on Linux/X11), automation, state and delay compensation, and a Plugin Manager. Sliders are the portable default; Editor is opt-in. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
-- **Instruments and sounds.** A built-in subtractive synthesizer with drum-kit modes (48 voices), **SoundFont (.sf2)** instruments, a physically modelled **Electric Piano**, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
+- **Amps and pedals.** 113 preamps, amps, pedals and cabinets from Guitarix and Neural Amp Modeler, built in.
+- **Plug-ins.** VST3 instruments (and CLAP instruments on Linux). LADSPA, LV2 (Linux), CLAP, VST3 and (on macOS) Audio Unit effects in any Audio FX slot, with their own windows (macOS, and CLAP/VST3 on Linux/X11), automation, state and delay compensation, and a Plugin Manager. Sliders are the portable default; Editor is opt-in. Each plug-in runs in a process of its own (macOS, Linux): one that crashes while playing does not take Pro Wave down.
+- **Instruments and sounds.** A two-oscillator and FM synthesizer, a **Drawbar Organ**, the **Deepwater** sub bass, **Aria** (a track that sings your lyrics), a Drum Machine, a 48-voice synthesizer with drum-kit modes, **SoundFont (.sf2)** instruments, a physically modelled **Electric Piano**, **Hydrogen drum kits**, and Library patches that set a track's instrument and effects.
 - **Flex Time, Flex Pitch and Smart Tempo.** Warp and re-pitch audio, detect tempo, and make a project follow a recording.
 - **Audio regions.** WAV, AIFF, FLAC, MP3, CAF, OGG and M4A streamed from disk; region gain, fades, crossfades, reverse and normalize, never destructive.
 - **Bounce and export.** Bounce the project or a cycle section to a 32-bit WAV, export one track, and write the selection as a MIDI file.
-- **Open formats.** `.prowave` projects (a zip with `project.json` and the audio in `media/`), MIDI files (including SMPTE time and markers), audio files, and the audio of GarageBand projects.
-- **Light on resources.** A program of about 15 MB that starts in a few hundred milliseconds. See [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
+- **Open formats.** `.prowave` projects (a zip with `project.json` and the audio in `media/`), MIDI files (including SMPTE time and markers), audio files, and compatible Logic/GarageBand and embedded Audio/MIDI DAWproject sessions.
+- **Light on resources.** A program of about 40 MB with everything built in, that starts in a few hundred milliseconds. See [`LINUX-MACOS-LIGHTWEIGHT.md`](LINUX-MACOS-LIGHTWEIGHT.md).
 - **Command line.** `prowave --help`, `--play`, `--bench` and `--layout-shots`.
 - **Linux, macOS and Windows.** Releases for all three, as .deb, .rpm, AppImage, Flatpak, a macOS app and a Windows zip.
 
