@@ -943,13 +943,12 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
         if depth == 0 || !path.is_dir() {
             return;
         }
-        // Avoid canonicalize on intermediate directories (expensive).
-        // Only canonicalize when we find a match or need to detect cycles at shallow depth.
-        if depth <= 2 {
-            if let Ok(canonical) = path.canonicalize() {
-                if !seen.insert(canonical) {
-                    return;
-                }
+        // Canonicalize and record each directory before descending to detect symlink cycles
+        // at every depth. This still follows symlinked vendor folders but prevents infinite
+        // traversal if a link points back to an ancestor.
+        if let Ok(canonical) = path.canonicalize() {
+            if !seen.insert(canonical) {
+                return;
             }
         }
         // Quick pre-check: if this directory has no subdirectories that could contain plugins,
@@ -978,9 +977,10 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    // Depth 6 is enough: vendor/name.vst3 (2 levels), vendor/sub/name.vst3 (3), rarely deeper.
+    // Depth 12 preserves previous supported nesting (vendor/.../name.vst3 up to 12 levels).
+    // The previous code used 12; reducing it would omit plug-ins in deeper folder layouts.
     for root in roots.into_iter().filter(|p| !p.as_os_str().is_empty()) {
-        walk(&root, ext, 6, &mut seen, &mut out);
+        walk(&root, ext, 12, &mut seen, &mut out);
     }
     out.sort();
     out.dedup();
