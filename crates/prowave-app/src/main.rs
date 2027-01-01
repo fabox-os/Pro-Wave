@@ -11,7 +11,6 @@ mod aria_track;
 mod aria_voice;
 mod audio_editor;
 mod audio_prefs;
-mod vst_paths;
 mod audio_rec;
 mod automation;
 mod bench;
@@ -170,6 +169,7 @@ mod vortex_ui;
 mod vst3_instrument_cli;
 mod vst3_track_engine;
 mod vst3_track_ui;
+mod vst_paths;
 mod waterline;
 mod waymarks;
 mod whirlpool;
@@ -779,7 +779,8 @@ impl App {
         if !paths.folders.iter().any(|p| p == &path) {
             paths.folders.push(path);
             paths.save();
-            self.ui.status = Some(i18n::tr("VST folder added — click Rescan in Plugin Manager").into());
+            self.ui.status =
+                Some(i18n::tr("VST folder added — click Rescan in Plugin Manager").into());
             hosted_plugins::scan(true);
         }
     }

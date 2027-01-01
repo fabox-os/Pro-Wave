@@ -889,7 +889,7 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
         out.push(PathBuf::from(format!("/usr/lib/{lower}")));
         out.push(PathBuf::from(format!("/usr/local/lib/{lower}")));
     }
-// User custom folders from vst_paths.txt (same config dir as recent.txt)
+    // User custom folders from vst_paths.txt (same config dir as recent.txt)
     if let Some(config_dir) = config_dir() {
         let file = config_dir.join("vst_paths.txt");
         if let Ok(text) = std::fs::read_to_string(file) {
