@@ -951,28 +951,28 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
                 return;
             }
         }
+        // Read directory once, collect and sort entries, then check for plugin dirs
+        // and recurse in a single pass to avoid double enumeration.
+        let mut paths: Vec<_> = match std::fs::read_dir(path) {
+            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+            Err(_) => return,
+        };
+        paths.sort();
+
         // Quick pre-check: if this directory has no subdirectories that could contain plugins,
-        // skip reading it entirely.
-        let has_plugin_dirs = std::fs::read_dir(path)
-            .map(|entries| {
-                entries.flatten().any(|e| {
-                    let p = e.path();
-                    p.is_dir()
-                        || p.extension()
-                            .and_then(|x| x.to_str())
-                            .is_some_and(|x| x.eq_ignore_ascii_case(ext))
-                })
-            })
-            .unwrap_or(false);
+        // skip recursion entirely.
+        let has_plugin_dirs = paths.iter().any(|p| {
+            p.is_dir()
+                || p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+        });
         if !has_plugin_dirs {
             return;
         }
-        if let Ok(entries) = std::fs::read_dir(path) {
-            let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-            paths.sort();
-            for entry in paths {
-                walk(&entry, ext, depth - 1, seen, out);
-            }
+
+        for entry in paths {
+            walk(&entry, ext, depth - 1, seen, out);
         }
     }
     let mut out = Vec::new();

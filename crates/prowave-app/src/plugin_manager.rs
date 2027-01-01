@@ -469,7 +469,7 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         if paths.folders.is_empty() {
                             ui.weak(tr("No custom folders configured"));
                         } else {
-                            for (_i, folder) in paths.folders.iter().enumerate() {
+                            for folder in paths.folders.iter() {
                                 ui.horizontal(|ui| {
                                     ui.weak(folder.display().to_string());
                                     if ui.small_button(tr("Remove")).clicked() {
