@@ -932,10 +932,7 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
         seen: &mut HashSet<PathBuf>,
         out: &mut Vec<PathBuf>,
     ) {
-<<<<<<< HEAD
-=======
         // Fast check: does this path end with the extension? (bundle or file)
->>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
         if path
             .extension()
             .and_then(|e| e.to_str())
@@ -981,11 +978,7 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
         }
 
         for entry in paths {
-            let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-            paths.sort();
-            for entry in paths {
-                walk(&entry, ext, depth - 1, seen, out);
-            }
+            walk(&entry, ext, depth - 1, seen, out);
         }
     }
     let mut out = Vec::new();
