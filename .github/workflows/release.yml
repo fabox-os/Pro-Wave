@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libasound2-dev liblilv-dev libdbus-1-dev libxkbcommon-dev libwayland-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-4-dev libglib2.0-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Qualify native VST3 and CLAP instrument hosts
@@ -98,7 +98,7 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get install -y xvfb liblilv-0-0 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 \
-            libxcursor1 libxrandr2 libxi6
+            libxcursor1 libxrandr2 libxi6 libgtk-4-1 libglib2.0-0
           work=$(mktemp -d)
           tar -C "$work" -xzf prowave-linux-x86_64.tar.gz
           status=0
@@ -274,7 +274,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libasound2 liblilv-0-0 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 \
-            libxcursor1 libxrandr2 libxi6
+            libxcursor1 libxrandr2 libxi6 libgtk-4-1 libglib2.0-0
           status=0
           xvfb-run -a sh -c "APPIMAGE_EXTRACT_AND_RUN=1 WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
             timeout 15 ./Pro_Wave-${VERSION}-x86_64.AppImage" || status=$?
