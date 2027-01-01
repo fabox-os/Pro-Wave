@@ -827,6 +827,27 @@ impl Processor {
     }
 }
 
+<<<<<<< HEAD
+=======
+/// `<config folder>/prowave`: %APPDATA% on Windows, ~/Library/Application Support on macOS,
+/// $XDG_CONFIG_HOME or ~/.config elsewhere. `None` when no home folder is known.
+fn config_dir() -> Option<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        var("APPDATA")?
+    } else if cfg!(target_os = "macos") {
+        var("HOME")?.join("Library").join("Application Support")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))?
+    };
+    Some(base.join("prowave"))
+}
+
+>>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
 /// The folders plug-ins of `format` are installed in on this system (existing or not).
 pub fn folders(format: Format) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -871,6 +892,21 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
         out.push(PathBuf::from(format!("/usr/lib/{lower}")));
         out.push(PathBuf::from(format!("/usr/local/lib/{lower}")));
     }
+<<<<<<< HEAD
+=======
+    // User custom folders from vst_paths.txt (same config dir as recent.txt)
+    if let Some(config_dir) = config_dir() {
+        let file = config_dir.join("vst_paths.txt");
+        if let Ok(text) = std::fs::read_to_string(file) {
+            for line in text.lines() {
+                let line = line.trim();
+                if !line.is_empty() {
+                    out.push(PathBuf::from(line));
+                }
+            }
+        }
+    }
+>>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
     out
 }
 
@@ -896,6 +932,10 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
         seen: &mut HashSet<PathBuf>,
         out: &mut Vec<PathBuf>,
     ) {
+<<<<<<< HEAD
+=======
+        // Fast check: does this path end with the extension? (bundle or file)
+>>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
         if path
             .extension()
             .and_then(|e| e.to_str())
@@ -912,12 +952,35 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
         if depth == 0 || !path.is_dir() {
             return;
         }
+        // Canonicalize and record each directory before descending to detect symlink cycles
+        // at every depth. This still follows symlinked vendor folders but prevents infinite
+        // traversal if a link points back to an ancestor.
         if let Ok(canonical) = path.canonicalize() {
             if !seen.insert(canonical) {
                 return;
             }
         }
-        if let Ok(entries) = std::fs::read_dir(path) {
+        // Read directory once, collect and sort entries, then check for plugin dirs
+        // and recurse in a single pass to avoid double enumeration.
+        let mut paths: Vec<_> = match std::fs::read_dir(path) {
+            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+            Err(_) => return,
+        };
+        paths.sort();
+
+        // Quick pre-check: if this directory has no subdirectories that could contain plugins,
+        // skip recursion entirely.
+        let has_plugin_dirs = paths.iter().any(|p| {
+            p.is_dir()
+                || p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+        });
+        if !has_plugin_dirs {
+            return;
+        }
+
+        for entry in paths {
             let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
             paths.sort();
             for entry in paths {
@@ -927,6 +990,8 @@ fn installed_under(roots: Vec<PathBuf>, ext: &str) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    // Depth 12 preserves previous supported nesting (vendor/.../name.vst3 up to 12 levels).
+    // The previous code used 12; reducing it would omit plug-ins in deeper folder layouts.
     for root in roots.into_iter().filter(|p| !p.as_os_str().is_empty()) {
         walk(&root, ext, 12, &mut seen, &mut out);
     }
