@@ -11,6 +11,7 @@ mod aria_track;
 mod aria_voice;
 mod audio_editor;
 mod audio_prefs;
+mod vst_paths;
 mod audio_rec;
 mod automation;
 mod bench;
