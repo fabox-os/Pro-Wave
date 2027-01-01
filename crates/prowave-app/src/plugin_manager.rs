@@ -13,6 +13,10 @@
 //! local and persistent. Built-in DSP and the LADSPA/Vamp scanners are governed separately.
 use crate::hosted_plugins::{self, BlockKey, Scan};
 use crate::i18n::{tr, trf};
+<<<<<<< HEAD
+=======
+// use crate::file_picker::{Action, Mode};
+>>>>>>> 5d96064 (feat: add VST/CLAP Folders section to Plugin Manager)
 use crate::mixer::PLUGIN_NOT_FOUND;
 use crate::model::Project;
 use crate::plugin_ui_prefs::PluginUiMode;
@@ -459,6 +463,29 @@ pub fn show(ctx: &egui::Context, p: &Project, s: &mut UiState) {
                         }
                     });
                 ui.add_space(6.0);
+                // VST/CLAP Folders section: custom folders from vst_paths.txt
+                egui::CollapsingHeader::new(tr("VST/CLAP Folders"))
+                    .id_salt("plugin_manager_vst_folders")
+                    .show(ui, |ui| {
+                        use crate::vst_paths::VstPaths;
+                        let paths = VstPaths::load();
+                        if paths.folders.is_empty() {
+                            ui.weak(tr("No custom folders configured"));
+                        } else {
+                            for folder in paths.folders.iter() {
+                                ui.horizontal(|ui| {
+                                    ui.weak(folder.display().to_string());
+                                    if ui.small_button(tr("Remove")).clicked() {
+                                        // TODO: implement removal
+                                    }
+                                });
+                            }
+                        }
+                        ui.add_space(4.0);
+                        if ui.button(tr("Add Folder…")).clicked() {
+                            s.show_vst_folder_picker = true;
+                        }
+                    });
                 egui::CollapsingHeader::new(tr("LADSPA scan"))
                     .id_salt("plugin_manager_ladspa")
                     .show(ui, |ui| ladspa_problems(ui, &ladspa));
