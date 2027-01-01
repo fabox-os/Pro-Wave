@@ -827,8 +827,6 @@ impl Processor {
     }
 }
 
-<<<<<<< HEAD
-=======
 /// `<config folder>/prowave`: %APPDATA% on Windows, ~/Library/Application Support on macOS,
 /// $XDG_CONFIG_HOME or ~/.config elsewhere. `None` when no home folder is known.
 fn config_dir() -> Option<PathBuf> {
@@ -847,7 +845,6 @@ fn config_dir() -> Option<PathBuf> {
     Some(base.join("prowave"))
 }
 
->>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
 /// The folders plug-ins of `format` are installed in on this system (existing or not).
 pub fn folders(format: Format) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -892,9 +889,7 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
         out.push(PathBuf::from(format!("/usr/lib/{lower}")));
         out.push(PathBuf::from(format!("/usr/local/lib/{lower}")));
     }
-<<<<<<< HEAD
-=======
-    // User custom folders from vst_paths.txt (same config dir as recent.txt)
+// User custom folders from vst_paths.txt (same config dir as recent.txt)
     if let Some(config_dir) = config_dir() {
         let file = config_dir.join("vst_paths.txt");
         if let Ok(text) = std::fs::read_to_string(file) {
@@ -906,7 +901,6 @@ pub fn folders(format: Format) -> Vec<PathBuf> {
             }
         }
     }
->>>>>>> 9d25870 (perf: optimize VST scan and add user folder config)
     out
 }
 

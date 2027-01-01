@@ -13,10 +13,6 @@
 //! local and persistent. Built-in DSP and the LADSPA/Vamp scanners are governed separately.
 use crate::hosted_plugins::{self, BlockKey, Scan};
 use crate::i18n::{tr, trf};
-<<<<<<< HEAD
-=======
-// use crate::file_picker::{Action, Mode};
->>>>>>> 5d96064 (feat: add VST/CLAP Folders section to Plugin Manager)
 use crate::mixer::PLUGIN_NOT_FOUND;
 use crate::model::Project;
 use crate::plugin_ui_prefs::PluginUiMode;

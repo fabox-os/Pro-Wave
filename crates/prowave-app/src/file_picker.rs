@@ -28,6 +28,7 @@ pub enum Action {
     ExportTrack(usize),
     BrowserFolder(crate::file_browser::Tab),
     Vst3InstrumentPath,
+    VstFolderConfig,
 }
 
 #[derive(Clone, Copy)]
