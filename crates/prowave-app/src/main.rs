@@ -169,6 +169,7 @@ mod vortex_ui;
 mod vst3_instrument_cli;
 mod vst3_track_engine;
 mod vst3_track_ui;
+mod vst_paths;
 mod waterline;
 mod waymarks;
 mod whirlpool;
@@ -392,6 +393,8 @@ pub struct UiState {
     /// (`None`: Show All).
     pub plugin_manager_search: String,
     pub plugin_manager_vendor: Option<String>,
+    /// Whether the VST folder picker dialog is open.
+    pub show_vst_folder_picker: bool,
 }
 
 impl UiState {
@@ -521,6 +524,7 @@ impl UiState {
             drum_error: None,
             plugin_manager_search: String::new(),
             plugin_manager_vendor: None,
+            show_vst_folder_picker: false,
         }
     }
 
@@ -698,6 +702,12 @@ impl App {
             self.ui.vst3_track.complete_path(path);
             return;
         }
+        if matches!(action, Action::VstFolderConfig) {
+            if let Some(path) = path {
+                self.add_vst_folder(path);
+            }
+            return;
+        }
         if let Action::SaveProject(after) = action {
             self.complete_project_save(path, after, ctx);
             return;
@@ -758,6 +768,20 @@ impl App {
             Action::ExportTrack(track) => self.export_track_to(track, path),
             Action::BrowserFolder(tab) => self.ui.browser.complete_folder(tab, path),
             Action::Vst3InstrumentPath => unreachable!("handled before matching path"),
+            Action::VstFolderConfig => unreachable!("handled before matching path"),
+        }
+    }
+
+    /// Called when the user picks a folder for VST plugins via the Plugin Manager.
+    fn add_vst_folder(&mut self, path: std::path::PathBuf) {
+        use crate::vst_paths::VstPaths;
+        let mut paths = VstPaths::load();
+        if !paths.folders.iter().any(|p| p == &path) {
+            paths.folders.push(path);
+            paths.save();
+            self.ui.status =
+                Some(i18n::tr("VST folder added — click Rescan in Plugin Manager").into());
+            hosted_plugins::scan(true);
         }
     }
 
@@ -2317,6 +2341,13 @@ impl eframe::App for App {
             self.ui.undo_cmd = None;
         }
         window_chrome::resize_edges(&ctx);
+        if std::mem::take(&mut self.ui.show_vst_folder_picker) {
+            self.request_picker(
+                file_picker::Action::VstFolderConfig,
+                file_picker::Mode::Folder,
+                rfd::AsyncFileDialog::new().set_title(i18n::tr("Choose VST/CLAP Folder…")),
+            );
+        }
         if self.picker.show(&ctx) {
             self.ui.recent_pick = None;
             self.ui.picker_busy = self.picker.blocking();
